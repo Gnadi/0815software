@@ -42,10 +42,15 @@ let app: Express;
 let session: string;
 
 function pain001(msgId: string, total = '100.00', count = 1): string {
-  const each = (Number(total) / count).toFixed(2);
+  // The transactions must add up to the stated CtrlSum to the cent — the
+  // service checks — so the first one carries the remainder of an uneven split.
+  const totalMinor = Math.round(Number(total) * 100);
+  const share = Math.floor(totalMinor / count);
+  const amountOf = (i: number): string =>
+    ((i === 0 ? totalMinor - share * (count - 1) : share) / 100).toFixed(2);
   const tx = Array.from(
     { length: count },
-    () => `<CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">${each}</InstdAmt></Amt></CdtTrfTxInf>`,
+    (_unused, i) => `<CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">${amountOf(i)}</InstdAmt></Amt></CdtTrfTxInf>`,
   ).join('');
   return Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>` +

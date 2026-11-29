@@ -226,7 +226,14 @@ would file a refused payment under one that reads as success.
 The service is payload-agnostic — a caller hands over bytes, a BTF and a key.
 But "at most once" needs the file's identity and "ceilings hold" needs its
 amount, and both live inside it. So when the BTF says `pain.001`, exactly four
-things are read: `MsgId`, `NbOfTxs`, `CtrlSum`, currency. Everything else stays
+things are read: `MsgId`, the transaction count, the total, currency. The
+count and the total are **counted and added from the `CdtTrfTxInf`
+transactions** (digit by digit, no floats) — never taken from `NbOfTxs` or
+`CtrlSum`, which are the file's claims about itself. A file whose group header,
+or any payment block, states a count or sum its transactions do not add up to
+is refused with a 422, and the ceilings are held against the counted figures
+(`test/orders.test.ts`, "ceilings are held against the transactions").
+Everything else stays
 opaque and falls back to the SHA-256 of the bytes, which is a perfectly good
 answer to "have I sent this before?". Nothing is ever rewritten: the bytes that
 get signed are the bytes the caller supplied.
@@ -837,7 +844,7 @@ handed over untouched:
 
 | | read as | why |
 | --- | --- | --- |
-| `pain.001` | MsgId, transaction count, control sum — on the way OUT | the ceilings and the once-only rule need them |
+| `pain.001` | MsgId, counted transactions, summed amounts (checked against `NbOfTxs`/`CtrlSum`) — on the way OUT | the ceilings and the once-only rule need them |
 | `pain.002` | payment statuses, folded into the order | the answer to "did that file go through?" |
 | `pain.002` with `OrgnlMsgId=EBICS` | the `HAC` protocol | a different message wearing the same name; see below |
 | `cimresp` / `BRCResp` | the Austrian customer information notices | a notice meant for a person to read |

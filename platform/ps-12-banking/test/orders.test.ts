@@ -26,7 +26,7 @@ import {
   SEGMENT_LIMIT,
   type OrderContext,
 } from '../server/orders.js';
-import { inspectPayload, parseDecimalToMinor } from '../server/payload.js';
+import { formatMinor, inspectPayload, parseDecimalToMinor } from '../server/payload.js';
 import { DomainError } from '../server/errors.js';
 import { MockBank } from './mock-bank.js';
 import type { BtfInput, FieldError } from '../shared/types.js';
@@ -70,11 +70,15 @@ function fixedClock(): () => string {
  */
 function pain001(opts: { msgId: string; total: string; count: number; ccy?: string }): Buffer {
   const ccy = opts.ccy ?? 'EUR';
-  const each = (Number.parseInt(parseDecimalToMinor(opts.total)!.toString(), 10) / opts.count / 100).toFixed(2);
+  // The transactions must add up to the stated CtrlSum exactly — payload.ts
+  // checks — so the first one carries the remainder of an uneven split.
+  const totalMinor = parseDecimalToMinor(opts.total)!;
+  const share = Math.floor(totalMinor / opts.count);
+  const amountOf = (i: number): string => formatMinor(i === 0 ? totalMinor - share * (opts.count - 1) : share);
   const tx = Array.from(
     { length: opts.count },
     (_unused, i) => `<CdtTrfTxInf><PmtId><EndToEndId>E2E-${i}</EndToEndId></PmtId>` +
-      `<Amt><InstdAmt Ccy="${ccy}">${each}</InstdAmt></Amt>` +
+      `<Amt><InstdAmt Ccy="${ccy}">${amountOf(i)}</InstdAmt></Amt>` +
       `<Cdtr><Nm>Creditor ${i}</Nm></Cdtr>` +
       `<CdtrAcct><Id><IBAN>AT611904300234573201</IBAN></Id></CdtrAcct></CdtTrfTxInf>`,
   ).join('');
@@ -520,6 +524,100 @@ describe('nothing is signed until every refusal has had its chance', () => {
     );
     expect(problems[0]!.message).toMatch(/could not be read/);
     expect(bank.received).toEqual([]);
+  });
+});
+
+// ── The file's claims about itself are not what gets measured ─────────
+
+/** A pain.001 whose header says whatever the test wants, over real transactions. */
+function stated(opts: {
+  nbOfTxs: string;
+  ctrlSum: string;
+  amounts: string[];
+  block?: { nbOfTxs?: string; ctrlSum?: string };
+}): Buffer {
+  const tx = opts.amounts
+    .map((amount) => `<CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">${amount}</InstdAmt></Amt></CdtTrfTxInf>`)
+    .join('');
+  const block =
+    (opts.block?.nbOfTxs !== undefined ? `<NbOfTxs>${opts.block.nbOfTxs}</NbOfTxs>` : '') +
+    (opts.block?.ctrlSum !== undefined ? `<CtrlSum>${opts.block.ctrlSum}</CtrlSum>` : '');
+  return Buffer.from(
+    '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"><CstmrCdtTrfInitn>' +
+      `<GrpHdr><MsgId>LIE-1</MsgId><NbOfTxs>${opts.nbOfTxs}</NbOfTxs><CtrlSum>${opts.ctrlSum}</CtrlSum></GrpHdr>` +
+      `<PmtInf><PmtInfId>P1</PmtInfId>${block}${tx}</PmtInf>` +
+      '</CstmrCdtTrfInitn></Document>',
+    'utf8',
+  );
+}
+
+describe('ceilings are held against the transactions, not the header', () => {
+  const capped = { key: 'capped', partnerId: 'P2', userId: 'U2', maxAmountMinor: 100_000, maxTransfers: 5 };
+
+  it('refuses a header CtrlSum that understates what the transactions add up to', async () => {
+    await bringUp(capped);
+    // CtrlSum 1.00 is far under the 1000.00 ceiling; the transfers are not.
+    const payload = stated({ nbOfTxs: '2', ctrlSum: '1.00', amounts: ['900.00', '900.00'] });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: BTF, payload }));
+
+    expect(problems.some((p) => /group header states CtrlSum 1\.00 but its transactions add up to 1800\.00/.test(p.message))).toBe(true);
+    expect(problems.some((p) => /over this connection’s limit/.test(p.message))).toBe(true);
+    expect(bank.received).toEqual([]);
+  });
+
+  it('refuses a header NbOfTxs that understates how many transfers the file holds', async () => {
+    await bringUp(capped);
+    const payload = stated({ nbOfTxs: '1', ctrlSum: '6.00', amounts: ['1.00', '1.00', '1.00', '1.00', '1.00', '1.00'] });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: BTF, payload }));
+
+    expect(problems.some((p) => /states NbOfTxs 1 but holds 6 transactions/.test(p.message))).toBe(true);
+    expect(problems.some((p) => /holds 6 transfers, over this connection’s limit of 5/.test(p.message))).toBe(true);
+    expect(bank.received).toEqual([]);
+  });
+
+  it('refuses a payment block whose own CtrlSum or NbOfTxs disagrees', async () => {
+    await bringUp(capped);
+    const payload = stated({
+      nbOfTxs: '2',
+      ctrlSum: '20.00',
+      amounts: ['10.00', '10.00'],
+      block: { nbOfTxs: '3', ctrlSum: '15.00' },
+    });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: BTF, payload }));
+
+    expect(problems.map((p) => p.message)).toEqual([
+      'payment block P1 states NbOfTxs 3 but holds 2 transactions',
+      'payment block P1 states CtrlSum 15.00 but its transactions add up to 20.00',
+    ]);
+  });
+
+  it('refuses a file over the ceiling by its real sum even when the header agrees', async () => {
+    await bringUp(capped);
+    const payload = stated({ nbOfTxs: '2', ctrlSum: '1000.01', amounts: ['500.00', '500.01'] });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: BTF, payload }));
+    expect(problems.map((p) => p.message)).toEqual([
+      'the file totals 1000.01 which is over this connection’s limit of 1000.00',
+    ]);
+  });
+
+  it('refuses a transaction whose amount it cannot read, rather than leaving it out of the sum', () => {
+    const facts = inspectPayload(stated({ nbOfTxs: '2', ctrlSum: '10.00', amounts: ['10.00', '0.001'] }), BTF);
+    expect(facts.amountMinor).toBeNull();
+    expect(facts.txCount).toBe(2);
+  });
+
+  it('sends a consistent file whose stated and counted figures agree', async () => {
+    await bringUp(capped);
+    const payload = stated({
+      nbOfTxs: '3',
+      ctrlSum: '999.99',
+      amounts: ['333.33', '333.33', '333.33'],
+      block: { nbOfTxs: '3', ctrlSum: '999.99' },
+    });
+    expect(inspectPayload(payload, BTF)).toMatchObject({ amountMinor: 99_999, txCount: 3, mismatches: [] });
+    const { order } = await submitOrder(ctx, { connection: 'capped', btf: BTF, payload });
+    expect(order.status).toBe('accepted');
   });
 });
 
