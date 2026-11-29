@@ -8,7 +8,9 @@ const norm = (t: string | null | undefined): string => (t ?? '').trim();
 function ftsQuery(q: string): string | null {
   const terms = q.match(/[\p{L}\p{N}]+/gu);
   if (!terms || terms.length === 0) return null;
-  return terms.map((t) => `${t}*`).join(' ');
+  // Quoted: a bare AND, OR, NOT or NEAR is an FTS5 operator, and "Müller AND
+  // Sohn" or a lone "OR" was a syntax error (500) instead of a search.
+  return terms.map((t) => `"${t}"*`).join(' ');
 }
 
 /** Upsert a document into the index (delete-then-insert; FTS5 has no ON CONFLICT). */
