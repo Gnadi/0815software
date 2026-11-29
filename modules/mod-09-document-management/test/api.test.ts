@@ -9,7 +9,6 @@ import type { Database } from 'better-sqlite3';
 import type {
   DocumentDetail,
   DocumentSummary,
-  MatterMember,
   MatterSummary,
 } from '../shared/types.js';
 import { createApp } from '../server/app.js';

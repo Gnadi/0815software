@@ -180,11 +180,28 @@ interface PdfObject {
   stream: Buffer | null;
 }
 
+/**
+ * What inflating may produce. An upload is untrusted: a few kilobytes of
+ * deflate can claim gigabytes (a "decompression bomb"), and the same stream
+ * can be decoded again for every page that draws it. So each stream is capped
+ * and so is the file's total; past either, the stream reads as undecodable
+ * and the file yields what text it has, or none — never the process's memory.
+ */
+export interface InflateLimits {
+  perStreamBytes: number;
+  totalBytes: number;
+}
+
+export const DEFAULT_INFLATE_LIMITS: InflateLimits = { perStreamBytes: 32 * 1024 * 1024, totalBytes: 128 * 1024 * 1024 };
+
 class PdfFile {
   readonly objects = new Map<number, PdfObject>();
   trailer: Map<string, Val> | null = null;
+  /** Bytes still allowed out of inflate, over every stream of the file. */
+  private inflateLeft: number;
 
-  constructor(pdf: Buffer) {
+  constructor(pdf: Buffer, private readonly limits: InflateLimits = DEFAULT_INFLATE_LIMITS) {
+    this.inflateLeft = limits.totalBytes;
     const latin = pdf.toString('latin1');
     const objStart = /(\d+)\s+\d+\s+obj\b/g;
     let m: RegExpExecArray | null;
@@ -274,15 +291,21 @@ class PdfFile {
     let data: Buffer = obj.stream;
     for (const f of filters) {
       if (f === '/FlateDecode' || f === '/Fl') {
+        // Over the cap, zlib throws instead of allocating: the stream is lost,
+        // not the process.
+        const maxOutputLength = Math.min(this.limits.perStreamBytes, this.inflateLeft);
+        if (maxOutputLength <= 0) return null;
+        const options = { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength };
         try {
-          data = inflateSync(data, { finishFlush: constants.Z_SYNC_FLUSH });
+          data = inflateSync(data, options);
         } catch {
           try {
-            data = inflateRawSync(data, { finishFlush: constants.Z_SYNC_FLUSH });
+            data = inflateRawSync(data, options);
           } catch {
             return null;
           }
         }
+        this.inflateLeft -= data.length;
       } else if (f === '/ASCIIHexDecode' || f === '/AHx') {
         const hex = data.toString('latin1').replace(/>.*$/s, '').replace(/[^0-9a-fA-F]/g, '');
         data = Buffer.from(hex.length % 2 ? `${hex}0` : hex, 'hex');
@@ -720,8 +743,8 @@ function pageList(file: PdfFile): { page: Map<string, Val>; resources: Map<strin
   return out;
 }
 
-export function pdfToText(pdf: Buffer, maxChars = 1_000_000): PdfTextResult {
-  const file = new PdfFile(pdf);
+export function pdfToText(pdf: Buffer, maxChars = 1_000_000, limits: InflateLimits = DEFAULT_INFLATE_LIMITS): PdfTextResult {
+  const file = new PdfFile(pdf, limits);
   if (file.trailer?.has('Encrypt')) return { status: 'encrypted', text: '' };
   const pages = pageList(file);
   if (pages.length === 0) return { status: 'unreadable', text: '' };
