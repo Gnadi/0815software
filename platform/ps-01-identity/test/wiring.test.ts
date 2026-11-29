@@ -91,6 +91,23 @@ describe('an OAuth provider read from the environment', () => {
     });
   });
 
+  it('refuses to boot Microsoft on the multi-tenant default, and narrows it to a named tenant', () => {
+    const env = { OAUTH_MICROSOFT_CLIENT_ID: 'id', OAUTH_MICROSOFT_CLIENT_SECRET: 'secret' };
+    expect(() => oauthConfigFromEnv(env)).toThrow(/OAUTH_MICROSOFT_TENANT/);
+    expect(() =>
+      oauthConfigFromEnv({ ...env, OAUTH_MICROSOFT_AUTHORIZE_URL: 'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize', OAUTH_MICROSOFT_TENANT: 'contoso.example' }),
+    ).toThrow(/multi-tenant/);
+    expect(oauthConfigFromEnv({ ...env, OAUTH_MICROSOFT_TENANT: 'contoso.example' }).microsoft).toMatchObject({
+      authorizeUrl: 'https://login.microsoftonline.com/contoso.example/oauth2/v2.0/authorize',
+      tokenUrl: 'https://login.microsoftonline.com/contoso.example/oauth2/v2.0/token',
+    });
+  });
+
+  it('reads the auto-provisioning organizations as a trimmed list, empty by default', () => {
+    expect(configFromEnv({}).autoProvisionOrgs).toEqual([]);
+    expect(configFromEnv({ OAUTH_AUTO_PROVISION_ORGS: ' acme , ,globex' }).autoProvisionOrgs).toEqual(['acme', 'globex']);
+  });
+
   it('configures each provider independently', () => {
     const config = oauthConfigFromEnv({ OAUTH_GITHUB_CLIENT_ID: 'id', OAUTH_GITHUB_CLIENT_SECRET: 'secret' });
     expect(Object.keys(config)).toEqual(['github']);
@@ -258,10 +275,10 @@ describe('exchanging a code with a real provider', () => {
   it('posts the authorization code and reads the identity back', async () => {
     const doFetch = scripted({
       [cfg.tokenUrl]: { json: { access_token: 'at-1' } },
-      [cfg.userInfoUrl]: { json: { sub: 'g-1', email: 'Ada@Example.test', name: 'Ada L' } },
+      [cfg.userInfoUrl]: { json: { sub: 'g-1', email: 'Ada@Example.test', email_verified: true, name: 'Ada L' } },
     }) as FetchLike & { calls: { url: string; init?: Record<string, unknown> }[] };
 
-    const identity = await fetchIdentity(cfg, 'the-code', 'https://id.example/cb', doFetch);
+    const identity = await fetchIdentity('google', cfg, 'the-code', 'https://id.example/cb', doFetch);
     expect(identity).toEqual({ email: 'Ada@Example.test', name: 'Ada L', subject: 'g-1' });
 
     // The code, the client credentials and the redirect all go up as a form
@@ -275,21 +292,48 @@ describe('exchanging a code with a real provider', () => {
     expect((doFetch.calls[1]!.init!.headers as Record<string, string>).Authorization).toBe('Bearer at-1');
   });
 
-  it('falls back through the field names different providers use', async () => {
-    // GitHub has no `sub` and may answer with `login` and `id`; Microsoft
-    // Graph answers with `mail`.
+  it('takes only an address the provider vouches for — never a GitHub login', async () => {
+    // GitHub's `/user` has no verification flag, and `login` is a handle
+    // anyone can pick: the address comes from the primary, verified entry of
+    // `/user/emails`, or there is none.
     const github = await fetchIdentity(
+      'github',
       cfg,
       'c',
       'https://id.example/cb',
       scripted({
         [cfg.tokenUrl]: { json: { access_token: 'at' } },
-        [cfg.userInfoUrl]: { json: { login: 'ada', id: 4711 } },
+        [cfg.userInfoUrl]: { json: { login: 'ada', id: 4711, email: 'public@elsewhere.test' } },
+        [`${cfg.userInfoUrl}/emails`]: {
+          json: [
+            { email: 'victim@corp.test', primary: false, verified: false },
+            { email: 'ada@corp.test', primary: true, verified: true },
+          ],
+        },
       }),
     );
-    expect(github).toEqual({ email: 'ada', name: 'ada', subject: '4711' });
+    expect(github).toEqual({ email: 'ada@corp.test', name: 'ada', subject: '4711' });
 
+    for (const emails of [[], [{ email: 'ada@corp.test', primary: true, verified: false }], { message: 'nope' }]) {
+      await expect(
+        fetchIdentity(
+          'github',
+          cfg,
+          'c',
+          'https://id.example/cb',
+          scripted({
+            [cfg.tokenUrl]: { json: { access_token: 'at' } },
+            [cfg.userInfoUrl]: { json: { login: 'ada', id: 4711 } },
+            [`${cfg.userInfoUrl}/emails`]: { json: emails },
+          }),
+        ),
+        JSON.stringify(emails),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+
+    // Microsoft Graph answers with `mail` — accepted on a single-tenant endpoint.
     const microsoft = await fetchIdentity(
+      'microsoft',
       cfg,
       'c',
       'https://id.example/cb',
@@ -299,6 +343,45 @@ describe('exchanging a code with a real provider', () => {
       }),
     );
     expect(microsoft).toEqual({ email: 'ada@corp.test', name: 'ada@corp.test', subject: 'ada@corp.test' });
+  });
+
+  it('refuses an address the provider has not verified', async () => {
+    for (const claims of [
+      { sub: 'g-1', email: 'owner@acme.test' },
+      { sub: 'g-1', email: 'owner@acme.test', email_verified: false },
+      { sub: 'g-1', email: 'owner@acme.test', email_verified: 'true' },
+    ]) {
+      await expect(
+        fetchIdentity(
+          'google',
+          cfg,
+          'c',
+          'https://id.example/cb',
+          scripted({ [cfg.tokenUrl]: { json: { access_token: 'at' } }, [cfg.userInfoUrl]: { json: claims } }),
+        ),
+        JSON.stringify(claims),
+      ).rejects.toMatchObject({ status: 403 });
+    }
+  });
+
+  it('refuses a Microsoft identity from a multi-tenant endpoint, where any tenant can assert any mail', async () => {
+    const common = {
+      ...cfg,
+      authorizeUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize',
+      tokenUrl: 'https://login.microsoftonline.com/common/oauth2/v2.0/token',
+    };
+    await expect(
+      fetchIdentity(
+        'microsoft',
+        common,
+        'c',
+        'https://id.example/cb',
+        scripted({
+          [common.tokenUrl]: { json: { access_token: 'at' } },
+          [common.userInfoUrl]: { json: { email: 'owner@acme.test', email_verified: true } },
+        }),
+      ),
+    ).rejects.toMatchObject({ status: 403 });
   });
 
   it('refuses to invent an identity when the provider will not give one', async () => {
@@ -316,13 +399,13 @@ describe('exchanging a code with a real provider', () => {
       ],
       [
         'the profile has no address to identify anyone by',
-        { [cfg.tokenUrl]: { json: { access_token: 'at' } }, [cfg.userInfoUrl]: { json: { sub: 'g-1' } } },
-        /no email/,
+        { [cfg.tokenUrl]: { json: { access_token: 'at' } }, [cfg.userInfoUrl]: { json: { sub: 'g-1', email_verified: true } } },
+        /no verified email/,
       ],
     ];
     for (const [what, responses, message] of cases) {
       await expect(
-        fetchIdentity(cfg, 'c', 'https://id.example/cb', scripted(responses)),
+        fetchIdentity('google', cfg, 'c', 'https://id.example/cb', scripted(responses)),
         what,
       ).rejects.toThrow(message);
     }

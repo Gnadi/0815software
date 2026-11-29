@@ -20,6 +20,13 @@ export interface ServerConfig {
   /** Extra origins a post-login `redirect_uri` may point at. */
   redirectAllowlist: string[];
   /**
+   * Organizations (by slug) where a verified provider identity with no
+   * account yet is created as `member` on first sign-in. Empty by default:
+   * `org_slug` is caller-chosen, so anything else lets any provider account
+   * join any organization. See `linkUser`.
+   */
+  autoProvisionOrgs: string[];
+  /**
    * PS-03, for security events to the person (server/security-notify.ts).
    * Null when NOTIFICATION_URL is unset: nothing leaves this service.
    */
@@ -85,6 +92,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       : null,
     serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token',
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    autoProvisionOrgs: (env.OAUTH_AUTO_PROVISION_ORGS ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),

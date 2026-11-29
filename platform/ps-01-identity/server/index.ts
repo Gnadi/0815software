@@ -26,6 +26,7 @@ const app = createApp({
   allowMockIdp: config.allowMockIdp,
   throttle: config.throttle,
   redirectAllowlist: config.redirectAllowlist,
+  autoProvisionOrgs: config.autoProvisionOrgs,
   hardening: hardeningFromEnv(), logRequests: true,
   securityNotify: buildSecurityNotifier(config.notify),
   serviceToken: config.serviceToken,
