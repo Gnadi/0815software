@@ -46,6 +46,9 @@ export function openDb(path: string): Database.Database {
       body            TEXT NOT NULL,
       created_at      TEXT NOT NULL
     );
+    -- The queue lists newest first; status, priority and assignee are folded
+    -- from events, so the arrival order is the only column a list sorts on.
+    CREATE INDEX IF NOT EXISTS idx_tickets_created ON tickets (created_at, id);
 
     -- Append-only timeline. One row per action; never updated or deleted.
     -- payload is JSON carrying the type-specific fields (from/to status,
@@ -90,6 +93,9 @@ export function openDb(path: string): Database.Database {
       created_at   TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_attachments_event ON attachments (event_id);
+    -- A ticket's files are read by ticket (server/attachments.ts); without
+    -- this every timeline read scanned all attachments.
+    CREATE INDEX IF NOT EXISTS idx_attachments_ticket ON attachments (ticket_id);
 
     -- Canned responses: the team's templates, kept by a manager.
     CREATE TABLE IF NOT EXISTS canned_responses (
