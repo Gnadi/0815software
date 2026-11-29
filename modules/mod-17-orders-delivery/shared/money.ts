@@ -1,13 +1,16 @@
+import { transferLineNet } from './transfer.js';
 import type { Totals } from './types.js';
 
 /**
  * The money rules, the same as the document transfer's (shared/transfer.ts):
  * a line net is rounded once per line, VAT once per rate on that rate's base.
  * Kept separate from the transfer copy because that file is identical across
- * modules and must not grow this module's helpers.
+ * modules and must not grow this module's helpers — but the line net IS the
+ * transfer's, in integers: Math.round in floating point put 0.29 × 0.50 € at
+ * 0.14 € and made every exported delivery note disagree with it by that cent.
  */
 export function lineNetCents(line: { quantity: number; unit_price_cents: number; discount_percent: number }): number {
-  return Math.round(line.quantity * line.unit_price_cents * (1 - line.discount_percent / 100));
+  return transferLineNet(line);
 }
 
 export function totalsOf(lines: { net_cents: number; vat_rate: number }[]): Totals {

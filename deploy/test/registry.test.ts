@@ -228,6 +228,16 @@ describe.each(modules.map((m: any) => [m.id, m] as const))('module %s does not d
     const phantom = claimed.filter((name: string) => !read.has(name)).sort();
     expect(phantom, `${mod.id} declares env vars no code reads`).toEqual([]);
   });
+
+  it('refuses to boot in production on the shipped service token', () => {
+    // The machine token opens the module's /api/platform routes. Left out of
+    // the guard, 'dev-service-token' from .env.example booted in production;
+    // unset stays allowed (config maps it to undefined) — integration is opt-in.
+    if (!read.has('PLATFORM_SERVICE_TOKEN')) return;
+    const index = readFileSync(`${root}/modules/${mod.id}/server/index.ts`, 'utf8');
+    const guard = index.match(/assertProductionConfig\(\[([\s\S]*?)\]\);/)?.[1] ?? '';
+    expect(guard, `${mod.id} server/index.ts guard list`).toContain("name: 'PLATFORM_SERVICE_TOKEN'");
+  });
 });
 
 describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not drift', (_id, svc: any) => {

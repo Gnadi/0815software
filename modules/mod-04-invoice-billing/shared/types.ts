@@ -118,6 +118,8 @@ export interface Payment {
   amount_cents: number;
   note: string | null;
   created_at: string;
+  /** Who recorded it; null on payments from before the column existed. */
+  actor: string | null;
 }
 
 /** One row of the invoice list — everything money/status is derived. */
@@ -179,6 +181,8 @@ export interface InvoiceDetail extends InvoiceRow {
   /** The day it was cancelled, in the business time zone: the cancellation's own date. */
   cancelled_on: string | null;
   cancellation_reason: string | null;
+  /** Who cancelled it; null on cancellations from before the column existed. */
+  cancelled_by: string | null;
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
   payments: Payment[];

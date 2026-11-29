@@ -10,7 +10,10 @@ import { openDb } from './db.js';
 import { seed } from './seed.js';
 
 const config = configFromEnv();
-assertProductionConfig([{ name: 'SESSION_SECRET', value: config.session.secret }]);
+assertProductionConfig([
+  { name: 'SESSION_SECRET', value: config.session.secret },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+]);
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the demo data set so the portal

@@ -87,6 +87,7 @@ interface InvoiceStoredRow {
   /** The business date of `cancelled_at`, fixed when cancelling (db.ts). */
   cancelled_on: string | null;
   cancellation_reason: string | null;
+  cancelled_by: string | null;
   created_at: string;
   buyer_reference: string | null;
   delivery_date: string | null;
@@ -332,6 +333,7 @@ export function invoiceDetail(
     cancelled_at: invoice.cancelled_at,
     cancelled_on: invoice.cancelled_on,
     cancellation_reason: invoice.cancellation_reason,
+    cancelled_by: invoice.cancelled_by,
     lines,
     vat_breakdown: totals.by_rate,
     payments,
@@ -449,25 +451,13 @@ export function deleteDraft(db: Database.Database, id: number): void {
 }
 
 /**
- * Finalize ("send") a draft: assign the next gapless sequential number
- * for the issue year and flip to `sent` — atomically, in ONE transaction.
- * The per-year counter row is the single source of numbers; because the
- * read-increment-assign happens inside a SQLite transaction (and
- * better-sqlite3 serializes writes), two finalizations can never draw
- * the same number and no number is ever skipped.
+ * Everything that can refuse a finalization, without drawing a number.
+ * The API runs it BEFORE asking PS-10 for one: a number drawn there is gone
+ * whether it is used or not, so a refusal after the draw would leave a gap in
+ * a sequence the law wants gapless. finalizeInvoice runs it again, after the
+ * draw, because the draft may have changed while the request waited.
  */
-export function finalizeInvoice(
-  db: Database.Database,
-  id: number,
-  issueDate?: string,
-  numberOverride?: string,
-  /**
-   * Freezes the seller and the buyer into the invoice in the same transaction
-   * that numbers it (server/einvoice-data.ts). Optional so tests that only care
-   * about numbering can leave it out; the API always passes it.
-   */
-  freeze?: (invoiceId: number) => void,
-): { number: string; issue_date: string; due_date: string } {
+export function assertFinalizable(db: Database.Database, id: number): InvoiceStoredRow {
   const invoice = getInvoice(db, id);
   if (invoice.status !== 'draft') {
     throw new DomainError(409, `Only drafts can be finalized (status: ${invoice.status})`);
@@ -493,6 +483,30 @@ export function finalizeInvoice(
   );
   if (imprecise.length > 0) throw new DomainError(422, 'Validation failed', imprecise);
 
+  return invoice;
+}
+
+/**
+ * Finalize ("send") a draft: assign the next gapless sequential number
+ * for the issue year and flip to `sent` — atomically, in ONE transaction.
+ * The per-year counter row is the single source of numbers; because the
+ * read-increment-assign happens inside a SQLite transaction (and
+ * better-sqlite3 serializes writes), two finalizations can never draw
+ * the same number and no number is ever skipped.
+ */
+export function finalizeInvoice(
+  db: Database.Database,
+  id: number,
+  issueDate?: string,
+  numberOverride?: string,
+  /**
+   * Freezes the seller and the buyer into the invoice in the same transaction
+   * that numbers it (server/einvoice-data.ts). Optional so tests that only care
+   * about numbering can leave it out; the API always passes it.
+   */
+  freeze?: (invoiceId: number) => void,
+): { number: string; issue_date: string; due_date: string } {
+  const invoice = assertFinalizable(db, id);
   const issue = issueDate ?? todayIso();
   const year = Number(issue.slice(0, 4));
   const due = addDays(issue, invoice.payment_terms_days);
@@ -531,6 +545,8 @@ export function cancelInvoice(
   id: number,
   reason: string,
   cancelledAt?: string,
+  /** The person cancelling (rule 4); optional only for seed data and old tests. */
+  cancelledBy?: string,
 ): void {
   const invoice = getInvoice(db, id);
   if (invoice.status === 'draft') {
@@ -550,8 +566,8 @@ export function cancelInvoice(
   }
   const at = cancelledAt ?? nowIso();
   db.prepare(
-    "UPDATE invoices SET status = 'cancelled', cancelled_at = ?, cancelled_on = ?, cancellation_reason = ? WHERE id = ?",
-  ).run(at, businessDate(new Date(at)), reason, id);
+    "UPDATE invoices SET status = 'cancelled', cancelled_at = ?, cancelled_on = ?, cancellation_reason = ?, cancelled_by = ? WHERE id = ?",
+  ).run(at, businessDate(new Date(at)), reason, cancelledBy ?? null, id);
 }
 
 export interface PaymentInput {
@@ -567,6 +583,8 @@ export interface PaymentInput {
    * same arrival twice impossible rather than merely unlikely.
    */
   externalRef?: string | null;
+  /** The person who recorded or confirmed it (rule 4). */
+  actor?: string | null;
 }
 
 /**
@@ -596,9 +614,9 @@ export function recordPayment(db: Database.Database, id: number, input: PaymentI
     }
     const info = db
       .prepare(
-        'INSERT INTO payments (invoice_id, date, amount_cents, note, created_at, external_ref) VALUES (?, ?, ?, ?, ?, ?)',
+        'INSERT INTO payments (invoice_id, date, amount_cents, note, created_at, external_ref, actor) VALUES (?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(id, input.date, input.amountCents, input.note, input.createdAt ?? nowIso(), input.externalRef ?? null);
+      .run(id, input.date, input.amountCents, input.note, input.createdAt ?? nowIso(), input.externalRef ?? null, input.actor ?? null);
     return Number(info.lastInsertRowid);
   })();
 }

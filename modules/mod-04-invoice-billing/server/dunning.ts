@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { deDate } from '../shared/einvoice.js';
 import { fmtEur } from '../shared/money.js';
 import type { DunningLevel, DunningNotice, DunningRow, DunningSettings } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
@@ -239,10 +240,6 @@ function wrap(text: string, width: number): string[] {
   }
   if (current !== '') lines.push(current);
   return lines;
-}
-
-function deDate(iso: string): string {
-  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 }
 
 /**

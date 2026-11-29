@@ -184,9 +184,20 @@ describe('an invoice keeps the rounding it was issued with', () => {
 });
 
 describe('an imported document stays cent-exact', () => {
-  it('folds a line the source rounded differently into one at the source net', () => {
+  it('rounds a transfer line the way an invoice line is rounded', () => {
+    // Both were a cent low in floating point (232 and 14).
+    expect(transferLineNet({ quantity: 1, unit_price_cents: 250, discount_percent: 7 })).toBe(233);
+    expect(transferLineNet({ quantity: 0.29, unit_price_cents: 50 })).toBe(15);
+    expect(transferLineNet({ quantity: 0.29, unit_price_cents: 50 })).toBe(
+      lineNetCents({ quantity: 0.29, unit_price_cents: 50, vat_rate: 20 }, 'decimal'),
+    );
+  });
+
+  it('folds a line an invoice cannot state into one at the source net', () => {
+    // Five decimals: more than an invoice line takes, so it arrives as one
+    // line at the net the source declared rather than re-rounded.
     const lines: TransferLine[] = [
-      { description: 'Kabel', quantity: 0.29, unit_price_cents: 50, discount_percent: 0, vat_rate: 20, net_cents: transferLineNet({ quantity: 0.29, unit_price_cents: 50 }) },
+      { description: 'Kabel', quantity: 1.23456, unit_price_cents: 50, discount_percent: 0, vat_rate: 20, net_cents: transferLineNet({ quantity: 1.23456, unit_price_cents: 50 }) },
       { description: 'Montage', quantity: 2, unit_price_cents: 9_000, discount_percent: 0, vat_rate: 20, net_cents: 18_000 },
     ];
     const transfer: DocumentTransfer = {
@@ -201,7 +212,7 @@ describe('an imported document stays cent-exact', () => {
     const { invoiceId } = importTransfer(db, transfer);
     const detail = invoiceDetail(db, invoiceId);
     expect(detail.lines.map((l) => [l.description, l.quantity, l.unit_price_cents])).toEqual([
-      ['Kabel (0.29 × 0,50 €)', 1, 14],
+      ['Kabel (1.23456 × 0,50 €)', 1, 62],
       ['Montage', 2, 9_000],
     ]);
     expect(detail.gross_cents).toBe(transfer.totals.gross_cents);

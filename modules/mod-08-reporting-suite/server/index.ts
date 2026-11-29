@@ -20,6 +20,7 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
 ]);
 
 // The source database must exist. If SOURCE_DB_PATH was set explicitly to

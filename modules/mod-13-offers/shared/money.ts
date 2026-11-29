@@ -14,8 +14,13 @@
  *                 → computed once per rate on the discounted tax base,
  *                   not per line
  *   - gross     = net + VAT
- * round() is half-away-from-zero on non-negative inputs (Math.round).
+ * round() is half up on the exact decimal product, in integers — the line
+ * rule is the transfer contract's (shared/transfer.ts `transferLineNet`), so an
+ * offer and the invoice imported from it cannot be a cent apart. Floating
+ * point had 1 × 2.50 € at 7 % off at 2.32 € instead of 2.33 €.
  */
+
+import { transferLineNet } from './transfer.js';
 
 export const VAT_RATES = [0, 10, 20] as const;
 export type VatRate = (typeof VAT_RATES)[number];
@@ -42,13 +47,12 @@ export interface Totals {
 
 /** Undiscounted line amount in cents, rounded per line. */
 export function lineGrossCents(line: LineAmounts): number {
-  return Math.round(line.quantity * line.unit_price_cents);
+  return transferLineNet({ quantity: line.quantity, unit_price_cents: line.unit_price_cents });
 }
 
 /** Net amount of a single line in cents, after its discount, rounded per line. */
 export function lineNetCents(line: LineAmounts): number {
-  const discount = line.discount_percent ?? 0;
-  return Math.round(line.quantity * line.unit_price_cents * (1 - discount / 100));
+  return transferLineNet(line);
 }
 
 /** Derive discounted net / VAT-per-rate / gross from line items. */

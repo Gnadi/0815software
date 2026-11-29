@@ -16,6 +16,7 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
 ]);
 const db = openDb(config.databasePath);
 

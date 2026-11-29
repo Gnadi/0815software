@@ -103,7 +103,8 @@ customers          name, email, vat_id, address              (CRUD via UI/API)
                    (all optional)
 invoices           number (NULL for drafts), customer, status,
                    issue_date, due_date, payment_terms_days,
-                   note, cancellation audit trail,
+                   note, cancellation audit trail (when, reason, cancelled_by —
+                   NULL on cancellations from before the column),
                    buyer_reference, delivery_date, period_start / _end
                    (the service period, both or neither), tax_exemption_category
                    / _reason, seller_snapshot / buyer_snapshot (JSON,
@@ -112,7 +113,8 @@ invoices           number (NULL for drafts), customer, status,
 invoice_lines      invoice, position, description, quantity (at most four
                    decimals), unit (UN/ECE Rec 20, C62 = piece by default),
                    unit_price_cents, vat_rate (0 | 7 | 10 | 13 | 19 | 20)
-payments           invoice, date, amount_cents, note
+payments           invoice, date, amount_cents, note, actor (who recorded it;
+                   NULL on payments from before the column)
 invoice_counters   year → last_seq                           (the number source)
 accounting_settings  one row: DATEV / BMD export settings (JSON), who saved it
 seller_settings      one row: the seller fields the admin set (JSON), who saved it

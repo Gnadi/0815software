@@ -132,7 +132,10 @@ All amounts are integer cents; euros exist only at the rendering edge.
 Rounding follows Austrian/German practice:
 
 - **line net** = `round(quantity × unit_price_cents × (1 − discount%/100))`
-  — per-line rounding, *after* the line discount.
+  — per-line rounding, *after* the line discount, half up on the exact
+  decimal amount (integers, the transfer contract's `transferLineNet`), so
+  `1 × €2.50` at 7 % off is €2.33, not the €2.32 floating point gave
+  (`test/money.test.ts`).
 - **VAT** = `round(Σ line nets at a rate × rate / 100)` — computed once per
   rate on the discounted tax base, not per line.
 - **gross** = net + VAT.
@@ -165,7 +168,9 @@ A sent offer is immutable: any edit to its lines, validity or text is a
 content and points back at the original through `supersedes_id`. The
 original moves to `superseded` (keeping its number) and points forward.
 The chain is append-only: an already-superseded offer cannot be revised
-again.
+again. Only a **sent** offer is revised (an expired one included); an
+accepted or rejected offer is final (`409`) — a revision of an accepted
+offer could be accepted and invoiced a second time.
 
 ### Discounts
 
@@ -348,8 +353,7 @@ still the quoting person's job.
   zero-rated, and that number reaches a customer.
 - **It refuses an accepted offer.** The transfer shape carries those too, and
   importing one here would make a rival copy of a document this module already
-  owns. The operation someone wants in that case is a **revision**, which
-  already exists and keeps the chain intact.
+  owns. An accepted offer is final; changed work is a new offer.
 - **It is idempotent on the deal**, recorded in `offers.origin_reference`, so
   clicking twice cannot leave a customer holding two quotes for one job.
 

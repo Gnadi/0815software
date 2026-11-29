@@ -65,7 +65,9 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
 
   function submitPayment(event: FormEvent) {
     event.preventDefault();
-    const cents = Math.round(Number(payAmount.replace(',', '.')) * 100);
+    // Unparsable text goes to the server as -1 so its 422 is the message shown;
+    // a hand-rolled parse read "1.200" as 1,20 €.
+    const cents = parseEurToCents(payAmount) ?? -1;
     void run(
       () =>
         api.recordPayment(id, {

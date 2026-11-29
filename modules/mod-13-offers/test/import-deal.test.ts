@@ -437,15 +437,15 @@ describe('importTransfer — the numbers', () => {
     doc.totals.net_cents += 1;
     // Same self-checking rule the billing direction uses: a rounding
     // disagreement between two modules must never become a wrong document.
-    expect(() => importTransfer(db, doc)).toThrowError(/cannot be quoted/);
+    expect(() => importTransfer(db, doc, { actor: 'erika' })).toThrowError(/cannot be quoted/);
   });
 
   it('refuses a currency it cannot quote', () => {
-    expect(() => importTransfer(db, dealTransfer({ currency: 'CHF' }))).toThrowError(/Only EUR/);
+    expect(() => importTransfer(db, dealTransfer({ currency: 'CHF' }), { actor: 'erika' })).toThrowError(/Only EUR/);
   });
 
   it('refuses a transfer from a future version of the contract', () => {
-    expect(() => importTransfer(db, dealTransfer({ transfer_version: TRANSFER_VERSION + 1 }))).toThrowError(
+    expect(() => importTransfer(db, dealTransfer({ transfer_version: TRANSFER_VERSION + 1 }), { actor: 'erika' })).toThrowError(
       /cannot be quoted/,
     );
   });
