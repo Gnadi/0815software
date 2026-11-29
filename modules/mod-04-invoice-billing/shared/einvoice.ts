@@ -556,7 +556,8 @@ function d102(iso: string): string {
   return iso.replace(/-/g, '');
 }
 
-function deDate(iso: string): string {
+/** "2026-01-15" → "15.01.2026", the date as a German reader writes it. */
+export function deDate(iso: string): string {
   return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 }
 
