@@ -198,7 +198,7 @@ person signs in as themselves and gets the level PS-01 grants them here:
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
 method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `POST /api/:resource/bulk-delete` → `manage`. A refused request answers **403**
-`{ error, required, access }`; `GET /api/me` reports the caller's `access`.
+`{ error, required, access }`; `GET /api/config` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 

@@ -5,11 +5,6 @@ export function fmtDateTime(iso: string): string {
   return iso.replace('T', ' ').replace(/(:\d{2})?Z$/, '').slice(0, 16);
 }
 
-/** "2026-07-09" from an ISO timestamp or date. */
-export function fmtDate(iso: string): string {
-  return iso.slice(0, 10);
-}
-
 /**
  * Parse a EUR amount typed by a human ("1200", "12,50", "12.50") into
  * integer cents. Returns null for anything that is not a plain amount.

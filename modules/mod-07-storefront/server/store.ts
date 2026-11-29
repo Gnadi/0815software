@@ -348,10 +348,6 @@ function getOrder(db: Database.Database, id: number): OrderStoredRow {
   );
 }
 
-export function getOrderByRef(db: Database.Database, ref: string): OrderStoredRow | undefined {
-  return db.prepare('SELECT * FROM orders WHERE ref = ?').get(ref) as OrderStoredRow | undefined;
-}
-
 function orderLines(db: Database.Database, orderId: number): OrderLine[] {
   const rows = db
     .prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY position, id')

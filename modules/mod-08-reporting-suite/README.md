@@ -517,6 +517,10 @@ POST   /api/schedules/:id/run-now        run this schedule's report now
 
 GET    /api/runs                         ?report_id= → append-only run history (with bound values)
 
+GET    /api/reports/:id/alerts           the caller's own thresholds on this report
+POST   /api/reports/:id/alerts           {column, op: above|below, threshold} → one for the caller
+DELETE /api/alerts/:id                   the caller's own only; another person's → 404
+
 GET    /api/settings                     time zone for relative dates
 PUT    /api/settings                     {timezone}  (manage)
 

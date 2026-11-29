@@ -20,11 +20,6 @@ export function fundingCapCents(eligibleCostsCents: number, fundingRatePercent: 
   return Math.floor((eligibleCostsCents * fundingRatePercent) / 100);
 }
 
-/** Sum a set of disbursement tranche amounts (integer cents). */
-export function sumTranches(amounts: number[]): number {
-  return amounts.reduce((total, cents) => total + cents, 0);
-}
-
 /** "1.234,56 €" from integer cents — deterministic de-AT formatting. */
 export function fmtEur(cents: number): string {
   const sign = cents < 0 ? '−' : '';
