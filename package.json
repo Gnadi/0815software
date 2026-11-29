@@ -19,5 +19,10 @@
     "@vercel/speed-insights": "^2.0.0",
     "astro": "^7.4.1",
     "tailwindcss": "^4.3.3"
+  },
+  "overrides": {
+    "@vercel/routing-utils": {
+      "path-to-regexp": "6.3.0"
+    }
   }
 }
