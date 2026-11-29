@@ -71,7 +71,15 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  app.use(requestTelemetry({ service: 'ps-02', log: logRequests === true }));
+  app.use(
+    requestTelemetry({
+      service: 'ps-02',
+      log: logRequests === true,
+      // The inbound hook's path segment IS the service token: logging it
+      // would hand the token to anyone who can read logs or scrape metrics.
+      redactPath: (path) => path.replace(/^\/api\/hooks\/[^/]+/, '/api/hooks/:token'),
+    }),
+  );
   app.use(express.json({ limit: '256kb' }));
 
   const summarize = (row: InstanceRow): InstanceSummary => {

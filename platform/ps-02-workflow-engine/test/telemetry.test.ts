@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import Database from 'better-sqlite3';
@@ -59,5 +59,27 @@ describe('telemetry', () => {
     const res = await request(app).get('/api/metrics');
     expect(res.text).toContain('workflow_dead_deliveries{service="ps-02"} 1');
     expect(res.text).toContain('workflow_due_deliveries{service="ps-02"} 2');
+  });
+
+  it('keeps the hook token out of the log line and the metrics label', async () => {
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
+    try {
+      const logged = createApp({ db, auth, logRequests: true });
+      await request(logged).post(`/api/hooks/${auth.serviceToken}`).send({ type: 'order.paid' }).expect(202);
+      await request(logged).post('/api/hooks/wrong-guess').send({ type: 'order.paid' }).expect(403);
+      const metrics = await request(logged).get('/api/metrics');
+      expect(metrics.text).toContain('path="/api/hooks/:token",status="202"');
+      expect(metrics.text).not.toContain(auth.serviceToken);
+      expect(metrics.text).not.toContain('wrong-guess');
+    } finally {
+      spy.mockRestore();
+    }
+    const hookLines = lines.filter((l) => l.includes('/api/hooks/'));
+    expect(hookLines).toHaveLength(2);
+    for (const line of hookLines) {
+      expect(JSON.parse(line).path).toBe('/api/hooks/:token');
+      expect(line).not.toContain(auth.serviceToken);
+    }
   });
 });
