@@ -119,8 +119,11 @@ function deliveredByLine(db: Database.Database, orderId: number): Map<number, nu
 }
 
 function linesOf(db: Database.Database, order: OrderStored): OrderLine[] {
-  const delivered = deliveredByLine(db, order.id);
   const rows = db.prepare('SELECT * FROM order_lines WHERE order_id = ? ORDER BY position').all(order.id) as LineStored[];
+  return deriveLines(order, rows, deliveredByLine(db, order.id));
+}
+
+function deriveLines(order: OrderStored, rows: readonly LineStored[], delivered: ReadonlyMap<number, number>): OrderLine[] {
   return rows.map((row) => {
     const done = delivered.get(row.id) ?? 0;
     const left = Math.max(0, milli(row.quantity) - milli(done)) / QTY_SCALE;
@@ -161,8 +164,11 @@ function toNote(db: Database.Database, row: NoteStored, orderNumber: string): De
   return { ...row, order_number: orderNumber, lines: noteLines(db, row.id) };
 }
 
-function toRow(db: Database.Database, order: OrderStored, lines: OrderLine[]): OrderRow {
-  const { n } = db.prepare('SELECT COUNT(*) AS n FROM delivery_notes WHERE order_id = ?').get(order.id) as { n: number };
+function noteCount(db: Database.Database, orderId: number): number {
+  return (db.prepare('SELECT COUNT(*) AS n FROM delivery_notes WHERE order_id = ?').get(orderId) as { n: number }).n;
+}
+
+function toRow(order: OrderStored, lines: OrderLine[], n: number): OrderRow {
   return {
     id: order.id,
     number: order.number,
@@ -180,9 +186,34 @@ function toRow(db: Database.Database, order: OrderStored, lines: OrderLine[]): O
 export function listOrders(db: Database.Database, filter: { status?: OrderStatus; search?: string } = {}): OrderRow[] {
   const orders = db.prepare('SELECT * FROM orders ORDER BY number DESC').all() as OrderStored[];
   const term = filter.search?.trim().toLowerCase();
+  // Three grouped reads for the whole list instead of three statements per
+  // order. A delivery counts for a line only through a note of the line's own
+  // order — the same rows deliveredByLine sums for one order.
+  const linesByOrder = new Map<number, LineStored[]>();
+  for (const line of db.prepare('SELECT * FROM order_lines ORDER BY order_id, position').all() as LineStored[]) {
+    const list = linesByOrder.get(line.order_id) ?? [];
+    list.push(line);
+    linesByOrder.set(line.order_id, list);
+  }
+  const delivered = new Map(
+    (
+      db
+        .prepare(
+          `SELECT dl.order_line_id, SUM(dl.quantity) AS delivered
+             FROM delivery_note_lines dl
+             JOIN delivery_notes dn ON dn.id = dl.delivery_note_id
+             JOIN order_lines ol ON ol.id = dl.order_line_id AND ol.order_id = dn.order_id
+            GROUP BY dl.order_line_id`,
+        )
+        .all() as { order_line_id: number; delivered: number }[]
+    ).map((r) => [r.order_line_id, r.delivered]),
+  );
+  const notes = new Map(
+    (db.prepare('SELECT order_id, COUNT(*) AS n FROM delivery_notes GROUP BY order_id').all() as { order_id: number; n: number }[]).map((r) => [r.order_id, r.n]),
+  );
   return orders
     .filter((o) => !term || o.number.toLowerCase().includes(term) || o.customer_name.toLowerCase().includes(term))
-    .map((o) => toRow(db, o, linesOf(db, o)))
+    .map((o) => toRow(o, deriveLines(o, linesByOrder.get(o.id) ?? [], delivered), notes.get(o.id) ?? 0))
     .filter((r) => !filter.status || r.status === filter.status);
 }
 
@@ -194,7 +225,7 @@ export function orderDetail(db: Database.Database, id: number): OrderDetail {
     .prepare('SELECT id, type, detail, actor, at FROM order_events WHERE order_id = ? ORDER BY id')
     .all(id) as OrderEvent[];
   return {
-    ...toRow(db, order, lines),
+    ...toRow(order, lines, noteCount(db, id)),
     customer: {
       name: order.customer_name,
       contact_person: order.customer_contact,
