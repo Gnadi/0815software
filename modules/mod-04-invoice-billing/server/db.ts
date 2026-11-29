@@ -589,6 +589,12 @@ export function openDb(path: string): Database.Database {
     db.exec("ALTER TABLE credit_note_lines ADD COLUMN unit TEXT NOT NULL DEFAULT 'C62'");
   }
 
+  // Who cancelled an invoice and who recorded a payment (rule 4: every write
+  // names the person). Rows from before the columns stay NULL — nobody can
+  // say now who it was, and guessing a name would be worse than none.
+  if (!columns('invoices').includes('cancelled_by')) db.exec('ALTER TABLE invoices ADD COLUMN cancelled_by TEXT');
+  if (!columns('payments').includes('actor')) db.exec('ALTER TABLE payments ADD COLUMN actor TEXT');
+
   ensureReportViews(db);
 
   return db;

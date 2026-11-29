@@ -88,6 +88,8 @@ export interface Application {
   amountCents: number;
   date: string;
   note: string | null;
+  /** The person who confirmed the match (rule 4). */
+  actor?: string;
 }
 
 export interface ApplicationOutcome {
@@ -135,6 +137,7 @@ export function apply(
         amountCents: application.amountCents,
         note: application.note,
         externalRef: application.bookingKey,
+        actor: application.actor ?? null,
         ...(now === undefined ? {} : { createdAt: now() }),
       });
       already.add(application.bookingKey);

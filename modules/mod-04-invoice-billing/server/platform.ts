@@ -138,6 +138,19 @@ export interface CreditNoteInfo {
   actor: string;
 }
 
+export interface InvoiceCancelledInfo {
+  number: string;
+  reason: string;
+  actor: string;
+}
+
+export interface PaymentRecordedInfo {
+  invoiceNumber: string;
+  date: string;
+  totalFormatted: string;
+  actor: string;
+}
+
 export interface PayInvoiceInfo {
   number: string;
   amountMinor: number;
@@ -292,6 +305,10 @@ export interface PlatformHooks {
   dunningNoticeIssued?(info: DunningNoticeInfo): Promise<void>;
   /** A partial credit note was issued — recorded on the audit trail (PS-07). */
   creditNoteIssued?(info: CreditNoteInfo): Promise<void>;
+  /** An issued invoice was cancelled — recorded on the audit trail (PS-07). */
+  invoiceCancelled?(info: InvoiceCancelledInfo): Promise<void>;
+  /** A payment was entered by hand — recorded on the audit trail (PS-07). */
+  paymentRecorded?(info: PaymentRecordedInfo): Promise<void>;
   /** A manager paid a held bill anyway — recorded on the audit trail (PS-07). */
   matchReleased?(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void>;
   /**
@@ -689,6 +706,34 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           action: 'invoice.credit_note',
           resource: `invoice:${info.invoiceNumber}`,
           metadata: { credit_note: info.number, total: info.totalFormatted, reason: info.reason },
+        });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
+    async invoiceCancelled(info: InvoiceCancelledInfo): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: 'invoice.cancelled',
+          resource: `invoice:${info.number}`,
+          metadata: { reason: info.reason },
+        });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
+    async paymentRecorded(info: PaymentRecordedInfo): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: 'invoice.payment_recorded',
+          resource: `invoice:${info.invoiceNumber}`,
+          metadata: { date: info.date, total: info.totalFormatted },
         });
       } catch (err) {
         console.warn('[mod-04] audit failed:', err);

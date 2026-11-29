@@ -1033,13 +1033,21 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json(detail);
   });
 
-  app.post('/api/invoices/:id/cancel', (req, res) => {
+  app.post('/api/invoices/:id/cancel', async (req, res) => {
     const errors: FieldError[] = [];
     const reason = optText(body(req).reason, 'reason', errors, 300);
     if (!reason) errors.push({ field: 'reason', message: 'A cancellation reason is required' });
     if (errors.length > 0) fail(errors);
-    cancelInvoice(db, Number(req.params.id), reason!);
-    res.json(invoiceDetail(db, Number(req.params.id)));
+    const actor = actorOf(res, auth);
+    cancelInvoice(db, Number(req.params.id), reason!, undefined, actor);
+    const detail = invoiceDetail(db, Number(req.params.id));
+    try {
+      await platform.invoiceCancelled?.({ number: detail.number!, reason: reason!, actor });
+    } catch (err) {
+      // A platform side-effect must never fail the cancellation itself.
+      console.warn('[mod-04] platform.invoiceCancelled failed:', err);
+    }
+    res.json(detail);
   });
 
   // ── Partial credit notes (server/credit-notes.ts) ────────────────────
@@ -1079,7 +1087,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.send(renderCreditNotePdf(invoice, note, parties.customer, parties.seller));
   });
 
-  app.post('/api/invoices/:id/payments', (req, res) => {
+  app.post('/api/invoices/:id/payments', async (req, res) => {
     const input = body(req);
     const errors: FieldError[] = [];
     const date = optDate(input.date, 'date', errors) ?? todayIso();
@@ -1089,8 +1097,16 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     }
     const note = optText(input.note, 'note', errors, 200);
     if (errors.length > 0) fail(errors);
-    recordPayment(db, Number(req.params.id), { date, amountCents, note });
-    res.status(201).json(invoiceDetail(db, Number(req.params.id)));
+    const actor = actorOf(res, auth);
+    recordPayment(db, Number(req.params.id), { date, amountCents, note, actor });
+    const detail = invoiceDetail(db, Number(req.params.id));
+    try {
+      await platform.paymentRecorded?.({ invoiceNumber: detail.number!, date, totalFormatted: fmtEur(amountCents), actor });
+    } catch (err) {
+      // A platform side-effect must never fail the payment itself.
+      console.warn('[mod-04] platform.paymentRecorded failed:', err);
+    }
+    res.status(201).json(detail);
   });
 
   // ── Incoming payments from the bank ────────────────────────────────
@@ -1170,6 +1186,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
         amountCents,
         date: optDate(item.date, `applications[${index}].date`, errors) ?? todayIso(),
         note: optText(item.note, `applications[${index}].note`, errors, 200),
+        actor: actorOf(res, auth),
       };
     });
     if (errors.length > 0) fail(errors);
@@ -1192,7 +1209,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       return;
     }
     if (result.status === 'succeeded') {
-      recordPayment(db, id, { date: todayIso(), amountCents: detail.open_cents, note: `PS-08 ${result.public_id}` });
+      recordPayment(db, id, { date: todayIso(), amountCents: detail.open_cents, note: `PS-08 ${result.public_id}`, actor: actorOf(res, auth) });
     }
     res.json({ payment: result, invoice: invoiceDetail(db, id) });
   });
