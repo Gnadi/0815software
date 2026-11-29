@@ -28,8 +28,12 @@ import type { ExchangeScope, ExchangeRecorder } from './exchanges.js';
  * case where "what exactly did we send, and when" decides who pays.
  */
 
-/** The seam. Tests pass the mock bank; production passes `httpPost`. */
-export type PostLike = (url: string, body: string) => Promise<{ status: number; body: string }>;
+/**
+ * The seam. Tests pass the mock bank; production passes `httpPost`. `signal`
+ * fires at the transport's timeout, so the real POST is aborted rather than
+ * left running after the caller has already been told it failed.
+ */
+export type PostLike = (url: string, body: string, signal?: AbortSignal) => Promise<{ status: number; body: string }>;
 
 export interface TransportOptions {
   post?: PostLike;
@@ -42,12 +46,19 @@ export interface TransportOptions {
   now?: () => string;
 }
 
-/** The real thing: an HTTPS POST of an EBICS envelope. */
-export const httpPost: PostLike = async (url, body) => {
+/**
+ * The real thing: an HTTPS POST of an EBICS envelope. Redirects are not
+ * followed — the egress check vetted this URL, not wherever a 302 points, and
+ * signed payment files must not be bounced on to a host nobody checked. A 3xx
+ * is a non-2xx answer like any other, which `send` refuses.
+ */
+export const httpPost: PostLike = async (url, body, signal) => {
   const response = await fetch(url, {
     method: 'POST',
     headers: { 'content-type': 'text/xml; charset=UTF-8' },
     body,
+    redirect: 'manual',
+    signal,
   });
   return { status: response.status, body: await response.text() };
 };
@@ -97,7 +108,7 @@ export class Transport {
     const startedMs = Date.now();
     let result: { status: number; body: string };
     try {
-      result = await withTimeout(this.post(url, body), this.timeoutMs);
+      result = await withTimeout(this.post(url, body, AbortSignal.timeout(this.timeoutMs)), this.timeoutMs);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       // The bank may or may not have received this. That ambiguity is the

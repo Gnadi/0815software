@@ -8,8 +8,16 @@ export type FetchLike = (
   init: { method: string; headers: Record<string, string>; body?: string },
 ) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
 
+/**
+ * Redirects are handed back to the caller, not followed: `guardedFetch` vetted
+ * this URL, not wherever a 302 points next, so following one would let any
+ * upstream bounce the proxied call — auth headers included — into the private
+ * network. The timeout keeps a silent upstream from pinning a request open.
+ */
+const UPSTREAM_TIMEOUT_MS = 30_000;
+
 export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
   return { ok: res.ok, status: res.status, text: () => res.text() };
 };
 

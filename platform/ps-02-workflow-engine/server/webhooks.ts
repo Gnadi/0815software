@@ -57,8 +57,17 @@ export type FetchLike = (
   init: { method: string; headers: Record<string, string>; body: string },
 ) => Promise<{ ok: boolean; status: number }>;
 
+/**
+ * Redirects are not followed: the egress check vetted `url`, not wherever a
+ * 302 points next, so following one would let any receiver bounce a delivery
+ * into the private network. A 3xx is simply a failed delivery. The timeout
+ * keeps one receiver that never answers from holding the dispatch run — and
+ * every delivery queued behind it — open indefinitely.
+ */
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
 export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
   return { ok: res.ok, status: res.status };
 };
 
