@@ -6,6 +6,7 @@ export {
   weekStartOf,
   weekEndOf,
   addDays,
+  todayIso,
 } from '../shared/time';
 
 /** "2026-07-19" from an ISO timestamp or date. */

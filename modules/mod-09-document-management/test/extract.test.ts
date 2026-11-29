@@ -87,6 +87,41 @@ describe('PDFs no office suite writes on request', () => {
     expect(pdfToText(pdf).text).toBe('Hauptseite\naus dem Formular');
   });
 
+  it('a stream that inflates past the cap is skipped, not decoded: a bomb yields no text, not a crash', () => {
+    // A few hundred bytes of deflate that inflate to 200 KB.
+    const content = `BT /F1 12 Tf 72 720 Td (Hallo) Tj ET${' '.repeat(200_000)}`;
+    const pdf = page(content, '<< /Font << /F1 5 0 R >> >>', ['<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>']);
+    expect(pdf.length).toBeLessThan(2_000);
+    expect(pdfToText(pdf).text).toBe('Hallo');
+    expect(pdfToText(pdf, 1_000_000, { perStreamBytes: 64 * 1024, totalBytes: 1024 * 1024 })).toEqual({ status: 'empty', text: '' });
+    // Under the per-stream cap, but over what the whole file may inflate.
+    expect(pdfToText(pdf, 1_000_000, { perStreamBytes: 1024 * 1024, totalBytes: 64 * 1024 }).status).toBe('empty');
+
+    // The real thing, at the default caps: 64 MiB of zeros in ~64 KB.
+    const bomb = buildPdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R >>',
+      { dict: '', stream: Buffer.alloc(64 * 1024 * 1024), deflate: true },
+    ]);
+    expect(bomb.length).toBeLessThan(200_000);
+    expect(extract(bomb)).toMatchObject({ format: 'pdf', status: 'empty', text: '' });
+  });
+
+  it('the cap is over the whole file: a stream drawn on every page is not inflated past it', () => {
+    const font = '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>';
+    const pdf = buildPdf([
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>',
+      { dict: '', stream: `BT /F1 12 Tf 72 720 Td (Seite) Tj ET${' '.repeat(40_000)}`, deflate: true },
+      font,
+    ]);
+    expect(pdfToText(pdf).text).toBe('Seite\n\nSeite');
+    expect(pdfToText(pdf, 1_000_000, { perStreamBytes: 64 * 1024, totalBytes: 64 * 1024 }).text).toBe('Seite');
+  });
+
   it('an encrypted PDF is reported as such, not read as noise', () => {
     const pdf = buildPdf(['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [] /Count 0 >>', '<< /Filter /Standard /V 2 /R 3 >>'], '/Encrypt 3 0 R');
     expect(pdfToText(pdf).status).toBe('encrypted');

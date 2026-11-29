@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { stockLevel } from '../server/ledger.js';
+import { reservedByProduct, reservedQuantity } from '../server/reservations.js';
 import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
 
 /**
@@ -111,5 +112,28 @@ describe('reserving', () => {
     await request(app).put('/api/reservations').send({}).expect(401);
     await request(app).put('/api/reservations').set('Cookie', view).send({}).expect(401);
     await request(app).post('/api/reservations/release').send({}).expect(401);
+  });
+});
+
+describe('the stock overview reads every reservation at once', () => {
+  it('per product, the same still-reserved figure as summing each warehouse one at a time', async () => {
+    await reserve('AB-2026-0001', 5).expect(200);
+    await reserve('AB-2026-0002', 3.25, { lines: [{ sku, quantity: 3.25 }, { sku: 'PK-6003', quantity: 2 }] }).expect(200);
+    await reserve('AB-2026-0003', 1).expect(200);
+    await issue('LS-2026-0001', 2, 'AB-2026-0001').expect(201);
+    await issue('LS-2026-0002', 0.75, 'AB-2026-0002').expect(201);
+    await request(app).post('/api/reservations/release').set('X-Service-Token', TOKEN).send({ source: SOURCE, reference: 'AB-2026-0003', actor: 'chef@example' }).expect(200);
+
+    const expected = new Map<number, number>();
+    const pairs = db.prepare('SELECT DISTINCT product_id, warehouse_id FROM reservations WHERE released_at IS NULL').all() as { product_id: number; warehouse_id: number }[];
+    for (const p of pairs) expected.set(p.product_id, (expected.get(p.product_id) ?? 0) + reservedQuantity(db, p.product_id, p.warehouse_id));
+    const productId = (db.prepare('SELECT id FROM products WHERE sku = ?').get(sku) as { id: number }).id;
+    expect(reservedByProduct(db)).toEqual(expected);
+    expect(reservedByProduct(db).get(productId)).toBe(5.5);
+  });
+
+  it('finds the goods issues of an order through an index', () => {
+    const plan = (db.prepare("EXPLAIN QUERY PLAN SELECT id FROM goods_issues WHERE source = 'a' AND order_reference = 'b' AND warehouse_id = 1").all() as { detail: string }[]).map((r) => r.detail).join('\n');
+    expect(plan).toMatch(/idx_goods_issues_order/);
   });
 });

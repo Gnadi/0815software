@@ -4,6 +4,7 @@ import {
   type ActorType,
   type SlaPolicyVersion,
   type Agent,
+  type AttachmentInfo,
   type Channel,
   type CommentVisibility,
   type Dashboard,
@@ -21,7 +22,7 @@ import {
 } from '../shared/types.js';
 import { evaluateSla, AT_RISK_MINUTES } from './sla-config.js';
 import { allowedTransitions, canTransition, INITIAL_STATUS } from './status-config.js';
-import { attachmentsByEvent, storeAttachments, type NewAttachment } from './attachments.js';
+import { attachmentsByEvent, attachmentsByEventIn, storeAttachments, type NewAttachment } from './attachments.js';
 import { policyVersions, versionAt } from './policy.js';
 import { csatStats, ratingsOf, rateableResolution } from './csat.js';
 
@@ -85,12 +86,8 @@ function getTicketRow(db: Database.Database, ref: string): TicketStoredRow {
   );
 }
 
-export function eventsOf(db: Database.Database, ticketId: number): TicketEvent[] {
-  const rows = db
-    .prepare('SELECT * FROM ticket_events WHERE ticket_id = ? ORDER BY created_at, id')
-    .all(ticketId) as EventStoredRow[];
-  const files = attachmentsByEvent(db, ticketId);
-  return rows.map((row) => ({
+function toEvent(row: EventStoredRow, files: Map<number, AttachmentInfo[]>): TicketEvent {
+  return {
     id: row.id,
     type: row.type,
     actor: row.actor,
@@ -99,7 +96,42 @@ export function eventsOf(db: Database.Database, ticketId: number): TicketEvent[]
     created_at: row.created_at,
     payload: JSON.parse(row.payload) as EventPayload,
     attachments: files.get(row.id) ?? [],
-  }));
+  };
+}
+
+export function eventsOf(db: Database.Database, ticketId: number): TicketEvent[] {
+  const rows = db
+    .prepare('SELECT * FROM ticket_events WHERE ticket_id = ? ORDER BY created_at, id')
+    .all(ticketId) as EventStoredRow[];
+  const files = attachmentsByEvent(db, ticketId);
+  return rows.map((row) => toEvent(row, files));
+}
+
+/**
+ * The timelines of many tickets, two queries in all, keyed by ticket id —
+ * what a list reads instead of `eventsOf` per row (which was three queries a
+ * ticket). `ticketScope` is a subquery of ticket ids, or null for every
+ * ticket. Per ticket the order is the one `eventsOf` gives, which the fold
+ * depends on.
+ */
+function eventsByTicket(db: Database.Database, ticketScope: string | null, params: Record<string, unknown> = {}): Map<number, TicketEvent[]> {
+  const where = ticketScope === null ? '' : `WHERE ticket_id IN (${ticketScope})`;
+  const rows = db
+    .prepare(`SELECT * FROM ticket_events ${where} ORDER BY ticket_id, created_at, id`)
+    .all(params) as EventStoredRow[];
+  const files = attachmentsByEventIn(db, ticketScope, params);
+  const byTicket = new Map<number, TicketEvent[]>();
+  for (const row of rows) {
+    const list = byTicket.get(row.ticket_id) ?? [];
+    list.push(toEvent(row, files));
+    byTicket.set(row.ticket_id, list);
+  }
+  return byTicket;
+}
+
+/** Agent names, loaded once per list rather than once per row. */
+function agentNames(db: Database.Database): Map<number, string> {
+  return new Map((db.prepare('SELECT id, name FROM agents').all() as { id: number; name: string }[]).map((a) => [a.id, a.name]));
 }
 
 // ── Derived current state (folded from the append-only timeline) ───────
@@ -183,7 +215,14 @@ function agentName(db: Database.Database, id: number | null): string | null {
   return row?.name ?? null;
 }
 
-function buildRow(db: Database.Database, ticket: TicketStoredRow, events: TicketEvent[], nowMs: number, versions: readonly SlaPolicyVersion[] = policyVersions(db)): TicketRow {
+function buildRow(
+  db: Database.Database,
+  ticket: TicketStoredRow,
+  events: TicketEvent[],
+  nowMs: number,
+  versions: readonly SlaPolicyVersion[] = policyVersions(db),
+  agents?: ReadonlyMap<number, string>,
+): TicketRow {
   const state = deriveState(events, ticket.created_at);
   // Held to the policy in force when it came in — see server/policy.ts.
   const version = versionAt(versions, ticket.created_at);
@@ -206,7 +245,7 @@ function buildRow(db: Database.Database, ticket: TicketStoredRow, events: Ticket
     status: state.status,
     priority: state.priority,
     assignee_id: state.assignee_id,
-    assignee_name: agentName(db, state.assignee_id),
+    assignee_name: agents ? (state.assignee_id === null ? null : (agents.get(state.assignee_id) ?? null)) : agentName(db, state.assignee_id),
     channel: state.channel,
     created_at: ticket.created_at,
     updated_at: state.updated_at,
@@ -239,16 +278,18 @@ export interface ListOpts {
 
 export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number): TicketRow[] {
   const search = opts.search?.trim();
+  const matches = search
+    ? 'ref LIKE @s ESCAPE \'\\\' OR subject LIKE @s ESCAPE \'\\\' OR requester_name LIKE @s ESCAPE \'\\\' OR requester_email LIKE @s ESCAPE \'\\\''
+    : null;
+  const params = search ? { s: likeTerm(search) } : {};
   const tickets = db
-    .prepare(
-      `SELECT * FROM tickets
-       ${search ? 'WHERE ref LIKE @s ESCAPE \'\\\' OR subject LIKE @s ESCAPE \'\\\' OR requester_name LIKE @s ESCAPE \'\\\' OR requester_email LIKE @s ESCAPE \'\\\'' : ''}
-       ORDER BY created_at DESC, id DESC`,
-    )
-    .all(search ? { s: likeTerm(search) } : {}) as TicketStoredRow[];
+    .prepare(`SELECT * FROM tickets ${matches ? `WHERE ${matches}` : ''} ORDER BY created_at DESC, id DESC`)
+    .all(params) as TicketStoredRow[];
 
   const versions = policyVersions(db);
-  let rows = tickets.map((t) => buildRow(db, t, eventsOf(db, t.id), nowMs, versions));
+  const agents = agentNames(db);
+  const events = eventsByTicket(db, matches ? `SELECT id FROM tickets WHERE ${matches}` : null, params);
+  let rows = tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
   if (opts.status) rows = rows.filter((r) => r.status === opts.status);
   if (opts.priority) rows = rows.filter((r) => r.priority === opts.priority);
   if (opts.assignee === 'unassigned') rows = rows.filter((r) => r.assignee_id === null);
@@ -564,7 +605,9 @@ export function listAgents(db: Database.Database): Agent[] {
 export function dashboard(db: Database.Database, nowMs: number): Dashboard {
   const tickets = db.prepare('SELECT * FROM tickets').all() as TicketStoredRow[];
   const versions = policyVersions(db);
-  const rows = tickets.map((t) => buildRow(db, t, eventsOf(db, t.id), nowMs, versions));
+  const agents = agentNames(db);
+  const events = eventsByTicket(db, null);
+  const rows = tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
 
   const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
   const byPriority = new Map<Priority, PriorityBucket>(

@@ -94,7 +94,20 @@ export function storeAttachments(db: Database.Database, ticketId: number, eventI
 
 /** A ticket's files, by the event they came with — metadata only, never the bytes. */
 export function attachmentsByEvent(db: Database.Database, ticketId: number): Map<number, AttachmentInfo[]> {
-  const rows = db.prepare(`SELECT ${INFO_COLUMNS} FROM attachments WHERE ticket_id = ? ORDER BY id`).all(ticketId) as AttachmentRow[];
+  return groupByEvent(db.prepare(`SELECT ${INFO_COLUMNS} FROM attachments WHERE ticket_id = ? ORDER BY id`).all(ticketId) as AttachmentRow[]);
+}
+
+/**
+ * The files of many tickets in one query — `ticketScope` is a subquery of
+ * ticket ids, or null for all. A list of N tickets asking one ticket at a time
+ * was N round trips; event ids are unique across tickets, so one map serves.
+ */
+export function attachmentsByEventIn(db: Database.Database, ticketScope: string | null, params: Record<string, unknown> = {}): Map<number, AttachmentInfo[]> {
+  const where = ticketScope === null ? '' : `WHERE ticket_id IN (${ticketScope})`;
+  return groupByEvent(db.prepare(`SELECT ${INFO_COLUMNS} FROM attachments ${where} ORDER BY id`).all(params) as AttachmentRow[]);
+}
+
+function groupByEvent(rows: readonly AttachmentRow[]): Map<number, AttachmentInfo[]> {
   const byEvent = new Map<number, AttachmentInfo[]>();
   for (const r of rows) {
     const list = byEvent.get(r.event_id) ?? [];

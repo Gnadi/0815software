@@ -1,13 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, ApiError, type SummaryResponse } from '../api';
-import { addDays, fmtEur, fmtHm, weekStartOf } from '../format';
+import { addDays, fmtEur, fmtHm, weekStartOf, todayIso } from '../format';
 
 interface Props {
   onAuthLost: () => void;
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 export function SummaryView({ onAuthLost }: Props) {

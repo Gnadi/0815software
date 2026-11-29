@@ -86,6 +86,9 @@ export function openDb(path: string): Database.Database {
       quantity         REAL    NOT NULL CHECK (quantity > 0),
       PRIMARY KEY (delivery_note_id, order_line_id)
     );
+    -- What was delivered of a line is summed by order_line_id; the primary
+    -- key already serves lookups by note, so only this direction needs one.
+    CREATE INDEX IF NOT EXISTS idx_delivery_note_lines_line ON delivery_note_lines(order_line_id);
 
     CREATE TABLE IF NOT EXISTS order_events (
       id        INTEGER PRIMARY KEY AUTOINCREMENT,
