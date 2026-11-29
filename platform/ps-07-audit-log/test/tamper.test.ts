@@ -69,11 +69,12 @@ describe('tamper evidence', () => {
     // Pruning deletes a PREFIX and re-anchors; the head is untouched.
     const result = pruneForRetention(db, 1, START + 5000 + 3 * 86_400_000);
     expect(result.pruned).toBe(5);
-    expect(verifyChain(db)).toMatchObject({ valid: true, count: 0 });
-
-    // …and the chain keeps going from the anchor afterwards.
-    recordEvent(db, { actor: 'u6', action: 'invoice.issued', resource: 'invoice/6' }, START + 9000);
+    // Only the record of the prune itself survives.
     expect(verifyChain(db)).toMatchObject({ valid: true, count: 1 });
+
+    // …and the chain keeps going afterwards.
+    recordEvent(db, { actor: 'u6', action: 'invoice.issued', resource: 'invoice/6' }, START + 9000);
+    expect(verifyChain(db)).toMatchObject({ valid: true, count: 2 });
   });
 
   it('reports the verdict through GET /api/verify', async () => {

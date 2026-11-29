@@ -17,7 +17,11 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
   `{seq}` / `{seq:0000}` (zero-padded), `{YYYY}`, `{YY}`, `{MM}`, `{DD}`.
   e.g. `INV-{YYYY}-{seq:0000}` → `INV-2026-0001`.
 - **Period reset** — `period` of `year` / `month` / `day` restarts the counter
-  at 1 each period (gapless *within* the period); `none` never resets.
+  at 1 each period (gapless *within* the period); `none` never resets. The
+  format must name the period it resets on (`{YYYY}`/`{YY}`; plus `{MM}` for
+  `month`; plus `{DD}` for `day`) or it is refused (422), and a scope's
+  period cannot change once a number has been issued (409) — either would
+  issue the same number twice.
 - Auto-creates a sensible default (`{YYYY}-{seq:0000}`) for an unknown scope.
 
 ## Stack

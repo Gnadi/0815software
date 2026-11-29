@@ -134,19 +134,54 @@ describe('inbound PSP webhooks (Stripe scheme)', () => {
   const stripeHeader = (payload: string, t = Math.floor(clock / 1000)) =>
     stripeSignatureHeader(webhookSecret, payload, t);
 
+  /** An app with Stripe configured; its intents belong to provider "stripe". */
+  const stripeApp = () =>
+    make({
+      stripeSecretKey: 'sk_test',
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ id: 'pi_s', status: 'processing' }) }),
+    });
+
   it('reconciles a succeeded webhook signed with the Stripe scheme', async () => {
-    const created = await createIntent({ confirm: true });
+    const s = stripeApp();
+    const created = await request(s).post('/api/intents').set(svc).send({ reference: 'r', amount_minor: 500 });
+    expect(created.body.provider).toBe('stripe');
     const payload = JSON.stringify({ type: 'payment.succeeded', intent: created.body.public_id });
 
-    const good = await request(app)
+    const good = await request(s)
       .post('/api/webhooks/stripe')
       .set('Stripe-Signature', stripeHeader(payload))
       .set('content-type', 'application/json')
       .send(payload);
     expect(good.status).toBe(202);
 
-    const after = await request(app).get(`/api/intents/${created.body.id}`).set(svc);
+    const after = await request(s).get(`/api/intents/${created.body.id}`).set(svc);
     expect(after.body.status).toBe('succeeded'); // reconciled without a tick
+  });
+
+  it('lets no provider path settle another provider’s intent', async () => {
+    // The generic X-Signature carries no timestamp, so a captured mock webhook
+    // replays forever: it must not be a way around Stripe's tolerance window.
+    const s = stripeApp();
+    const created = await request(s).post('/api/intents').set(svc).send({ reference: 'r', amount_minor: 500 });
+    const payload = JSON.stringify({ type: 'payment.succeeded', intent: created.body.public_id });
+    const viaMock = await request(s)
+      .post('/api/webhooks/mock')
+      .set('x-signature', expectedSignature(webhookSecret, payload))
+      .set('content-type', 'application/json')
+      .send(payload);
+    expect(viaMock.status).toBe(409);
+    expect((await request(s).get(`/api/intents/${created.body.id}`).set(svc)).body.status).not.toBe('succeeded');
+
+    // And the other way round: a mock intent is not Stripe's to settle.
+    const mock = await request(s).post('/api/intents').set(svc).send({ reference: 'm', amount_minor: 100, provider: 'mock' });
+    const mockPayload = JSON.stringify({ type: 'payment.succeeded', intent: mock.body.public_id });
+    const viaStripe = await request(s)
+      .post('/api/webhooks/stripe')
+      .set('Stripe-Signature', stripeHeader(mockPayload))
+      .set('content-type', 'application/json')
+      .send(mockPayload);
+    expect(viaStripe.status).toBe(409);
+    expect((await request(s).get(`/api/intents/${mock.body.id}`).set(svc)).body.status).not.toBe('succeeded');
   });
 
   it('rejects a missing, tampered, or stale Stripe signature', async () => {

@@ -127,7 +127,11 @@ export function cleanInput(body: Record<string, unknown>, { requireName = true }
   }
 
   const email = normalizeEmail(body.email);
-  if (email !== null && !EMAIL_RE.test(email)) errors.push({ field: 'email', message: 'must be a valid email' });
+  // Length first: EMAIL_RE backtracks quadratically on a long run of dots, and
+  // the body limit lets a single request carry hundreds of kilobytes of them.
+  // 320 is the most an address can be (64 local part + @ + 255 domain).
+  if (email !== null && email.length > 320) errors.push({ field: 'email', message: 'must be at most 320 characters' });
+  else if (email !== null && !EMAIL_RE.test(email)) errors.push({ field: 'email', message: 'must be a valid email' });
 
   const result: CleanInput = {
     name,

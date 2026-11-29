@@ -102,6 +102,13 @@ export interface AppOptions {
    * listed here (and not a same-site path) is refused.
    */
   redirectAllowlist?: string[];
+  /**
+   * Org slugs where a real provider's unknown (verified) identity becomes a
+   * new `member`. Default none: the authorize step's `org_slug` is chosen by
+   * the caller. The mock IdP always provisions — it is credential-free and
+   * development-only already.
+   */
+  autoProvisionOrgs?: string[];
   /** Injectable clock; defaults to the wall clock. */
   now?: () => number;
   /** Per-account login backoff. */
@@ -136,6 +143,7 @@ export function createApp({
   selfBaseUrl = `http://localhost:4001`,
   allowMockIdp = true,
   redirectAllowlist = [],
+  autoProvisionOrgs = [],
   now = Date.now,
   throttle = DEFAULT_THROTTLE,
   sleep = realSleep,
@@ -576,10 +584,10 @@ export function createApp({
       // that must never be one stale row away from issuing a session.
       if (!cfg && !allowMockIdp) fail(501, `OAuth provider "${provider}" is not configured`);
       const identity = cfg
-        ? await fetchIdentity(cfg, code, `${selfBaseUrl}/api/oauth/${provider}/callback`, doFetch)
+        ? await fetchIdentity(provider, cfg, code, `${selfBaseUrl}/api/oauth/${provider}/callback`, doFetch)
         : mockIdentity(provider, org.slug);
 
-      const user = await linkUser(db, org.id, identity, now());
+      const user = await linkUser(db, org.id, identity, now(), !cfg || autoProvisionOrgs.includes(org.slug));
       // An account that may not log in with a password may not log in with a
       // provider either. `linkUser` returns the EXISTING row when the address
       // is already known, and that row may since have been disabled — by an
@@ -1255,7 +1263,26 @@ export function createApp({
     const user = requireUserInOrg(res, idParam(req));
     const roleId = idParam(req, 'roleId');
     if (roleId === null) fail(404, 'Role not found');
-    db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?').run(user.id, roleId);
+    // Stripping the Owner role is the "remove the one account that could stop
+    // me" half of the escalation `requireNotAbove` exists for — same cap as
+    // disable and erase.
+    requireNotAbove(res, user);
+    const heldOrgWrite = userPermissions(db, user.id).includes('org:write');
+    db.transaction(() => {
+      db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?').run(user.id, roleId);
+      // Nobody left who can administer the organization means nobody can ever
+      // grant that again from inside it: refuse rather than orphan the tenant.
+      if (!heldOrgWrite) return;
+      const remaining = db
+        .prepare(
+          `SELECT COUNT(DISTINCT u.id) AS n FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           WHERE u.org_id = ? AND u.status = 'active' AND rp.permission = 'org:write'`,
+        )
+        .get(user.org_id) as { n: number };
+      if (remaining.n === 0) fail(409, 'Cannot remove the last holder of org:write');
+    })();
     res.json({ roles: userRoles(db, user.id) });
   });
 

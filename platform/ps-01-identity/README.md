@@ -83,7 +83,8 @@ foreign tenant) · **409** (conflict).
 | `POST /api/login/mfa` | `{mfa_ticket,otp}` → `{token,user}`: the second half of a provider sign-in on an account with a second factor. |
 | `POST /api/logout` | Clear the session cookie. |
 | `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or the mock IdP). `?redirect_uri=` must be same-site or allowlisted. |
-| `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, provisions-or-links the user, issues a session. |
+| `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, links it to the account with that email, issues a session. Only an address the provider **verified** is taken (Google/OIDC `email_verified: true`; GitHub's primary verified `/user/emails` entry, never `login`; Microsoft only on a named tenant — `OAUTH_MICROSOFT_TENANT`, boot refuses `common`/`organizations`/`consumers`). An unknown identity is refused (403) unless its org is listed in `OAUTH_AUTO_PROVISION_ORGS`, where it becomes a new `member`. The mock IdP always provisions. |
+| `GET /api/directory/holders` | **Machine route**, `X-Service-Token` = `SERVICE_TOKEN` (401 missing, 403 wrong). `?org_slug=&permission=` → `{holders: [email…]}`: active accounts holding the permission, with the same implication `tokens/verify` applies. |
 
 ### Authenticated
 
@@ -101,16 +102,19 @@ foreign tenant) · **409** (conflict).
 | `POST /api/users/:id/mfa/reset` | `user:write` | Remove someone's factor (lost phone); signs them out. Not for yourself, not for an account above you. |
 | `POST /api/users/:id/sessions/revoke` | `user:write` | Invalidate all of a user's sessions. |
 | `GET /api/orgs` | `org:read` | The caller's organization. |
+| `PATCH /api/orgs/current` | `user:write` | `{mfa_required: boolean}` — the org's sign-in policy. Switching it on ends every other session opened without a factor; each person sets one up at next sign-in. |
 | `POST /api/orgs` | `org:write` | Provision an organization (`{slug,name,owner?:{email,name,password}}`). Without an `owner` nobody can log into it. |
 | `GET /api/users` | `user:read` | List users in the caller's org. |
 | `POST /api/users` | `user:write` | Create a user (`{email,name,password,role_keys?}`). |
 | `GET /api/users/:id` | `user:read` | Fetch a user (foreign tenant → 404). |
 | `PATCH /api/users/:id` | `user:write` | Update name/status. |
+| `POST /api/users/:id/erase` | `user:write` | GDPR erasure: anonymizes email/name in place (row and id kept), scrambles the password, removes the second factor, ends sessions, disables the account for good, revokes the API keys it created. Not for an account above you. |
+| `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). |
 | `POST /api/users/:id/password` | `user:write` (other) or self | Set password (bumps `token_version`). Changing your **own** requires `current_password`. |
 | `GET /api/roles` | `role:read` | System roles + org custom roles. |
 | `POST /api/roles` | `role:write` | Create a custom role (`{key,name,permissions[]}`). |
 | `POST /api/users/:id/roles` | `role:write` | Assign a role (`{role_id}`). |
-| `DELETE /api/users/:id/roles/:roleId` | `role:write` | Unassign a role. |
+| `DELETE /api/users/:id/roles/:roleId` | `role:write` | Unassign a role. Not from an account above you (403); never the last active holder of `org:write` (409). |
 | `GET /api/api-keys` | `apikey:read` | List keys (prefixes only). |
 | `POST /api/api-keys` | `apikey:write` | Mint a key — secret returned **once**. |
 | `DELETE /api/api-keys/:id` | `apikey:write` | Revoke a key. |

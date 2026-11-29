@@ -23,6 +23,7 @@ import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import {
   confirmIntent,
   createIntent,
+  getByPublicId,
   getIntentRow,
   intentDetail,
   listIntents,
@@ -183,6 +184,15 @@ export function createApp(opts: AppOptions): express.Express {
     const id = storeWebhookEvent(db, { provider, eventType, intentPublicId, signatureValid: valid, payload: raw, now: now() });
     if (!valid) {
       res.status(403).json({ error: 'Invalid webhook signature', id, signature_valid: false });
+      return;
+    }
+    // A provider may only settle its OWN intents. Without this, a Stripe intent
+    // could be marked paid through /webhooks/mock, whose untimestamped
+    // X-Signature replays forever — bypassing the tolerance window that is the
+    // point of verifying Stripe's own scheme.
+    const target = intentPublicId ? getByPublicId(db, intentPublicId) : undefined;
+    if (target && target.provider !== provider) {
+      res.status(409).json({ error: `Intent belongs to provider "${target.provider}", not "${provider}"`, id });
       return;
     }
     if (intentPublicId && eventType === 'payment.succeeded') reconcileSucceeded(db, intentPublicId, now());

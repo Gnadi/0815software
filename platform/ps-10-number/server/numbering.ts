@@ -33,6 +33,13 @@ export function formatNumber(format: string, seq: number, now: number): string {
     .replace(/\{DD\}/g, String(d.getUTCDate()).padStart(2, '0'));
 }
 
+/** Calendar tokens a period's numbers must carry: each inner list is "one of". */
+const PERIOD_TOKENS: Partial<Record<Period, string[][]>> = {
+  year: [['{YYYY}', '{YY}']],
+  month: [['{YYYY}', '{YY}'], ['{MM}']],
+  day: [['{YYYY}', '{YY}'], ['{MM}'], ['{DD}']],
+};
+
 interface SeqRow {
   scope: string;
   format: string;
@@ -62,6 +69,22 @@ export function configure(
   }
   if (!isPeriod(period)) {
     throw new DomainError(422, 'Validation failed', [{ field: 'period', message: `must be one of: ${PERIODS.join(', ')}` }]);
+  }
+  // A counter that restarts every period only stays unique if the rendered
+  // number says which period it is in: `INV-{seq}` reset yearly issues
+  // INV-1 again every January.
+  const missing = (PERIOD_TOKENS[period] ?? []).filter((alternatives) => !alternatives.some((t) => format.includes(t)));
+  if (missing.length > 0) {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'format', message: `a reset every ${period} needs ${missing.map((a) => a.join(' or ')).join(' and ')} in the format` },
+    ]);
+  }
+  // Once numbers have been issued, the period is part of what made them
+  // unique: going none → year moves the counter to a fresh period key that
+  // starts at 1 again, re-issuing numbers that already exist.
+  const current = getConfig(db, scope);
+  if (current && current.period !== period && db.prepare('SELECT 1 FROM counters WHERE scope = ? LIMIT 1').get(scope)) {
+    throw new DomainError(409, `Cannot change the period of "${scope}" once numbers have been issued`);
   }
   db.prepare(
     `INSERT INTO sequences (scope, format, period, created_at) VALUES (?, ?, ?, ?)

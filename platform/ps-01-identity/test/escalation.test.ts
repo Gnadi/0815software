@@ -156,3 +156,46 @@ describe('an Owner is unaffected', () => {
     await request(app).post(`/api/users/${member.id}/roles`).set(as(t)).send({ role_id: viewer.id }).expect(200);
   });
 });
+
+/**
+ * Removing a role is the other half: an Administrator stripping the Owner's
+ * role leaves nobody who could undo what the Administrator does next.
+ */
+describe('taking a role away is capped like granting one', () => {
+  const ids = async (t: string) => {
+    const users = (await request(app).get('/api/users').set(as(t))).body.users as { id: number; email: string }[];
+    const roles = (await request(app).get('/api/roles').set(as(t))).body.roles as { id: number; key: string }[];
+    return {
+      user: (email: string) => users.find((u) => u.email === email)!.id,
+      role: (key: string) => roles.find((r) => r.key === key)!.id,
+    };
+  };
+
+  it('does not let an Administrator strip the Owner role from the Owner', async () => {
+    const t = await adminToken();
+    const { user, role } = await ids(t);
+    const res = await request(app).delete(`/api/users/${user('owner@acme.test')}/roles/${role('owner')}`).set(as(t));
+    expect(res.status).toBe(403);
+    // Still the Owner: the refusal came before the DELETE.
+    const me = (await request(app).get('/api/me').set(as(await ownerToken()))).body.permissions as string[];
+    expect(me).toContain('org:write');
+  });
+
+  it('refuses to remove the last holder of org:write, even for the Owner themself', async () => {
+    const t = await ownerToken();
+    const { user, role } = await ids(t);
+    const res = await request(app).delete(`/api/users/${user('owner@acme.test')}/roles/${role('owner')}`).set(as(t));
+    expect(res.status).toBe(409);
+    const me = (await request(app).get('/api/me').set(as(t))).body.permissions as string[];
+    expect(me).toContain('org:write');
+  });
+
+  it('still lets an Owner take a role away from someone below it', async () => {
+    const t = await ownerToken();
+    const { user, role } = await ids(t);
+    const member = user('member@acme.test');
+    await request(app).post(`/api/users/${member}/roles`).set(as(t)).send({ role_id: role('viewer') }).expect(200);
+    const res = await request(app).delete(`/api/users/${member}/roles/${role('viewer')}`).set(as(t)).expect(200);
+    expect(res.body.roles.map((r: { key: string }) => r.key)).not.toContain('viewer');
+  });
+});

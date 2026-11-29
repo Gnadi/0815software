@@ -71,7 +71,7 @@ curl -s -X POST localhost:4008/api/tick -H 'X-Service-Token: dev-service-token'
 | ------------- | ---- | ------- |
 | `GET /api/health` | public | Liveness. |
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
-| `POST /api/webhooks/:provider` | signature | Inbound PSP webhook (HMAC), reconciled to the intent. |
+| `POST /api/webhooks/:provider` | signature | Inbound PSP webhook (HMAC), reconciled to the intent. 409 when the intent belongs to a different provider than the path. |
 | `POST /api/intents` | caller | Create an intent (`confirm:true` to confirm at once). Idempotent. |
 | `GET /api/intents` · `GET /api/intents/:id` | caller | List / read (folded status, events, ledger). |
 | `POST /api/intents/:id/confirm` | caller | Confirm with the provider. |

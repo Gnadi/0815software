@@ -285,7 +285,7 @@ describe('OAuth authorization-code flow', () => {
       return {
         ok: true,
         status: 200,
-        json: async () => ({ sub: 'g-1', email: 'real.user@example.com', name: 'Real User' }),
+        json: async () => ({ sub: 'g-1', email: 'real.user@example.com', email_verified: true, name: 'Real User' }),
         text: async () => '',
       };
     };
@@ -305,6 +305,7 @@ describe('OAuth authorization-code flow', () => {
         },
       },
       fetch: fakeFetch,
+      autoProvisionOrgs: ['acme'],
     });
     const authorize = await request(oauthApp).get('/api/oauth/google/authorize?org_slug=acme').redirects(0);
     const loc = authorize.headers['location'] as string;

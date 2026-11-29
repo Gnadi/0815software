@@ -60,3 +60,23 @@ describe('P11-1 · A malformed limit is a bad request, not a broken service', ()
     expect(listParties(db, { limit: Number.NaN })).toHaveLength(1);
   });
 });
+
+describe('An oversized email is refused before the pattern ever runs', () => {
+  it('answers 422 at once instead of backtracking through a run of dots', async () => {
+    // The shape that makes EMAIL_RE quadratic: many dots, nothing valid at the end.
+    const email = `a@${'b.'.repeat(30_000)}@`;
+    const started = performance.now();
+    const res = await request(app).post('/api/parties').set(svc).send({ name: 'Slow', email });
+    expect(res.status).toBe(422);
+    expect(res.body.details).toContainEqual({ field: 'email', message: 'must be at most 320 characters' });
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
+  it('still accepts an address right at the 320-character limit', async () => {
+    const email = `${'a'.repeat(64)}@${'d'.repeat(252)}.de`;
+    expect(email).toHaveLength(320);
+    const res = await request(app).post('/api/parties').set(svc).send({ name: 'Long', email });
+    expect(res.status).toBe(201);
+    expect((await request(app).post('/api/parties').set(svc).send({ name: 'Longer', email: `a${email}` })).status).toBe(422);
+  });
+});
