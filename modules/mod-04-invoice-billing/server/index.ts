@@ -21,6 +21,7 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
 ]);
 // Before the database: the report views count overdue days in this zone.
 setBusinessTimeZone(config.businessTimeZone);
