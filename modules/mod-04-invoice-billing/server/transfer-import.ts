@@ -42,10 +42,10 @@ interface CustomerRow {
  * some presentation detail, rather than re-rounding and being a cent out.
  *
  * An undiscounted line is folded the same way when this module would not
- * arrive at the source's net: the transfer contract rounds in floating point
- * (`transferLineNet`), an invoice now rounds decimally (shared/money.ts), and
- * the two differ by a cent on about one line in a thousand. A quantity with more
- * than four decimals, which an invoice does not take, is folded too.
+ * arrive at the source's net. The transfer contract rounds like an invoice
+ * (`transferLineNet`, in integers, half up), so that is a safety net rather
+ * than an expected path; the line that does take it is one whose quantity has
+ * more than four decimals, which an invoice does not take.
  */
 function toInvoiceLine(line: TransferLine): {
   description: string;

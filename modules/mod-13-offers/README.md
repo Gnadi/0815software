@@ -132,7 +132,10 @@ All amounts are integer cents; euros exist only at the rendering edge.
 Rounding follows Austrian/German practice:
 
 - **line net** = `round(quantity × unit_price_cents × (1 − discount%/100))`
-  — per-line rounding, *after* the line discount.
+  — per-line rounding, *after* the line discount, half up on the exact
+  decimal amount (integers, the transfer contract's `transferLineNet`), so
+  `1 × €2.50` at 7 % off is €2.33, not the €2.32 floating point gave
+  (`test/money.test.ts`).
 - **VAT** = `round(Σ line nets at a rate × rate / 100)` — computed once per
   rate on the discounted tax base, not per line.
 - **gross** = net + VAT.

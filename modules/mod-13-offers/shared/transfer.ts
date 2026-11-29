@@ -124,13 +124,25 @@ export interface DocumentTransfer {
 }
 
 /** Line net as every side must compute it. Duplicated intentionally: the
- *  transfer contract cannot depend on either module's money module. */
+ *  transfer contract cannot depend on either module's money module.
+ *
+ *  In integers, rounded half up once — the rule MOD-04's shared/money.ts
+ *  `lineNetCents` documents. In floating point 0.29 is 0.28999…, so
+ *  0.29 × 0.50 € came out 0.14 € and 1 × 2.50 € at 7 % off 2.32 €, each a cent
+ *  low. The quantity counts in ten-thousandths and the discount in
+ *  ten-thousandths of a percent (four decimals each); BigInt because their
+ *  product with a unit price leaves the exact range of a double. */
 export function transferLineNet(line: {
   quantity: number;
   unit_price_cents: number;
   discount_percent?: number;
 }): number {
-  return Math.round(line.quantity * line.unit_price_cents * (1 - (line.discount_percent ?? 0) / 100));
+  const quantity = BigInt(Math.round(line.quantity * 10_000));
+  const kept = BigInt(1_000_000 - Math.round((line.discount_percent ?? 0) * 10_000));
+  const scaled = quantity * BigInt(line.unit_price_cents) * kept; // cents × 10^10
+  // Half up on the magnitude, so a negative amount mirrors its positive one.
+  const cents = ((scaled < 0n ? -scaled : scaled) + 5_000_000_000n) / 10_000_000_000n;
+  return Number(scaled < 0n ? -cents : cents);
 }
 
 /** Recompute the totals from the lines, using the source's own line nets. */
