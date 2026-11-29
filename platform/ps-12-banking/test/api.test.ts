@@ -598,6 +598,43 @@ describe('POST /api/orders', () => {
     expect(bank.received).toHaveLength(1);
   });
 
+  it('files a module-submitted order under the person the module names, or `service` without one', async () => {
+    const named = await request(app)
+      .post('/api/orders')
+      .set(SERVICE)
+      .send({ connection: 'main', btf: BTF, payload_base64: pain001('A1'), actor: 'jane@example.com' })
+      .expect(201);
+    expect(named.body.created_by).toBe('jane@example.com');
+    expect(named.body.events.every((e: { actor: string }) => e.actor === 'jane@example.com')).toBe(true);
+
+    const anonymous = await request(app)
+      .post('/api/orders')
+      .set(SERVICE)
+      .send({ connection: 'main', btf: BTF, payload_base64: pain001('A2') })
+      .expect(201);
+    expect(anonymous.body.created_by).toBe('service');
+
+    // A session is its own person; a body field cannot re-attribute it.
+    const operator = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${session}`)
+      .send({ connection: 'main', btf: BTF, payload_base64: pain001('A3'), actor: 'someone-else' })
+      .expect(201);
+    expect(operator.body.created_by).not.toBe('someone-else');
+  });
+
+  it('refuses an `actor` that is not a plain name', async () => {
+    for (const actor of [42, '', 'x'.repeat(201), 'jane\nforged-line']) {
+      const res = await request(app)
+        .post('/api/orders')
+        .set(SERVICE)
+        .send({ connection: 'main', btf: BTF, payload_base64: pain001('B1'), actor })
+        .expect(422);
+      expect(res.body.details[0].field).toBe('actor');
+    }
+    expect(bank.received).toHaveLength(0);
+  });
+
   it('?validate=1 signs nothing and stores nothing', async () => {
     const before = bank.requests.length;
     const res = await request(app)

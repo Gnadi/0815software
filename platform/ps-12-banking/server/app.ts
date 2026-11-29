@@ -316,6 +316,25 @@ export function createApp(opts: AppOptions): express.Express {
 
   const actorOf = (req: Request): string => (sessionOk(req) ? auth.username : 'service');
 
+  /**
+   * Who an order is on behalf of.
+   *
+   * A module's service token says which module, not which person: every
+   * payment run MOD-04 submitted was filed under `service`, so the order
+   * history could not answer "who sent this?". A module may therefore name
+   * the person in `actor`, as it already does for PS-03 — its word, carried
+   * under the same token that is trusted to move the money. A session names
+   * its own user and ignores the field; without one, `service` stays.
+   */
+  const orderActorOf = (req: Request, b: Record<string, unknown>): string => {
+    if (sessionOk(req) || b.actor === undefined || b.actor === null) return actorOf(req);
+    const actor = reqText(b, 'actor', 200);
+    if (/[\u0000-\u001f\u007f]/.test(actor)) {
+      throw new DomainError(422, 'Validation failed', [{ field: 'actor', message: 'must not contain control characters' }]);
+    }
+    return actor;
+  };
+
   const exchangeCtx = (req: Request): ExchangeContext & OrderContext & DownloadContext & VeuContext => ({
     db,
     keySecret,
@@ -720,6 +739,9 @@ export function createApp(opts: AppOptions): express.Express {
         payload: payloadFrom(b),
         idempotencyKey: optionalText(b, 'idempotency_key'),
       };
+      // Validated before the dry run returns, so a preview refuses what a
+      // submission would.
+      const actor = orderActorOf(req, b);
 
       // A dry run signs nothing and stores nothing: it is how a caller checks
       // a file and a BTF against a connection before committing to them.
@@ -728,7 +750,7 @@ export function createApp(opts: AppOptions): express.Express {
         return;
       }
 
-      const { order, replayed } = await submitOrder(exchangeCtx(req), input);
+      const { order, replayed } = await submitOrder({ ...exchangeCtx(req), actor }, input);
       res.status(replayed ? 200 : 201).json(order);
     })().catch(next);
   });

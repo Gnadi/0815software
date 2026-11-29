@@ -265,8 +265,11 @@ POST /api/connections/:key/ini · /hia · /hpb
 GET  /api/connections/:key/ini-letter.pdf          digests to sign and post
 POST /api/connections/:key/verify-bank-keys        → ready
 POST /api/connections/:key/suspend · /resume · /clear-failure
-POST /api/orders            {connection, btf?, payload_base64, idempotency_key}
+POST /api/orders            {connection, btf?, payload_base64, idempotency_key, actor?}
                             ?validate=1 → a dry run that signs nothing
+                            actor: the person a SERVICE-TOKEN caller acts for;
+                            stored on the order and its events instead of
+                            `service` (a session is always its own user)
 GET  /api/orders[/:public_id]                      folded status + events
 POST /api/connections/:key/fetch                   fetch one BTF now
 GET  /api/downloads[/:public_id][/content]         what the bank sent
