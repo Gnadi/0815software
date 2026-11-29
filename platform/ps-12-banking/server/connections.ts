@@ -253,7 +253,10 @@ function loaded(db: Database.Database, key: string): { row: ConnectionRow; state
   return { row, state: foldState(eventsOf(db, row.id)) };
 }
 
-function subscriberOf(row: ConnectionRow): Subscriber {
+/** Who we are to the bank. Shared with orders and downloads, which build the same envelopes. */
+export function subscriberOf(
+  row: Pick<ConnectionRow, 'host_id' | 'partner_id' | 'user_id' | 'product_name' | 'product_language' | 'product_institute_id'>,
+): Subscriber {
   return {
     hostId: row.host_id,
     partnerId: row.partner_id,
@@ -670,6 +673,34 @@ function bankPemsOf(
   const auth = rows.find((r) => r.purpose === 'AUTH');
   const enc = rows.find((r) => r.purpose === 'ENC');
   if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing — run HPB first');
+  return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
+}
+
+/**
+ * The bank's public keys as PEM, for an order or a download — and only once a
+ * human has confirmed them.
+ *
+ * `requireReady` already implies that, but this is the function that hands a
+ * key to the encryption step, so it checks again. Orders and downloads each
+ * carried a copy, and the download one had lost this check: the day a code
+ * path reached it without `requireReady`, statements would have been fetched
+ * under a key nobody had compared against the INI letter. `bankPemsOf` above
+ * deliberately skips it: SPR may have to lock a subscriber before anyone has
+ * confirmed the bank's keys.
+ */
+export function verifiedBankPemsOf(
+  db: Database.Database,
+  connectionId: number,
+): { authPublicPem: string; encPublicPem: string } {
+  const rows = db
+    .prepare('SELECT purpose, public_pem, verified_at FROM bank_keys WHERE connection_id = ?')
+    .all(connectionId) as { purpose: string; public_pem: string; verified_at: string | null }[];
+  const auth = rows.find((r) => r.purpose === 'AUTH');
+  const enc = rows.find((r) => r.purpose === 'ENC');
+  if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing');
+  if (auth.verified_at === null || enc.verified_at === null) {
+    throw new DomainError(409, 'the bank keys have not been confirmed by a human');
+  }
   return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
 }
 

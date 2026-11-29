@@ -231,6 +231,17 @@ describe('fetching what the bank has', () => {
     );
     await expect(fetchOne(ctx, 'raw', EOP)).rejects.toThrow(/cannot carry an order|confirmed/);
   });
+
+  it('will not use a bank key nobody confirmed, even on a connection that reads as ready', async () => {
+    // The key lookup is the last step before encryption, so it checks the
+    // confirmation itself rather than trusting the connection's state; the
+    // download path used to skip that, unlike the order path.
+    await bringUp();
+    db.prepare('UPDATE bank_keys SET verified_at = NULL, verified_by = NULL').run();
+    const before = bank.requests.length;
+    await expect(fetchOne(ctx, 'main', EOP)).rejects.toThrow(/not been confirmed by a human/);
+    expect(bank.requests).toHaveLength(before);
+  });
 });
 
 // ── The receipt, and its ordering ─────────────────────────────────────
