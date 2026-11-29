@@ -568,6 +568,16 @@ paths:
         The response carries the order either way, accepted or rejected or
         failed, because a caller needs the id to record the outcome against its
         own record.
+
+
+        A module calling with its service token may name the person it acts
+        for in an optional `actor` string (at most 200 characters); the order
+        and its events are filed under that name instead of `service`. An admin
+        session is always filed under its own user.
+
+
+        Ceilings are held against the transactions the file holds, counted and
+        added up; a `NbOfTxs` or `CtrlSum` that disagrees with them is a `422`.
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       parameters:

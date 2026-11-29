@@ -1,10 +1,10 @@
 import type Database from 'better-sqlite3';
 import { DomainError } from './errors.js';
 import { chainAppend } from './chain.js';
-import { nowIso, productOf, publicId, requireReady } from './connections.js';
+import { nowIso, publicId, requireReady, subscriberOf, verifiedBankPemsOf } from './connections.js';
 import { privatePemFor } from './keystore.js';
 import { Transport } from './transport.js';
-import { buildTransfer, buildUploadInit, type Btf, type Subscriber, type SubscriberKeys } from './ebics/envelopes.js';
+import { buildTransfer, buildUploadInit, type Btf, type SubscriberKeys } from './ebics/envelopes.js';
 import { newTransactionKey, packOrderData, type EsVersion } from './ebics/crypto.js';
 import { parseResponse } from './ebics/parse.js';
 import type { Verdict } from './ebics/codes.js';
@@ -512,12 +512,7 @@ async function transmit(
   // happened rather than when the conversation began.
   const clock = ctx.now ?? nowIso;
   const at = clock();
-  const subscriber: Subscriber = {
-    hostId: connection.host_id,
-    partnerId: connection.partner_id,
-    userId: connection.user_id,
-    ...productOf(connection),
-  };
+  const subscriber = subscriberOf(connection);
 
   /**
    * Everything between recording the order and reaching the network.
@@ -544,7 +539,7 @@ async function transmit(
         .pem,
     };
 
-    bank = bankKeysOf(ctx.db, connection.id);
+    bank = verifiedBankPemsOf(ctx.db, connection.id);
     transactionKey = (ctx.transactionKey ?? newTransactionKey)();
 
     // Pack once: the segments are slices of THIS string, so the digest the bank
@@ -706,21 +701,6 @@ function reject(ctx: OrderContext, order: OrderRow, at: string, verdict: Verdict
 
 function fail(ctx: OrderContext, order: OrderRow, at: string, message: string): void {
   recordOrderEvent(ctx.db, { orderId: order.id, type: 'failed', at, actor: ctx.actor ?? null, meta: { message } });
-}
-
-function bankKeysOf(db: Database.Database, connectionId: number): { authPublicPem: string; encPublicPem: string } {
-  const rows = db
-    .prepare('SELECT purpose, public_pem, verified_at FROM bank_keys WHERE connection_id = ?')
-    .all(connectionId) as { purpose: string; public_pem: string; verified_at: string | null }[];
-  const auth = rows.find((r) => r.purpose === 'AUTH');
-  const enc = rows.find((r) => r.purpose === 'ENC');
-  if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing');
-  if (auth.verified_at === null || enc.verified_at === null) {
-    // requireReady already covers this; the second check is here because this
-    // function is what actually hands a key to the encryption step.
-    throw new DomainError(409, 'the bank keys have not been confirmed by a human');
-  }
-  return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
 }
 
 /**

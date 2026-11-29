@@ -17,12 +17,10 @@ import {
   encryptTransactionKey,
   newTransactionKey,
   packOrderData,
-  publicKeyParts,
   sha256,
   unpackOrderData,
   verifyOrderData,
 } from '../server/ebics/crypto.js';
-import { spkiPemFromParts } from '../server/ebics/parse.js';
 import { BANK_AUTH, BANK_ENC } from './fixtures/keys.js';
 
 /**

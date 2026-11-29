@@ -5,8 +5,7 @@
  * HTTP routes the way the plan says an operator would, and reports PASS/FAIL
  * with the evidence the plan asks for.
  */
-import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';

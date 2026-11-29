@@ -27,6 +27,8 @@ interface Entry {
   flagBits?: number;
   /** Force a compression method the reader should refuse. */
   method?: number;
+  /** Lie in the directory about the uncompressed size, as a ZIP bomb does. */
+  declaredSize?: number;
 }
 
 /** A ZIP writer, just complete enough to feed the reader its hard cases. */
@@ -49,7 +51,7 @@ function makeZip(entries: Entry[], comment = ''): Buffer {
     // A streaming writer does not know the sizes yet, so it writes zeroes and
     // repeats them after the data. A reader trusting these gets nothing.
     local.writeUInt32LE(entry.streamed === true ? 0 : body.length, 18);
-    local.writeUInt32LE(entry.streamed === true ? 0 : entry.content.length, 22);
+    local.writeUInt32LE(entry.streamed === true ? 0 : entry.declaredSize ?? entry.content.length, 22);
     local.writeUInt16LE(name.length, 26);
     locals.push(local, name, body);
 
@@ -58,7 +60,7 @@ function makeZip(entries: Entry[], comment = ''): Buffer {
     central.writeUInt16LE(flags, 8);
     central.writeUInt16LE(method, 10);
     central.writeUInt32LE(body.length, 20);
-    central.writeUInt32LE(entry.content.length, 24);
+    central.writeUInt32LE(entry.declaredSize ?? entry.content.length, 24);
     central.writeUInt16LE(name.length, 28);
     central.writeUInt32LE(offset, 42);
     centrals.push(central, name);
@@ -150,6 +152,23 @@ describe('refusing what it cannot open honestly', () => {
     const archive = makeZip([{ name: 'a.xml', content: xml(10) }]);
     const chopped = Buffer.concat([archive.subarray(0, 40), archive.subarray(archive.length - 200)]);
     expect(() => unzip(chopped)).toThrow(ZipError);
+  });
+
+  it('stops inflating a bomb at its declared size instead of expanding it first', () => {
+    // 64 MB of zeroes deflates to about 64 KB; the directory claims 1 KB. The
+    // old reader inflated all 64 MB and only then compared sizes.
+    const archive = makeZip([{ name: 'bomb.xml', content: Buffer.alloc(64 * 1024 * 1024), declaredSize: 1024 }]);
+    expect(() => unzip(archive)).toThrow(/inflates past the 1024 bytes its directory declares/);
+  });
+
+  it('refuses an archive whose entries together declare more than the cap', () => {
+    const archive = makeZip([
+      { name: 'a.xml', content: xml(5) },
+      { name: 'b.xml', content: xml(5) },
+    ]);
+    const one = xml(5).length;
+    expect(unzip(archive, one * 2)).toHaveLength(2);
+    expect(() => unzip(archive, one * 2 - 1)).toThrow(/unpacks to more than/);
   });
 });
 

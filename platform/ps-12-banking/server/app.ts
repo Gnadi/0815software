@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -141,18 +141,6 @@ function queryInt(req: Request, name: string, min: number, max: number): number 
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new DomainError(422, 'Validation failed', [{ field: name, message: `must be an integer ${min}..${max}` }]);
-  }
-  return value;
-}
-
-function optionalInt(source: Record<string, unknown>, field: string, min: number, max: number): number | undefined {
-  const raw = source[field];
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new DomainError(422, 'Validation failed', [
-      { field, message: `must be a whole number between ${min} and ${max}` },
-    ]);
   }
   return value;
 }
@@ -327,6 +315,25 @@ export function createApp(opts: AppOptions): express.Express {
   };
 
   const actorOf = (req: Request): string => (sessionOk(req) ? auth.username : 'service');
+
+  /**
+   * Who an order is on behalf of.
+   *
+   * A module's service token says which module, not which person: every
+   * payment run MOD-04 submitted was filed under `service`, so the order
+   * history could not answer "who sent this?". A module may therefore name
+   * the person in `actor`, as it already does for PS-03 — its word, carried
+   * under the same token that is trusted to move the money. A session names
+   * its own user and ignores the field; without one, `service` stays.
+   */
+  const orderActorOf = (req: Request, b: Record<string, unknown>): string => {
+    if (sessionOk(req) || b.actor === undefined || b.actor === null) return actorOf(req);
+    const actor = reqText(b, 'actor', 200);
+    if (/[\u0000-\u001f\u007f]/.test(actor)) {
+      throw new DomainError(422, 'Validation failed', [{ field: 'actor', message: 'must not contain control characters' }]);
+    }
+    return actor;
+  };
 
   const exchangeCtx = (req: Request): ExchangeContext & OrderContext & DownloadContext & VeuContext => ({
     db,
@@ -646,6 +653,7 @@ export function createApp(opts: AppOptions): express.Express {
         { field: 'btf', message: 'is required — name what to fetch on every tick' },
       ]);
     }
+    const lookbackDays = optionalInt(b, 'lookback_days', 1, 3650);
     res.status(201).json(
       addSubscription(
         db,
@@ -653,9 +661,7 @@ export function createApp(opts: AppOptions): express.Express {
         {
           btf,
           ...(typeof b.label === 'string' ? { label: b.label.slice(0, 120) } : {}),
-          ...(optionalInt(b, 'lookback_days', 1, 3650) === undefined
-            ? {}
-            : { lookbackDays: optionalInt(b, 'lookback_days', 1, 3650) as number }),
+          ...(lookbackDays === undefined ? {} : { lookbackDays }),
           ...(b.enabled === false ? { enabled: false } : {}),
         },
         now,
@@ -733,6 +739,9 @@ export function createApp(opts: AppOptions): express.Express {
         payload: payloadFrom(b),
         idempotencyKey: optionalText(b, 'idempotency_key'),
       };
+      // Validated before the dry run returns, so a preview refuses what a
+      // submission would.
+      const actor = orderActorOf(req, b);
 
       // A dry run signs nothing and stores nothing: it is how a caller checks
       // a file and a BTF against a connection before committing to them.
@@ -741,7 +750,7 @@ export function createApp(opts: AppOptions): express.Express {
         return;
       }
 
-      const { order, replayed } = await submitOrder(exchangeCtx(req), input);
+      const { order, replayed } = await submitOrder({ ...exchangeCtx(req), actor }, input);
       res.status(replayed ? 200 : 201).json(order);
     })().catch(next);
   });

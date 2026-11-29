@@ -879,7 +879,7 @@ function keyChangeUpload(params: KeyChange, orderType: 'HCA' | 'HCS', orderData:
 
 // ── VEU: the distributed-signature queue ──────────────────────────────
 
-/**
+/*
  * The four orders that READ the queue, and the two that change it.
  *
  * When an order needs more signatures than it arrived with, the bank spools it
@@ -898,7 +898,6 @@ function keyChangeUpload(params: KeyChange, orderType: 'HCA' | 'HCS', orderData:
  * `HVU` and `HVZ` take an optional list of service filters; the other four
  * name exactly one order, by partner, service and order id.
  */
-export type VeuReadType = 'HVU' | 'HVZ' | 'HVD' | 'HVT';
 
 /** Which order a per-order VEU request is about. */
 export interface VeuOrderRef {
