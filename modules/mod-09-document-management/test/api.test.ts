@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -178,8 +178,11 @@ describe('role escalation blocked (403)', () => {
   it('a viewer cannot upload a new document', async () => {
     const iris = await login(IRIS); // viewer on MAT-2026-021
     const litigation = await matterByKey(await login(ADMIN), 'MAT-2026-021');
-    const res = await upload(iris, `/api/matters/${litigation.id}/documents`, Buffer.from('hi'), 'Nope', 'nope.txt');
+    const bytes = Buffer.from('a viewer upload that must never reach the store');
+    const res = await upload(iris, `/api/matters/${litigation.id}/documents`, bytes, 'Nope', 'nope.txt');
     expect(res.status).toBe(403);
+    // Refused before the bytes were written — no orphan blob on disk.
+    expect(existsSync(join(storageDir, createHash('sha256').update(bytes).digest('hex')))).toBe(false);
   });
 
   it('a viewer cannot add a version to an existing document', async () => {
@@ -187,8 +190,10 @@ describe('role escalation blocked (403)', () => {
     const admin = await login(ADMIN);
     const litigation = await matterByKey(admin, 'MAT-2026-021');
     const doc = (await docsIn(admin, litigation.id))[0]!;
-    const res = await upload(iris, `/api/documents/${doc.id}/versions`, Buffer.from('hi'), 't', 'f.txt');
+    const bytes = Buffer.from('a viewer version that must never reach the store');
+    const res = await upload(iris, `/api/documents/${doc.id}/versions`, bytes, 't', 'f.txt');
     expect(res.status).toBe(403);
+    expect(existsSync(join(storageDir, createHash('sha256').update(bytes).digest('hex')))).toBe(false);
   });
 
   it('an editor cannot manage members (owner only)', async () => {

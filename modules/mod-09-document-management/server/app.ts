@@ -34,6 +34,8 @@ import {
   listUsers,
   removeMember,
   removeTag,
+  requireDocumentAccess,
+  requireMatterAccess,
   resolveVersion,
   searchDocuments,
   softDeleteDocument,
@@ -503,8 +505,11 @@ export function createApp({
   app.post('/api/matters/:id/documents', rawUpload, (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Matter not found');
-    const input = uploadFrom(req, storageDir);
     const user = actor(res);
+    // Before the bytes reach the store: a viewer's refused upload must not
+    // leave up to 25 MiB on disk that nothing references.
+    requireMatterAccess(db, user, id, 'editor');
+    const input = uploadFrom(req, storageDir);
     res.status(201).json(afterUpload(req, user, createDocument(db, user, id, input)));
   });
 
@@ -512,8 +517,9 @@ export function createApp({
   app.post('/api/documents/:id/versions', rawUpload, (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Document not found');
-    const input = uploadFrom(req, storageDir);
     const user = actor(res);
+    requireDocumentAccess(db, user, id, 'editor'); // before the store, as above
+    const input = uploadFrom(req, storageDir);
     res.status(201).json(afterUpload(req, user, addVersion(db, user, id, input)));
   });
 
