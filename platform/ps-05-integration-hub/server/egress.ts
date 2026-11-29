@@ -69,27 +69,67 @@ const defaultResolve: ResolveHost = async (hostname) => {
 function ipv4IsInternal(address: string): boolean {
   const parts = address.split('.').map(Number);
   if (parts.length !== 4 || parts.some((p) => !Number.isInteger(p) || p < 0 || p > 255)) return true;
-  const [a, b] = parts as [number, number, number, number];
+  const [a, b, c] = parts as [number, number, number, number];
   if (a === 0) return true; // "this network"
   if (a === 10) return true; // private
   if (a === 127) return true; // loopback
   if (a === 169 && b === 254) return true; // link-local, incl. cloud metadata
   if (a === 172 && b >= 16 && b <= 31) return true; // private
   if (a === 192 && b === 168) return true; // private
+  if (a === 192 && b === 0 && c === 0) return true; // IETF protocol assignments
+  if (a === 198 && (b === 18 || b === 19)) return true; // benchmarking, routed internally in some clouds
   if (a === 100 && b >= 64 && b <= 127) return true; // carrier-grade NAT
   if (a >= 224) return true; // multicast and reserved
   return false;
 }
 
+/**
+ * An IPv6 literal as its eight 16-bit groups, or null when it is not one.
+ *
+ * Text matching is not enough here: `new URL()` rewrites `[::ffff:127.0.0.1]`
+ * to `[::ffff:7f00:1]`, so a pattern looking for a dotted quad never sees the
+ * loopback it carries. Judging the numbers closes every spelling at once.
+ */
+function ipv6Groups(address: string): number[] | null {
+  let value = address;
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(value);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    if ([a, b, c, d].some((p) => p > 255)) return null;
+    value = `${value.slice(0, dotted.index)}${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const halves = value.split('::');
+  if (halves.length > 2) return null;
+  const parse = (part: string): number[] => (part === '' ? [] : part.split(':').map((h) => (/^[0-9a-f]{1,4}$/.test(h) ? parseInt(h, 16) : NaN)));
+  const head = parse(halves[0]!);
+  const tail = halves.length === 2 ? parse(halves[1]!) : [];
+  const fill = 8 - head.length - tail.length;
+  if (fill < 0 || (halves.length === 1 && fill !== 0)) return null;
+  const groups = [...head, ...new Array<number>(fill).fill(0), ...tail];
+  return groups.some((g) => Number.isNaN(g)) ? null : groups;
+}
+
+/** The IPv4 address held in two 16-bit groups, as a dotted quad. */
+function ipv4From(high: number, low: number): string {
+  return [high >> 8, high & 0xff, low >> 8, low & 0xff].join('.');
+}
+
 function ipv6IsInternal(address: string): boolean {
-  const value = address.toLowerCase().split('%')[0]!; // drop any zone index
-  // IPv4-mapped and IPv4-compatible forms carry a v4 address to judge.
-  const mapped = /^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/.exec(value);
-  if (mapped) return ipv4IsInternal(mapped[1]!);
-  if (value === '::' || value === '::1') return true; // unspecified, loopback
-  if (/^f[cd]/.test(value)) return true; // unique local (fc00::/7)
-  if (/^fe[89ab]/.test(value)) return true; // link-local (fe80::/10)
-  if (/^ff/.test(value)) return true; // multicast
+  const groups = ipv6Groups(address.toLowerCase().split('%')[0]!); // drop any zone index
+  if (groups === null) return true; // nothing we can read is nothing we vouch for
+  const [g0, g1, g2, , , g5, g6, g7] = groups as [number, number, number, number, number, number, number, number];
+  const zero = (from: number, to: number): boolean => groups.slice(from, to).every((g) => g === 0);
+  // Forms that carry an IPv4 address are judged by that address: each one is
+  // a way to spell 127.0.0.1 or 169.254.169.254 that a v6-only rule misses.
+  if (zero(0, 5) && g5 === 0xffff) return ipv4IsInternal(ipv4From(g6, g7)); // IPv4-mapped ::ffff:0:0/96
+  // IPv4-compatible ::/96 — `::` and `::1` land in 0.0.0.0/8 and are refused with it.
+  if (zero(0, 6)) return ipv4IsInternal(ipv4From(g6, g7));
+  if (g0 === 0x64 && g1 === 0xff9b && zero(2, 6)) return ipv4IsInternal(ipv4From(g6, g7)); // NAT64 64:ff9b::/96
+  if (g0 === 0x2002) return ipv4IsInternal(ipv4From(g1, g2)); // 6to4 2002::/16
+  if ((g0 & 0xfe00) === 0xfc00) return true; // unique local (fc00::/7)
+  if ((g0 & 0xffc0) === 0xfe80) return true; // link-local (fe80::/10)
+  if ((g0 & 0xffc0) === 0xfec0) return true; // site-local (fec0::/10), deprecated but still routed by some stacks
+  if ((g0 & 0xff00) === 0xff00) return true; // multicast
   return false;
 }
 

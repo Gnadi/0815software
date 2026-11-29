@@ -43,6 +43,8 @@ describe('overlapping dispatch runs', () => {
     expect(posted).toHaveLength(2);
     expect(new Set(posted).size).toBe(2);
     expect(first.delivered + second.delivered).toBe(2);
+    // The overlapping call is skipped, not queued behind the first.
+    expect([first.skipped, second.skipped].sort()).toEqual([false, true]);
     const delivered = db
       .prepare("SELECT COUNT(*) AS n FROM webhook_deliveries WHERE status = 'delivered'")
       .get() as { n: number };
@@ -58,6 +60,16 @@ describe('overlapping dispatch runs', () => {
     await expect(dispatch(db, boom, T0)).resolves.toMatchObject({ delivered: 0 });
     const ok: FetchLike = async () => ({ ok: true, status: 200 });
     await expect(dispatch(db, ok, T0 + 86_400_000)).resolves.toMatchObject({ delivered: 2 });
+  });
+});
+
+describe('dispatch batch size', () => {
+  it('attempts at most one batch per run and leaves the rest for the next', async () => {
+    enqueueDeliveries(db, 'order.paid', { id: 1 }, T0);
+    enqueueDeliveries(db, 'order.paid', { id: 2 }, T0); // four due deliveries
+    const ok: FetchLike = async () => ({ ok: true, status: 200 });
+    await expect(dispatch(db, ok, T0, { batchSize: 3 })).resolves.toMatchObject({ delivered: 3 });
+    await expect(dispatch(db, ok, T0, { batchSize: 3 })).resolves.toMatchObject({ delivered: 1 });
   });
 });
 

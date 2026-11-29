@@ -20,13 +20,16 @@ export interface AuthConfig {
 /** Minimal fetch surface for the identity-seam verification call. */
 export type SeamFetch = (
   url: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string },
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 /** Permission a PS-01 principal must hold to act through this service's seam. */
 export const REQUIRED_SEAM_PERMISSION = 'platform:admin';
 
 const SEAM_CACHE_TTL_MS = 30_000;
+// The request waits on this call, so a PS-01 that never answers would hang
+// every seam-authenticated request with it; a timeout fails it closed instead.
+const SEAM_TIMEOUT_MS = 5_000;
 const seamCache = new Map<string, { ok: boolean; expires: number }>();
 
 /**
@@ -48,6 +51,7 @@ export async function verifyIdentityToken(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(SEAM_TIMEOUT_MS),
     });
     let ok = false;
     if (res.ok) {

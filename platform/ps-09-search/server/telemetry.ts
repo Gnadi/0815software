@@ -14,6 +14,12 @@ export interface TelemetryOptions {
   service: string;
   /** Write one JSON line per request (default true; tests pass false). */
   log?: boolean;
+  /**
+   * Rewrite a path before it is logged or counted — for routes that carry a
+   * secret in the path (PS-02's `/api/hooks/:token`), which must not end up
+   * in log files or a metrics scrape.
+   */
+  redactPath?: (path: string) => string;
 }
 
 interface CounterKey {
@@ -23,26 +29,47 @@ interface CounterKey {
 
 const requestCounts = new Map<string, number>();
 
+/**
+ * Distinct route labels kept before new ones fold into `other`. Collapsing ids
+ * catches the usual shapes, but any path a client invents (a slug, a key, a
+ * scanner's probe) would otherwise add a counter that lives until restart.
+ */
+export const MAX_ROUTE_LABELS = 500;
+
 /** Collapse dynamic path segments so the metric label space stays bounded. */
 function routeLabel(path: string): string {
   return (
     path
       .split('?')[0]!
       .split('/')
-      .map((seg) => (/^\d+$/.test(seg) || /^[0-9a-f]{8,}$/.test(seg) ? ':id' : seg))
+      .map((seg) =>
+        /^\d+$/.test(seg) || /^[0-9a-f]{8,}$/i.test(seg) || /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(seg)
+          ? ':id'
+          : seg,
+      )
       .join('/') || '/'
   );
 }
 
+/** Count one finished request, folding unseen labels into `other` past the cap. */
+export function countRequest(path: string, status: number): void {
+  let key = JSON.stringify({ path: routeLabel(path), status } satisfies CounterKey);
+  if (!requestCounts.has(key) && requestCounts.size >= MAX_ROUTE_LABELS) {
+    key = JSON.stringify({ path: 'other', status } satisfies CounterKey);
+  }
+  requestCounts.set(key, (requestCounts.get(key) ?? 0) + 1);
+}
+
 export function requestTelemetry(opts: TelemetryOptions) {
   const log = opts.log !== false;
+  const redact = opts.redactPath ?? ((path: string) => path);
   return (req: Request, res: Response, next: NextFunction): void => {
     const started = Date.now();
     const requestId = (typeof req.headers['x-request-id'] === 'string' && req.headers['x-request-id']) || randomBytes(8).toString('hex');
     res.setHeader('X-Request-Id', requestId);
     res.on('finish', () => {
-      const key = JSON.stringify({ path: routeLabel(req.path), status: res.statusCode } satisfies CounterKey);
-      requestCounts.set(key, (requestCounts.get(key) ?? 0) + 1);
+      const path = redact(req.path);
+      countRequest(path, res.statusCode);
       if (log) {
         console.log(
           JSON.stringify({
@@ -50,7 +77,7 @@ export function requestTelemetry(opts: TelemetryOptions) {
             service: opts.service,
             request_id: requestId,
             method: req.method,
-            path: req.path,
+            path,
             status: res.statusCode,
             duration_ms: Date.now() - started,
           }),
