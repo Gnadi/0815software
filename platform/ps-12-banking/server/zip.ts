@@ -30,6 +30,13 @@ const EOCD_SIGNATURE = 0x06054b50;
 const CENTRAL_SIGNATURE = 0x02014b50;
 const LOCAL_SIGNATURE = 0x04034b50;
 
+/**
+ * The most one archive may unpack to. A year of daily camt.053 for a busy
+ * account is tens of megabytes; this is far above that and far below what
+ * takes the process down.
+ */
+export const MAX_TOTAL_BYTES = 256 * 1024 * 1024;
+
 /** The two bytes every ZIP starts with, for sniffing content of unknown type. */
 export function looksLikeZip(data: Buffer): boolean {
   return data.length >= 4 && data.readUInt32LE(0) === LOCAL_SIGNATURE;
@@ -46,12 +53,13 @@ export interface ZipEntry {
  * Directory entries are skipped — they carry no data and a caller asking for
  * "the documents in this archive" does not want them.
  */
-export function unzip(archive: Buffer): ZipEntry[] {
+export function unzip(archive: Buffer, maxTotalBytes = MAX_TOTAL_BYTES): ZipEntry[] {
   const eocd = findEocd(archive);
   const count = archive.readUInt16LE(eocd + 10);
   let offset = archive.readUInt32LE(eocd + 16);
 
   const entries: ZipEntry[] = [];
+  let total = 0;
   for (let n = 0; n < count; n += 1) {
     if (offset + 46 > archive.length || archive.readUInt32LE(offset) !== CENTRAL_SIGNATURE) {
       throw new ZipError(`central directory entry ${n + 1} is missing or malformed`);
@@ -75,6 +83,13 @@ export function unzip(archive: Buffer): ZipEntry[] {
     }
 
     if (!name.endsWith('/')) {
+      // Checked on the DECLARED sizes, before anything is inflated; each entry
+      // is then held to its declaration in `readEntry`, so together they bound
+      // what one download can make this process allocate.
+      total += uncompressedSize;
+      if (total > maxTotalBytes) {
+        throw new ZipError(`the archive unpacks to more than ${maxTotalBytes} bytes, which this reader refuses`);
+      }
       entries.push({ name, content: readEntry(archive, localOffset, method, compressedSize, uncompressedSize, name) });
     }
 
@@ -125,8 +140,14 @@ function readEntry(
 
   let inflated: Buffer;
   try {
-    inflated = inflateRawSync(raw);
+    // Capped at the declared size, one byte over so that "more than declared"
+    // is still seen: without the cap the size check below ran only AFTER a
+    // few kilobytes of deflate had been allowed to expand into gigabytes.
+    inflated = inflateRawSync(raw, { maxOutputLength: uncompressedSize + 1 });
   } catch (err) {
+    if (err instanceof RangeError || (err as { code?: string }).code === 'ERR_BUFFER_TOO_LARGE') {
+      throw new ZipError(`"${name}" inflates past the ${uncompressedSize} bytes its directory declares`);
+    }
     throw new ZipError(`"${name}" could not be inflated: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (inflated.byteLength !== uncompressedSize) {
