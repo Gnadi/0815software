@@ -104,7 +104,10 @@ export function compileAccessPolicy(rules: readonly AccessRule[]): (method: stri
       .split('/')
       .map((segment) => (segment.startsWith(':') ? '[^/]+' : segment.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
       .join('/');
-    return { method: rule.method, test: new RegExp(`^${pattern}/?$`), access: rule.access };
+    // Case-insensitive because Express routes are: `POST /api/Payment-Runs/7/submit`
+    // reaches the same handler, and a case-sensitive rule would miss it and
+    // fall back to the method default — `edit` passing for a `manage` action.
+    return { method: rule.method, test: new RegExp(`^${pattern}/?$`, 'i'), access: rule.access };
   });
   return (method, path) => {
     const verb = method.toUpperCase();

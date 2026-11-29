@@ -88,6 +88,14 @@ describe('the gate', () => {
     }
   });
 
+  it('holds a rule whatever the letter case, since Express routes ignore it', async () => {
+    const app = gated();
+    for (const rule of ACCESS_RULES) {
+      const below = ACCESS_LEVELS[ACCESS_LEVELS.indexOf(rule.access) - 1];
+      if (below) await send(app, rule.method, concrete(rule.path).toUpperCase(), cookieFor(below)).expect(403);
+    }
+  });
+
   it('still answers 401, not 403, without a session', async () => {
     await request(gated()).get('/api/anything').expect(401);
   });

@@ -221,7 +221,11 @@ export function hardeningMiddleware(config: HardeningConfig, now: () => number =
 
     // ── Rate limiting ──────────────────────────────────────────────────
     const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
-    const isLogin = req.method === 'POST' && req.path === '/api/login';
+    // Normalised because Express routes `/api/LOGIN` and `/api/login/` to the
+    // login handler too; an exact match would let those guesses ride the far
+    // larger general bucket. Sub-paths (PS-01's `/api/login/mfa`) count as login.
+    const loginPath = req.path.toLowerCase().replace(/\/+$/, '');
+    const isLogin = req.method === 'POST' && (loginPath === '/api/login' || loginPath.startsWith('/api/login/'));
     if (!(isLogin ? login(ip) : general(ip))) {
       res.setHeader('Retry-After', '60');
       res.status(429).json({ error: 'Too many requests' });

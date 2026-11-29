@@ -177,6 +177,14 @@ describe('rate limiting', () => {
     expect(call(middleware, { method: 'GET', path: '/api/health' }).passed).toBe(true);
   });
 
+  it('the login bucket holds however the path is spelled', () => {
+    for (const path of ['/api/LOGIN', '/api/login/', '/api/login/mfa']) {
+      const middleware = hardeningMiddleware(config({ rateLimitRpm: 100, loginRateLimitRpm: 1 }), () => 1_000);
+      expect(call(middleware, { method: 'POST', path: '/api/login' }).passed).toBe(true);
+      expect(call(middleware, { method: 'POST', path }).status, path).toBe(429);
+    }
+  });
+
   it('rpm 0 disables the limiter entirely', () => {
     const middleware = hardeningMiddleware(config({ rateLimitRpm: 0 }), () => 1_000);
     for (let i = 0; i < 50; i += 1) expect(call(middleware).passed).toBe(true);

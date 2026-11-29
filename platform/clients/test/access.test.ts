@@ -88,6 +88,12 @@ describe('access policy', () => {
     expect(policy('POST', '/api/payment-runs/3/4/submit')).toBe('edit');
   });
 
+  it('matches regardless of letter case, as Express routes do', () => {
+    expect(policy('POST', '/api/Payment-Runs/3/submit')).toBe('manage');
+    expect(policy('POST', '/API/PAYMENT-RUNS/3/SUBMIT/')).toBe('manage');
+    expect(policy('get', '/api/payment-runs/3/FILE')).toBe('manage');
+  });
+
   it('judges HEAD by the GET rules, since Express answers it with the GET route', () => {
     expect(policy('HEAD', '/api/payment-runs/3/file')).toBe('manage');
   });
