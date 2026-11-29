@@ -64,6 +64,8 @@ curl -s localhost:4007/api/verify -H "Authorization: Bearer $TOKEN"
 | `POST /api/events` | service token | Append an audit event to the chain. |
 | `GET /api/events` | admin | List events (`?actor=&resource=&action=&org=&since=&limit=`). |
 | `GET /api/verify` | admin | Recompute the chain → `{valid, count, broken_at?}`. |
+| `GET /api/export` | admin | `?subject=` → every event the person caused (`actor`) or is mentioned in (resource, before/after), for subject access / portability. Never deletes. |
+| `POST /api/rotate` | admin | Retention: delete the prefix of the chain older than `RETENTION_DAYS`, re-anchor so `/api/verify` still holds, and append an `audit.pruned` event (count, window, cutoff, previous and new anchor) → `{pruned, anchor}`. `{retention_days}` may only **lengthen** the window (whole days ≥ `RETENTION_DAYS`, else 422); with `RETENTION_DAYS=0` (keep forever) nothing is pruned and any override is refused. |
 
 ## Consumed by
 

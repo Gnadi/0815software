@@ -162,12 +162,24 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(verifyChain(db));
   });
 
-  // Retention: prune events older than the configured window (body may
-  // override), advancing the chain anchor so verification still holds.
+  // Retention: prune events older than the configured window, advancing the
+  // chain anchor so verification still holds. The body may only LENGTHEN the
+  // window: RETENTION_DAYS is the operator's promise of how long the trail is
+  // kept, and an override below it (`0.00001` used to be accepted) deleted the
+  // whole log while /api/verify stayed green. RETENTION_DAYS=0 keeps every
+  // event, so then nothing may be pruned at all.
   app.post('/api/rotate', (req, res) => {
-    const override = Number(body(req).retention_days);
-    const days = Number.isFinite(override) && override > 0 ? override : retentionDays;
-    res.json(pruneForRetention(db, days, now()));
+    const raw = body(req).retention_days;
+    let days = retentionDays;
+    if (raw !== undefined && raw !== null) {
+      const refuse = (message: string): never =>
+        fail(422, 'Validation failed', [{ field: 'retention_days', message }]);
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) refuse('must be a whole number of days, at least 1');
+      if (retentionDays === 0) refuse('retention is off (RETENTION_DAYS=0 keeps every event)');
+      if ((raw as number) < retentionDays) refuse(`must be at least the configured ${retentionDays}`);
+      days = raw as number;
+    }
+    res.json(pruneForRetention(db, days, now(), 'ps-07:rotate'));
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

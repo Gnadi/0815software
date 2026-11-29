@@ -236,7 +236,12 @@ export interface PruneResult {
  * verification, permanently, with nothing to repair it from. So the cutoff is
  * resolved to an id first, and the delete is expressed on the id.
  */
-export function pruneForRetention(db: Database.Database, retentionDays: number, now = Date.now()): PruneResult {
+export function pruneForRetention(
+  db: Database.Database,
+  retentionDays: number,
+  now = Date.now(),
+  actor = 'system:retention',
+): PruneResult {
   if (!retentionDays || retentionDays <= 0) return { pruned: 0, anchor: getAnchor(db) };
   const cutoff = nowIso(now - retentionDays * 86_400_000);
   const lastPruned = db
@@ -244,8 +249,29 @@ export function pruneForRetention(db: Database.Database, retentionDays: number, 
     .get(cutoff) as { id: number; hash: string } | undefined;
   if (!lastPruned) return { pruned: 0, anchor: getAnchor(db) };
   return db.transaction((): PruneResult => {
+    const previousAnchor = getAnchor(db);
     const info = db.prepare('DELETE FROM audit_events WHERE id <= ?').run(lastPruned.id);
     setAnchor(db, lastPruned.hash);
+    // The anchor alone makes a prune indistinguishable from a log that simply
+    // started later. Writing the prune INTO the chain, in the same
+    // transaction, means the surviving log itself says how much went, under
+    // which window, and which anchor it replaced.
+    recordEvent(
+      db,
+      {
+        actor,
+        action: 'audit.pruned',
+        resource: 'audit_log',
+        metadata: {
+          count: info.changes,
+          retention_days: retentionDays,
+          cutoff,
+          previous_anchor: previousAnchor,
+          anchor: lastPruned.hash,
+        },
+      },
+      now,
+    );
     return { pruned: info.changes, anchor: lastPruned.hash };
   })();
 }
@@ -253,9 +279,12 @@ export function pruneForRetention(db: Database.Database, retentionDays: number, 
 /** Recompute the live chain and report the first broken link, if any.
  *  Starts from the retention anchor so pruning never breaks verification. */
 export function verifyChain(db: Database.Database): ChainVerdict {
-  const rows = db.prepare('SELECT * FROM audit_events ORDER BY id').all() as EventRow[];
+  // Streamed, not `.all()`: the log only ever grows, and materialising every
+  // row at once made one verification cost memory proportional to its age.
   let prevHash: string | null = getAnchor(db);
-  for (const row of rows) {
+  let count = 0;
+  for (const row of db.prepare('SELECT * FROM audit_events ORDER BY id').iterate() as IterableIterator<EventRow>) {
+    count++;
     const expected = computeHash(
       {
         actor: row.actor,
@@ -270,7 +299,9 @@ export function verifyChain(db: Database.Database): ChainVerdict {
       prevHash,
     );
     if (expected !== row.hash || row.prev_hash !== prevHash) {
-      return { valid: false, count: rows.length, broken_at: row.id, broken_kind: 'link' };
+      // `count` is the size of the log, not how far the walk got.
+      const total = (db.prepare('SELECT COUNT(*) AS n FROM audit_events').get() as { n: number }).n;
+      return { valid: false, count: total, broken_at: row.id, broken_kind: 'link' };
     }
     prevHash = row.hash;
   }
@@ -278,7 +309,7 @@ export function verifyChain(db: Database.Database): ChainVerdict {
   // when the last event was appended? If not, the log was cut off at the end.
   const head = getHead(db);
   if (head !== undefined && head !== prevHash) {
-    return { valid: false, count: rows.length, broken_kind: 'truncated' };
+    return { valid: false, count, broken_kind: 'truncated' };
   }
-  return { valid: true, count: rows.length };
+  return { valid: true, count };
 }
