@@ -30,19 +30,9 @@ export function billableCents(minutes: number, rateCents: number): number {
   return Math.round((minutes * rateCents) / 60);
 }
 
-/** Exact decimal hours as a number (minutes / 60). Formatting is separate. */
-export function hoursOf(minutes: number): number {
-  return minutes / 60;
-}
-
 /** "1.75" — decimal hours rounded to 2 places, dot decimal. */
 export function fmtHoursDot(minutes: number): string {
   return (minutes / 60).toFixed(2);
-}
-
-/** "1,75" — decimal hours rounded to 2 places, comma decimal (de-AT). */
-export function fmtHoursComma(minutes: number): string {
-  return (minutes / 60).toFixed(2).replace('.', ',');
 }
 
 /** "1:45" — hours and minutes, the human daily-grid format. */
@@ -68,6 +58,11 @@ export function fmtEur(cents: number): string {
 }
 
 const DAY_MS = 86_400_000;
+
+/** "YYYY-MM-DD" for today (UTC) — the default entry date, server and screens alike. */
+export function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
 
 /**
  * Monday (ISO week start) of the week containing `date`, as "YYYY-MM-DD".

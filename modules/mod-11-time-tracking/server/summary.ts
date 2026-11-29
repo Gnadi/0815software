@@ -10,8 +10,9 @@ import {
 import { absentOn } from './leave.js';
 import { flexOverview } from './flextime.js';
 import { overdueCount } from './planning.js';
-import { listEmployees, listProjects, listTimesheets, rangeSummary, todayIso } from './tracking.js';
+import { listProjects, rangeSummary, todayIso } from './tracking.js';
 import type { TimesheetRow } from '../shared/types.js';
+import { billableCents, weekEndOf } from '../shared/time.js';
 
 /**
  * What MOD-11 tells a shell about itself.
@@ -67,6 +68,59 @@ function timesheetItem(row: TimesheetRow, employeeName: string): SummaryItem {
   };
 }
 
+/**
+ * Every submitted timesheet, oldest week first, with the figures
+ * `timesheetRow` derives for it. Two queries for the whole queue: walking
+ * `listTimesheets` per employee built every week anybody ever logged, at
+ * several queries per entry, only to keep the submitted ones. Ties on a week
+ * keep the order of that walk — employees by name.
+ */
+function pendingTimesheets(db: Database.Database): { row: TimesheetRow; name: string }[] {
+  const sheets = db
+    .prepare(
+      `SELECT t.employee_id, t.week_start, e.name FROM timesheets t JOIN employees e ON e.id = t.employee_id
+        WHERE t.status = 'submitted' ORDER BY t.week_start, e.name, e.id`,
+    )
+    .all() as { employee_id: number; week_start: string; name: string }[];
+  // The entries of those weeks — the same rows weekEntries reads, Monday to
+  // Sunday — with the rate their billable value is computed from, per entry.
+  const entries = db
+    .prepare(
+      `SELECT t.employee_id, t.week_start, te.minutes, te.billable, p.rate_cents
+         FROM timesheets t
+         JOIN time_entries te ON te.employee_id = t.employee_id AND te.entry_date BETWEEN t.week_start AND date(t.week_start, '+6 days')
+         JOIN projects p ON p.id = te.project_id
+        WHERE t.status = 'submitted'`,
+    )
+    .all() as { employee_id: number; week_start: string; minutes: number; billable: number; rate_cents: number }[];
+  const key = (employeeId: number, week: string) => `${employeeId}|${week}`;
+  const rows = new Map<string, TimesheetRow>();
+  const out = sheets.map((s) => {
+    const row: TimesheetRow = {
+      employee_id: s.employee_id,
+      week_start: s.week_start,
+      week_end: weekEndOf(s.week_start),
+      status: 'submitted',
+      total_minutes: 0,
+      billable_minutes: 0,
+      billable_cents: 0,
+      entry_count: 0,
+    };
+    rows.set(key(s.employee_id, s.week_start), row);
+    return { row, name: s.name };
+  });
+  for (const e of entries) {
+    const row = rows.get(key(e.employee_id, e.week_start));
+    if (!row) continue;
+    const billable = e.billable === 1;
+    row.total_minutes += e.minutes;
+    if (billable) row.billable_minutes += e.minutes;
+    row.billable_cents += billable ? billableCents(e.minutes, e.rate_cents) : 0;
+    row.entry_count += 1;
+  }
+  return out;
+}
+
 export interface SummaryOptions {
   /** Injectable date "YYYY-MM-DD", so the default window is deterministic. */
   today?: string;
@@ -91,18 +145,9 @@ export function moduleSummary(
   const to = context.to ?? window.to;
   const range = rangeSummary(db, from, to);
 
-  const employees = listEmployees(db);
   const projects = listProjects(db, false);
 
-  // Timesheets are per employee in this module, so the pending queue is the
-  // union across everyone rather than a single query.
-  const pending: { row: TimesheetRow; name: string }[] = [];
-  for (const employee of employees) {
-    for (const sheet of listTimesheets(db, employee.id)) {
-      if (sheet.status === 'submitted') pending.push({ row: sheet, name: employee.name });
-    }
-  }
-  pending.sort((a, b) => a.row.week_start.localeCompare(b.row.week_start));
+  const pending = pendingTimesheets(db);
 
   // A shell has no person behind it; counts only, so no absence reason shows.
   const overCap = flexOverview(db, today, { actor: 'shell', access: 'view' }).filter((r) => r.over_cap > 0).length;

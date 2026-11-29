@@ -118,7 +118,9 @@ export function validateExpenseSettings(input: Record<string, unknown>): Expense
   else {
     rawList.forEach((e: unknown, i) => {
       const v = typeof e === 'string' ? e.trim() : '';
-      if (!EMAIL_RE.test(v) || v.length > 200) errors.push({ field: `notify_on_submit[${i}]`, message: 'an email address' });
+      // Length first: EMAIL_RE backtracks quadratically on a long run of dots
+      // ending in a second @, and a 1 MB body would hold the request for minutes.
+      if (v.length > 200 || !EMAIL_RE.test(v)) errors.push({ field: `notify_on_submit[${i}]`, message: 'an email address' });
       else if (!list.includes(v.toLowerCase())) list.push(v.toLowerCase());
     });
   }

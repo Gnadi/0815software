@@ -5,7 +5,9 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { MODULE_ID } from '../server/summary.js';
+import { MODULE_ID, moduleSummary } from '../server/summary.js';
+import { createEntry, listEmployees, listProjects, listTimesheets, submitTimesheet } from '../server/tracking.js';
+import type { TimesheetRow } from '../shared/types.js';
 import type { AuthConfig } from '../server/auth.js';
 import { isModulePath, SUMMARY_VERSION, validateSummary, type ModuleSummary } from '../shared/summary.js';
 
@@ -127,5 +129,33 @@ describe('the context a shell passes', () => {
     const body = (await summary('?party=nonsense&from=yesterday').expect(200)).body as ModuleSummary;
     expect(body.context.applied).toEqual([]);
     expect(validateSummary(body)).toEqual([]);
+  });
+});
+
+describe('the approval queue', () => {
+  it('lists exactly what walking every employee timesheet by timesheet finds submitted, in the same order', () => {
+    // Another pending week of Clara's, so rows from different weeks and ties
+    // on one week are both in play.
+    const clara = listEmployees(db).find((e) => e.name.startsWith('Clara'))!;
+    const project = listProjects(db, false)[0]!;
+    createEntry(db, { employeeId: clara.id, projectId: project.id, taskId: null, entryDate: '2026-01-06', minutes: 95, billable: true, note: null });
+    createEntry(db, { employeeId: clara.id, projectId: project.id, taskId: null, entryDate: '2026-01-11', minutes: 31, billable: false, note: null });
+    submitTimesheet(db, clara.id, '2026-01-05', 'admin');
+
+    const walked: { row: TimesheetRow; name: string }[] = [];
+    for (const employee of listEmployees(db)) {
+      for (const sheet of listTimesheets(db, employee.id)) if (sheet.status === 'submitted') walked.push({ row: sheet, name: employee.name });
+    }
+    walked.sort((a, b) => a.row.week_start.localeCompare(b.row.week_start));
+    expect(walked.length).toBeGreaterThan(3);
+
+    const body = moduleSummary(db, {}, { today: '2026-11-20', now: () => new Date(0) });
+    const h = (minutes: number) => (Math.round((minutes / 60) * 10) / 10).toFixed(1);
+    expect(body.tiles.find((t) => t.key === 'pending_timesheets')!.value).toBe(String(walked.length));
+    expect(body.lists.find((l) => l.key === 'awaiting_approval')!.items.map((i) => [i.id, i.title, i.subtitle])).toEqual(
+      walked
+        .slice(0, 8)
+        .map(({ row, name }) => [`${row.employee_id}:${row.week_start}`, `${name} · week of ${row.week_start}`, `${h(row.total_minutes)} h · ${h(row.billable_minutes)} h billable`]),
+    );
   });
 });

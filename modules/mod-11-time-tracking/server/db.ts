@@ -65,6 +65,9 @@ export function openDb(path: string): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_entries_emp_date ON time_entries (employee_id, entry_date);
     CREATE INDEX IF NOT EXISTS idx_entries_project ON time_entries (project_id);
     CREATE INDEX IF NOT EXISTS idx_entries_task ON time_entries (task_id);
+    -- Range reports and the CSV export read every person's entries in a date
+    -- range; (employee_id, entry_date) cannot serve that without an employee.
+    CREATE INDEX IF NOT EXISTS idx_entries_date ON time_entries (entry_date);
 
     -- Stored status of one (employee, week) timesheet. A missing row is
     -- treated as an implicit 'draft'.
@@ -244,6 +247,7 @@ export function openDb(path: string): Database.Database {
       note       TEXT,
       at         TEXT    NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_leave_events_request ON leave_events (request_id);
 
     -- The holiday calendar: the country, and regional or company days off.
     -- A running timer, one per person; how long it has run is derived from
@@ -272,6 +276,7 @@ export function openDb(path: string): Database.Database {
       actor       TEXT NOT NULL,
       at          TEXT NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS idx_timer_events_employee ON timer_events (employee_id);
     -- Each reminder sent, once per (kind, person, what it is about) — append-only.
     CREATE TABLE IF NOT EXISTS reminders_sent (
       id          INTEGER PRIMARY KEY AUTOINCREMENT,

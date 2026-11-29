@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { billableCents, MAX_MINUTES_PER_DAY, weekEndOf, weekStartOf } from '../shared/time.js';
+import { billableCents, MAX_MINUTES_PER_DAY, todayIso, weekEndOf, weekStartOf } from '../shared/time.js';
 import type {
   DaySheet,
   Employee,
@@ -32,10 +32,8 @@ export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-/** "YYYY-MM-DD" for today (UTC) — the default entry date. */
-export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
+// Re-exported: server code takes today's date from here, as before.
+export { todayIso };
 
 function requireRow<T>(row: T | undefined, what: string): T {
   if (row === undefined) throw new DomainError(404, `${what} not found`);

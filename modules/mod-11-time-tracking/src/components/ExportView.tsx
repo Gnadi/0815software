@@ -1,14 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { ExportProfileInfo } from '../../shared/types';
 import { api, ApiError, exportCsvUrl } from '../api';
-import { addDays, weekStartOf } from '../format';
+import { addDays, weekStartOf, todayIso } from '../format';
 
 interface Props {
   onAuthLost: () => void;
-}
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
 }
 
 export function ExportView({ onAuthLost }: Props) {
