@@ -96,6 +96,8 @@ export interface DispatchResult {
   delivered: number;
   failed: number;
   dead: number;
+  /** True when another run was still in flight, so this call did nothing. */
+  skipped: boolean;
 }
 
 /**
@@ -104,37 +106,44 @@ export interface DispatchResult {
  * A delivery is only marked attempted AFTER its HTTP call returns, so two
  * overlapping runs — the internal ticker and a `POST /api/tick`, or one slow
  * run and the next timer firing — both select the same due rows and deliver
- * every webhook twice. Callers therefore queue behind the run in flight
- * instead of racing it.
+ * every webhook twice. A call that arrives while a run is in flight is
+ * skipped rather than queued: queueing let slow receivers stack one waiting
+ * run per tick without bound, and the run in flight already covers the work.
  */
-let dispatchInFlight: Promise<unknown> = Promise.resolve();
+let dispatchRunning = false;
+
+/**
+ * Deliveries attempted per run. Bounds how long one run holds the slot (and
+ * memory for the selected rows) after a backlog — say, a receiver that was
+ * down for a day; the rest go out on the following ticks.
+ */
+export const DISPATCH_BATCH_SIZE = 100;
 
 export interface DispatchOptions {
   /** Outbound target policy. Defaults to observe-only for library callers. */
   egress?: EgressPolicy;
   /** Injectable resolver so tests judge targets without touching DNS. */
   resolveHost?: ResolveHost;
+  /** Overrides DISPATCH_BATCH_SIZE (tests). */
+  batchSize?: number;
 }
 
-export function dispatch(
+export async function dispatch(
   db: Database.Database,
   fetchImpl: FetchLike = defaultFetch,
   now = Date.now(),
   options: DispatchOptions = {},
 ): Promise<DispatchResult> {
-  const run = dispatchInFlight.then(
-    () => dispatchDue(db, fetchImpl, now, options),
-    () => dispatchDue(db, fetchImpl, now, options),
-  );
-  // Keep the chain alive whatever this run does; the caller sees the rejection.
-  dispatchInFlight = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  if (dispatchRunning) return { delivered: 0, failed: 0, dead: 0, skipped: true };
+  dispatchRunning = true;
+  try {
+    return await dispatchDue(db, fetchImpl, now, options);
+  } finally {
+    dispatchRunning = false;
+  }
 }
 
-/** Attempt every due delivery once, applying backoff / dead-lettering. */
+/** Attempt up to one batch of due deliveries, applying backoff / dead-lettering. */
 async function dispatchDue(
   db: Database.Database,
   fetchImpl: FetchLike,
@@ -147,11 +156,12 @@ async function dispatchDue(
     .prepare(
       `SELECT * FROM webhook_deliveries
        WHERE status IN ('pending', 'failed') AND next_attempt_at <= ?
-       ORDER BY id`,
+       ORDER BY id
+       LIMIT ?`,
     )
-    .all(at) as DeliveryRow[];
+    .all(at, options.batchSize ?? DISPATCH_BATCH_SIZE) as DeliveryRow[];
 
-  const result: DispatchResult = { delivered: 0, failed: 0, dead: 0 };
+  const result: DispatchResult = { delivered: 0, failed: 0, dead: 0, skipped: false };
 
   for (const d of due) {
     const hook = db.prepare('SELECT * FROM webhooks WHERE id = ?').get(d.webhook_id) as

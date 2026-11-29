@@ -96,7 +96,7 @@ Admin routes need a session cookie or `Authorization: Bearer <token>`
 | `POST /api/instances/:id/advance` | Advance to a step (illegal → 422). |
 | `GET/POST/DELETE /api/webhooks` | Outbound subscriptions. |
 | `GET /api/deliveries`, `POST /api/deliveries/:id/retry` | Delivery queue. |
-| `POST /api/tick` | Drive scheduler + dispatcher once. |
+| `POST /api/tick` | Drive scheduler + dispatcher once (at most 100 deliveries; `skipped: true` while another run is still in flight). |
 
 ## Consumed by
 
