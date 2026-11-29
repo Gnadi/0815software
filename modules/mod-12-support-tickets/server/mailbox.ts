@@ -93,6 +93,31 @@ export interface MailboxDeps {
   ticketCreated: (info: { ref: string; subject: string; requesterName: string; requesterEmail: string }) => Promise<void>;
 }
 
+/**
+ * A mailed reply to an open ticket, from the poller or the intake bridge
+ * alike. Only the requester's own address — From or Reply-To, a person
+ * writing from one address and reading another — makes it a public
+ * comment, which also reopens a resolved ticket. Anyone else's lands as an
+ * internal note for an agent to judge: it neither reaches the requester's
+ * status page nor reopens. Neither address is proof (mail proves no sender;
+ * SPF and DKIM are the mail server's job): this keeps a guessed reference
+ * out, not a forger.
+ */
+export function appendMailReply(
+  db: Database.Database,
+  ticket: { ref: string; requester_email: string },
+  sender: string,
+  replyTo: string | undefined,
+  reply: { body: string; at: string; attachments: NewAttachment[] },
+): { eventId: number; fromRequester: boolean } {
+  const requester = ticket.requester_email.trim().toLowerCase();
+  const fromRequester = [sender, replyTo].some((a) => a !== undefined && a.trim().toLowerCase() === requester);
+  const eventId = fromRequester
+    ? addComment(db, ticket.ref, { ...reply, visibility: 'public', actor: sender, actorType: 'requester' })
+    : addComment(db, ticket.ref, { ...reply, visibility: 'internal', actor: sender, actorType: 'requester', otherSender: sender });
+  return { eventId, fromRequester };
+}
+
 interface IngestOutcome {
   action: MailAction;
   reason: string | null;
@@ -124,16 +149,8 @@ export async function ingestMessage(deps: MailboxDeps, connectionId: number, uid
     const { take, notes } = m.body_omitted ? { take: [], notes: [] } : takeAttachments(m.attachments, deps.limits);
     if (existing) {
       const body = bodyOf(m, replyText(m.text), notes, take.length);
-      // From or Reply-To — a person writing from one address and reading
-      // another. Neither is proof (mail proves no sender; SPF and DKIM are
-      // the mail server's job): this keeps a guessed reference out, not a
-      // forger.
-      const requester = existing.requester_email.toLowerCase();
-      if (sender === requester || m.reply_to?.address === requester) {
-        addComment(db, existing.ref, { body, visibility: 'public', actor: sender, actorType: 'requester', at, attachments: take });
-        return record({ action: 'appended', reason: null, ticketRef: existing.ref });
-      }
-      addComment(db, existing.ref, { body, visibility: 'internal', actor: sender, actorType: 'requester', at, attachments: take, otherSender: sender });
+      const { fromRequester } = appendMailReply(db, existing, sender, m.reply_to?.address, { body, at, attachments: take });
+      if (fromRequester) return record({ action: 'appended', reason: null, ticketRef: existing.ref });
       return record({ action: 'noted', reason: `from ${sender}, not the requester — kept internal`, ticketRef: existing.ref });
     }
     // A new request. Replies should go where the sender asked them to.

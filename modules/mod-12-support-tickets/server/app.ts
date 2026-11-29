@@ -31,7 +31,7 @@ import { TRANSITIONS } from './status-config.js';
 import { DEFAULT_ATTACHMENT_LIMITS, parseUploads, readAttachment, type AttachmentLimits } from './attachments.js';
 import { createCanned, deleteCanned, getCanned, listCanned, renderTemplate, updateCanned } from './canned.js';
 import { rateTicket, rateableResolution } from './csat.js';
-import { createMailboxPoller } from './mailbox.js';
+import { appendMailReply, createMailboxPoller } from './mailbox.js';
 import { currentPolicy, policyVersions, readSettings, savePolicy, settingsStamp, writeSettings } from './policy.js';
 import {
   addComment,
@@ -293,8 +293,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   // Email intake: an authenticated bridge (see scripts/simulate-inbound.mjs
   // and the README) POSTs a parsed email here with the shared secret. A
-  // matching in-reply-to ref on a non-closed ticket appends a public
-  // comment (reopening it if resolved); otherwise a new ticket is opened.
+  // matching in-reply-to ref on a non-closed ticket appends the reply — public
+  // (reopening it if resolved) from the requester, an internal note from
+  // anyone else; otherwise a new ticket is opened.
   app.post('/api/intake/email', async (req, res) => {
     const verdict = checkIntakeSecret(auth, req.headers[INTAKE_HEADER]);
     if (verdict === 'missing') {
@@ -316,16 +317,11 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
     const existing = inReplyTo ? openTicketByRef(db, inReplyTo) : null;
     if (existing) {
-      const eventId = addComment(db, existing.ref, {
-        body: bodyText,
-        visibility: 'public',
-        actor: from,
-        actorType: 'requester',
-        at: stamp(),
-        attachments: files,
-      });
+      // The poller's rule: a reference alone is guessable, so only the
+      // requester's reply goes public (and reopens); anyone else's is noted.
+      const { eventId, fromRequester } = appendMailReply(db, existing, from, undefined, { body: bodyText, at: stamp(), attachments: files });
       if (files.length > 0) await mirrorFiles(existing.ref, eventId);
-      res.status(200).json({ ref: existing.ref, action: 'appended' });
+      res.status(200).json({ ref: existing.ref, action: fromRequester ? 'appended' : 'noted' });
       return;
     }
     const ref = createTicket(db, {
