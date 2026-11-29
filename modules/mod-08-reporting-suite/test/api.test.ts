@@ -12,7 +12,7 @@ import { seedSourceDb, seedMeta } from '../server/seed.js';
 import { computePivot } from '../server/pivot.js';
 import { renderChartSvg } from '../server/charts.js';
 import { checkReportSql } from '../server/query-policy.js';
-import { createEmbedToken } from '../server/auth.js';
+import { COOKIE_NAME, createEmbedToken, createToken } from '../server/auth.js';
 import { tick } from '../server/scheduler.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { QueryResult } from '../shared/types.js';
@@ -383,6 +383,14 @@ describe('chart embeds', () => {
     const res = await request(app).get(`/api/charts/${chartA}/embed`).set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.path).toBe(`/embed/chart/${chartA}?token=${createEmbedToken(auth.secret, chartA)}`);
+  });
+
+  it('mints no embed URL below edit — a reader may see the chart, not publish it', async () => {
+    const as = (access: 'view' | 'edit') => `${COOKIE_NAME}=${createToken(auth, 'ada@example', Date.now(), access)}`;
+    await request(app).get(`/api/charts/${chartA}/svg`).set('Cookie', as('view')).expect(200);
+    const refused = await request(app).get(`/api/charts/${chartA}/embed`).set('Cookie', as('view')).expect(403);
+    expect(refused.body.token).toBeUndefined();
+    await request(app).get(`/api/charts/${chartA}/embed`).set('Cookie', as('edit')).expect(200);
   });
 });
 

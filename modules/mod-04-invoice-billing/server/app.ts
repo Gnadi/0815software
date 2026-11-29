@@ -558,6 +558,9 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
+/** The route that takes a 14 MB body — matched as Express routes match (any case, optional trailing slash). */
+const BILL_READ_PATH = /^\/api\/bills\/read\/?$/i;
+
 export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null } }: AppOptions): express.Express {
   const app = express();
   // What the admin set on the Settings screen overrides PS-11 and the env.
@@ -575,9 +578,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  // A supplier's PDF or scan, base64: only the route that reads one takes that much.
-  app.use('/api/bills/read', express.json({ limit: '14mb' }));
-  app.use(express.json({ limit: '1mb' }));
+  // A supplier's PDF or scan, base64: only the route that reads one takes that
+  // much, and only once the session gate has passed — mounted here, it let
+  // anyone without a session make the server parse 14 MB. So the 1 MB parser
+  // leaves that path alone and the route brings its own (`readsDocument`).
+  const json = express.json({ limit: '1mb' });
+  const readsDocument = express.json({ limit: '14mb' });
+  app.use((req, res, next) => (BILL_READ_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // ── Public routes ────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
@@ -1529,7 +1536,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // Read a supplier invoice into a proposal for the bill form (PS-04 reads,
   // server/bill-reading.ts proposes). Saves nothing: the person checks and
   // saves, and the bill keeps where it was read from.
-  app.post('/api/bills/read', async (req, res) => {
+  app.post('/api/bills/read', readsDocument, async (req, res) => {
     if (!platform.aiConfigured || !platform.extractInvoice) {
       throw new DomainError(501, 'No AI platform is configured — set AI_URL to read bills from their documents');
     }

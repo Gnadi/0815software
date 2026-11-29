@@ -37,6 +37,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/reports/:id/pivot', access: 'view' },
   // Renders a chart of a saved report; reads only.
   { method: 'POST', path: '/api/reports/:id/chart-preview', access: 'view' },
+  // A GET, but it hands out a URL that shows the chart to anyone, with no
+  // session and no expiry — publishing, not reading.
+  { method: 'GET', path: '/api/charts/:id/embed', access: 'edit' },
   // The time zone every relative date and every schedule is read in.
   { method: 'PUT', path: '/api/settings', access: 'manage' },
   // A threshold on a figure is the person's own — any level that may read the

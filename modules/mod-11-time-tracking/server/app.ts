@@ -1043,6 +1043,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       const weekStart = reqDate(body(req).week_start, 'week_start', errors);
       const note = withNote ? optText(body(req).note, 'note', errors, 300) : null;
       if (errors.length > 0) fail(errors);
+      // As with leave and expense claims: a manager's own week is decided by
+      // somebody else, or the approval vouches for nothing.
+      if (employeeOf(db, actorOf(res, auth)) === employeeId) throw new DomainError(403, 'Nobody decides their own timesheet');
       res.json(fn(db, employeeId, weekStartOf(weekStart), actorOf(res, auth), note));
     };
   }

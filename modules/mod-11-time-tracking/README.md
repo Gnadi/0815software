@@ -28,7 +28,8 @@ suite proves each of them:
    a week is approved, any insert/edit/delete touching it is a 409;
    rejecting a submitted week returns it to draft and records the reason.
    Every transition writes an append-only status event (who / when /
-   note).
+   note). Nobody approves or rejects their own week (403, as for leave
+   and claims; `test/ownership.test.ts`).
 4. **Leave days and balances are derived, never stored.** What a request
    costs is counted from its dates, the person's work days and the
    holiday calendar; the vacation balance is the entitlement ledger minus

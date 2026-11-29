@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ChartRow } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { Can } from '../access';
+import { Can, useCan } from '../access';
 import { describeValues } from './ParamForm';
 
 interface Props {
@@ -12,13 +12,15 @@ export function ChartsView({ onAuthLost }: Props) {
   const [charts, setCharts] = useState<ChartRow[]>([]);
   const [embeds, setEmbeds] = useState<Record<number, string>>({});
   const [error, setError] = useState('');
+  // Minting an embed URL is publishing (edit); below that none is asked for.
+  const canPublish = useCan('edit');
 
   const load = useCallback(async () => {
     try {
       const { charts } = await api.charts();
       setCharts(charts);
       const map: Record<number, string> = {};
-      for (const c of charts) {
+      for (const c of canPublish ? charts : []) {
         const e = await api.chartEmbed(c.id);
         map[c.id] = `${window.location.origin}${e.path}`;
       }
@@ -28,7 +30,7 @@ export function ChartsView({ onAuthLost }: Props) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       setError(err instanceof Error ? err.message : 'Failed to load charts');
     }
-  }, [onAuthLost]);
+  }, [onAuthLost, canPublish]);
 
   useEffect(() => {
     void load();

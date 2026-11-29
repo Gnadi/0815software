@@ -467,11 +467,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.put('/api/companies/:id', (req, res) => {
     const id = Number(req.params.id);
     updateCompany(db, id, validateCompany(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'company.updated', resource: `company:${id}` });
     res.json(getCompany(db, id));
   });
 
   app.delete('/api/companies/:id', (req, res) => {
     deleteCompany(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'company.deleted', resource: `company:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -490,6 +492,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.post('/api/contacts', (req, res) => {
     const id = createContact(db, validateContact(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'contact.created', resource: `contact:${id}` });
     res.status(201).json(getContact(db, id));
   });
 
@@ -509,11 +512,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.put('/api/contacts/:id', (req, res) => {
     const id = Number(req.params.id);
     updateContact(db, id, validateContact(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'contact.updated', resource: `contact:${id}` });
     res.json(getContact(db, id));
   });
 
   app.delete('/api/contacts/:id', (req, res) => {
     deleteContact(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'contact.deleted', resource: `contact:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -533,6 +538,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.post('/api/deals', (req, res) => {
     const id = createDeal(db, validateDeal(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.created', resource: `deal:${id}` });
     // A new deal is looked after by whoever opened it, until it is handed on.
     const writer = actorOf(res, auth);
     if (writer.includes('@')) assignDeal(db, id, writer, writer);
@@ -545,6 +551,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const raw = body(req).owner;
     const owner = typeof raw === 'string' && raw.trim() !== '' ? raw.trim().toLowerCase() : null;
     assignDeal(db, id, owner, actorOf(res, auth));
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.owner_changed', resource: `deal:${id}`, after: { owner } });
     res.json(dealDetail(db, id));
   });
 
@@ -556,6 +563,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const id = Number(req.params.id);
     const input = validateDeal(body(req));
     updateDeal(db, id, input);
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.updated', resource: `deal:${id}` });
     res.json(dealDetail(db, id));
   });
 
@@ -563,6 +571,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const id = Number(req.params.id);
     dealRow(db, id); // 404 if missing
     db.prepare('DELETE FROM deals WHERE id = ?').run(id);
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.deleted', resource: `deal:${id}` });
     res.json({ ok: true });
   });
 
@@ -590,6 +599,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
     reopenDeal(db, id, stage, note);
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.reopened', resource: `deal:${id}`, after: { stage } });
     res.json(dealDetail(db, id));
   });
 

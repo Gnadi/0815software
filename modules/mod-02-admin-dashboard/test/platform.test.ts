@@ -43,6 +43,18 @@ describe('PS-07 audit integration', () => {
     expect(events[0]!.actor).toBe('admin');
   });
 
+  it('records one delete event per row a bulk delete removed, under the person', async () => {
+    const events: AuditInfo[] = [];
+    const app = appWith({ async audit(info) { events.push(info); } });
+    const c = await cookie(app);
+    const ids = (db.prepare('SELECT id FROM customers ORDER BY id LIMIT 2').all() as { id: number }[]).map((r) => r.id);
+    const res = await request(app).post('/api/customers/bulk-delete').set('Cookie', c).send({ ids: [...ids, 999_999] });
+    expect(res.status).toBe(200);
+    expect(res.body.deleted).toBe(2);
+    await new Promise((r) => setImmediate(r));
+    expect(events.map((e) => [e.action, e.resource, e.actor])).toEqual(ids.map((id) => ['customers.deleted', `customers:${id}`, 'admin']));
+  });
+
   it('is a no-op when AUDIT_URL is unset (standalone)', async () => {
     expect(buildPlatform({})).toBe(noopPlatform);
     const app = createApp({ db, auth }); // default noop

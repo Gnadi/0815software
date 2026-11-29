@@ -195,17 +195,18 @@ function validatePo(input: Record<string, unknown>): PoInput {
   return { supplierId, note, lines };
 }
 
-function validateDecision(input: Record<string, unknown>): { tier: number; approver: string; note: string | null } {
+/**
+ * A tier decision. The approver is whoever is signed in — an `approver` in
+ * the body (older clients still send one) is ignored, because a typed name
+ * let anyone at `manage` sign off as somebody else.
+ */
+function validateDecision(input: Record<string, unknown>): { tier: number; note: string | null } {
   const errors: FieldError[] = [];
   const tier = Number(input.tier);
   if (!Number.isInteger(tier) || tier <= 0) errors.push({ field: 'tier', message: 'tier must be a positive integer' });
-  const approver = typeof input.approver === 'string' ? input.approver.trim() : '';
-  if (approver === '' || approver.length > 120) {
-    errors.push({ field: 'approver', message: 'Approver name is required (max 120 characters)' });
-  }
   const note = optText(input.note, 'note', errors, 300);
   if (errors.length > 0) fail(errors);
-  return { tier, approver, note };
+  return { tier, note };
 }
 
 export interface AppOptions {
@@ -643,12 +644,19 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/pos/:id/approvals', (req, res) => {
-    approvePo(db, Number(req.params.id), validateDecision(body(req)));
+    const decision = validateDecision(body(req));
+    const actor = actorOf(res, auth);
+    // The shared local admin is exempt from four eyes (DecisionInput).
+    approvePo(db, Number(req.params.id), { ...decision, approver: actor, separationOfDuties: actor !== auth.username });
+    void platform.audit({ actor, action: 'po.approved', resource: `po:${req.params.id}`, metadata: { tier: decision.tier } });
     res.status(201).json(poDetail(db, Number(req.params.id)));
   });
 
   app.post('/api/pos/:id/reject', (req, res) => {
-    rejectPo(db, Number(req.params.id), validateDecision(body(req)));
+    const decision = validateDecision(body(req));
+    const actor = actorOf(res, auth);
+    rejectPo(db, Number(req.params.id), { ...decision, approver: actor });
+    void platform.audit({ actor, action: 'po.rejected', resource: `po:${req.params.id}`, metadata: { tier: decision.tier } });
     res.json(poDetail(db, Number(req.params.id)));
   });
 

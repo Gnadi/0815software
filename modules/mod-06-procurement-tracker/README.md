@@ -169,11 +169,18 @@ configs. The UI renders the rules fetched from `GET /api/config` — it
 never duplicates the thresholds. Because each submission freezes its
 own tier list, config changes never affect POs already in approval.
 
-**Approver names are free text.** There is no user management (single
-staff admin, like every 0815 module) — the approver field records *who*
-decided as a name, the way a paper signature line would. If you need
-enforced identities, that's the multi-user extension listed under out
-of scope.
+**The approver is the signed-in person.** Deciding a tier needs `manage`
+on this module (PS-01 `module:procurement-tracker:manage`, see
+[`server/access.ts`](server/access.ts)); the approval row, the PS-07
+audit event (`po.approved` / `po.rejected`) and the submitter's
+notification all carry `actorOf` — the session's identity. An `approver`
+field in the request body is ignored. Four eyes on top: the person who
+submitted a PO cannot approve it, and one person cannot approve two
+tiers of the same submission — both 409. Rejecting is not restricted,
+since it only ever sends the PO back to draft. The standalone local
+admin is exempt from the four-eyes rule: it is one shared login, so the
+rule would only compare the account with itself and leave every PO
+above tier 1 unapprovable.
 
 ## ERP CSV export — "any format" kept honest
 
@@ -239,7 +246,7 @@ rejects unknown field paths or format/field mismatches.
 - **PO list** — search, status filter (including derived `approved`),
   tier-dot approval progress per row.
 - **PO detail** — line items, frozen-tier summary, approve/reject with
-  approver name + note at the pending tier, submit / return-to-draft /
+  a note at the pending tier (signed as whoever is signed in), submit / return-to-draft /
   mark-ordered / close according to state, and the full append-only
   timeline: every submission snapshot and every decision, voided rows
   labelled.
@@ -397,9 +404,8 @@ these, that's commissioned work — exactly the kind 0815software does:
 
 - **Per-tier permissions** — signing off a tier needs `manage` (see
   [Users and access levels](#users-and-access-levels)), but which manager
-  may sign which tier is not enforced: approver names are still free-text
-  signature lines, and nothing stops a manager recording any name at any
-  tier.
+  may sign which tier is not enforced: any `manage` holder may decide any
+  tier, within the four-eyes rule above.
 - **Emailing RFQs or POs to suppliers** — inviting records intent,
   quotes are entered by your staff. No SMTP, no supplier portal; this
   module has zero external services.

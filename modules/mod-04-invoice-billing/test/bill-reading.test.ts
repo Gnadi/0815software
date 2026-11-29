@@ -161,6 +161,16 @@ describe('reading a supplier invoice into the bill form', () => {
     await request(app).post('/api/bills/read').set('Cookie', CLERK).send({}).expect(422);
   });
 
+  it('parses nothing of a large body before the session gate', async () => {
+    // Malformed on purpose: a parser that ran would answer 400 (or 413 past
+    // the limit); the gate must answer first.
+    const junk = '{"content_base64":"' + 'x'.repeat(2 * 1024 * 1024);
+    for (const path of ['/api/bills/read', '/api/Bills/read/']) {
+      await request(app).post(path).set('Content-Type', 'application/json').send(junk).expect(401);
+    }
+    await request(app).post('/api/bills/read').set('Content-Type', 'application/json').send('{' + 'x'.repeat(15 * 1024 * 1024)).expect(401);
+  });
+
   it('takes a scan-sized document on this route, and only here', async () => {
     const scan = Buffer.alloc(4 * 1024 * 1024, 0xff).toString('base64');
     await request(app).post('/api/bills/read').set('Cookie', CLERK).send({ content_base64: scan }).expect(200);

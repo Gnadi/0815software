@@ -482,10 +482,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       return;
     }
     const { ids } = batch;
-    const info = db
-      .prepare(`DELETE FROM "${resource.name}" WHERE id IN (${ids.map(() => '?').join(',')})`)
-      .run(...ids);
-    res.json({ ok: true, deleted: info.changes });
+    const marks = ids.map(() => '?').join(',');
+    // Which of the ids existed, read in the same transaction as the delete: one
+    // audit event per row actually removed, as a single delete records it —
+    // not one per id asked for, and not one for the whole batch.
+    const deleted = db.transaction(() => {
+      const found = db.prepare(`SELECT id FROM "${resource.name}" WHERE id IN (${marks})`).all(...ids) as { id: number }[];
+      db.prepare(`DELETE FROM "${resource.name}" WHERE id IN (${marks})`).run(...ids);
+      return found.map((r) => r.id);
+    })();
+    const actor = actorOf(res, auth);
+    for (const id of deleted) void platform.audit({ actor, action: `${resource.name}.deleted`, resource: `${resource.name}:${id}` });
+    res.json({ ok: true, deleted: deleted.length });
   });
 
   // ── Static client (production build) ─────────────────────────────────

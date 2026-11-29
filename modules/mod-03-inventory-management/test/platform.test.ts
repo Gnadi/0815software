@@ -38,6 +38,29 @@ describe('PS-07 audit integration', () => {
     expect(events[0]!.action).toBe('product.created');
   });
 
+  it('names the person on every product, transfer and purchase-order write', async () => {
+    const events: AuditInfo[] = [];
+    const app = appWith({ async audit(info) { events.push(info); } });
+    const c = await cookie(app);
+    const pid = (sku: string) => (db.prepare('SELECT id FROM products WHERE sku = ?').get(sku) as { id: number }).id;
+    const created = await request(app).post('/api/products').set('Cookie', c).send({ sku: 'TS-9002', name: 'W', unit: 'pcs', reorder_point: 1 }).expect(201);
+    await request(app).put(`/api/products/${created.body.id}`).set('Cookie', c).send({ sku: 'TS-9002', name: 'W2', unit: 'pcs', reorder_point: 2 }).expect(200);
+    await request(app).delete(`/api/products/${created.body.id}`).set('Cookie', c).expect(200);
+    await request(app).post('/api/transfers').set('Cookie', c).send({ product_id: pid('CB-5001'), from_warehouse_id: 1, to_warehouse_id: 3, quantity: 1 }).expect(201);
+    const po = await request(app).post('/api/purchase-orders').set('Cookie', c).send({ supplier_id: 1, lines: [{ product_id: pid('AC-4002'), quantity: 2 }] }).expect(201);
+    await request(app).post(`/api/purchase-orders/${po.body.id}/order`).set('Cookie', c).expect(200);
+    await request(app).post(`/api/purchase-orders/${po.body.id}/receive`).set('Cookie', c).send({ warehouse_id: 1, lines: [{ line_id: po.body.lines[0].id, quantity: 2 }] }).expect(200);
+    const draft = await request(app).post('/api/purchase-orders').set('Cookie', c).send({ supplier_id: 1, lines: [{ product_id: pid('AC-4002'), quantity: 1 }] }).expect(201);
+    await request(app).delete(`/api/purchase-orders/${draft.body.id}`).set('Cookie', c).expect(200);
+    await new Promise((r) => setImmediate(r));
+    expect(events.map((e) => e.action)).toEqual([
+      'product.created', 'product.updated', 'product.deleted', 'stock.transfer',
+      'purchase_order.created', 'purchase_order.ordered', 'purchase_order.received',
+      'purchase_order.created', 'purchase_order.deleted',
+    ]);
+    expect(new Set(events.map((e) => e.actor))).toEqual(new Set(['admin']));
+  });
+
   it('is a no-op when AUDIT_URL is unset (standalone)', async () => {
     expect(buildPlatform({})).toBe(noopPlatform);
     const app = createApp({ db, auth });

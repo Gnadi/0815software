@@ -268,9 +268,12 @@ Body:    { "from": "...", "subject": "...", "body": "...",
 ```
 
 - Missing secret header → **401**. Wrong secret → **403**.
-- `in_reply_to` matches a ticket that is **not closed** → the body is
-  appended as a **public** comment (reopening it if resolved), returns
-  `{ ref, action: "appended" }`.
+- `in_reply_to` matches a ticket that is **not closed** → from the
+  requester's address, the body is appended as a **public** comment
+  (reopening it if resolved), returns `{ ref, action: "appended" }`. From
+  anyone else — a reference is easy to guess — it is kept as an
+  **internal** note that neither reaches the status page nor reopens,
+  returns `{ ref, action: "noted" }`: the mailbox poller's rule.
 - Otherwise (no match, unknown ref, or a closed ticket) → a **new** ticket
   is opened at `normal` priority, returns `{ ref, action: "created" }`.
 - `attachments` (optional) — files, as on the web form.

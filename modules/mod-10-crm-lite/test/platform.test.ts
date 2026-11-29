@@ -28,6 +28,30 @@ describe('PS-07 audit integration', () => {
     expect(events.map((e) => e.action)).toContain('company.created');
   });
 
+  it('names the person on company, contact and deal changes', async () => {
+    const events: AuditInfo[] = [];
+    const app = appWith({ ...noopPlatform, async audit(info) { events.push(info); } });
+    const c = await cookie(app);
+    const company = await request(app).post('/api/companies').set('Cookie', c).send({ name: 'Audit Co' }).expect(201);
+    await request(app).put(`/api/companies/${company.body.id}`).set('Cookie', c).send({ name: 'Audit Co.' }).expect(200);
+    const contact = await request(app).post('/api/contacts').set('Cookie', c).send({ name: 'Ada' }).expect(201);
+    await request(app).put(`/api/contacts/${contact.body.id}`).set('Cookie', c).send({ name: 'Ada L.' }).expect(200);
+    await request(app).delete(`/api/contacts/${contact.body.id}`).set('Cookie', c).expect(200);
+    const deal = await request(app).post('/api/deals').set('Cookie', c).send({ title: 'D', company_id: company.body.id, value_cents: 100 }).expect(201);
+    await request(app).put(`/api/deals/${deal.body.id}`).set('Cookie', c).send({ title: 'D2', company_id: company.body.id, value_cents: 200 }).expect(200);
+    await request(app).post(`/api/deals/${deal.body.id}/owner`).set('Cookie', c).send({ owner: 'bo@acme.test' }).expect(200);
+    await request(app).post(`/api/deals/${deal.body.id}/stage`).set('Cookie', c).send({ stage: 'lost' }).expect(200);
+    await request(app).post(`/api/deals/${deal.body.id}/reopen`).set('Cookie', c).send({}).expect(200);
+    await request(app).delete(`/api/deals/${deal.body.id}`).set('Cookie', c).expect(200);
+    await request(app).delete(`/api/companies/${company.body.id}`).set('Cookie', c).expect(200);
+    await new Promise((r) => setImmediate(r));
+    expect(events.map((e) => e.action)).toEqual([
+      'company.created', 'company.updated', 'contact.created', 'contact.updated', 'contact.deleted',
+      'deal.created', 'deal.updated', 'deal.owner_changed', 'deal.stage_changed', 'deal.reopened', 'deal.deleted', 'company.deleted',
+    ]);
+    expect(new Set(events.map((e) => e.actor))).toEqual(new Set(['admin']));
+  });
+
   it('is a no-op when AUDIT_URL is unset (standalone)', async () => {
     expect(buildPlatform({})).toBe(noopPlatform);
     const app = createApp({ db, auth });
