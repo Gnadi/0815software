@@ -159,15 +159,20 @@ export function createTemplate(db: Database.Database, input: TemplateInput, acto
 }
 
 /**
- * Change a template. The start date is fixed once a period has been generated:
- * moving it would re-cut every period, and the history would no longer line up
- * with the drafts it produced.
+ * Change a template. The start date and the interval are fixed once a period
+ * has been generated: changing either would re-cut every period, so the next
+ * run would draft periods overlapping those already invoiced, and the history
+ * would no longer line up with the drafts it produced.
  */
 export function updateTemplate(db: Database.Database, id: number, input: TemplateInput): void {
   const row = templateRow(db, id);
   getCustomer(db, input.customerId);
-  if (input.startDate !== row.start_date && generatedPeriods(db, id).size > 0) {
+  const invoiced = generatedPeriods(db, id).size > 0;
+  if (input.startDate !== row.start_date && invoiced) {
     throw new DomainError(409, 'The start date cannot move once periods have been invoiced — end this one and start a new template');
+  }
+  if (input.interval !== row.interval && invoiced) {
+    throw new DomainError(409, 'The interval cannot change once periods have been invoiced — end this one and start a new template');
   }
   db.prepare(
     `UPDATE recurring_invoices SET name = ?, customer_id = ?, interval = ?, start_date = ?, end_date = ?, active = ?, draft = ? WHERE id = ?`,
