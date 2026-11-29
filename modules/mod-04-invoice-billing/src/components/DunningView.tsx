@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { DunningRow, DunningSettings, FieldError } from '../../shared/types';
 import { Can, useCan } from '../access';
 import { api, ApiError, dunningLetterUrl } from '../api';
-import { fmtDate, fmtEur } from '../format';
+import { centsToInput, fmtDate, fmtEur, parseEurToCents } from '../format';
 
 /**
  * DUNNING — the overdue invoices and which reminder each needs next.
@@ -203,8 +203,15 @@ function LevelsPanel({
 }) {
   const [form, setForm] = useState(settings);
   const [saved, setSaved] = useState('');
+  // The fee as typed: re-rendering it from cents on every keystroke would eat
+  // a half-typed amount. Unparsable text is saved as -1 so the server's 422 is
+  // what the operator sees, instead of a guess ("1.200" read as 1,20 €).
+  const [fees, setFees] = useState(() => settings.levels.map((l) => centsToInput(l.fee_cents)));
 
-  useEffect(() => setForm(settings), [settings]);
+  useEffect(() => {
+    setForm(settings);
+    setFees(settings.levels.map((l) => centsToInput(l.fee_cents)));
+  }, [settings]);
 
   const setLevel = (i: number, patch: Partial<DunningSettings['levels'][number]>) =>
     setForm({ ...form, levels: form.levels.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
@@ -236,8 +243,12 @@ function LevelsPanel({
               className="field__input"
               style={{ width: 90 }}
               disabled={!editable}
-              value={(level.fee_cents / 100).toFixed(2)}
-              onChange={(e) => setLevel(i, { fee_cents: Math.round(Number(e.target.value.replace(',', '.')) * 100) })}
+              value={fees[i] ?? ''}
+              onChange={(e) => {
+                const text = e.target.value;
+                setFees(fees.map((f, j) => (j === i ? text : f)));
+                setLevel(i, { fee_cents: text.trim() === '' ? 0 : (parseEurToCents(text) ?? -1) });
+              }}
             />
           </label>
           <textarea className="field__input" style={{ width: '100%', minHeight: 60 }} disabled={!editable} value={level.text} onChange={(e) => setLevel(i, { text: e.target.value })} />
