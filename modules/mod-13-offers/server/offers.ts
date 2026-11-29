@@ -447,6 +447,13 @@ export function reviseOffer(
   if (offer.status === 'withdrawn') {
     throw new DomainError(409, `${offer.number} was withdrawn and cannot be revised`);
   }
+  // A decided offer is final. Revising an accepted one flipped it to
+  // `superseded`, and its revision could be accepted and invoiced again — the
+  // same work billed twice. Only a sent offer (an expired one included: the
+  // customer may still want it, at a new date) is revised.
+  if (offer.status !== 'sent') {
+    throw new DomainError(409, `${offer.number} was ${offer.status} and cannot be revised — create a new offer instead`);
+  }
   const at = opts.at ?? nowIso();
   const lines = offerLines(db, offer.id);
 

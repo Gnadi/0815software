@@ -70,7 +70,9 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
   const isDraft = offer.status === 'draft';
   const canDecide = offer.status === 'sent'; // not expired (derived), not decided
   const canWithdraw = offer.status === 'sent';
-  const canRevise = ['sent', 'accepted', 'rejected', 'expired'].includes(offer.status);
+  // A decided offer is final (the server refuses too): revising an accepted
+  // one would let its revision be accepted and invoiced a second time.
+  const canRevise = offer.status === 'sent' || offer.status === 'expired';
   const publicUrl =
     offer.public_path !== null ? `${window.location.origin}${offer.public_path}` : null;
 
