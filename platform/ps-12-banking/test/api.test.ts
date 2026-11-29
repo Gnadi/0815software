@@ -304,6 +304,26 @@ describe('verification of payee', () => {
       .expect(422);
     expect(res.body.details[0].field).toBe('vop');
   });
+
+  it('refuses a ceiling that is not a number, rather than reading `true` as 1', async () => {
+    // `Number(true)` is 1: a client bug sending a boolean used to set a
+    // one-transfer ceiling nobody asked for, with a 201.
+    const res = await request(app)
+      .post('/api/connections')
+      .set('Authorization', `Bearer ${session}`)
+      .send({
+        key: 'boolcap',
+        display_name: 'Test Bank',
+        bank_key: 'at-sepa',
+        url: 'https://bank.example/ebics',
+        host_id: bank.hostId,
+        partner_id: 'PARTNER1',
+        user_id: 'USER1',
+        max_transfers: true,
+      })
+      .expect(422);
+    expect(res.body.details[0].field).toBe('max_transfers');
+  });
 });
 
 // ── Distributed signature ─────────────────────────────────────────────

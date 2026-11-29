@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -141,18 +141,6 @@ function queryInt(req: Request, name: string, min: number, max: number): number 
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new DomainError(422, 'Validation failed', [{ field: name, message: `must be an integer ${min}..${max}` }]);
-  }
-  return value;
-}
-
-function optionalInt(source: Record<string, unknown>, field: string, min: number, max: number): number | undefined {
-  const raw = source[field];
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new DomainError(422, 'Validation failed', [
-      { field, message: `must be a whole number between ${min} and ${max}` },
-    ]);
   }
   return value;
 }
@@ -646,6 +634,7 @@ export function createApp(opts: AppOptions): express.Express {
         { field: 'btf', message: 'is required — name what to fetch on every tick' },
       ]);
     }
+    const lookbackDays = optionalInt(b, 'lookback_days', 1, 3650);
     res.status(201).json(
       addSubscription(
         db,
@@ -653,9 +642,7 @@ export function createApp(opts: AppOptions): express.Express {
         {
           btf,
           ...(typeof b.label === 'string' ? { label: b.label.slice(0, 120) } : {}),
-          ...(optionalInt(b, 'lookback_days', 1, 3650) === undefined
-            ? {}
-            : { lookbackDays: optionalInt(b, 'lookback_days', 1, 3650) as number }),
+          ...(lookbackDays === undefined ? {} : { lookbackDays }),
           ...(b.enabled === false ? { enabled: false } : {}),
         },
         now,
