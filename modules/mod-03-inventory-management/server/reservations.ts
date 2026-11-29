@@ -85,11 +85,25 @@ function toReservation(db: Database.Database, row: Row): Reservation {
   };
 }
 
-/** Still reserved per product over all warehouses — for the stock overview. */
+/**
+ * Still reserved per product over all warehouses — for the stock overview.
+ * One grouped query for every open reservation rather than `issuedFor` per
+ * row; the join is the one `issuedFor` makes, keyed by the reservation.
+ */
 export function reservedByProduct(db: Database.Database): Map<number, number> {
-  const rows = db.prepare('SELECT * FROM reservations WHERE released_at IS NULL').all() as Row[];
+  const rows = db
+    .prepare(
+      `SELECT r.product_id, r.quantity,
+              (SELECT COALESCE(-SUM(m.quantity), 0)
+                 FROM goods_issues g
+                 JOIN movements m ON m.type = 'goods_issue' AND m.reference = g.reference AND m.warehouse_id = g.warehouse_id
+                                 AND m.created_at = g.created_at AND m.note = g.source || ' · ' || g.actor
+                WHERE g.source = r.source AND g.order_reference = r.reference AND m.product_id = r.product_id AND g.warehouse_id = r.warehouse_id) AS issued
+         FROM reservations r WHERE r.released_at IS NULL`,
+    )
+    .all() as { product_id: number; quantity: number; issued: number }[];
   const out = new Map<number, number>();
-  for (const row of rows) out.set(row.product_id, round3((out.get(row.product_id) ?? 0) + openOf(db, row)));
+  for (const row of rows) out.set(row.product_id, round3((out.get(row.product_id) ?? 0) + round3(Math.max(0, row.quantity - round3(row.issued)))));
   return out;
 }
 
