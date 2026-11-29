@@ -365,7 +365,10 @@ Every saved chart has a stable, HMAC-signed embed URL:
 /embed/chart/:id?token=<hmac(secret, "embed:chart:<id>")>
 ```
 
-`GET /api/charts/:id/embed` returns the `path`. The embed route renders
+`GET /api/charts/:id/embed` returns the `path`; it needs `edit`, since
+the URL it hands out shows the chart to anyone who has it, with no
+session and no expiry (a viewer sees the chart but no embed URL). The
+embed route renders
 the chart's SVG **with no session** — that's the point, it goes in a
 dashboard or wiki iframe:
 
