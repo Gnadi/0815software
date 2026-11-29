@@ -449,25 +449,13 @@ export function deleteDraft(db: Database.Database, id: number): void {
 }
 
 /**
- * Finalize ("send") a draft: assign the next gapless sequential number
- * for the issue year and flip to `sent` — atomically, in ONE transaction.
- * The per-year counter row is the single source of numbers; because the
- * read-increment-assign happens inside a SQLite transaction (and
- * better-sqlite3 serializes writes), two finalizations can never draw
- * the same number and no number is ever skipped.
+ * Everything that can refuse a finalization, without drawing a number.
+ * The API runs it BEFORE asking PS-10 for one: a number drawn there is gone
+ * whether it is used or not, so a refusal after the draw would leave a gap in
+ * a sequence the law wants gapless. finalizeInvoice runs it again, after the
+ * draw, because the draft may have changed while the request waited.
  */
-export function finalizeInvoice(
-  db: Database.Database,
-  id: number,
-  issueDate?: string,
-  numberOverride?: string,
-  /**
-   * Freezes the seller and the buyer into the invoice in the same transaction
-   * that numbers it (server/einvoice-data.ts). Optional so tests that only care
-   * about numbering can leave it out; the API always passes it.
-   */
-  freeze?: (invoiceId: number) => void,
-): { number: string; issue_date: string; due_date: string } {
+export function assertFinalizable(db: Database.Database, id: number): InvoiceStoredRow {
   const invoice = getInvoice(db, id);
   if (invoice.status !== 'draft') {
     throw new DomainError(409, `Only drafts can be finalized (status: ${invoice.status})`);
@@ -493,6 +481,30 @@ export function finalizeInvoice(
   );
   if (imprecise.length > 0) throw new DomainError(422, 'Validation failed', imprecise);
 
+  return invoice;
+}
+
+/**
+ * Finalize ("send") a draft: assign the next gapless sequential number
+ * for the issue year and flip to `sent` — atomically, in ONE transaction.
+ * The per-year counter row is the single source of numbers; because the
+ * read-increment-assign happens inside a SQLite transaction (and
+ * better-sqlite3 serializes writes), two finalizations can never draw
+ * the same number and no number is ever skipped.
+ */
+export function finalizeInvoice(
+  db: Database.Database,
+  id: number,
+  issueDate?: string,
+  numberOverride?: string,
+  /**
+   * Freezes the seller and the buyer into the invoice in the same transaction
+   * that numbers it (server/einvoice-data.ts). Optional so tests that only care
+   * about numbering can leave it out; the API always passes it.
+   */
+  freeze?: (invoiceId: number) => void,
+): { number: string; issue_date: string; due_date: string } {
+  const invoice = assertFinalizable(db, id);
   const issue = issueDate ?? todayIso();
   const year = Number(issue.slice(0, 4));
   const due = addDays(issue, invoice.payment_terms_days);

@@ -65,6 +65,7 @@ import {
   customerLedger,
   deleteDraft,
   DomainError,
+  assertFinalizable,
   finalizeInvoice,
   getCustomer,
   getInvoice,
@@ -941,7 +942,18 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json(invoiceDetail(db, Number(req.params.id)));
   });
 
+  // Drafts waiting for a PS-10 number. A second finalize of the same draft (a
+  // double-click) would draw a second number and then be refused — a gap — and
+  // an edit or delete meanwhile would make the first one refused after its
+  // draw. Both are turned away before they can cost a number. In-process is
+  // enough: one module instance owns its SQLite file.
+  const finalizing = new Set<number>();
+  const assertNotFinalizing = (id: number) => {
+    if (finalizing.has(id)) throw new DomainError(409, 'This draft is being sent — try again in a moment');
+  };
+
   app.put('/api/invoices/:id', (req, res) => {
+    assertNotFinalizing(Number(req.params.id));
     const draft = validateDraft(body(req));
     assertSellerRates(draft.lines.map((l) => l.vatRate), (i) => `lines[${i}].vat_rate`);
     updateDraft(db, Number(req.params.id), draft);
@@ -949,6 +961,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   });
 
   app.delete('/api/invoices/:id', (req, res) => {
+    assertNotFinalizing(Number(req.params.id));
     deleteDraft(db, Number(req.params.id));
     res.json({ ok: true });
   });
@@ -959,17 +972,27 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (errors.length > 0) fail(errors);
     // Every path to an issued invoice passes here — a draft from an imported
     // offer included — so the seller's rates are checked once more at issue.
-    const pending = invoiceDetail(db, Number(req.params.id));
-    if (pending.status === 'draft') {
-      assertSellerRates(pending.lines.map((l) => l.vat_rate), (i) => `lines[${i}].vat_rate`);
-      // The customer's e-invoice format must render from what is about to be
-      // frozen — checked before a number is drawn, so a refusal costs none.
-      assertIssuable(db, pending.id, seller, issueDate ?? undefined);
-    }
+    const id = Number(req.params.id);
+    assertNotFinalizing(id);
+    // Every refusal happens before a number is drawn, so a refusal costs none:
+    // status, lines and quantities first, then the seller's rates and the
+    // customer's e-invoice format against what is about to be frozen.
+    assertFinalizable(db, id);
+    const pending = invoiceDetail(db, id);
+    assertSellerRates(pending.lines.map((l) => l.vat_rate), (i) => `lines[${i}].vat_rate`);
+    assertIssuable(db, pending.id, seller, issueDate ?? undefined);
     // When PS-10 Number is configured, source the invoice number from it
     // (authoritative, gapless); otherwise the local per-year counter assigns it.
-    const numberOverride = await platform.nextInvoiceNumber();
-    finalizeInvoice(db, Number(req.params.id), issueDate ?? undefined, numberOverride ?? undefined, (invoiceId) =>
+    finalizing.add(id);
+    let numberOverride: string | null;
+    try {
+      numberOverride = await platform.nextInvoiceNumber();
+    } finally {
+      finalizing.delete(id);
+    }
+    // Checked again (inside finalizeInvoice) after the wait; nothing above can
+    // have changed the draft meanwhile, so this only fires on a real conflict.
+    finalizeInvoice(db, id, issueDate ?? undefined, numberOverride ?? undefined, (invoiceId) =>
       freezeParties(db, invoiceId, seller),
     );
     const detail = invoiceDetail(db, Number(req.params.id));
