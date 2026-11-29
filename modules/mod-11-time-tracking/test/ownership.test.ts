@@ -68,6 +68,17 @@ describe('an editor records only their own time', () => {
     await request(app).post('/api/timesheets/submit').set('Cookie', annaEdits()).send({ employee_id: anna, week_start: WEEK }).expect(200);
   });
 
+  it('a manager does not decide their own week — someone else does', async () => {
+    const annaManages = as('manage', 'anna@0815software.example');
+    await request(app).post('/api/entries').set('Cookie', annaManages).send(entry(anna)).expect(201);
+    await request(app).post('/api/timesheets/submit').set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(200);
+    for (const path of ['/api/timesheets/approve', '/api/timesheets/reject']) {
+      const own = await request(app).post(path).set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(403);
+      expect(own.body.error).toBe('Nobody decides their own timesheet');
+    }
+    await request(app).post('/api/timesheets/approve').set('Cookie', as('manage', 'bob@0815software.example')).send({ employee_id: anna, week_start: WEEK }).expect(200);
+  });
+
   it('is told, not guessed, when no employee carries their email', async () => {
     const res = await request(app).post('/api/entries').set('Cookie', as('edit', 'stranger@example')).send(entry(anna)).expect(403);
     expect(res.body.error).toMatch(/No employee record carries stranger@example/);
