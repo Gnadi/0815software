@@ -249,7 +249,8 @@ function addEvent(
 }
 
 /** Create a draft. Drafts have NO number — numbering happens at finalization. */
-export function createDraft(db: Database.Database, input: OfferInput): number {
+/** `actor` is the person creating it (rule 4) — there is no default to fall back on. */
+export function createDraft(db: Database.Database, input: OfferInput, actor: string): number {
   getCustomer(db, input.customerId);
   const at = input.createdAt ?? nowIso();
   return db.transaction(() => {
@@ -269,7 +270,7 @@ export function createDraft(db: Database.Database, input: OfferInput): number {
       );
     const offerId = Number(info.lastInsertRowid);
     writeLines(db, offerId, input.lines);
-    addEvent(db, offerId, 'created', 'admin', null, at);
+    addEvent(db, offerId, 'created', actor, null, at);
     return offerId;
   })();
 }
@@ -310,7 +311,8 @@ export interface FinalizeOptions {
   sentDate?: string;
   /** Timestamp recorded on sent_at and the "sent" event. Defaults to noon of sentDate. */
   at?: string;
-  actor?: string;
+  /** The person sending it (rule 4). */
+  actor: string;
 }
 
 /**
@@ -324,7 +326,7 @@ export interface FinalizeOptions {
 export function finalizeOffer(
   db: Database.Database,
   id: number,
-  opts: FinalizeOptions = {},
+  opts: FinalizeOptions,
 ): { number: string; sent_at: string } {
   const offer = getOffer(db, id);
   if (offer.status !== 'draft') {
@@ -362,7 +364,7 @@ export function finalizeOffer(
       at,
       id,
     );
-    addEvent(db, id, 'sent', opts.actor ?? 'admin', null, at);
+    addEvent(db, id, 'sent', opts.actor, null, at);
     return { number, sent_at: at };
   })();
 }
@@ -375,7 +377,7 @@ export function withdrawOffer(
   db: Database.Database,
   id: number,
   reason: string | null,
-  opts: { actor?: string; at?: string; today?: string } = {},
+  opts: { actor: string; at?: string; today?: string },
 ): void {
   const offer = getOffer(db, id);
   const today = opts.today ?? todayIso();
@@ -385,11 +387,12 @@ export function withdrawOffer(
   }
   const at = opts.at ?? nowIso();
   db.prepare("UPDATE offers SET status = 'withdrawn' WHERE id = ?").run(id);
-  addEvent(db, id, 'withdrawn', opts.actor ?? 'admin', reason, at);
+  addEvent(db, id, 'withdrawn', opts.actor, reason, at);
 }
 
 export interface DecisionOptions {
-  actor?: string;
+  /** The person deciding, or 'customer' on the public link (rule 4). */
+  actor: string;
   note?: string | null;
   at?: string;
   today?: string;
@@ -406,7 +409,7 @@ export function decideOffer(
   db: Database.Database,
   id: number,
   decision: 'accepted' | 'rejected',
-  opts: DecisionOptions = {},
+  opts: DecisionOptions,
 ): void {
   const offer = getOffer(db, id);
   const today = opts.today ?? todayIso();
@@ -422,7 +425,7 @@ export function decideOffer(
   }
   const at = opts.at ?? nowIso();
   db.prepare('UPDATE offers SET status = ? WHERE id = ?').run(decision, id);
-  addEvent(db, id, decision, opts.actor ?? 'admin', opts.note ?? null, at);
+  addEvent(db, id, decision, opts.actor, opts.note ?? null, at);
 }
 
 /**
@@ -435,7 +438,7 @@ export function decideOffer(
 export function reviseOffer(
   db: Database.Database,
   id: number,
-  opts: { actor?: string; at?: string } = {},
+  opts: { actor: string; at?: string },
 ): number {
   const offer = getOffer(db, id);
   if (offer.status === 'draft') {
@@ -476,9 +479,9 @@ export function reviseOffer(
         discountPercent: l.discount_percent,
       })),
     );
-    addEvent(db, newId, 'created', opts.actor ?? 'admin', `Revision of ${offer.number}`, at);
+    addEvent(db, newId, 'created', opts.actor, `Revision of ${offer.number}`, at);
     db.prepare("UPDATE offers SET status = 'superseded' WHERE id = ?").run(offer.id);
-    addEvent(db, offer.id, 'superseded', opts.actor ?? 'admin', 'Replaced by a revision', at);
+    addEvent(db, offer.id, 'superseded', opts.actor, 'Replaced by a revision', at);
     return newId;
   })();
 }

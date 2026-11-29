@@ -619,7 +619,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.post('/api/offers', (req, res) => {
-    const offerId = createDraft(db, { ...validateOffer(body(req)), createdAt: stamp() });
+    const offerId = createDraft(db, { ...validateOffer(body(req)), createdAt: stamp() }, actorOf(res, auth));
     res.status(201).json(offerDetail(db, offerId, detailCtx()));
   });
 
@@ -657,7 +657,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     // way twice. Resolving here as well would need a local row that does not
     // exist yet — so the link is completed below, off the request path, exactly
     // as POST /api/customers does it.
-    const result = importTransfer(db, transfer, { today: today(), createdAt: stamp() });
+    const result = importTransfer(db, transfer, { today: today(), createdAt: stamp(), actor: actorOf(res, auth) });
     const customer = getCustomer(db, result.customerId);
     if (customer.party_id === null) {
       void platform
@@ -707,7 +707,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.post('/api/offers/:id/send', (req, res) => {
-    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp() });
+    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp(), actor: actorOf(res, auth) });
     const sent = offerDetail(db, Number(req.params.id), detailCtx());
     const cust = db.prepare('SELECT c.email AS email FROM offers o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?').get(Number(req.params.id)) as { email: string | null } | undefined;
     void platform.audit({ actor: actorOf(res, auth), action: 'offer.sent', resource: `offer:${req.params.id}` });
@@ -723,7 +723,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     const errors: FieldError[] = [];
     const reason = optText(body(req).reason, 'reason', errors, 300);
     if (errors.length > 0) fail(errors);
-    withdrawOffer(db, Number(req.params.id), reason, { today: today(), at: stamp() });
+    withdrawOffer(db, Number(req.params.id), reason, { today: today(), at: stamp(), actor: actorOf(res, auth) });
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
@@ -731,7 +731,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     const errors: FieldError[] = [];
     const note = optText(body(req).note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
-    decideOffer(db, Number(req.params.id), 'accepted', { actor: 'admin', note, today: today(), at: stamp() });
+    decideOffer(db, Number(req.params.id), 'accepted', { actor: actorOf(res, auth), note, today: today(), at: stamp() });
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
@@ -739,12 +739,12 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     const errors: FieldError[] = [];
     const note = optText(body(req).note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
-    decideOffer(db, Number(req.params.id), 'rejected', { actor: 'admin', note, today: today(), at: stamp() });
+    decideOffer(db, Number(req.params.id), 'rejected', { actor: actorOf(res, auth), note, today: today(), at: stamp() });
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
   app.post('/api/offers/:id/revise', (req, res) => {
-    const newId = reviseOffer(db, Number(req.params.id), { at: stamp() });
+    const newId = reviseOffer(db, Number(req.params.id), { at: stamp(), actor: actorOf(res, auth) });
     res.status(201).json(offerDetail(db, newId, detailCtx()));
   });
 
