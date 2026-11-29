@@ -353,16 +353,45 @@ export function returnToDraft(db: Database.Database, id: number): void {
 
 export interface DecisionInput {
   tier: number;
+  /** Who decides — the signed-in person (`actorOf`), never a typed name. */
   approver: string;
   note: string | null;
   at?: string;
+  /**
+   * Four eyes: refuse the submitter approving their own PO and one person
+   * approving two tiers of one submission. Off only for the standalone local
+   * admin — a single shared login every operator uses, where the rule would
+   * compare the account with itself and leave no PO above tier 1 approvable.
+   */
+  separationOfDuties?: boolean;
+}
+
+const samePerson = (a: string | null | undefined, b: string): boolean =>
+  (a ?? '').trim().toLowerCase() === b.trim().toLowerCase();
+
+/** The four-eyes rule for an approval (see DecisionInput.separationOfDuties). */
+function assertSeparateApprover(db: Database.Database, po: PoStoredRow, approver: string): void {
+  const sub = db
+    .prepare('SELECT submitted_by FROM po_submissions WHERE po_id = ? AND submission_no = ?')
+    .get(po.id, po.submission_no) as { submitted_by: string | null } | undefined;
+  if (samePerson(sub?.submitted_by, approver)) {
+    throw new DomainError(409, `${po.number} was submitted by ${approver} — nobody approves their own purchase order`);
+  }
+  const earlier = db
+    .prepare("SELECT tier, approver FROM approvals WHERE po_id = ? AND submission_no = ? AND decision = 'approved'")
+    .all(po.id, po.submission_no) as { tier: number; approver: string }[];
+  const own = earlier.find((a) => samePerson(a.approver, approver));
+  if (own) {
+    throw new DomainError(409, `${approver} already approved tier ${own.tier} of ${po.number} — each tier needs a different person`);
+  }
 }
 
 /**
  * Record a tier approval. Strictly in tier order: every required tier
  * below this one must already hold an active approval, otherwise 422.
  * Approving a tier the total does not require is 422; approving the
- * same tier twice is 409. Rows are appended, never mutated.
+ * same tier twice is 409, and so (four eyes) is the submitter approving or
+ * one person approving a second tier. Rows are appended, never mutated.
  */
 export function approvePo(db: Database.Database, id: number, input: DecisionInput): void {
   const po = getPo(db, id);
@@ -392,6 +421,7 @@ export function approvePo(db: Database.Database, id: number, input: DecisionInpu
         },
       ]);
     }
+    if (input.separationOfDuties !== false) assertSeparateApprover(db, po, input.approver);
     db.prepare(
       `INSERT INTO approvals (po_id, submission_no, tier, decision, approver, note, created_at)
        VALUES (?, ?, ?, 'approved', ?, ?, ?)`,
@@ -404,7 +434,8 @@ export function approvePo(db: Database.Database, id: number, input: DecisionInpu
  * draft, which voids every approval of this submission by derivation —
  * the rows themselves are retained forever (append-only). Any required
  * tier that has not already approved may reject; approvals so far are
- * lost either way.
+ * lost either way. Rejecting is not held to four eyes: stopping a PO —
+ * even one's own — only ever sends it back to draft.
  */
 export function rejectPo(db: Database.Database, id: number, input: DecisionInput): void {
   const po = getPo(db, id);

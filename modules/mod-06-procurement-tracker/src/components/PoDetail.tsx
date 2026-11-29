@@ -22,7 +22,6 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
   const [error, setError] = useState('');
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [approver, setApprover] = useState('');
   const [decisionNote, setDecisionNote] = useState('');
   const [arriving, setArriving] = useState<Record<number, string>>({});
   const [receivedOn, setReceivedOn] = useState('');
@@ -69,13 +68,11 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
   function decide(kind: 'approve' | 'reject', event: FormEvent) {
     event.preventDefault();
     if (!po || po.next_tier === null) return;
-    const values = { tier: po.next_tier, approver, note: decisionNote.trim() || null };
+    // The server records whoever is signed in as the approver.
+    const values = { tier: po.next_tier, note: decisionNote.trim() || null };
     void run(
       () => (kind === 'approve' ? api.approvePo(po.id, values) : api.rejectPo(po.id, values)),
-      () => {
-        setApprover('');
-        setDecisionNote('');
-      },
+      () => setDecisionNote(''),
     );
   }
 
@@ -412,27 +409,17 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
             <span className="receive-bar__hint mono">
               NEXT: TIER {po.next_tier} · {tierLabel(po.next_tier).toUpperCase()}
             </span>
-            <label className="field">
-              <span className="field__label mono">
-                APPROVER NAME <span className="field__req">*</span>
-              </span>
-              <input
-                className="field__input receive-input"
-                value={approver}
-                onChange={(e) => setApprover(e.target.value)}
-              />
-            </label>
             <label className="field" style={{ minWidth: 220 }}>
               <span className="field__label mono">NOTE</span>
               <input className="field__input" value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)} />
             </label>
-            <button className="btn btn--primary" type="submit" disabled={busy || !approver.trim()}>
+            <button className="btn btn--primary" type="submit" disabled={busy}>
               APPROVE TIER {po.next_tier} →
             </button>
             <button
               className="btn btn--danger"
               type="button"
-              disabled={busy || !approver.trim()}
+              disabled={busy}
               onClick={(e) => decide('reject', e)}
             >
               REJECT
