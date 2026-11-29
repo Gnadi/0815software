@@ -528,6 +528,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       values.barcode,
       req.params.id,
     );
+    void platform.audit({ actor: actorOf(res, auth), action: 'product.updated', resource: `product:${req.params.id}`, after: values });
     res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id));
   });
 
@@ -544,6 +545,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(409, 'Product has ledger movements or purchase order lines and cannot be deleted');
     }
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
+    void platform.audit({ actor: actorOf(res, auth), action: 'product.deleted', resource: `product:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -587,6 +589,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
 
     const result = transfer(db, { productId, fromWarehouseId, toWarehouseId, quantity: qty, reference, note });
+    void platform.audit({ actor: actorOf(res, auth), action: 'stock.transfer', resource: `product:${productId}`, metadata: { from_warehouse_id: fromWarehouseId, to_warehouse_id: toWarehouseId, quantity: qty } });
     res.status(201).json({ ok: true, ...result });
   });
 
@@ -608,6 +611,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
 
     const poId = createPurchaseOrder(db, { supplierId, lines });
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.created', resource: `purchase_order:${poId}` });
     res.status(201).json(purchaseOrderDetail(db, poId));
   });
 
@@ -617,6 +621,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.post('/api/purchase-orders/:id/order', (req, res) => {
     markOrdered(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.ordered', resource: `purchase_order:${req.params.id}` });
     res.json(purchaseOrderDetail(db, Number(req.params.id)));
   });
 
@@ -635,11 +640,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
 
     receivePurchaseOrder(db, Number(req.params.id), { warehouseId, lines });
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.received', resource: `purchase_order:${req.params.id}`, metadata: { warehouse_id: warehouseId, lines } });
     res.json(purchaseOrderDetail(db, Number(req.params.id)));
   });
 
   app.delete('/api/purchase-orders/:id', (req, res) => {
     deleteDraft(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.deleted', resource: `purchase_order:${req.params.id}` });
     res.json({ ok: true });
   });
 
