@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -142,7 +142,8 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ buckets: listBuckets(db) });
   });
   app.get('/api/objects/:bucket', requireCaller, (req, res) => {
-    res.json({ objects: listObjects(db, req.params.bucket as string) });
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    res.json({ ...listObjects(db, req.params.bucket as string, { limit, offset }), limit, offset });
   });
 
   // ── Objects ────────────────────────────────────────────────────────
