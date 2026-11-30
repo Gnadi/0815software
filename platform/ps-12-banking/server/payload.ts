@@ -17,8 +17,9 @@ import type { BtfInput, FieldError } from '../shared/types.js';
  *   *before* anything is signed, and they live inside the file.
  *
  * So the compromise is narrow and stated: when the BTF says the message is
- * `pain.001`, this file reads exactly four things out of it — MsgId, number of
- * transactions, total, currency. The count and the total are COUNTED and ADDED
+ * `pain.001` (credit transfers) or `pain.008` (direct debits), this file reads
+ * exactly four things out of it — MsgId, number of transactions, total,
+ * currency. The count and the total are COUNTED and ADDED
  * from the transactions themselves, never taken from the header: `NbOfTxs` and
  * `CtrlSum` are the file's claims about itself, and a ceiling checked against
  * a claim is no ceiling. Anything else stays opaque, and its
@@ -55,9 +56,25 @@ export interface PayloadFacts {
   currencyCount: number;
   /** True when this was read as an ISO 20022 message rather than as bytes. */
   inspected: boolean;
+  /** What the transactions are, for a message a human reads; null when opaque. */
+  noun: 'transfers' | 'direct debits' | null;
 }
 
 const PAIN_NS_PREFIX = 'urn:iso:std:iso:20022:tech:xsd:';
+
+/**
+ * Where the two payment initiations keep what is measured.
+ *
+ * The shapes differ in one place that matters: a credit transfer wraps its
+ * amount in `Amt` (which may instead hold an `EqvtAmt`), a direct debit carries
+ * `InstdAmt` directly on the transaction. Reading a pain.008 by the pain.001
+ * path finds no amounts at all, which is why every direct debit used to be
+ * refused as unreadable.
+ */
+const PAIN_MESSAGES = {
+  'pain.001': { document: 'CstmrCdtTrfInitn', transaction: 'CdtTrfTxInf', amount: ['Amt', 'InstdAmt'], noun: 'transfers' },
+  'pain.008': { document: 'CstmrDrctDbtInitn', transaction: 'DrctDbtTxInf', amount: ['InstdAmt'], noun: 'direct debits' },
+} as const;
 
 export function sha256Hex(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
@@ -82,9 +99,16 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
     currencyCount: 0,
     mismatches: [],
     inspected: false,
+    noun: null,
   };
 
-  if (!btf.msg_name.toLowerCase().startsWith('pain.001')) return opaque;
+  const name = btf.msg_name.toLowerCase();
+  const shape = name.startsWith('pain.001')
+    ? PAIN_MESSAGES['pain.001']
+    : name.startsWith('pain.008')
+      ? PAIN_MESSAGES['pain.008']
+      : null;
+  if (shape === null) return opaque;
 
   let root;
   try {
@@ -95,8 +119,12 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
   if (root.uri === null || !root.uri.startsWith(PAIN_NS_PREFIX)) return opaque;
 
   const ns = root.uri;
-  const header = at(root, ns, 'CstmrCdtTrfInitn', 'GrpHdr');
-  if (header === null) return opaque;
+  // A document of the other kind than the BTF names has no such element and
+  // stays opaque — refused when ceilings are set, rather than measured by the
+  // wrong rules.
+  const document = at(root, ns, shape.document);
+  const header = document === null ? null : at(document, ns, 'GrpHdr');
+  if (document === null || header === null) return opaque;
 
   const msgId = textOf(at(header, ns, 'MsgId')).trim();
 
@@ -117,8 +145,8 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
   const mismatches: string[] = [];
   let txCount = 0;
   let amountMinor: number | null = 0;
-  for (const block of childrenOf(at(root, ns, 'CstmrCdtTrfInitn')!, ns, 'PmtInf')) {
-    const { count, total } = tally(childrenOf(block, ns, 'CdtTrfTxInf'), ns);
+  for (const block of childrenOf(document, ns, 'PmtInf')) {
+    const { count, total } = tally(childrenOf(block, ns, shape.transaction), ns, shape.amount);
     const label = `payment block ${textOf(at(block, ns, 'PmtInfId')).trim() || '(no PmtInfId)'}`;
     compareStated(block, ns, label, count, total, mismatches);
     txCount += count;
@@ -136,13 +164,18 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
     currencyCount: currencies.size,
     mismatches,
     inspected: true,
+    noun: shape.noun,
   };
 }
 
-function tally(transactions: XmlElement[], ns: string): { count: number; total: number | null } {
+function tally(
+  transactions: XmlElement[],
+  ns: string,
+  path: readonly string[],
+): { count: number; total: number | null } {
   let total: number | null = 0;
   for (const tx of transactions) {
-    const amount = parseDecimalToMinor(textOf(at(tx, ns, 'Amt', 'InstdAmt')));
+    const amount = parseDecimalToMinor(textOf(at(tx, ns, ...path)));
     total = total === null || amount === null ? null : total + amount;
   }
   return { count: transactions.length, total };
@@ -210,6 +243,12 @@ export interface Ceilings {
  * An UNREADABLE payload is refused when ceilings are set, and that is
  * deliberate: "I could not tell how much this is" is not a reason to send it.
  * The caller's way out is a BTF that names what the file is.
+ *
+ * A direct debit file is held to the SAME two limits as a transfer file. Its
+ * money flows in, but the signature still authorises it: a leaked module token
+ * collecting an unbounded sum from the creditor's customers costs returns,
+ * eight weeks of refund claims and the creditor identifier's standing. A
+ * connection's ceiling is "the most one signed file may move", either way.
  */
 export function checkCeilings(facts: PayloadFacts, ceilings: Ceilings): FieldError[] {
   const problems: FieldError[] = [];
@@ -259,7 +298,7 @@ export function checkCeilings(facts: PayloadFacts, ceilings: Ceilings): FieldErr
   } else if (facts.txCount > ceilings.maxTransfers) {
     problems.push({
       field: 'payload_base64',
-      message: `the file holds ${facts.txCount} transfers, over this connection’s limit of ${ceilings.maxTransfers}`,
+      message: `the file holds ${facts.txCount} ${facts.noun ?? 'transactions'}, over this connection’s limit of ${ceilings.maxTransfers}`,
     });
   }
 

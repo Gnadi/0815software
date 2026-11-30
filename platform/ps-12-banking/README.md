@@ -225,14 +225,24 @@ would file a refused payment under one that reads as success.
 
 The service is payload-agnostic — a caller hands over bytes, a BTF and a key.
 But "at most once" needs the file's identity and "ceilings hold" needs its
-amount, and both live inside it. So when the BTF says `pain.001`, exactly four
-things are read: `MsgId`, the transaction count, the total, currency. The
-count and the total are **counted and added from the `CdtTrfTxInf`
-transactions** (digit by digit, no floats) — never taken from `NbOfTxs` or
-`CtrlSum`, which are the file's claims about itself. A file whose group header,
-or any payment block, states a count or sum its transactions do not add up to
-is refused with a 422, and the ceilings are held against the counted figures
-(`test/orders.test.ts`, "ceilings are held against the transactions").
+amount, and both live inside it. So when the BTF says `pain.001` or
+`pain.008`, exactly four things are read: `MsgId`, the transaction count, the
+total, currency. The count and the total are **counted and added from the
+transactions** — `CdtTrfTxInf/Amt/InstdAmt` in a credit transfer,
+`DrctDbtTxInf/InstdAmt` in a direct debit (digit by digit, no floats) — never
+taken from `NbOfTxs` or `CtrlSum`, which are the file's claims about itself. A
+file whose group header, or any payment block, states a count or sum its
+transactions do not add up to is refused with a 422, and the ceilings are held
+against the counted figures (`test/orders.test.ts`, "ceilings are held against
+the transactions" and "a direct debit file is read and held to the ceilings";
+the pain.008 fixture validates against the vendored Austrian schema).
+
+**A direct debit file shares the connection's ceilings with a transfer file** —
+`max_amount_minor` and `max_transfers` bound every signed file, whichever way
+the money flows. Collected money comes in, but the signature still authorises
+it, and a leaked module token drawing an unbounded sum from the creditor's
+customers costs returns, eight weeks of refund claims and the creditor
+identifier's standing. There is one limit per connection, not one per direction.
 Everything else stays
 opaque and falls back to the SHA-256 of the bytes, which is a perfectly good
 answer to "have I sent this before?". Nothing is ever rewritten: the bytes that
@@ -842,12 +852,12 @@ Everything above is about **transport**, and there the answer is genuinely
 "all of them": any BTF, in both directions, with no list to fall out of date.
 
 What a file *means* is a separate matter, and there the coverage is small on
-purpose. Five message types are read; everything else is stored as bytes and
+purpose. Six message types are read; everything else is stored as bytes and
 handed over untouched:
 
 | | read as | why |
 | --- | --- | --- |
-| `pain.001` | MsgId, counted transactions, summed amounts (checked against `NbOfTxs`/`CtrlSum`) — on the way OUT | the ceilings and the once-only rule need them |
+| `pain.001` `pain.008` | MsgId, counted transactions, summed amounts (checked against `NbOfTxs`/`CtrlSum`) — on the way OUT | the ceilings and the once-only rule need them |
 | `pain.002` | payment statuses, folded into the order | the answer to "did that file go through?" |
 | `pain.002` with `OrgnlMsgId=EBICS` | the `HAC` protocol | a different message wearing the same name; see below |
 | `cimresp` / `BRCResp` | the Austrian customer information notices | a notice meant for a person to read |
@@ -1187,7 +1197,8 @@ days rather than minutes:
   reached through the admin session. Putting a "co-sign these bills" list into
   MOD-04 is a module feature that has not been built.
 - **SEPA direct debit collection** (`pain.008`), which needs mandates that no
-  module currently holds.
+  module currently holds. This service reads and limits a `pain.008` it is
+  handed; producing one is the missing part.
 - **Matching bookings to invoices.** A `camt.053` IS parsed here now, and the
   bookings are queryable (see above) — that changed, and
   [`docs/PLATFORM-SERVICE-OPPORTUNITIES.md`](../../docs/PLATFORM-SERVICE-OPPORTUNITIES.md)

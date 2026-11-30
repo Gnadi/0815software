@@ -30,6 +30,10 @@ import { formatMinor, inspectPayload, parseDecimalToMinor } from '../server/payl
 import { DomainError } from '../server/errors.js';
 import { MockBank } from './mock-bank.js';
 import type { BtfInput, FieldError } from '../shared/types.js';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 /**
  * Uploading a payment file, against a bank that checks what it is sent.
@@ -618,6 +622,123 @@ describe('ceilings are held against the transactions, not the header', () => {
     expect(inspectPayload(payload, BTF)).toMatchObject({ amountMinor: 99_999, txCount: 3, mismatches: [] });
     const { order } = await submitOrder(ctx, { connection: 'capped', btf: BTF, payload });
     expect(order.status).toBe('accepted');
+  });
+});
+
+// ── Direct debits are measured as transfers are ───────────────────────
+
+/**
+ * The fixture is checked against the published Austrian pain.008 subset
+ * (`test/schema/austrian/`, namespace rewritten as `camt.test.ts` explains),
+ * so the reader is tested on a file a bank would accept — not on one shaped
+ * by the same reading of the standard as the code.
+ */
+const DIRECT_DEBIT = readFileSync(new URL('./fixtures/pain/direct-debit.xml', import.meta.url));
+const SDD: BtfInput = { service_name: 'SDD', scope: 'AT', option: 'COR', msg_name: 'pain.008', msg_version: '02', container: 'XML' };
+const HAVE_XMLLINT = ((): boolean => {
+  try {
+    execFileSync('xmllint', ['--version'], { stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+/** The fixture with a few of its numbers swapped out. */
+function debit(...swaps: Array<[string, string]>): Buffer {
+  let xml = DIRECT_DEBIT.toString('utf8');
+  for (const [from, to] of swaps) {
+    expect(xml).toContain(from);
+    xml = xml.replace(from, to);
+  }
+  return Buffer.from(xml, 'utf8');
+}
+
+describe('a direct debit file is read and held to the ceilings', () => {
+  const capped = { key: 'capped', partnerId: 'P2', userId: 'U2', maxAmountMinor: 100_000, maxTransfers: 5 };
+
+  (HAVE_XMLLINT ? it : it.skip)('uses a fixture the published Austrian pain.008 schema accepts', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'pain008-')), 'direct-debit.xml');
+    writeFileSync(
+      file,
+      DIRECT_DEBIT.toString('utf8').replaceAll(
+        'urn:iso:std:iso:20022:tech:xsd:pain.008.001.02',
+        'ISO:pain.008.001.02:APC:STUZZA:payments:004',
+      ),
+    );
+    const schema = new URL('./schema/austrian/pain.008.001.02.austrian.004.xsd', import.meta.url).pathname;
+    execFileSync('xmllint', ['--noout', '--schema', schema, file], { stdio: 'pipe' });
+  });
+
+  it('counts every DrctDbtTxInf across payment blocks and adds their InstdAmt', () => {
+    expect(inspectPayload(DIRECT_DEBIT, SDD)).toMatchObject({
+      msgId: 'SDD-2026-11-30-001',
+      amountMinor: 36_050,
+      txCount: 3,
+      currency: 'EUR',
+      mismatches: [],
+      inspected: true,
+    });
+  });
+
+  it('sends a consistent direct debit file', async () => {
+    await bringUp(capped);
+    const { order } = await submitOrder(ctx, { connection: 'capped', btf: SDD, payload: DIRECT_DEBIT });
+    expect(order.status).toBe('accepted');
+  });
+
+  it('refuses a group header CtrlSum or NbOfTxs its collections do not add up to', async () => {
+    await bringUp(capped);
+    const payload = debit(['<NbOfTxs>3</NbOfTxs>', '<NbOfTxs>1</NbOfTxs>'], ['<CtrlSum>360.50</CtrlSum>', '<CtrlSum>1.00</CtrlSum>']);
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: SDD, payload }));
+    expect(problems.map((p) => p.message)).toEqual([
+      'the group header states NbOfTxs 1 but holds 3 transactions',
+      'the group header states CtrlSum 1.00 but its transactions add up to 360.50',
+    ]);
+    expect(bank.received).toEqual([]);
+  });
+
+  it('refuses a payment block whose own CtrlSum or NbOfTxs disagrees', async () => {
+    await bringUp(capped);
+    const payload = debit(['<NbOfTxs>2</NbOfTxs>', '<NbOfTxs>9</NbOfTxs>'], ['<CtrlSum>240.50</CtrlSum>', '<CtrlSum>240.00</CtrlSum>']);
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: SDD, payload }));
+    expect(problems.map((p) => p.message)).toEqual([
+      'payment block SDD-CORE-1 states NbOfTxs 9 but holds 2 transactions',
+      'payment block SDD-CORE-1 states CtrlSum 240.00 but its transactions add up to 240.50',
+    ]);
+    expect(bank.received).toEqual([]);
+  });
+
+  it('holds the real sum to the same amount ceiling as a transfer file', async () => {
+    // 360.50 collected against a 300.00 ceiling, with every stated figure honest.
+    await bringUp({ ...capped, maxAmountMinor: 30_000 });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: SDD, payload: DIRECT_DEBIT }));
+    expect(problems.map((p) => p.message)).toEqual([
+      'the file totals 360.50 which is over this connection’s limit of 300.00',
+    ]);
+    expect(bank.received).toEqual([]);
+  });
+
+  it('holds the counted collections to the same count ceiling', async () => {
+    await bringUp({ ...capped, maxTransfers: 2 });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: SDD, payload: DIRECT_DEBIT }));
+    expect(problems.map((p) => p.message)).toEqual([
+      'the file holds 3 direct debits, over this connection’s limit of 2',
+    ]);
+  });
+
+  it('refuses a collection whose amount it cannot read, rather than leaving it out of the sum', async () => {
+    await bringUp(capped);
+    const payload = debit(['<InstdAmt Ccy="EUR">120.50</InstdAmt>', '<InstdAmt Ccy="EUR">120.505</InstdAmt>']);
+    expect(inspectPayload(payload, SDD)).toMatchObject({ amountMinor: null, txCount: 3 });
+    const problems = await refusal(submitOrder(ctx, { connection: 'capped', btf: SDD, payload }));
+    expect(problems.some((p) => /amount in the file could not be read/.test(p.message))).toBe(true);
+    expect(bank.received).toEqual([]);
+  });
+
+  it('does not read a credit transfer as a direct debit, nor the other way round', () => {
+    expect(inspectPayload(DIRECT_DEBIT, BTF).inspected).toBe(false);
+    expect(inspectPayload(pain001({ msgId: 'M1', total: '10.00', count: 1 }), SDD).inspected).toBe(false);
   });
 });
 

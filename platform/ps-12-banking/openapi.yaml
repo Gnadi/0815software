@@ -578,6 +578,8 @@ paths:
 
         Ceilings are held against the transactions the file holds, counted and
         added up; a `NbOfTxs` or `CtrlSum` that disagrees with them is a `422`.
+        A `pain.008` (direct debits) is read the same way and held to the same
+        two ceilings as a `pain.001`.
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       parameters:

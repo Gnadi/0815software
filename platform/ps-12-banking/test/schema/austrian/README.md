@@ -80,7 +80,9 @@ for all three now rests on.
 ## `pain.008.001.02.austrian.004.xsd`
 
 SEPA direct debit collection. **Nothing produces one yet** — it needs mandates,
-which no module in this catalogue holds — so no code refers to this file. It is
+which no module in this catalogue holds. What it is used for is the fixture
+`test/fixtures/pain/direct-debit.xml`, which `test/orders.test.ts` validates
+against it before `server/payload.ts` is tested on it. It is
 here because finding it again is the hard part, and because the shape of the
 work is now visible: the schema is in hand, and what is missing is the mandate
 model, not the format.
