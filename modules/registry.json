@@ -695,6 +695,7 @@
           "SELLER_EMAIL"
         ],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "SELLER_REFRESH_MS",
           "SHELL_ORIGIN"
         ],

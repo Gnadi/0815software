@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { addDays, createDraft, DomainError, getCustomer, nowIso } from './offers.js';
+import { addDays, createDraft, DomainError, getCustomer, nowIso, todayIso } from './offers.js';
 import { validateTransfer, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
 
 export const MODULE_ID = 'mod-13-offers';
@@ -177,7 +177,7 @@ export function importTransfer(
     return { offerId: existing.id, customerId: existing.customer_id, replayed: true };
   }
 
-  const today = ctx.today ?? new Date().toISOString().slice(0, 10);
+  const today = ctx.today ?? todayIso();
 
   return db.transaction((): ImportResult => {
     const customerId = resolveLocalCustomer(db, transfer, ctx.partyId ?? transfer.customer.party_id ?? null);

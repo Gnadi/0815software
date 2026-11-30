@@ -89,6 +89,7 @@ default. See [`.env.example`](./.env.example). The important ones:
 | `SESSION_SECRET`  | `dev-secret-change-me`      | Signs the session cookie **and** offer tokens  |
 | `PUBLIC_BASE_URL` | `http://localhost:<PORT>`   | Base for the composed acceptance link          |
 | `SELLER_*`        | 0815software GmbH placeholders | Letterhead identity printed on the PDF      |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`           | Zone "today" is read in: sent date, expiry, the year a number counts in. An unknown zone stops the start |
 
 ---
 
@@ -158,8 +159,9 @@ withdrawn / superseded offer keeps its number forever.
 Every sent offer has a `valid_until` date. An offer whose validity date is
 strictly before "today" reads as **expired** — a derived status, computed
 against an injectable clock (the tests move the clock both directions; the
-app uses the real UTC date). Accepting or rejecting an expired offer is a
-`409`.
+app uses today in `BUSINESS_TIMEZONE`, not the UTC date — at 00:30 in Vienna
+UTC still has yesterday, `test/business-date.test.ts`). Accepting or
+rejecting an expired offer is a `409`.
 
 ### Immutability & revisions
 

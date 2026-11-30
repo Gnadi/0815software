@@ -3,6 +3,8 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
+import { businessDate } from './business-date.js';
+import { addDays } from './offers.js';
 
 /**
  * What waits for a salesperson in offers, and whom a customer's answer
@@ -14,8 +16,6 @@ import { consume } from './watch.js';
  *  - Notified: an acceptance, now; a rejection, in the digest; an offer of
  *    theirs three days from expiring, in the digest.
  */
-
-const DAY = 86_400_000;
 
 function senderOf(db: Database.Database, offerId: number): string | null {
   const row = db
@@ -33,8 +33,8 @@ interface OpenOffer {
 }
 
 function expiringWithin(db: Database.Database, nowMs: number, days: number): OpenOffer[] {
-  const today = new Date(nowMs).toISOString().slice(0, 10);
-  const until = new Date(nowMs + days * DAY).toISOString().slice(0, 10);
+  const today = businessDate(new Date(nowMs));
+  const until = addDays(today, days);
   return db
     .prepare(
       `SELECT o.id, o.number, o.title, o.valid_until, c.name AS customer FROM offers o JOIN customers c ON c.id = o.customer_id

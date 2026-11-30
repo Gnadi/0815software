@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { computeTotals, lineNetCents } from '../shared/money.js';
 import type {
   Customer,
@@ -32,9 +33,13 @@ export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-/** "YYYY-MM-DD" for today (UTC) — the default reference date for expiry. */
+/**
+ * "YYYY-MM-DD" for today in the business time zone — the default reference
+ * date for expiry. Not the UTC day: until 01:00/02:00 that is still
+ * yesterday, and an offer valid until yesterday could still be accepted.
+ */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return businessDate();
 }
 
 /** date + n days, both as "YYYY-MM-DD". */

@@ -164,7 +164,7 @@ export interface AppOptions {
   auth: AuthConfig;
   seller: SellerConfig;
   publicBaseUrl?: string;
-  /** Injectable clock returning today's date "YYYY-MM-DD". Defaults to the real UTC date. */
+  /** Injectable clock returning today's date "YYYY-MM-DD". Defaults to today in the business time zone. */
   clock?: () => string;
   /** Absolute path to the built client (dist/client). Omit to serve API only. */
   staticDir?: string;
