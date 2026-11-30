@@ -89,8 +89,8 @@ export function foldStatus(events: EventRow[], amountMinor: number): { status: I
   return { status: 'requires_payment', refunded };
 }
 
-function mapIntent(db: Database.Database, row: IntentRow): PaymentIntent {
-  const { status, refunded } = foldStatus(eventsOf(db, row.id), row.amount_minor);
+function mapIntent(db: Database.Database, row: IntentRow, events: EventRow[] = eventsOf(db, row.id)): PaymentIntent {
+  const { status, refunded } = foldStatus(events, row.amount_minor);
   return {
     id: row.id,
     public_id: row.public_id,
@@ -289,11 +289,41 @@ export function reconcileFailed(db: Database.Database, publicId: string, now = D
   return true;
 }
 
-export function listIntents(db: Database.Database): PaymentIntent[] {
-  const rows = db.prepare('SELECT * FROM payment_intents ORDER BY id DESC').all() as IntentRow[];
-  return rows.map((r) => mapIntent(db, r));
+/**
+ * One page of intents, newest first. Status is folded from events, so the
+ * page's events are read in one query and grouped — the whole table plus one
+ * event query per intent was what this cost before.
+ */
+export function listIntents(
+  db: Database.Database,
+  page: { limit: number; offset: number },
+): { intents: PaymentIntent[]; total: number } {
+  const rows = db
+    .prepare('SELECT * FROM payment_intents ORDER BY id DESC LIMIT ? OFFSET ?')
+    .all(page.limit, page.offset) as IntentRow[];
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM payment_intents').get() as { n: number };
+  const byIntent = new Map<number, EventRow[]>();
+  if (rows.length > 0) {
+    const events = db
+      .prepare('SELECT * FROM intent_events WHERE intent_id IN (SELECT value FROM json_each(?)) ORDER BY id')
+      .all(JSON.stringify(rows.map((r) => r.id))) as EventRow[];
+    for (const e of events) {
+      const list = byIntent.get(e.intent_id) ?? [];
+      list.push(e);
+      byIntent.set(e.intent_id, list);
+    }
+  }
+  return { intents: rows.map((r) => mapIntent(db, r, byIntent.get(r.id) ?? [])), total: n };
 }
 
-export function listLedger(db: Database.Database): LedgerEntry[] {
-  return db.prepare('SELECT * FROM ledger_entries ORDER BY id DESC').all() as LedgerEntry[];
+/** One page of the reconciliation ledger, newest first. */
+export function listLedger(
+  db: Database.Database,
+  page: { limit: number; offset: number },
+): { ledger: LedgerEntry[]; total: number } {
+  const ledger = db
+    .prepare('SELECT * FROM ledger_entries ORDER BY id DESC LIMIT ? OFFSET ?')
+    .all(page.limit, page.offset) as LedgerEntry[];
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM ledger_entries').get() as { n: number };
+  return { ledger, total: n };
 }

@@ -73,10 +73,10 @@ curl -s -X POST localhost:4008/api/tick -H 'X-Service-Token: dev-service-token'
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
 | `POST /api/webhooks/:provider` | signature | Inbound PSP webhook (HMAC), reconciled to the intent. 409 when the intent belongs to a different provider than the path. |
 | `POST /api/intents` | caller | Create an intent (`confirm:true` to confirm at once). Idempotent. |
-| `GET /api/intents` · `GET /api/intents/:id` | caller | List / read (folded status, events, ledger). |
+| `GET /api/intents` · `GET /api/intents/:id` | caller | List / read (folded status, events, ledger). The list is paged, newest first — `?limit=` (default 50, max 200), `?offset=` — and answers `{ intents, total, limit, offset }`. |
 | `POST /api/intents/:id/confirm` | caller | Confirm with the provider. |
 | `POST /api/intents/:id/refund` | caller | Refund full or `{amount_minor}` partial; idempotent on `{idempotency_key}`. |
-| `GET /api/ledger` | caller | The reconciliation ledger. |
+| `GET /api/ledger` | caller | The reconciliation ledger, paged like intents: `{ ledger, total, limit, offset }`. |
 | `POST /api/tick` | caller | Settle processing mock intents. |
 
 A **caller** is the admin session or a module presenting `X-Service-Token`.

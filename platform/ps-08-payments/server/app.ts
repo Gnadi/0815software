@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -216,8 +216,9 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/intents', requireCaller, (_req, res) => {
-    res.json({ intents: listIntents(db) });
+  app.get('/api/intents', requireCaller, (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    res.json({ ...listIntents(db, { limit, offset }), limit, offset });
   });
 
   app.get('/api/intents/:id', requireCaller, (req, res) => {
@@ -243,8 +244,9 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/ledger', requireCaller, (_req, res) => {
-    res.json({ ledger: listLedger(db) });
+  app.get('/api/ledger', requireCaller, (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    res.json({ ...listLedger(db, { limit, offset }), limit, offset });
   });
 
   // Settle processing mock intents (a real PSP settles via webhook instead).
