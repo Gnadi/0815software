@@ -845,17 +845,29 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async fetchBankBookings(range: BookingRange): Promise<BankBooking[] | null> {
       if (!banking) return null;
-      const { entries } = await banking.findEntries({
-        connection: bankConnection,
-        // Money IN only. A debit is a payment WE made, and the payment-run
-        // machinery already knows about those.
-        credit: true,
-        // Reversals are asked for and filtered by the matcher rather than
-        // hidden here, so an operator can see that one arrived.
-        from: range.from,
-        to: range.to,
-        limit: range.limit ?? 200,
-      });
+      // PS-12 answers one page per call. The matcher needs every booking in
+      // the range — one it never sees is an invoice left open although paid —
+      // so walk the pages until `total`, stopping early only at the caller's
+      // own `limit`.
+      const entries: Awaited<ReturnType<typeof banking.findEntries>>['entries'] = [];
+      const cap = range.limit ?? Number.POSITIVE_INFINITY;
+      for (let offset = 0; entries.length < cap; ) {
+        const page = await banking.findEntries({
+          connection: bankConnection,
+          // Money IN only. A debit is a payment WE made, and the payment-run
+          // machinery already knows about those.
+          credit: true,
+          // Reversals are asked for and filtered by the matcher rather than
+          // hidden here, so an operator can see that one arrived.
+          from: range.from,
+          to: range.to,
+          limit: Math.min(200, cap - entries.length),
+          offset,
+        });
+        entries.push(...page.entries);
+        offset += page.entries.length;
+        if (page.entries.length === 0 || offset >= page.total) break;
+      }
       // Mapped into THIS module's own shape. The matcher must not depend on
       // the platform's types — see shared/matching.ts.
       return entries.map((entry) => ({

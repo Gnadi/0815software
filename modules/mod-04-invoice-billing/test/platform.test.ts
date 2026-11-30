@@ -518,3 +518,43 @@ describe('handing a payment run to PS-12', () => {
     }
   });
 });
+
+describe('reading bookings from PS-12', () => {
+  it('walks every page, so a booking past the first page is not missed', async () => {
+    const all = Array.from({ length: 450 }, (_, i) => ({
+      account_iban: 'AT611904300234573201',
+      account_servicer_ref: `ref-${i}`,
+      booking_date: '2026-08-15',
+      amount: '10.00',
+      amount_hundredths: 1000,
+      currency: 'EUR',
+      credit: true,
+      reversal: false,
+      seq: i,
+      end_to_end_id: null,
+    }));
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url!);
+      const url = new URL(req.url!, 'http://x');
+      const limit = Number(url.searchParams.get('limit'));
+      const offset = Number(url.searchParams.get('offset') ?? 0);
+      res
+        .writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ entries: all.slice(offset, offset + limit), total: all.length, limit, offset }));
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const hooks = buildPlatform({ bankingUrl: url, serviceToken: 't' });
+      const bookings = await hooks.fetchBankBookings({ from: '2026-08-01' });
+      expect(bookings).toHaveLength(450);
+      expect(new Set(bookings!.map((b) => b.key)).size).toBe(450);
+      expect(asked).toHaveLength(3);
+      expect(asked.every((u) => u.includes('limit=200'))).toBe(true);
+      expect(await hooks.fetchBankBookings({ limit: 250 })).toHaveLength(250);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

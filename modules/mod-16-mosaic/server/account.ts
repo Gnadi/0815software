@@ -229,8 +229,18 @@ export function accountRouter(opts: AccountOptions): express.Router {
     '/admin/users',
     handle(async (_req, res) => {
       const { client } = identityAs(res);
-      const [me, list] = await Promise.all([client.account(), client.users()]);
-      return { organization: me.organization, users: list.users };
+      // Every page, not the first: the screen counts who still signs in
+      // without a second factor, and a count over one page of PS-01's
+      // directory would quietly undercount a larger organization.
+      const users: Awaited<ReturnType<typeof client.users>>['users'] = [];
+      for (let offset = 0; ; ) {
+        const page = await client.users({ limit: 200, offset });
+        users.push(...page.users);
+        offset += page.users.length;
+        if (page.users.length === 0 || offset >= page.total) break;
+      }
+      const me = await client.account();
+      return { organization: me.organization, users };
     }),
   );
 
@@ -320,7 +330,14 @@ export function accountRouter(opts: AccountOptions): express.Router {
 
   router.get(
     '/notifications',
-    handle(async (_req, res) => notify().notifications(recipientOf(res))),
+    // One page, as PS-03 answers it — `limit`/`offset` pass straight through,
+    // and PS-03 refuses a value out of range.
+    handle(async (req, res) =>
+      notify().notifications(recipientOf(res), {
+        ...(typeof req.query.limit === 'string' ? { limit: Number(req.query.limit) } : {}),
+        ...(typeof req.query.offset === 'string' ? { offset: Number(req.query.offset) } : {}),
+      }),
+    ),
   );
 
   // ── What waits for me ────────────────────────────────────────────────
