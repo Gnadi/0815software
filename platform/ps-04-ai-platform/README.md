@@ -91,7 +91,7 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `POST /api/prompts/:key/versions` | admin | Append a version. |
 | `PUT /api/prompts/:key/active` | admin | Set the active version. |
 | `POST /api/prompts/:key/render` | caller | Render the active template. |
-| `GET /api/completions`, `GET /api/completions/:id` | caller | Call log. |
+| `GET /api/completions`, `GET /api/completions/:id` | caller | Call log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ completions, total, limit, offset }`. Prompts stay whole: configuration, not a growing record. |
 | `POST /api/rag/documents` | caller | Ingest + embed a document. |
 | `POST /api/rag/search` | caller | Top-k cosine search. |
 | `POST /api/extract/invoice` | caller | `{content_base64\|text, own?, provider?}` → fields + confidence + lines + warnings. Saves nothing. |

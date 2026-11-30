@@ -17,7 +17,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -313,11 +313,18 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Completions log ────────────────────────────────────────────────
-  app.get('/api/completions', requireCaller, (_req, res) => {
+  // Paged: one row per model call. It used to stop at the newest 100 with no
+  // way to reach older ones.
+  app.get('/api/completions', requireCaller, (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     const rows = db
-      .prepare('SELECT id, provider, model, prompt_key, prompt_tokens, completion_tokens, latency_ms, created_at FROM completions ORDER BY id DESC LIMIT 100')
-      .all();
-    res.json({ completions: rows });
+      .prepare(
+        `SELECT id, provider, model, prompt_key, prompt_tokens, completion_tokens, latency_ms, created_at
+           FROM completions ORDER BY id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(limit, offset);
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM completions').get() as { n: number };
+    res.json({ completions: rows, total: n, limit, offset });
   });
 
   app.get('/api/completions/:id', requireCaller, (req, res) => {
