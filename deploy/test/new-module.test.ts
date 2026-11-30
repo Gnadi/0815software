@@ -84,6 +84,14 @@ describe('what the generator writes', () => {
     expect(read('test/access.test.ts')).toBe(readFileSync(join(root, 'modules/mod-03-inventory-management/test/access.test.ts'), 'utf8'));
   });
 
+  it('writes the canonical copy-ins, with what they need from the module beside them', () => {
+    for (const rel of GUARDED as string[]) expect(written, rel).toContain(rel);
+    expect(read('server/auth.ts')).toContain(".update(`session.${payload}`)");
+    expect(read('test/handoff.test.ts')).toContain("import { buildApp } from './fixture.js';");
+    expect(read('test/upgrade.test.ts')).toContain("import { seedForUpgrade } from './fixture.js';");
+    expect(read('test/fixture.ts')).toContain('export function buildApp(');
+  });
+
   it('writes no single-admin wording into the new README', () => {
     expect(read('README.md')).not.toMatch(/one staff admin|single admin login by design/i);
     expect(read('README.md')).toContain('## Users and access levels');
