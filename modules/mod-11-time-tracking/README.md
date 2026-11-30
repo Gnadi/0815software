@@ -293,6 +293,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `NOTIFICATION_URL`  | —                      | PS-03 Notification Hub: the reminders switched on in Settings, and the expense mails (decisions, payout account changes, new claims) |
 | `PLATFORM_SERVICE_TOKEN` | —                 | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
 | `REMINDER_TICK_SECONDS` | `300`              | How often the reminder tick looks for what is due (30–86400) |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in until a time zone is saved in Settings; an unknown zone stops the start |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -656,7 +657,11 @@ A start/stop clock that writes ordinary time entries (`server/timer.ts`):
   entry keeps `timer: {started_at, stopped_at, capped}`; the daily grid
   marks it ⏱.
 - **Local days.** The entry is dated the day the timer started where the
-  people work — the time zone in Settings (`Europe/Vienna` by default).
+  people work — the time zone in Settings (`BUSINESS_TIMEZONE`, Europe/Berlin,
+  until one is saved). It is the module's one zone: "today" on the server
+  (the day sheet, the current month and year, "last week") is read in it
+  too, never in UTC, and the screens default to the viewer's own date
+  (`test/business-date.test.ts`).
 - **A forgotten timer is capped, and says so**: at local midnight of the day
   it started and at the daily maximum (`daily_max_minutes`, the ten hours of
   AZG / ArbZG, from the calendar settings). A person who forgot may also
