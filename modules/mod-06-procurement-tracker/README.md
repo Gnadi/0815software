@@ -305,7 +305,8 @@ GET    /api/suppliers/:id
 PUT    /api/suppliers/:id
 DELETE /api/suppliers/:id                409 if referenced by RFQs/POs
 
-GET    /api/rfqs                         ?search=&status= (open|quoted|awarded|closed)
+GET    /api/rfqs                         ?search=&status=&limit=&offset= (open|quoted|awarded|closed)
+                                          → {rfqs, total, limit, offset}
 POST   /api/rfqs                         {title, due_date?, note?,
                                           lines: [{description, quantity, unit?}]}
 GET    /api/rfqs/:id                     lines, invitations, quotes w/ derived totals
@@ -319,8 +320,9 @@ POST   /api/rfqs/:id/award               {supplier_id} → {rfq, po (draft, copi
                                           no quote → 422; already awarded → 409
 POST   /api/rfqs/:id/close               close without award — terminal
 
-GET    /api/pos                          ?search=&status= (draft|submitted|approved|
-                                          ordered|closed — approved is derived)
+GET    /api/pos                          ?search=&status=&limit=&offset= (draft|submitted|
+                                          approved|ordered|closed — approved is derived)
+                                          → {pos, total, limit, offset}
 POST   /api/pos                          {supplier_id, note?, lines: [{description,
                                           quantity, unit?, unit_price_cents}]}
 GET    /api/pos/:id                      lines, frozen tiers, submissions, timeline
@@ -348,8 +350,16 @@ POST   /api/match                        machine token: {po_number, invoiced_net
                                           lines: [{item_id, description, quantity, net_cents}]
 
 GET    /api/export/profiles              the shipped profiles
+GET    /api/export/summary               {count, total_cents} of every ordered PO
 GET    /api/export/pos.csv?profile=NAME  ordered POs through a profile (CSV download)
 ```
+
+RFQs and POs are paged: `limit` defaults to 50, at most 200, `offset` from 0;
+`total` counts every row the search and status match. Out-of-range or
+non-integer values are a 422, never clamped. The derived statuses ("quoted",
+"approved") are computed in SQL so the filter runs before the page is cut
+(`test/paging.test.ts` holds them to the detail's). Suppliers stay whole —
+master data, and the RFQ and PO forms pick from the full list.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (editing frozen POs, double award,

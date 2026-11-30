@@ -14,6 +14,7 @@ import type {
   ReceiptStatus,
 } from '../shared/types.js';
 import { requiredTiers, tierLabel } from './approval-config.js';
+import type { Page, PageResult } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 export function likeTerm(term: string): string {
@@ -153,39 +154,103 @@ function derivedStatus(po: PoStoredRow, required: number[], approved: number[]):
   return po.status;
 }
 
+/**
+ * List rows for many POs with a fixed number of queries — tiers, approvals
+ * and line totals are loaded for all of them at once, not four per PO.
+ */
+function toRows(db: Database.Database, pos: (PoStoredRow & { supplier_name: string })[]): PoRow[] {
+  if (pos.length === 0) return [];
+  const ids = pos.map((p) => p.id);
+  const marks = ids.map(() => '?').join(', ');
+  const submissions = db
+    .prepare(`SELECT po_id, submission_no, required_tiers FROM po_submissions WHERE po_id IN (${marks})`)
+    .all(...ids) as { po_id: number; submission_no: number; required_tiers: string }[];
+  const approvals = db
+    .prepare(`SELECT DISTINCT po_id, submission_no, tier FROM approvals WHERE po_id IN (${marks}) AND decision = 'approved' ORDER BY tier`)
+    .all(...ids) as { po_id: number; submission_no: number; tier: number }[];
+  const lines = db
+    .prepare(`SELECT po_id, quantity, unit_price_cents FROM po_lines WHERE po_id IN (${marks})`)
+    .all(...ids) as { po_id: number; quantity: number; unit_price_cents: number }[];
+  const linesOf = new Map<number, typeof lines>();
+  for (const l of lines) linesOf.set(l.po_id, [...(linesOf.get(l.po_id) ?? []), l]);
+  return pos.map((po) => {
+    // The same rules as activeRequiredTiers / approvedTiers: a draft has no
+    // active submission, and only the current submission's approvals count.
+    const active = po.status === 'draft' ? undefined : submissions.find((s) => s.po_id === po.id && s.submission_no === po.submission_no);
+    const required = active ? (JSON.parse(active.required_tiers) as number[]) : [];
+    const approved =
+      po.status === 'draft' ? [] : approvals.filter((a) => a.po_id === po.id && a.submission_no === po.submission_no).map((a) => a.tier);
+    return {
+      id: po.id,
+      number: po.number,
+      supplier_id: po.supplier_id,
+      supplier_name: po.supplier_name,
+      rfq_id: po.rfq_id,
+      status: derivedStatus(po, required, approved),
+      total_cents: computeTotalCents(linesOf.get(po.id) ?? []),
+      required_tiers: required,
+      approved_tiers: approved,
+      created_at: po.created_at,
+      ordered_at: po.ordered_at,
+    };
+  });
+}
+
 function toRow(db: Database.Database, po: PoStoredRow): PoRow {
-  const required = activeRequiredTiers(db, po);
-  const approved = approvedTiers(db, po);
-  const supplier = db
-    .prepare('SELECT name FROM suppliers WHERE id = ?')
-    .get(po.supplier_id) as { name: string };
+  return toRows(db, [{ ...po, supplier_name: getSupplier(db, po.supplier_id).name }])[0]!;
+}
+
+export interface PoListOptions {
+  status?: PoStatus;
+  search?: string;
+}
+
+/**
+ * `derivedStatus` in SQL, so the status filter runs before LIMIT: a
+ * submitted PO is "approved" when no tier frozen in its current submission
+ * lacks an approval in that submission.
+ */
+const PO_STATUS_SQL = `CASE WHEN p.status = 'submitted' AND NOT EXISTS (
+    SELECT 1 FROM po_submissions ps, json_each(ps.required_tiers) t
+     WHERE ps.po_id = p.id AND ps.submission_no = p.submission_no
+       AND NOT EXISTS (SELECT 1 FROM approvals a
+                        WHERE a.po_id = p.id AND a.submission_no = p.submission_no
+                          AND a.decision = 'approved' AND a.tier = t.value))
+  THEN 'approved' ELSE p.status END`;
+
+function poQuery(opts: PoListOptions): { sql: string; params: unknown[] } {
+  const search = opts.search?.trim();
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (search) {
+    clauses.push("(p.number LIKE ? ESCAPE '\\' OR s.name LIKE ? ESCAPE '\\')");
+    params.push(likeTerm(search), likeTerm(search));
+  }
+  if (opts.status) {
+    clauses.push(`${PO_STATUS_SQL} = ?`);
+    params.push(opts.status);
+  }
   return {
-    id: po.id,
-    number: po.number,
-    supplier_id: po.supplier_id,
-    supplier_name: supplier.name,
-    rfq_id: po.rfq_id,
-    status: derivedStatus(po, required, approved),
-    total_cents: computeTotalCents(poLines(db, po.id)),
-    required_tiers: required,
-    approved_tiers: approved,
-    created_at: po.created_at,
-    ordered_at: po.ordered_at,
+    sql: `SELECT p.*, s.name AS supplier_name FROM purchase_orders p JOIN suppliers s ON s.id = p.supplier_id
+          ${clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''}`,
+    params,
   };
 }
 
-export function listPos(db: Database.Database, opts: { status?: PoStatus; search?: string } = {}): PoRow[] {
-  const search = opts.search?.trim();
-  const pos = db
-    .prepare(
-      `SELECT p.* FROM purchase_orders p JOIN suppliers s ON s.id = p.supplier_id
-       ${search ? 'WHERE p.number LIKE ? ESCAPE \'\\\' OR s.name LIKE ? ESCAPE \'\\\'' : ''}
-       ORDER BY p.number DESC`,
-    )
-    .all(...(search ? [likeTerm(search), likeTerm(search)] : [])) as PoStoredRow[];
-  let rows = pos.map((po) => toRow(db, po));
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  return rows;
+/** Every matching PO — for the summary, which needs them all. */
+export function listPos(db: Database.Database, opts: PoListOptions = {}): PoRow[] {
+  const { sql, params } = poQuery(opts);
+  return toRows(db, db.prepare(`${sql} ORDER BY p.number DESC, p.id DESC`).all(...params) as (PoStoredRow & { supplier_name: string })[]);
+}
+
+/** One page of the PO list, and how many match in all. */
+export function listPosPage(db: Database.Database, opts: PoListOptions, page: Page): PageResult<PoRow> {
+  const { sql, params } = poQuery(opts);
+  const rows = db
+    .prepare(`${sql} ORDER BY p.number DESC, p.id DESC LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as (PoStoredRow & { supplier_name: string })[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number };
+  return { rows: toRows(db, rows), total };
 }
 
 export function poDetail(db: Database.Database, id: number): PoDetail {

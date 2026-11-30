@@ -15,6 +15,7 @@ import {
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { exportOrderedPos } from './csv.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
@@ -38,6 +39,7 @@ import {
   DomainError,
   getSupplier,
   listPos,
+  listPosPage,
   markOrdered,
   nowIso,
   poDetail,
@@ -55,7 +57,7 @@ import {
   createRfq,
   deleteRfq,
   inviteSupplier,
-  listRfqs,
+  listRfqsPage,
   rfqDetail,
   updateRfq,
   upsertQuote,
@@ -536,12 +538,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (rawStatus && !(RFQ_STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${RFQ_STATUSES.join(', ')}` }]);
     }
-    res.json({
-      rfqs: listRfqs(db, {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listRfqsPage(
+      db,
+      {
         status: rawStatus as RfqStatus | undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+      },
+      page,
+    );
+    res.json({ rfqs: rows, total, ...page });
   });
 
   app.post('/api/rfqs', (req, res) => {
@@ -606,12 +613,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (rawStatus && !(PO_STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${PO_STATUSES.join(', ')}` }]);
     }
-    res.json({
-      pos: listPos(db, {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listPosPage(
+      db,
+      {
         status: rawStatus as PoStatus | undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+      },
+      page,
+    );
+    res.json({ pos: rows, total, ...page });
   });
 
   app.post('/api/pos', (req, res) => {
@@ -769,6 +781,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
         columns: p.columns.map((c) => ({ header: c.header, field: c.field, money: c.money, date: c.date })),
       })),
     });
+  });
+
+  // What the next export holds, counted over every ordered PO — the PO list
+  // is paged, so the export screen cannot add it up from a page.
+  app.get('/api/export/summary', (_req, res) => {
+    const ordered = listPos(db, { status: 'ordered' });
+    res.json({ count: ordered.length, total_cents: ordered.reduce((sum, po) => sum + po.total_cents, 0) });
   });
 
   app.get('/api/export/pos.csv', (req, res) => {
