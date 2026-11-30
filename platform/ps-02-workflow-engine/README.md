@@ -92,10 +92,10 @@ Admin routes need a session cookie or `Authorization: Bearer <token>`
 | `POST /api/workflows/:key/versions` | Append a new version. |
 | `POST /api/workflows/:key/run` | Start an instance (idempotent). |
 | `GET/POST /api/triggers`, `PATCH /api/triggers/:id` | Trigger admin. |
-| `GET /api/instances`, `GET /api/instances/:id` | Folded state + allowed transitions. |
+| `GET /api/instances`, `GET /api/instances/:id` | Folded state + allowed transitions. The list is paged — `?limit=` (default 50, max 200), `?offset=`, filters `?workflow=` and `?status=running\|completed\|failed` (derived, filtered before the page is cut) — and answers `{ instances, total, limit, offset }`, newest first. |
 | `POST /api/instances/:id/advance` | Advance to a step (illegal → 422). |
 | `GET/POST/DELETE /api/webhooks` | Outbound subscriptions. |
-| `GET /api/deliveries`, `POST /api/deliveries/:id/retry` | Delivery queue. |
+| `GET /api/deliveries`, `POST /api/deliveries/:id/retry` | Delivery queue. The list is paged like instances (`?status=` filter) and answers `{ deliveries, total, limit, offset }`. Workflows, triggers and webhooks are configuration and stay whole. |
 | `POST /api/tick` | Drive scheduler + dispatcher once (at most 100 deliveries; `skipped: true` while another run is still in flight). |
 
 ## Consumed by

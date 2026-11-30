@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
-import { isTriggerType, type InstanceDetail, type InstanceSummary } from '../shared/types.js';
+import { INSTANCE_STATUSES, isTriggerType, type InstanceDetail, type InstanceSummary } from '../shared/types.js';
 import {
   checkCredentials,
   checkServiceToken,
@@ -14,7 +14,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -30,6 +30,7 @@ import {
   validateDefinition,
   type InstanceRow,
   type WorkflowDefRow,
+  type WorkflowEventRow,
 } from './workflows.js';
 import { advanceInstance, ingestEvent, startInstance } from './events.js';
 import { runSchedules } from './scheduler.js';
@@ -82,8 +83,7 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
   );
   app.use(express.json({ limit: '256kb' }));
 
-  const summarize = (row: InstanceRow): InstanceSummary => {
-    const events = instanceEvents(db, row.id);
+  const summarize = (row: InstanceRow, events: WorkflowEventRow[] = instanceEvents(db, row.id)): InstanceSummary => {
     return {
       id: row.id,
       workflow_key: row.workflow_key,
@@ -104,7 +104,7 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
       .get(row.workflow_key, row.workflow_version) as WorkflowDefRow | undefined;
     const def = defRow ? (JSON.parse(defRow.definition) as WorkflowDefinitionBody) : null;
     return {
-      ...summarize(row),
+      ...summarize(row, events),
       input: JSON.parse(row.input) as Record<string, unknown>,
       events: events.map(mapEvent),
       allowed_transitions: def ? allowedTransitions(def, currentStep, status) : [],
@@ -322,20 +322,51 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
   });
 
   // ── Instances ──────────────────────────────────────────────────────
+  // Paged, with status derived in SQL by the same rule as `deriveStatus`
+  // (any `completed` event wins, then any `failed`): filtering a page in JS
+  // would make `total` and every later page wrong. The page's events are read
+  // in one query and folded per instance, not one query per row.
   app.get('/api/instances', (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const { limit, offset } = pageParams(q);
     const clauses: string[] = [];
     const params: unknown[] = [];
-    if (typeof req.query.workflow === 'string') {
+    if (typeof q.workflow === 'string') {
       clauses.push('workflow_key = ?');
-      params.push(req.query.workflow);
+      params.push(q.workflow);
+    }
+    if (q.status !== undefined) {
+      if (typeof q.status !== 'string' || !(INSTANCE_STATUSES as readonly string[]).includes(q.status)) {
+        fail(422, 'Validation failed', [{ field: 'status', message: `must be one of ${INSTANCE_STATUSES.join(', ')}` }]);
+      }
+      clauses.push('status = ?');
+      params.push(q.status);
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    let rows = db.prepare(`SELECT * FROM workflow_instances ${where} ORDER BY id DESC`).all(...params) as InstanceRow[];
-    let summaries = rows.map(summarize);
-    if (typeof req.query.status === 'string') {
-      summaries = summaries.filter((s) => s.status === req.query.status);
+    const derived = `SELECT i.*, CASE
+        WHEN EXISTS (SELECT 1 FROM workflow_events e WHERE e.instance_id = i.id AND e.type = 'completed') THEN 'completed'
+        WHEN EXISTS (SELECT 1 FROM workflow_events e WHERE e.instance_id = i.id AND e.type = 'failed') THEN 'failed'
+        ELSE 'running' END AS status
+      FROM workflow_instances i`;
+    const rows = db
+      .prepare(`SELECT * FROM (${derived}) ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as InstanceRow[];
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM (${derived}) ${where}`).get(...params) as { n: number };
+    const events = new Map<number, WorkflowEventRow[]>();
+    if (rows.length > 0) {
+      const all = db
+        .prepare(
+          `SELECT * FROM workflow_events WHERE instance_id IN (SELECT value FROM json_each(?))
+           ORDER BY instance_id, created_at, id`,
+        )
+        .all(JSON.stringify(rows.map((r) => r.id))) as WorkflowEventRow[];
+      for (const e of all) {
+        const list = events.get(e.instance_id) ?? [];
+        list.push(e);
+        events.set(e.instance_id, list);
+      }
     }
-    res.json({ instances: summaries });
+    res.json({ instances: rows.map((row) => summarize(row, events.get(row.id) ?? [])), total: n, limit, offset });
   });
 
   app.get('/api/instances/:id', (req, res) => {
@@ -379,13 +410,19 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     res.json({ ok: true });
   });
 
+  // Paged: one row per attempt to reach a subscriber, so it grows with every
+  // event the engine fans out.
   app.get('/api/deliveries', (req, res) => {
-    const rows = (
-      typeof req.query.status === 'string'
-        ? db.prepare('SELECT * FROM webhook_deliveries WHERE status = ? ORDER BY id DESC').all(req.query.status)
-        : db.prepare('SELECT * FROM webhook_deliveries ORDER BY id DESC').all()
-    ) as DeliveryRow[];
-    res.json({ deliveries: rows.map(mapDelivery) });
+    const q = req.query as Record<string, unknown>;
+    const { limit, offset } = pageParams(q);
+    const filtered = typeof q.status === 'string';
+    const where = filtered ? 'WHERE status = ?' : '';
+    const params = filtered ? [q.status] : [];
+    const rows = db
+      .prepare(`SELECT * FROM webhook_deliveries ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as DeliveryRow[];
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM webhook_deliveries ${where}`).get(...params) as { n: number };
+    res.json({ deliveries: rows.map(mapDelivery), total: n, limit, offset });
   });
 
   app.post('/api/deliveries/:id/retry', (req, res) => {
