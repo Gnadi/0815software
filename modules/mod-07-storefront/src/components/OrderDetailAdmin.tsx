@@ -56,7 +56,8 @@ export function OrderDetailAdmin({
   }
 
   const next = NEXT_STATUS[order.status];
-  const cancellable = order.status === 'placed' || order.status === 'confirmed';
+  // A paid order is refused by the server (no refund path), so no button.
+  const cancellable = (order.status === 'placed' || order.status === 'confirmed') && order.payment_status === 'unpaid';
 
   return (
     <section>
@@ -162,12 +163,14 @@ export function OrderDetailAdmin({
             <span className="timeline__at mono">{fmtDateTime(event.at)}</span>
             <StatusBadge status={event.status} />
             {event.note && <span className="table__id mono">{event.note}</span>}
+            <span className="table__id mono">{event.actor}</span>
           </div>
         ))}
         {order.paid_at && (
           <div className="timeline__row">
             <span className="timeline__at mono">{fmtDateTime(order.paid_at)}</span>
             <span className="badge mono pay--paid">PAID</span>
+            {order.paid_by && <span className="table__id mono">{order.paid_by}</span>}
           </div>
         )}
       </div>

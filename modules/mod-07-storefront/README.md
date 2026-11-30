@@ -103,7 +103,8 @@ orders          ref (ORD-<year>-<seq>, gapless), status, customer name,
                 paid it, UNIQUE), cancelled_at
 order_lines     SNAPSHOT: product, sku, name, quantity,
                 unit_price_cents, vat_rate — frozen at checkout
-order_events    append-only status history (placed, confirmed, …)
+order_events    append-only status history (placed, confirmed, …), each
+                with its actor: the admin, or 'customer' for checkout
 order_payments  the PS-08 intents checkouts started: intent id, public id
                 (UNIQUE), amount, PS-08's last status, problem
                                                     (only with PAYMENTS_URL set)
@@ -161,9 +162,14 @@ placed ──▶ confirmed ──▶ shipped ──▶ delivered
 - Cancelling is allowed while `placed` or `confirmed` and restores the
   stock in the same transaction; cancelling `shipped`/`delivered` is a
   409 (the goods left the building — returns are out of scope).
-- `mark-paid` records `paid_at` once (again → 409; cancelled → 409).
-- Every transition appends to `order_events` — the history is
-  append-only and shown to both admin and guest.
+- A **paid** order cannot be cancelled either (409): the shop has no
+  refund path, and cancelling would keep the customer's money while
+  restocking the goods. Refund it outside the shop first.
+- `mark-paid` records `paid_at` and `paid_by` once (again → 409;
+  cancelled → 409).
+- Every transition appends to `order_events` with the person who made
+  it — the history is append-only and shown to both admin and guest (the
+  guest sees status and time, not staff names).
 
 ## Features
 
@@ -256,7 +262,7 @@ GET    /api/admin/orders/:id                snapshot lines, VAT breakdown, event
 GET    /api/admin/orders/:id/payments       the PS-08 payments its checkout started:
                                             status, booked, problem
 POST   /api/admin/orders/:id/status         {status} — next step only, skip → 422
-POST   /api/admin/orders/:id/cancel         restores stock; shipped/delivered → 409
+POST   /api/admin/orders/:id/cancel         restores stock; shipped/delivered/paid → 409
 POST   /api/admin/orders/:id/mark-paid      once; again or cancelled → 409
 ```
 
@@ -340,6 +346,12 @@ payments outage never fails a placed order. See `server/platform.ts` and
 - **Money an order can no longer take is parked**, not applied: an order
   cancelled while PS-08 was settling keeps the row's `problem` for a person
   to refund.
+
+With `AUDIT_URL` set, every admin write — product create/update/stock/
+delete, category create/update/delete, order status, cancel and mark-paid —
+is recorded on **PS-07 Audit Log** under the admin's username (the shop has
+one staff login, so that is the person). Best-effort: an audit outage never
+fails the write, and a refused write records nothing.
 
 Pinned by `test/platform.test.ts`.
 - **Customer accounts** — guests are identified by the signed cart

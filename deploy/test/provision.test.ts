@@ -124,8 +124,9 @@ describe('service resolution', () => {
 
   it('brings up one service for a one-service module', () => {
     expect(idsOf(planStack(args('--modules', 'mod-01-customer-portal')))).toEqual(['ps-07-audit-log']);
-    // The shop also tells its staff of new orders through PS-03.
-    expect(idsOf(planStack(args('--modules', 'mod-07-storefront')))).toEqual(['ps-03-notification-hub', 'ps-08-payments']);
+    // The shop also tells its staff of new orders through PS-03, and puts
+    // their writes on the PS-07 trail.
+    expect(idsOf(planStack(args('--modules', 'mod-07-storefront')))).toEqual(['ps-03-notification-hub', 'ps-07-audit-log', 'ps-08-payments']);
   });
 
   it('never pulls in PS-01 for a module that cannot use SSO', () => {

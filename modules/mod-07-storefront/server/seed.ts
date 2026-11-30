@@ -97,9 +97,9 @@ export function seed(db: Database.Database): void {
       '2026-06-12T10:14:00Z',
     );
     markPaid(db, o1, 'admin', { at: '2026-06-12T10:14:30Z' });
-    transitionOrder(db, o1, 'confirmed', '2026-06-12T13:02:00Z');
-    transitionOrder(db, o1, 'shipped', '2026-06-13T08:41:00Z');
-    transitionOrder(db, o1, 'delivered', '2026-06-16T11:20:00Z');
+    transitionOrder(db, o1, 'confirmed', 'admin', '2026-06-12T13:02:00Z');
+    transitionOrder(db, o1, 'shipped', 'admin', '2026-06-13T08:41:00Z');
+    transitionOrder(db, o1, 'delivered', 'admin', '2026-06-16T11:20:00Z');
 
     // 2 — shipped & paid
     const o2 = place(
@@ -108,8 +108,8 @@ export function seed(db: Database.Database): void {
       '2026-07-08T16:55:00Z',
     );
     markPaid(db, o2, 'admin', { at: '2026-07-09T07:12:00Z' });
-    transitionOrder(db, o2, 'confirmed', '2026-07-09T07:15:00Z');
-    transitionOrder(db, o2, 'shipped', '2026-07-10T09:03:00Z');
+    transitionOrder(db, o2, 'confirmed', 'admin', '2026-07-09T07:15:00Z');
+    transitionOrder(db, o2, 'shipped', 'admin', '2026-07-10T09:03:00Z');
 
     // 3 — confirmed & paid
     const o3 = place(
@@ -118,7 +118,7 @@ export function seed(db: Database.Database): void {
       '2026-07-14T11:31:00Z',
     );
     markPaid(db, o3, 'admin', { at: '2026-07-14T11:32:00Z' });
-    transitionOrder(db, o3, 'confirmed', '2026-07-14T14:00:00Z');
+    transitionOrder(db, o3, 'confirmed', 'admin', '2026-07-14T14:00:00Z');
 
     // 4 — placed, unpaid (mixed VAT incl. the 0 % gift card)
     place(
@@ -140,7 +140,7 @@ export function seed(db: Database.Database): void {
       { name: 'David Steiner', email: 'd.steiner@example.at', address: 'Landstraße 55\n4020 Linz\nAustria' },
       '2026-07-05T12:09:00Z',
     );
-    cancelOrder(db, o6, '2026-07-06T09:30:00Z');
+    cancelOrder(db, o6, 'admin', '2026-07-06T09:30:00Z');
 
     // ── Price-snapshot demonstration ───────────────────────────────────
     // The USB-C cable got more expensive AFTER order 1 was placed. The

@@ -103,7 +103,9 @@ export function openDb(path: string): Database.Database {
       status   TEXT NOT NULL
                  CHECK (status IN ('placed', 'confirmed', 'shipped', 'delivered', 'cancelled')),
       at       TEXT NOT NULL,
-      note     TEXT
+      note     TEXT,
+      -- Who moved it: the admin's username, or 'customer' for the checkout.
+      actor    TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events (order_id);
 

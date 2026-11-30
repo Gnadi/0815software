@@ -452,6 +452,7 @@
         "required": [],
         "optional": [
           "ps-03-notification-hub",
+          "ps-07-audit-log",
           "ps-08-payments"
         ]
       },

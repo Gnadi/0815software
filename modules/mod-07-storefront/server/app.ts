@@ -396,6 +396,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.use('/api/admin', requireAuth(auth));
 
+  // Who an admin write names (rule 4). The shop has one staff login, so the
+  // person is its username — the session proves nothing more specific.
+  const actorOf = (): string => auth.username;
+  // Fire-and-forget on purpose: the hook never throws, and the write it
+  // describes is already committed whatever PS-07 answers.
+  const audit = (action: string, resource: string, detail: { before?: unknown; after?: unknown; metadata?: Record<string, unknown> } = {}): void => {
+    void platform.audit({ actor: actorOf(), action, resource, ...detail });
+  };
+
   app.post('/api/admin/logout', (_req, res) => {
     res.setHeader('Set-Cookie', clearedCookie());
     res.json({ ok: true });
@@ -431,7 +440,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const info = db
       .prepare('INSERT INTO categories (name, position, created_at) VALUES (?, ?, ?)')
       .run(values.name, values.position, nowIso());
-    res.status(201).json(db.prepare('SELECT * FROM categories WHERE id = ?').get(info.lastInsertRowid));
+    const created = db.prepare('SELECT * FROM categories WHERE id = ?').get(info.lastInsertRowid);
+    audit('category.created', `category:${info.lastInsertRowid}`, { after: created });
+    res.status(201).json(created);
   });
 
   app.put('/api/admin/categories/:id', (req, res) => {
@@ -446,7 +457,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       values.position,
       category.id,
     );
-    res.json(db.prepare('SELECT * FROM categories WHERE id = ?').get(category.id));
+    const updated = db.prepare('SELECT * FROM categories WHERE id = ?').get(category.id);
+    audit('category.updated', `category:${category.id}`, { before: category, after: updated });
+    res.json(updated);
   });
 
   app.delete('/api/admin/categories/:id', (req, res) => {
@@ -458,6 +471,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(409, `Category has ${used.n} product(s) and cannot be deleted`);
     }
     db.prepare('DELETE FROM categories WHERE id = ?').run(category.id);
+    audit('category.deleted', `category:${category.id}`, { before: category });
     res.json({ ok: true });
   });
 
@@ -508,7 +522,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
         values.archived,
         nowIso(),
       );
-    res.status(201).json(db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid));
+    const created = db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid);
+    audit('product.created', `product:${info.lastInsertRowid}`, { after: created });
+    res.status(201).json(created);
   });
 
   app.get('/api/admin/products/:id', (req, res) => {
@@ -538,7 +554,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       values.archived,
       product.id,
     );
-    res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(product.id));
+    const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(product.id);
+    audit('product.updated', `product:${product.id}`, { before: product, after: updated });
+    res.json(updated);
   });
 
   /** Relative stock adjustment: {delta: +5 / -3}. Never below zero (422). */
@@ -556,6 +574,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       ]);
     }
     db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(delta, product.id);
+    audit('product.stock_adjusted', `product:${product.id}`, { metadata: { delta, before: product.stock, after: product.stock + delta } });
     res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(product.id));
   });
 
@@ -571,6 +590,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       );
     }
     db.prepare('DELETE FROM products WHERE id = ?').run(product.id);
+    audit('product.deleted', `product:${product.id}`, { before: product });
     res.json({ ok: true });
   });
 
@@ -622,18 +642,24 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (raw === 'cancelled') {
       fail([{ field: 'status', message: 'Use POST …/cancel to cancel an order' }]);
     }
-    transitionOrder(db, Number(req.params.id), raw as OrderStatus);
-    res.json(orderDetail(db, Number(req.params.id)));
+    transitionOrder(db, Number(req.params.id), raw as OrderStatus, actorOf());
+    const order = orderDetail(db, Number(req.params.id));
+    audit(`order.${raw}`, `order:${order.ref}`, { metadata: { status: raw } });
+    res.json(order);
   });
 
   app.post('/api/admin/orders/:id/cancel', (req, res) => {
-    cancelOrder(db, Number(req.params.id));
-    res.json(orderDetail(db, Number(req.params.id)));
+    cancelOrder(db, Number(req.params.id), actorOf());
+    const order = orderDetail(db, Number(req.params.id));
+    audit('order.cancelled', `order:${order.ref}`, { metadata: { stock_restored: true } });
+    res.json(order);
   });
 
   app.post('/api/admin/orders/:id/mark-paid', (req, res) => {
-    markPaid(db, Number(req.params.id), auth.username);
-    res.json(orderDetail(db, Number(req.params.id)));
+    markPaid(db, Number(req.params.id), actorOf());
+    const order = orderDetail(db, Number(req.params.id));
+    audit('order.marked_paid', `order:${order.ref}`, { metadata: { gross_cents: order.gross_cents } });
+    res.json(order);
   });
 
   // ── Static client (production build) ─────────────────────────────────
