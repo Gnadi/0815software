@@ -58,6 +58,7 @@ import {
 import type { SellerConfig } from './config.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import {
   cancelInvoice,
@@ -70,7 +71,7 @@ import {
   getCustomer,
   getInvoice,
   invoiceDetail,
-  listInvoices,
+  listInvoicesPage,
   nowIso,
   recordPayment,
   todayIso,
@@ -88,7 +89,7 @@ import {
   discardRun,
   getBill,
   getCreditor,
-  listBills,
+  listBillsPage,
   listCreditors,
   listPaymentRuns,
   markBillPaid,
@@ -810,14 +811,18 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (rawStatus && !(STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${STATUSES.join(', ')}` }]);
     }
-    res.json({
-      invoices: listInvoices(db, {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listInvoicesPage(
+      db,
+      {
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
         status: rawStatus as InvoiceStatus | undefined,
         overdueOnly: req.query.overdue === '1' || req.query.overdue === 'true',
-      }),
-      today: todayIso(),
-    });
+      },
+      page,
+    );
+    res.json({ invoices: rows, total, ...page, today: todayIso() });
   });
 
   // The rates the SELLER's country charges. validateDraft accepts every rate
@@ -1555,20 +1560,20 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (rawStatus && !(BILL_STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${BILL_STATUSES.join(', ')}` }]);
     }
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
     const today = todayIso();
-    res.json({
-      bills: listBills(
-        db,
-        {
-          search: typeof req.query.search === 'string' ? req.query.search : undefined,
-          status: rawStatus as BillStatus | undefined,
-          overdueOnly: req.query.overdue === '1' || req.query.overdue === 'true',
-        },
-        today,
-      ),
-      totals: payablesSummary(db, today),
+    const { rows, total } = listBillsPage(
+      db,
+      {
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        status: rawStatus as BillStatus | undefined,
+        overdueOnly: req.query.overdue === '1' || req.query.overdue === 'true',
+      },
+      page,
       today,
-    });
+    );
+    res.json({ bills: rows, total, ...page, totals: payablesSummary(db, today), today });
   });
 
   app.post('/api/bills', async (req, res) => {

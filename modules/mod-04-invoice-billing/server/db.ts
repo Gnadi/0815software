@@ -632,7 +632,7 @@ export function openDb(path: string): Database.Database {
  * unit price up to 10^8 cents stays inside SQLite's 64-bit integers, and
  * integer division of a non-negative value floors, so `+ 5000` rounds half up.
  */
-function lineNetSql(l: string, i: string): string {
+export function lineNetSql(l: string, i: string): string {
   return (
     `CASE WHEN ${i}.line_rounding = 'float' THEN CAST(ROUND(${l}.quantity * ${l}.unit_price_cents) AS INTEGER) ` +
     `ELSE (CAST(ROUND(${l}.quantity * 10000) AS INTEGER) * ${l}.unit_price_cents + 5000) / 10000 END`

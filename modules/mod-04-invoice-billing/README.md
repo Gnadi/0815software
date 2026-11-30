@@ -395,8 +395,9 @@ PUT    /api/customers/:id
 DELETE /api/customers/:id              409 if the customer has invoices
 GET    /api/customers/:id/ledger       statement with running balance
 
-GET    /api/invoices                   ?search=&status=&overdue=1
+GET    /api/invoices                   ?search=&status=&overdue=1&limit=&offset=
                                        (status: draft|sent|paid|cancelled — derived)
+                                       → {invoices, total, limit, offset, today}
 POST   /api/invoices                   {customer_id, payment_terms_days?, note?,
                                         delivery_date?, period_start?, period_end?,
                                         lines: [{description, quantity, unit?,
@@ -452,8 +453,10 @@ GET    /api/creditors/:id
 PUT    /api/creditors/:id
 DELETE /api/creditors/:id              409 if the creditor has bills
 
-GET    /api/bills                      ?search=&status=&overdue=1
+GET    /api/bills                      ?search=&status=&overdue=1&limit=&offset=
                                        (status: open|scheduled|paid|cancelled — derived)
+                                       → {bills, total, limit, offset, totals, today};
+                                       totals cover every bill, not the page
 POST   /api/bills                      {creditor_id, reference, amount_cents,
                                         due_date, issue_date?, remittance?, note?,
                                         po_number?, net_cents?, lines?}
@@ -491,6 +494,16 @@ POST   /api/receivables/apply          record what a human confirmed
 
 The last two answer **501 without a bank connection**, which is not a failure:
 a payment is recorded on the invoice itself, exactly as it always was.
+
+The two lists that grow — invoices and bills — are paged: `limit` defaults to
+50 and may be at most 200, `offset` starts at 0, and `total` counts every row
+the search and filters match. A limit outside 1–200 or a non-integer is a 422,
+never clamped. Status, open amount and "overdue" are derived in SQL (the same
+rounding as `shared/money.ts`, pinned by `test/paging.test.ts`), so a filter
+on them runs before the page is cut. Customers, creditors, recurring templates
+and payment runs stay whole: they are master data or a few deliberate acts a
+month, and the invoice and bill forms pick from the full customer and creditor
+lists.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (editing/deleting a sent invoice, paying a

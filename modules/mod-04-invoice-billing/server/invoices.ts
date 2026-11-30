@@ -25,6 +25,8 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_UNIT, type UnitCode } from '../shared/units.js';
 import { businessDate } from './business-date.js';
+import { lineNetSql } from './db.js';
+import type { Page, PageResult } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 export function likeTerm(term: string): string {
@@ -287,24 +289,109 @@ export interface ListOptions {
   overdueOnly?: boolean;
 }
 
+/**
+ * Every invoice with its money, derived in SQL exactly as `toRow` derives it
+ * in JS: line nets with the invoice's own rounding (`lineNetSql`, the
+ * function the report views use), VAT once per rate, credit notes rounded on
+ * their own bases. Deriving status and "overdue" here is what lets the
+ * filters run before LIMIT — filtering a page afterwards would hand back
+ * short pages and a `total` that counts rows the filter drops.
+ */
+function invoiceListSql(opts: ListOptions, today: string): { sql: string; params: unknown[] } {
+  const search = opts.search?.trim();
+  const status = opts.status ?? null;
+  const sql = `
+    WITH inv_rate AS (
+      SELECT l.invoice_id, l.vat_rate, SUM(${lineNetSql('l', 'li')}) AS base
+      FROM invoice_lines l JOIN invoices li ON li.id = l.invoice_id
+      GROUP BY l.invoice_id, l.vat_rate
+    ), inv_money AS (
+      SELECT invoice_id, SUM(base) AS net, SUM(CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS vat
+      FROM inv_rate GROUP BY invoice_id
+    ), cn_rate AS (
+      SELECT cn.invoice_id, l.credit_note_id, l.vat_rate, SUM(${lineNetSql('l', 'li')}) AS base
+      FROM credit_note_lines l
+      JOIN credit_notes cn ON cn.id = l.credit_note_id
+      JOIN invoices li ON li.id = cn.invoice_id
+      GROUP BY cn.invoice_id, l.credit_note_id, l.vat_rate
+    ), credited AS (
+      SELECT invoice_id, SUM(base + CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS cents
+      FROM cn_rate GROUP BY invoice_id
+    ), paid AS (
+      SELECT invoice_id, SUM(amount_cents) AS cents FROM payments GROUP BY invoice_id
+    ), money AS (
+      SELECT i.id, i.number, i.customer_id, c.name AS customer_name, i.status AS stored_status,
+             i.issue_date, i.due_date, i.created_at,
+             COALESCE(m.net, 0) AS net_cents, COALESCE(m.vat, 0) AS vat_cents,
+             COALESCE(m.net, 0) + COALESCE(m.vat, 0) AS gross_cents,
+             CASE WHEN i.status = 'draft' THEN 0 ELSE COALESCE(cr.cents, 0) END AS credited_cents,
+             COALESCE(p.cents, 0) AS paid_cents
+      FROM invoices i
+      JOIN customers c ON c.id = i.customer_id
+      LEFT JOIN inv_money m ON m.invoice_id = i.id
+      LEFT JOIN credited cr ON cr.invoice_id = i.id
+      LEFT JOIN paid p ON p.invoice_id = i.id
+      ${search ? "WHERE i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'" : ''}
+    ), owing AS (
+      SELECT *, gross_cents - credited_cents AS owed_cents FROM money
+    ), derived AS (
+      SELECT *,
+             CASE WHEN stored_status = 'sent' AND owed_cents > 0 AND paid_cents >= owed_cents THEN 'paid'
+                  ELSE stored_status END AS status,
+             CASE WHEN paid_cents <= 0 THEN 'unpaid' WHEN paid_cents >= owed_cents THEN 'paid'
+                  ELSE 'partially_paid' END AS payment_status,
+             CASE WHEN stored_status = 'sent' THEN MAX(0, owed_cents - paid_cents) ELSE 0 END AS open_cents
+      FROM owing
+    ), listed AS (
+      SELECT *, CASE WHEN status = 'sent' AND open_cents > 0 AND due_date IS NOT NULL AND due_date < ?
+                     THEN 1 ELSE 0 END AS overdue
+      FROM derived
+    )
+    SELECT * FROM listed
+    WHERE (? IS NULL OR status = ?) AND (? = 0 OR overdue = 1)`;
+  const params = [
+    ...(search ? [likeTerm(search), likeTerm(search)] : []),
+    today,
+    status,
+    status,
+    opts.overdueOnly ? 1 : 0,
+  ];
+  return { sql, params };
+}
+
+interface ListedRow extends Omit<InvoiceRow, 'overdue'> {
+  stored_status: StoredStatus;
+  owed_cents: number;
+  overdue: 0 | 1;
+}
+
+const LIST_ORDER = 'ORDER BY number IS NULL DESC, number DESC, id DESC';
+
+function fromListed({ stored_status: _s, owed_cents: _o, ...row }: ListedRow): InvoiceRow {
+  return { ...row, overdue: row.overdue === 1 };
+}
+
+/** Every matching invoice — for the summary, the inbox and dunning, which need them all. */
 export function listInvoices(
   db: Database.Database,
   opts: ListOptions = {},
   today = todayIso(),
 ): InvoiceRow[] {
-  const search = opts.search?.trim();
-  const invoices = db
-    .prepare(
-      `SELECT i.* FROM invoices i JOIN customers c ON c.id = i.customer_id
-       ${search ? 'WHERE i.number LIKE ? ESCAPE \'\\\' OR c.name LIKE ? ESCAPE \'\\\'' : ''}
-       ORDER BY i.number IS NULL DESC, i.number DESC, i.id DESC`,
-    )
-    .all(...(search ? [likeTerm(search), likeTerm(search)] : [])) as InvoiceStoredRow[];
+  const { sql, params } = invoiceListSql(opts, today);
+  return (db.prepare(`${sql} ${LIST_ORDER}`).all(...params) as ListedRow[]).map(fromListed);
+}
 
-  let rows = invoices.map((invoice) => toRow(db, invoice, today).row);
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  if (opts.overdueOnly) rows = rows.filter((r) => r.overdue);
-  return rows;
+/** One page of the list screen, and how many invoices match in all. */
+export function listInvoicesPage(
+  db: Database.Database,
+  opts: ListOptions,
+  page: Page,
+  today = todayIso(),
+): PageResult<InvoiceRow> {
+  const { sql, params } = invoiceListSql(opts, today);
+  const rows = db.prepare(`${sql} ${LIST_ORDER} LIMIT ? OFFSET ?`).all(...params, page.limit, page.offset) as ListedRow[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number };
+  return { rows: rows.map(fromListed), total };
 }
 
 export function invoiceDetail(

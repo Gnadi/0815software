@@ -4,6 +4,9 @@ import { api, ApiError } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 interface Props {
   /** Status filter to open with, from a deep link (`/invoices?status=overdue`). */
@@ -62,25 +65,38 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
     [onOpen, onAuthLost],
   );
 
-  const load = useCallback(async () => {
-    try {
-      const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
-      if (filter === 'overdue') params.set('overdue', '1');
-      else if (filter) params.set('status', filter);
-      const { invoices } = await api.invoices(params);
-      setRows(invoices);
-      setError('');
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load invoices');
-    }
-  }, [search, filter, onAuthLost]);
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+
+  // A new search or filter starts again at the first page: page 3 of the old
+  // result set may not exist in the new one.
+  useEffect(() => setOffset(0), [search, filter]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
-  }, [load]);
+    // Debounced, and the previous request aborted, so a fast typist neither
+    // fires a query per keystroke nor sees an older answer land last.
+    const controller = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
+        if (search.trim()) params.set('search', search.trim());
+        if (filter === 'overdue') params.set('overdue', '1');
+        else if (filter) params.set('status', filter);
+        const page = await api.invoices(params, controller.signal);
+        setRows(page.invoices);
+        setTotal(page.total);
+        setError('');
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) onAuthLost();
+        else setError(err instanceof Error ? err.message : 'Failed to load invoices');
+      }
+    }, 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [search, filter, offset, onAuthLost]);
 
   return (
     <div>
@@ -125,7 +141,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} INVOICES` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${total} INVOICES` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -173,6 +189,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />
     </div>
   );
 }

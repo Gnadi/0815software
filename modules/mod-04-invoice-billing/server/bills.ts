@@ -26,7 +26,6 @@ import {
   PAIN_VERSION,
   PLACEHOLDER_BIC,
   PLACEHOLDER_IBAN,
-  sepaControlSum,
   sepaText,
   validateSepaInstruction,
   type AustrianPurpose,
@@ -36,7 +35,8 @@ import { buildEactRemittance } from '../shared/eact.js';
 import { finanzamtFor } from '../shared/finanzamt.js';
 import { DomainError, likeTerm, nowIso, todayIso } from './invoices.js';
 import type { SellerConfig } from './config.js';
-import { billMatch } from './bill-match.js';
+import { billMatches } from './bill-match.js';
+import type { Page, PageResult } from './paging.js';
 
 /**
  * PAYABLES — the bills we owe, and the bank file that pays them.
@@ -131,18 +131,36 @@ export function paymentReference(bill: { remittance: string | null; reference: s
   return text.trim();
 }
 
-function toBillRow(db: Database.Database, row: BillJoinRow, today: string): BillRow {
-  const status = billStatus(row, row.payment_run_id);
-  const lines = billLines(db, row.id);
-  return {
-    ...row,
-    status,
-    overdue: status === 'open' && row.due_date < today,
-    payment_reference: paymentReference(row),
-    match: billMatch(db, row),
-    lines,
-    lines_net_cents: lines.length === 0 ? null : lines.reduce((sum, l) => sum + l.net_cents, 0),
-  };
+/** Rows with their lines and match state, bulk-loaded for all of them at once. */
+function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): BillRow[] {
+  const linesByBill = new Map<number, BillLine[]>();
+  if (rows.length > 0) {
+    const all = db
+      .prepare(
+        `SELECT bill_id, position, description, item_id, quantity, unit_code, unit_price_cents, net_cents, vat_rate
+         FROM bill_lines WHERE bill_id IN (${rows.map(() => '?').join(', ')}) ORDER BY bill_id, position`,
+      )
+      .all(...rows.map((r) => r.id)) as (BillLine & { bill_id: number })[];
+    for (const { bill_id, ...line } of all) {
+      const list = linesByBill.get(bill_id) ?? [];
+      list.push(line);
+      linesByBill.set(bill_id, list);
+    }
+  }
+  const matches = billMatches(db, rows);
+  return rows.map((row) => {
+    const status = billStatus(row, row.payment_run_id);
+    const lines = linesByBill.get(row.id) ?? [];
+    return {
+      ...row,
+      status,
+      overdue: status === 'open' && row.due_date < today,
+      payment_reference: paymentReference(row),
+      match: matches.get(row.id)!,
+      lines,
+      lines_net_cents: lines.length === 0 ? null : lines.reduce((sum, l) => sum + l.net_cents, 0),
+    };
+  });
 }
 
 const BILL_SELECT = `
@@ -162,30 +180,60 @@ export interface BillListOptions {
   overdueOnly?: boolean;
 }
 
+// `billStatus` in SQL, so the status and overdue filters run before LIMIT.
+const BILL_STATUS_SQL = `CASE WHEN b.cancelled_at IS NOT NULL THEN 'cancelled'
+                              WHEN b.paid_at IS NOT NULL THEN 'paid'
+                              WHEN live.run_id IS NULL THEN 'open' ELSE 'scheduled' END`;
+
+function billWhere(opts: BillListOptions, today: string): { where: string; params: unknown[] } {
+  const search = opts.search?.trim();
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (search) {
+    clauses.push("(b.reference LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')");
+    params.push(likeTerm(search), likeTerm(search));
+  }
+  if (opts.status) {
+    clauses.push(`${BILL_STATUS_SQL} = ?`);
+    params.push(opts.status);
+  }
+  if (opts.overdueOnly) {
+    clauses.push(`${BILL_STATUS_SQL} = 'open' AND b.due_date < ?`);
+    params.push(today);
+  }
+  return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Every matching bill — for the totals and the inbox, which need them all. */
 export function listBills(
   db: Database.Database,
   opts: BillListOptions = {},
   today = todayIso(),
 ): BillRow[] {
-  const search = opts.search?.trim();
-  const rows = db
-    .prepare(
-      `${BILL_SELECT}
-       ${search ? "WHERE b.reference LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'" : ''}
-       ORDER BY b.due_date, b.id DESC`,
-    )
-    .all(...(search ? [likeTerm(search), likeTerm(search)] : [])) as BillJoinRow[];
+  const { where, params } = billWhere(opts, today);
+  const rows = db.prepare(`${BILL_SELECT} ${where} ORDER BY b.due_date, b.id DESC`).all(...params) as BillJoinRow[];
+  return toBillRows(db, rows, today);
+}
 
-  let bills = rows.map((row) => toBillRow(db, row, today));
-  if (opts.status) bills = bills.filter((b) => b.status === opts.status);
-  if (opts.overdueOnly) bills = bills.filter((b) => b.overdue);
-  return bills;
+/** One page of the bills screen, and how many bills match in all. */
+export function listBillsPage(
+  db: Database.Database,
+  opts: BillListOptions,
+  page: Page,
+  today = todayIso(),
+): PageResult<BillRow> {
+  const { where, params } = billWhere(opts, today);
+  const rows = db
+    .prepare(`${BILL_SELECT} ${where} ORDER BY b.due_date, b.id DESC LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as BillJoinRow[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${BILL_SELECT} ${where})`).get(...params) as { total: number };
+  return { rows: toBillRows(db, rows, today), total };
 }
 
 export function getBill(db: Database.Database, id: number, today = todayIso()): BillRow {
   const row = db.prepare(`${BILL_SELECT} WHERE b.id = ?`).get(id) as BillJoinRow | undefined;
   if (row === undefined) throw new DomainError(404, 'Bill not found');
-  return toBillRow(db, row, today);
+  return toBillRows(db, [row], today)[0]!;
 }
 
 // ── Creditors ─────────────────────────────────────────────────────────
@@ -747,10 +795,12 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
   })();
 }
 
-function runRow(db: Database.Database, row: RunStoredRow): PaymentRunRow {
-  const totals = db
-    .prepare('SELECT COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS total FROM payment_run_items WHERE run_id = ?')
-    .get(row.id) as { count: number; total: number };
+function runRow(db: Database.Database, row: RunStoredRow, known?: { count: number; total: number }): PaymentRunRow {
+  const totals =
+    known ??
+    (db
+      .prepare('SELECT COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS total FROM payment_run_items WHERE run_id = ?')
+      .get(row.id) as { count: number; total: number });
   return {
     id: row.id,
     message_id: row.message_id,
@@ -776,9 +826,22 @@ function runRow(db: Database.Database, row: RunStoredRow): PaymentRunRow {
   };
 }
 
+/**
+ * Every run, unpaged: a run is one deliberate act by a person — a few a month —
+ * so the list stays short where bills and invoices grow. The counts come in
+ * the same query rather than one more per run.
+ */
 export function listPaymentRuns(db: Database.Database): PaymentRunRow[] {
-  const rows = db.prepare('SELECT * FROM payment_runs ORDER BY id DESC').all() as RunStoredRow[];
-  return rows.map((row) => runRow(db, row));
+  const rows = db
+    .prepare(
+      `SELECT r.*, COALESCE(t.count, 0) AS item_count_, COALESCE(t.total, 0) AS total_cents_
+       FROM payment_runs r
+       LEFT JOIN (SELECT run_id, COUNT(*) AS count, SUM(amount_cents) AS total FROM payment_run_items GROUP BY run_id) t
+         ON t.run_id = r.id
+       ORDER BY r.id DESC`,
+    )
+    .all() as (RunStoredRow & { item_count_: number; total_cents_: number })[];
+  return rows.map((row) => runRow(db, row, { count: row.item_count_, total: row.total_cents_ }));
 }
 
 function getRun(db: Database.Database, id: number): RunStoredRow {
@@ -1008,16 +1071,19 @@ export function payablesSummary(
   db: Database.Database,
   today = todayIso(),
 ): { open_count: number; open_cents: number; overdue_count: number; overdue_cents: number; scheduled_count: number; scheduled_cents: number } {
-  const bills = listBills(db, {}, today);
-  const open = bills.filter((b) => b.status === 'open');
-  const overdue = open.filter((b) => b.overdue);
-  const scheduled = bills.filter((b) => b.status === 'scheduled');
-  return {
-    open_count: open.length,
-    open_cents: sepaControlSum(open),
-    overdue_count: overdue.length,
-    overdue_cents: sepaControlSum(overdue),
-    scheduled_count: scheduled.length,
-    scheduled_cents: sepaControlSum(scheduled),
-  };
+  // One aggregate over the same status the list derives: the screen shows the
+  // totals beside a single page, so they cannot come from adding up the page.
+  return db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(status = 'open'), 0)                                  AS open_count,
+         COALESCE(SUM(CASE WHEN status = 'open' THEN amount_cents END), 0)  AS open_cents,
+         COALESCE(SUM(status = 'open' AND due_date < @today), 0)            AS overdue_count,
+         COALESCE(SUM(CASE WHEN status = 'open' AND due_date < @today THEN amount_cents END), 0) AS overdue_cents,
+         COALESCE(SUM(status = 'scheduled'), 0)                             AS scheduled_count,
+         COALESCE(SUM(CASE WHEN status = 'scheduled' THEN amount_cents END), 0) AS scheduled_cents
+       FROM (SELECT ${BILL_STATUS_SQL} AS status, b.amount_cents, b.due_date
+             FROM bills b LEFT JOIN payment_run_items live ON live.bill_id = b.id AND live.active = 1)`,
+    )
+    .get({ today }) as ReturnType<typeof payablesSummary>;
 }

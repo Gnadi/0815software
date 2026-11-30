@@ -60,15 +60,51 @@ export function invoicedLinesSoFar(db: Database.Database, billId: number): Invoi
     .all(bill.po_number, billId) as InvoicedLine[];
 }
 
-function checksOf(db: Database.Database, billId: number): CheckRow[] {
-  const rows = db.prepare('SELECT * FROM bill_match_checks WHERE bill_id = ? ORDER BY id').all(billId) as (Omit<CheckRow, 'lines'> & { lines: string })[];
-  return rows.map((r) => ({ ...r, lines: JSON.parse(r.lines) as CheckRow['lines'] }));
-}
-
 /** Where the match stands — derived from the bill, its checks and releases. */
 export function billMatch(db: Database.Database, bill: { id: number; po_number: string | null }): BillMatch {
+  return billMatches(db, [bill]).get(bill.id)!;
+}
+
+/**
+ * `billMatch` for a whole page of bills in two queries, not two per bill:
+ * the list screen shows every bill's match state.
+ */
+export function billMatches(db: Database.Database, bills: { id: number; po_number: string | null }[]): Map<number, BillMatch> {
+  const linked = bills.filter((b) => b.po_number).map((b) => b.id);
+  const checks = new Map<number, CheckRow[]>();
+  const releases = new Map<string, BillMatchRelease>();
+  if (linked.length > 0) {
+    const marks = linked.map(() => '?').join(', ');
+    const rows = db
+      .prepare(`SELECT * FROM bill_match_checks WHERE bill_id IN (${marks}) ORDER BY id`)
+      .all(...linked) as (Omit<CheckRow, 'lines'> & { lines: string })[];
+    for (const r of rows) {
+      const list = checks.get(r.bill_id) ?? [];
+      list.push({ ...r, lines: JSON.parse(r.lines) as CheckRow['lines'] });
+      checks.set(r.bill_id, list);
+    }
+    // Newest first, so the first one seen per (bill, check) is the one that counts.
+    const rels = db
+      .prepare(`SELECT bill_id, check_id, reason, actor, at FROM bill_match_releases WHERE bill_id IN (${marks}) ORDER BY id DESC`)
+      .all(...linked) as (BillMatchRelease & { bill_id: number })[];
+    for (const { bill_id, ...release } of rels) {
+      const key = `${bill_id}:${release.check_id}`;
+      if (!releases.has(key)) releases.set(key, release);
+    }
+  }
+  const out = new Map<number, BillMatch>();
+  for (const bill of bills) {
+    out.set(bill.id, matchOf(bill, checks.get(bill.id) ?? [], (checkId) => releases.get(`${bill.id}:${checkId}`) ?? null));
+  }
+  return out;
+}
+
+function matchOf(
+  bill: { po_number: string | null },
+  checks: CheckRow[],
+  releaseOf: (checkId: number) => BillMatchRelease | null,
+): BillMatch {
   if (!bill.po_number) return { state: 'not_linked', check: null, last_error: null, release: null };
-  const checks = checksOf(db, bill.id);
   const answers = checks.filter((c) => c.result !== 'error');
   const latest = answers.at(-1) ?? null;
   const lastError = checks.at(-1)?.result === 'error' ? checks.at(-1)! : null;
@@ -78,10 +114,7 @@ export function billMatch(db: Database.Database, bill: { id: number; po_number: 
     return check;
   };
   if (!latest) return { state: 'not_checked', check: null, last_error: strip(lastError), release: null };
-  const release =
-    (db.prepare('SELECT check_id, reason, actor, at FROM bill_match_releases WHERE bill_id = ? AND check_id = ? ORDER BY id DESC LIMIT 1').get(bill.id, latest.id) as
-      | BillMatchRelease
-      | undefined) ?? null;
+  const release = releaseOf(latest.id);
   const state = latest.result === 'matched' && latest.line_issues === 0 ? 'matched' : release ? 'released' : 'held';
   return { state, check: strip(latest), last_error: strip(lastError), release };
 }
