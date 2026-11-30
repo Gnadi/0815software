@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -42,6 +42,7 @@ import {
   type ExchangeContext,
 } from './connections.js';
 import {
+  countOrders,
   listOrders,
   orderDetail,
   previewOrder,
@@ -49,9 +50,10 @@ import {
   type OrderContext,
   type VopMode,
 } from './orders.js';
-import { exchangeDetail, listExchanges, sqliteRecorder } from './exchanges.js';
+import { countExchanges, exchangeDetail, listExchanges, sqliteRecorder } from './exchanges.js';
 import { chainHead, verifyChain } from './chain.js';
 import {
+  countDownloads,
   downloadContent,
   downloadDetail,
   fetchOne,
@@ -83,6 +85,8 @@ import {
 } from './subscriptions.js';
 import { changeKeys, completeKeyChange, discardKeyChange, pendingKeyChange } from './key-change.js';
 import {
+  countEntries,
+  countStatements,
   findEntries,
   listStatements,
   reparseStatements,
@@ -756,12 +760,10 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.get('/api/orders', requireCaller, (req, res) => {
-    res.json({
-      orders: listOrders(db, {
-        connection: optionalText(req.query as Record<string, unknown>, 'connection'),
-        limit: optionalInt(req.query as Record<string, unknown>, 'limit', 1, 1_000),
-      }),
-    });
+    const query = req.query as Record<string, unknown>;
+    const page = pageParams(query);
+    const filter = { connection: optionalText(query, 'connection') };
+    res.json({ orders: listOrders(db, { ...filter, ...page }), total: countOrders(db, filter), ...page });
   });
 
   app.get('/api/orders/:public_id', requireCaller, (req, res) => {
@@ -780,18 +782,16 @@ export function createApp(opts: AppOptions): express.Express {
     // Resolves the order first, so an unknown id is a 404 rather than a
     // convincing empty list.
     const order = orderDetail(db, req.params.public_id as string);
+    // Whole, not paged: one order's conversations are bounded by its own
+    // lifecycle (a few phases, a few retries), unlike the stack-wide log.
     res.json({ exchanges: listExchanges(db, { order: order.public_id, limit: 500 }) });
   });
 
   app.get('/api/exchanges', requireAdmin, (req, res) => {
     const query = req.query as Record<string, unknown>;
-    res.json({
-      exchanges: listExchanges(db, {
-        connection: optionalText(query, 'connection'),
-        order: optionalText(query, 'order'),
-        limit: optionalInt(query, 'limit', 1, 1_000),
-      }),
-    });
+    const page = pageParams(query);
+    const filter = { connection: optionalText(query, 'connection'), order: optionalText(query, 'order') };
+    res.json({ exchanges: listExchanges(db, { ...filter, ...page }), total: countExchanges(db, filter), ...page });
   });
 
   /** One conversation with its bodies. The evidence, not the summary. */
@@ -804,13 +804,9 @@ export function createApp(opts: AppOptions): express.Express {
   // ── Downloads — what the bank has for us ───────────────────────────
   app.get('/api/downloads', requireCaller, (req, res) => {
     const query = req.query as Record<string, unknown>;
-    res.json({
-      downloads: listDownloads(db, {
-        connection: optionalText(query, 'connection'),
-        kind: optionalText(query, 'kind'),
-        limit: optionalInt(query, 'limit', 1, 1_000),
-      }),
-    });
+    const page = pageParams(query);
+    const filter = { connection: optionalText(query, 'connection'), kind: optionalText(query, 'kind') };
+    res.json({ downloads: listDownloads(db, { ...filter, ...page }), total: countDownloads(db, filter), ...page });
   });
 
   app.get('/api/downloads/:public_id', requireCaller, (req, res) => {
@@ -871,14 +867,13 @@ export function createApp(opts: AppOptions): express.Express {
   // those live in the module that issued them. This answers "what did the bank
   // book"; the module decides what that means.
   app.get('/api/statements', requireCaller, (req, res) => {
-    res.json({
-      statements: listStatements(db, {
-        ...(typeof req.query.connection === 'string' ? { connection: req.query.connection } : {}),
-        ...(typeof req.query.account === 'string' ? { account: req.query.account } : {}),
-        ...(typeof req.query.source === 'string' ? { source: req.query.source } : {}),
-        ...(queryInt(req, 'limit', 1, 500) === undefined ? {} : { limit: queryInt(req, 'limit', 1, 500) as number }),
-      }),
-    });
+    const page = pageParams(req.query as Record<string, unknown>);
+    const filter = {
+      ...(typeof req.query.connection === 'string' ? { connection: req.query.connection } : {}),
+      ...(typeof req.query.account === 'string' ? { account: req.query.account } : {}),
+      ...(typeof req.query.source === 'string' ? { source: req.query.source } : {}),
+    };
+    res.json({ statements: listStatements(db, { ...filter, ...page }), total: countStatements(db, filter), ...page });
   });
 
   app.get('/api/statements/:public_id', requireCaller, (req, res) => {
@@ -914,9 +909,9 @@ export function createApp(opts: AppOptions): express.Express {
       ...(queryInt(req, 'amount_hundredths', 0, Number.MAX_SAFE_INTEGER) === undefined
         ? {}
         : { amountHundredths: queryInt(req, 'amount_hundredths', 0, Number.MAX_SAFE_INTEGER) as number }),
-      ...(queryInt(req, 'limit', 1, 1000) === undefined ? {} : { limit: queryInt(req, 'limit', 1, 1000) as number }),
     };
-    res.json({ entries: findEntries(db, query) });
+    const page = pageParams(req.query as Record<string, unknown>);
+    res.json({ entries: findEntries(db, { ...query, ...page }), total: countEntries(db, query), ...page });
   });
 
   /**

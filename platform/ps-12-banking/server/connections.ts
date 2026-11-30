@@ -198,7 +198,7 @@ function rowByKey(db: Database.Database, key: string): ConnectionRow {
   return row;
 }
 
-function toConnection(db: Database.Database, row: ConnectionRow): Connection {
+function toConnection(db: Database.Database, row: ConnectionRow, events = eventsOf(db, row.id)): Connection {
   return {
     key: row.key,
     display_name: row.display_name,
@@ -217,14 +217,28 @@ function toConnection(db: Database.Database, row: ConnectionRow): Connection {
     debtor_iban: row.debtor_iban,
     max_amount_minor: row.max_amount_minor,
     max_transfers: row.max_transfers,
-    state: foldState(eventsOf(db, row.id)),
+    state: foldState(events),
     created_at: row.created_at,
   };
 }
 
+/**
+ * Every connection, whole: they are configuration — a handful per stack, set
+ * up by hand — and the tick walks all of them. Their events are read in one
+ * query, though, not one per connection on every tick and listing.
+ */
 export function listConnections(db: Database.Database): Connection[] {
   const rows = db.prepare('SELECT * FROM bank_connections ORDER BY key').all() as ConnectionRow[];
-  return rows.map((row) => toConnection(db, row));
+  const events = db
+    .prepare('SELECT connection_id, type, actor, meta, created_at FROM connection_events ORDER BY id')
+    .all() as { connection_id: number; type: string; actor: string | null; meta: string; created_at: string }[];
+  const byConnection = new Map<number, ConnectionEvent[]>();
+  for (const e of events) {
+    const list = byConnection.get(e.connection_id) ?? [];
+    list.push({ type: e.type, actor: e.actor, meta: JSON.parse(e.meta) as Record<string, unknown>, created_at: e.created_at });
+    byConnection.set(e.connection_id, list);
+  }
+  return rows.map((row) => toConnection(db, row, byConnection.get(row.id) ?? []));
 }
 
 export function connectionDetail(db: Database.Database, key: string): ConnectionDetail {

@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { DomainError } from './errors.js';
+import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
 import { publicId } from './connections.js';
 import { readBankStatement, type AccountMessageKind, type AccountStatement, type StatementEntry } from './camt.js';
 import { documentsIn, ZipError } from './zip.js';
@@ -251,13 +251,20 @@ function storeStatement(
 
 // ── Reading ───────────────────────────────────────────────────────────
 
-function toStatement(db: Database.Database, row: DbStatementRow): StatementRow {
-  const connection = db.prepare('SELECT key FROM bank_connections WHERE id = ?').get(row.connection_id) as
-    | { key: string }
-    | undefined;
-  const download = db.prepare('SELECT public_id FROM downloads WHERE id = ?').get(row.download_id) as
-    | { public_id: string }
-    | undefined;
+/** A listing joins these in, so a page does not look them up row by row. */
+type JoinedStatementRow = DbStatementRow & { connection_key?: string; download_public_id?: string | null };
+
+function toStatement(db: Database.Database, row: JoinedStatementRow): StatementRow {
+  const connection =
+    row.connection_key === undefined
+      ? (db.prepare('SELECT key FROM bank_connections WHERE id = ?').get(row.connection_id) as { key: string } | undefined)
+      : { key: row.connection_key };
+  const download =
+    row.download_public_id === undefined
+      ? (db.prepare('SELECT public_id FROM downloads WHERE id = ?').get(row.download_id) as { public_id: string } | undefined)
+      : row.download_public_id === null
+        ? undefined
+        : { public_id: row.download_public_id };
   return {
     public_id: row.public_id,
     connection: connection?.key ?? '',
@@ -286,10 +293,15 @@ function toStatement(db: Database.Database, row: DbStatementRow): StatementRow {
   };
 }
 
-export function listStatements(
-  db: Database.Database,
-  opts: { connection?: string; account?: string; source?: string; limit?: number } = {},
-): StatementRow[] {
+export interface StatementFilter {
+  connection?: string;
+  account?: string;
+  source?: string;
+  limit?: number;
+  offset?: number;
+}
+
+function statementWhere(opts: StatementFilter): { sql: string; args: unknown[] } {
   const where: string[] = [];
   const args: unknown[] = [];
   if (opts.connection !== undefined) {
@@ -306,14 +318,32 @@ export function listStatements(
     where.push('s.source = ?');
     args.push(opts.source);
   }
+  return { sql: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', args };
+}
+
+/** One page, newest first, with connection key and download id joined in. */
+export function listStatements(db: Database.Database, opts: StatementFilter = {}): StatementRow[] {
+  const { sql, args } = statementWhere(opts);
   const rows = db
     .prepare(
-      `SELECT s.* FROM statements s JOIN bank_connections c ON c.id = s.connection_id
-        ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY s.id DESC LIMIT ?`,
+      `SELECT s.*, c.key AS connection_key, d.public_id AS download_public_id
+         FROM statements s JOIN bank_connections c ON c.id = s.connection_id
+         LEFT JOIN downloads d ON d.id = s.download_id
+        ${sql}
+        ORDER BY s.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...args, opts.limit ?? 100) as DbStatementRow[];
+    .all(...args, opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as JoinedStatementRow[];
   return rows.map((row) => toStatement(db, row));
+}
+
+/** How many statements the same filter matches in all — the page's `total`. */
+export function countStatements(db: Database.Database, opts: StatementFilter = {}): number {
+  const { sql, args } = statementWhere(opts);
+  return (
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM statements s JOIN bank_connections c ON c.id = s.connection_id ${sql}`)
+      .get(...args) as { n: number }
+  ).n;
 }
 
 export function statementDetail(
@@ -394,6 +424,7 @@ export interface EntryQuery {
   /** Exclude reversals, which undo an earlier booking. */
   excludeReversals?: boolean;
   limit?: number;
+  offset?: number;
 }
 
 /**
@@ -404,7 +435,7 @@ export interface EntryQuery {
  * settled against a transaction that later vanishes. A caller that genuinely
  * wants them has to ask.
  */
-export function findEntries(db: Database.Database, query: EntryQuery = {}): StatementEntryRow[] {
+function entryWhere(query: EntryQuery): { sql: string; args: unknown[] } {
   const where: string[] = [];
   const args: unknown[] = [];
   const add = (clause: string, ...values: unknown[]): void => {
@@ -435,18 +466,32 @@ export function findEntries(db: Database.Database, query: EntryQuery = {}): Stat
     );
   }
 
+  return { sql: where.join(' AND '), args };
+}
+
+const ENTRY_FROM = `FROM statement_entries e
+         JOIN statements s ON s.id = e.statement_id
+         JOIN bank_connections c ON c.id = s.connection_id`;
+
+/**
+ * One page of bookings, newest booking date first, `id` breaking ties.
+ *
+ * A caller that must see every match — a matcher settling invoices — walks
+ * the pages using `countEntries` (or the route's `total`); one call is never
+ * "everything" any more.
+ */
+export function findEntries(db: Database.Database, query: EntryQuery = {}): StatementEntryRow[] {
+  const { sql, args } = entryWhere(query);
   const rows = db
     .prepare(
       `SELECT e.*, s.public_id AS statement_public_id, s.account_iban AS statement_iban,
               s.source AS statement_source
-         FROM statement_entries e
-         JOIN statements s ON s.id = e.statement_id
-         JOIN bank_connections c ON c.id = s.connection_id
-        WHERE ${where.join(' AND ')}
+         ${ENTRY_FROM}
+        WHERE ${sql}
         ORDER BY e.booking_date DESC, e.id DESC
-        LIMIT ?`,
+        LIMIT ? OFFSET ?`,
     )
-    .all(...args, query.limit ?? 200) as Record<string, unknown>[];
+    .all(...args, query.limit ?? PAGE_DEFAULT_LIMIT, query.offset ?? 0) as Record<string, unknown>[];
 
   return rows.map((raw) =>
     toEntry(raw, {
@@ -455,6 +500,12 @@ export function findEntries(db: Database.Database, query: EntryQuery = {}): Stat
       source: raw.statement_source as string,
     } as DbStatementRow),
   );
+}
+
+/** How many bookings the same query matches in all — the page's `total`. */
+export function countEntries(db: Database.Database, query: EntryQuery = {}): number {
+  const { sql, args } = entryWhere(query);
+  return (db.prepare(`SELECT COUNT(*) AS n ${ENTRY_FROM} WHERE ${sql}`).get(...args) as { n: number }).n;
 }
 
 /** Re-read stored statement downloads, e.g. after a fix to the parser. */

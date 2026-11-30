@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { DomainError } from './errors.js';
+import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
 import { listConnections, nowIso, publicId, requireReady, subscriberOf, verifiedBankPemsOf } from './connections.js';
 import { activeSubscriptions, recordPoll } from './subscriptions.js';
 import { privatePemFor } from './keystore.js';
@@ -92,14 +92,17 @@ interface DownloadDbRow {
   fetched_at: string;
   acknowledged_at: string | null;
   processed_at: string | null;
+  /** Joined in by a listing, so a page does not look its connection up row by row. */
+  connection_key?: string;
 }
 
 // ── Reading ───────────────────────────────────────────────────────────
 
 function toRow(db: Database.Database, row: DownloadDbRow): DownloadRow {
-  const connection = db.prepare('SELECT key FROM bank_connections WHERE id = ?').get(row.connection_id) as
-    | { key: string }
-    | undefined;
+  const connection =
+    row.connection_key === undefined
+      ? (db.prepare('SELECT key FROM bank_connections WHERE id = ?').get(row.connection_id) as { key: string } | undefined)
+      : { key: row.connection_key };
   return {
     public_id: row.public_id,
     connection: connection?.key ?? '',
@@ -113,10 +116,14 @@ function toRow(db: Database.Database, row: DownloadDbRow): DownloadRow {
   };
 }
 
-export function listDownloads(
-  db: Database.Database,
-  opts: { connection?: string; kind?: string; limit?: number } = {},
-): DownloadRow[] {
+export interface DownloadFilter {
+  connection?: string;
+  kind?: string;
+  limit?: number;
+  offset?: number;
+}
+
+function downloadWhere(opts: DownloadFilter): { sql: string; args: unknown[] } {
   const where: string[] = [];
   const args: unknown[] = [];
   if (opts.connection !== undefined) {
@@ -127,16 +134,32 @@ export function listDownloads(
     where.push('d.kind = ?');
     args.push(opts.kind);
   }
+  return { sql: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', args };
+}
+
+/** One page, newest first. Metadata only — never the bytes. */
+export function listDownloads(db: Database.Database, opts: DownloadFilter = {}): DownloadRow[] {
+  const { sql, args } = downloadWhere(opts);
   const rows = db
     .prepare(
       `SELECT d.id, d.connection_id, d.public_id, d.kind, d.btf, d.sha256, d.byte_length,
-              d.transaction_id, d.fetched_at, d.acknowledged_at, d.processed_at
+              d.transaction_id, d.fetched_at, d.acknowledged_at, d.processed_at, c.key AS connection_key
          FROM downloads d JOIN bank_connections c ON c.id = d.connection_id
-        ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY d.id DESC LIMIT ?`,
+        ${sql}
+        ORDER BY d.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...args, opts.limit ?? 100) as DownloadDbRow[];
+    .all(...args, opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as DownloadDbRow[];
   return rows.map((row) => toRow(db, row));
+}
+
+/** How many downloads the same filter matches in all — the page's `total`. */
+export function countDownloads(db: Database.Database, opts: DownloadFilter = {}): number {
+  const { sql, args } = downloadWhere(opts);
+  return (
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM downloads d JOIN bank_connections c ON c.id = d.connection_id ${sql}`)
+      .get(...args) as { n: number }
+  ).n;
 }
 
 export function downloadDetail(db: Database.Database, publicIdValue: string): DownloadDetail {

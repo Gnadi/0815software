@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { DomainError } from './errors.js';
+import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
 import { chainAppend } from './chain.js';
 import { nowIso, publicId, requireReady, subscriberOf, verifiedBankPemsOf } from './connections.js';
 import { privatePemFor } from './keystore.js';
@@ -202,23 +202,48 @@ export function recordOrderEvent(
   })();
 }
 
-function eventsOf(db: Database.Database, orderId: number): OrderEvent[] {
-  const rows = db
-    .prepare('SELECT type, ebics_code, meta, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id')
-    .all(orderId) as {
-    type: string;
-    ebics_code: string | null;
-    meta: string;
-    actor: string | null;
-    created_at: string;
-  }[];
-  return rows.map((row) => ({
+interface OrderEventDbRow {
+  order_id: number;
+  type: string;
+  ebics_code: string | null;
+  meta: string;
+  actor: string | null;
+  created_at: string;
+}
+
+function toEvent(row: OrderEventDbRow): OrderEvent {
+  return {
     type: row.type,
     ebics_code: row.ebics_code,
     meta: JSON.parse(row.meta) as Record<string, unknown>,
     actor: row.actor,
     created_at: row.created_at,
-  }));
+  };
+}
+
+function eventsOf(db: Database.Database, orderId: number): OrderEvent[] {
+  const rows = db
+    .prepare('SELECT order_id, type, ebics_code, meta, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id')
+    .all(orderId) as OrderEventDbRow[];
+  return rows.map(toEvent);
+}
+
+/** Every listed order's events in one query, grouped — not one query per row. */
+function eventsOfMany(db: Database.Database, orderIds: number[]): Map<number, OrderEvent[]> {
+  const byOrder = new Map<number, OrderEvent[]>();
+  if (orderIds.length === 0) return byOrder;
+  const rows = db
+    .prepare(
+      `SELECT order_id, type, ebics_code, meta, actor, created_at FROM order_events
+        WHERE order_id IN (SELECT value FROM json_each(?)) ORDER BY id`,
+    )
+    .all(JSON.stringify(orderIds)) as OrderEventDbRow[];
+  for (const row of rows) {
+    const list = byOrder.get(row.order_id) ?? [];
+    list.push(toEvent(row));
+    byOrder.set(row.order_id, list);
+  }
+  return byOrder;
 }
 
 /**
@@ -280,8 +305,7 @@ export function foldStatus(events: OrderEvent[]): OrderStatus {
   return status;
 }
 
-function toOrder(db: Database.Database, row: OrderRow, connectionKey: string): Order {
-  const events = eventsOf(db, row.id);
+function toOrder(db: Database.Database, row: OrderRow, connectionKey: string, events = eventsOf(db, row.id)): Order {
   const last = [...events].reverse().find((e) => e.ebics_code !== null || typeof e.meta.message === 'string');
   return {
     public_id: row.public_id,
@@ -309,15 +333,38 @@ function connectionKeyOf(db: Database.Database, connectionId: number): string {
 
 // ── Reading ───────────────────────────────────────────────────────────
 
-export function listOrders(db: Database.Database, opts: { connection?: string; limit?: number } = {}): Order[] {
+/**
+ * One page of orders, newest first. Status is folded from events, so the
+ * page's events come in one query and the connection key is joined in —
+ * before, each listed order cost two more queries.
+ */
+export function listOrders(
+  db: Database.Database,
+  opts: { connection?: string; limit?: number; offset?: number } = {},
+): Order[] {
   const rows = db
     .prepare(
-      `SELECT o.* FROM orders o JOIN bank_connections c ON c.id = o.connection_id
+      `SELECT o.*, c.key AS connection_key FROM orders o JOIN bank_connections c ON c.id = o.connection_id
        ${opts.connection ? 'WHERE c.key = ?' : ''}
-       ORDER BY o.id DESC LIMIT ?`,
+       ORDER BY o.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...(opts.connection ? [opts.connection] : []), opts.limit ?? 100) as OrderRow[];
-  return rows.map((row) => toOrder(db, row, connectionKeyOf(db, row.connection_id)));
+    .all(...(opts.connection ? [opts.connection] : []), opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as (OrderRow & {
+    connection_key: string;
+  })[];
+  const events = eventsOfMany(db, rows.map((r) => r.id));
+  return rows.map((row) => toOrder(db, row, row.connection_key, events.get(row.id) ?? []));
+}
+
+/** How many orders the same filter matches in all — the page's `total`. */
+export function countOrders(db: Database.Database, opts: { connection?: string } = {}): number {
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM orders o JOIN bank_connections c ON c.id = o.connection_id
+         ${opts.connection ? 'WHERE c.key = ?' : ''}`,
+      )
+      .get(...(opts.connection ? [opts.connection] : [])) as { n: number }
+  ).n;
 }
 
 export function orderDetail(db: Database.Database, publicIdValue: string): OrderDetail {

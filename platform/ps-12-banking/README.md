@@ -286,6 +286,17 @@ GET  /api/downloads[/:public_id][/content]         what the bank sent
 POST /api/tick                                     fetch + reconcile
 ```
 
+**Lists page.** `GET /api/orders`, `/api/downloads`, `/api/statements`,
+`/api/entries` and `/api/exchanges` take `?limit=` (default 50, max 200 — 422
+above, or for a negative or fractional value) and `?offset=`, and answer the
+list beside `total`, `limit` and `offset`: `{ orders, total, limit, offset }`.
+Filters apply before the page is cut, so `total` counts every match — a
+matcher that must see every booking walks the pages until it has `total`.
+Orders and downloads come newest first, bookings by booking date then id, so
+pages never overlap. Connections stay whole: they are configuration, a
+handful per stack. So do one order's exchanges
+(`/api/orders/:public_id/exchanges`), bounded by that order's own life.
+
 `platform/clients` exports `BankingClient`, so a module that can produce an ISO
 20022 file reaches the bank in three lines: add `BANKING_URL`, construct the
 client, call `submitOrder`. MOD-04 Invoice & Billing is the first consumer and
