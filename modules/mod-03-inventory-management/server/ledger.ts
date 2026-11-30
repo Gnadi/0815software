@@ -73,9 +73,35 @@ export function stockByWarehouse(
   return rows.map((r) => ({ ...r, level: round3(r.level) }));
 }
 
+type ProductHead = Omit<StockRow, 'levels' | 'total' | 'low' | 'reserved' | 'available'>;
+
+/** Levels, reserved and available for these products — two grouped queries, whatever their number. */
+function withLevels(db: Database.Database, products: ProductHead[], ids: number[] | null): StockRow[] {
+  const inIds = ids === null ? '' : `WHERE product_id IN (${ids.map(() => '?').join(',') || 'NULL'})`;
+  const sums = db
+    .prepare(`SELECT product_id, warehouse_id, SUM(quantity) AS level FROM movements ${inIds} GROUP BY product_id, warehouse_id`)
+    .all(...(ids ?? [])) as { product_id: number; warehouse_id: number; level: number }[];
+
+  const byProduct = new Map<number, Record<number, number>>();
+  for (const s of sums) {
+    const levels = byProduct.get(s.product_id) ?? {};
+    levels[s.warehouse_id] = round3(s.level);
+    byProduct.set(s.product_id, levels);
+  }
+
+  const reserved = reservedByProduct(db, ids);
+  return products.map((p): StockRow => {
+    const levels = byProduct.get(p.id) ?? {};
+    const total = round3(Object.values(levels).reduce((a, b) => a + b, 0));
+    const held = reserved.get(p.id) ?? 0;
+    return { ...p, levels, total, reserved: held, available: round3(total - held), low: total <= p.reorder_point };
+  });
+}
+
 /**
  * Stock overview: one row per product with per-warehouse levels and total.
- * `low` means total ≤ reorder point.
+ * `low` means total ≤ reorder point. Every product — for the summary, the
+ * inbox rule and the CSV export; the screen reads `stockOverviewPage`.
  */
 export function stockOverview(
   db: Database.Database,
@@ -88,42 +114,61 @@ export function stockOverview(
        ${search ? 'WHERE sku LIKE ? ESCAPE \'\\\' OR name LIKE ? ESCAPE \'\\\'' : ''}
        ORDER BY sku`,
     )
-    .all(...(search ? [likeTerm(search), likeTerm(search)] : [])) as Omit<
-    StockRow,
-    'levels' | 'total' | 'low' | 'reserved' | 'available'
-  >[];
-
-  const sums = db
-    .prepare(
-      'SELECT product_id, warehouse_id, SUM(quantity) AS level FROM movements GROUP BY product_id, warehouse_id',
-    )
-    .all() as { product_id: number; warehouse_id: number; level: number }[];
-
-  const byProduct = new Map<number, Record<number, number>>();
-  for (const s of sums) {
-    const levels = byProduct.get(s.product_id) ?? {};
-    levels[s.warehouse_id] = round3(s.level);
-    byProduct.set(s.product_id, levels);
-  }
-
-  const reserved = reservedByProduct(db);
-  const rows = products.map((p): StockRow => {
-    const levels = byProduct.get(p.id) ?? {};
-    const total = round3(Object.values(levels).reduce((a, b) => a + b, 0));
-    const held = reserved.get(p.id) ?? 0;
-    return { ...p, levels, total, reserved: held, available: round3(total - held), low: total <= p.reorder_point };
-  });
+    .all(...(search ? [likeTerm(search), likeTerm(search)] : [])) as ProductHead[];
+  const rows = withLevels(db, products, null);
   return opts.lowOnly ? rows.filter((r) => r.low) : rows;
 }
 
-export function movementHistory(db: Database.Database, productId: number): MovementRow[] {
-  return db
+/**
+ * One page of the stock overview. "Low" is derived from the ledger, so the
+ * low-only filter is the same sum done in SQL — filtering after LIMIT would
+ * leave short pages and a wrong total. ROUND(…, 3) is round3 of the total.
+ */
+export function stockOverviewPage(
+  db: Database.Database,
+  opts: { search?: string; lowOnly?: boolean },
+  page: { limit: number; offset: number },
+): { rows: StockRow[]; total: number } {
+  const search = opts.search?.trim();
+  const clauses: string[] = [];
+  const params: string[] = [];
+  if (search) {
+    clauses.push(`(p.sku LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\')`);
+    params.push(likeTerm(search), likeTerm(search));
+  }
+  if (opts.lowOnly) {
+    clauses.push(
+      'ROUND(COALESCE((SELECT SUM(m.quantity) FROM movements m WHERE m.product_id = p.id), 0), 3) <= p.reorder_point',
+    );
+  }
+  const where = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM products p ${where}`).get(...params) as { total: number };
+  const products = db
+    .prepare(
+      `SELECT p.id, p.sku, p.name, p.unit, p.reorder_point, p.barcode FROM products p ${where}
+       ORDER BY p.sku, p.id LIMIT ? OFFSET ?`,
+    )
+    .all(...params, page.limit, page.offset) as ProductHead[];
+  return { rows: withLevels(db, products, products.map((p) => p.id)), total };
+}
+
+/** One page of a product's ledger, newest first. */
+export function movementHistory(
+  db: Database.Database,
+  productId: number,
+  page: { limit: number; offset: number },
+): { movements: MovementRow[]; total: number } {
+  const { total } = db.prepare('SELECT COUNT(*) AS total FROM movements WHERE product_id = ?').get(productId) as {
+    total: number;
+  };
+  const movements = db
     .prepare(
       `SELECT m.*, w.code AS warehouse_code FROM movements m
        JOIN warehouses w ON w.id = m.warehouse_id
-       WHERE m.product_id = ? ORDER BY m.created_at DESC, m.id DESC`,
+       WHERE m.product_id = ? ORDER BY m.created_at DESC, m.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(productId) as MovementRow[];
+    .all(productId, page.limit, page.offset) as MovementRow[];
+  return { movements, total };
 }
 
 export interface MovementInput {

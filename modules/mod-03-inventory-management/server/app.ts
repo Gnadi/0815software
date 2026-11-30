@@ -19,6 +19,7 @@ import { moduleSummary } from './summary.js';
 import { stockCsv } from './csv.js';
 import { recordGoodsIssue } from './goods-issues.js';
 import { recordGoodsReceipt } from './goods-receipts.js';
+import { pageOr422 } from './paging.js';
 import { listReservations, releaseReservations, setReservations } from './reservations.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
@@ -29,12 +30,13 @@ import {
   recordReceipt,
   stockByWarehouse,
   stockOverview,
+  stockOverviewPage,
   transfer,
 } from './ledger.js';
 import {
   createPurchaseOrder,
   deleteDraft,
-  listPurchaseOrders,
+  listPurchaseOrdersPage,
   markOrdered,
   purchaseOrderDetail,
   receivePurchaseOrder,
@@ -463,7 +465,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/stock', (req, res) => {
-    res.json({ rows: stockOverview(db, overviewOpts(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...stockOverviewPage(db, overviewOpts(req), page), ...page });
   });
 
   app.get('/api/stock/export.csv', (req, res) => {
@@ -478,8 +482,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // What is promised to orders, with what is still reserved (derived).
-  app.get('/api/reservations', (_req, res) => {
-    res.json({ reservations: listReservations(db) });
+  app.get('/api/reservations', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listReservations(db, page), ...page });
   });
 
   // ── Products ─────────────────────────────────────────────────────────
@@ -552,7 +558,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.get('/api/products/:id/movements', (req, res) => {
     const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(req.params.id);
     if (!existing) throw new DomainError(404, 'Product not found');
-    res.json({ movements: movementHistory(db, Number(req.params.id)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...movementHistory(db, Number(req.params.id), page), ...page });
   });
 
   // ── Ledger movements ─────────────────────────────────────────────────
@@ -594,8 +602,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Purchase orders ──────────────────────────────────────────────────
-  app.get('/api/purchase-orders', (_req, res) => {
-    res.json({ purchase_orders: listPurchaseOrders(db) });
+  app.get('/api/purchase-orders', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listPurchaseOrdersPage(db, page), ...page });
   });
 
   app.post('/api/purchase-orders', (req, res) => {

@@ -4,6 +4,7 @@ import { api, ApiError, type PoListRow } from '../api';
 import { fmtDate, fmtQty } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { Pager, usePagedList, type PageRequest } from '../paging';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -16,7 +17,6 @@ interface DraftLine {
 }
 
 export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
-  const [rows, setRows] = useState<PoListRow[] | null>(null);
   const [suppliers, setSuppliers] = useState<Supplier[]>([]);
   const [products, setProducts] = useState<Product[]>([]);
   const [creating, setCreating] = useState(false);
@@ -27,14 +27,23 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
 
+  const onError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) onAuthLost();
+      else setError(err instanceof Error ? err.message : 'Failed to load purchase orders');
+    },
+    [onAuthLost],
+  );
+  const fetchPage = useCallback(async (page: PageRequest, signal: AbortSignal) => {
+    const data = await api.purchaseOrders(page, signal);
+    return { items: data.purchase_orders, total: data.total };
+  }, []);
+  const { items: rows, total, offset, setOffset } = usePagedList<PoListRow>(fetchPage, '', onError);
+
+  // The pickers of the new-PO form: suppliers and the product catalogue.
   const load = useCallback(async () => {
     try {
-      const [{ purchase_orders }, { suppliers: sups }, { products: prods }] = await Promise.all([
-        api.purchaseOrders(),
-        api.suppliers(),
-        api.products(),
-      ]);
-      setRows(purchase_orders);
+      const [{ suppliers: sups }, { products: prods }] = await Promise.all([api.suppliers(), api.products()]);
       setSuppliers(sups);
       setProducts(prods);
       setSupplier((s) => s || String(sups[0]?.id ?? ''));
@@ -140,6 +149,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} total={total} onChange={setOffset} />
 
       {creating && (
         <div className="modal">

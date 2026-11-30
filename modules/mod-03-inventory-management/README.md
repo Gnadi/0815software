@@ -150,16 +150,18 @@ GET    /api/me
 GET    /api/warehouses
 GET    /api/suppliers
 
-GET    /api/stock                        ?search=&low=1 → levels per warehouse + total
-GET    /api/stock/export.csv             same filters, RFC-4180 CSV download
+GET    /api/stock                        ?search=&low=1&limit=&offset= → {rows, total, limit,
+                                         offset}: levels per warehouse + total, by SKU
+GET    /api/stock/export.csv             same filters, every row (not paged), RFC-4180 CSV
 
-GET    /api/products
+GET    /api/products                     the whole catalogue, for the pickers (not paged)
 POST   /api/products                     {sku, name, unit, reorder_point}
 GET    /api/products/lookup?code=        a scanned GTIN or SKU → the product (404 if none)
 GET    /api/products/:id                 product + per-warehouse levels
 PUT    /api/products/:id
 DELETE /api/products/:id                 409 if the product has ledger history
-GET    /api/products/:id/movements       full history, newest first
+GET    /api/products/:id/movements       ?limit=&offset= → {movements, total, limit, offset},
+                                         newest first
 
 POST   /api/movements                    {type: receipt|adjustment, product_id,
                                           warehouse_id, quantity, reference?, note?}
@@ -167,7 +169,8 @@ POST   /api/movements                    {type: receipt|adjustment, product_id,
 POST   /api/transfers                    {product_id, from_warehouse_id,
                                           to_warehouse_id, quantity, reference?, note?}
 
-GET    /api/purchase-orders
+GET    /api/purchase-orders              ?limit=&offset= → {purchase_orders, total, limit,
+                                         offset}, newest first
 POST   /api/purchase-orders              {supplier_id, lines: [{product_id, quantity}]}
 GET    /api/purchase-orders/:id
 POST   /api/purchase-orders/:id/order    draft → ordered
@@ -182,8 +185,17 @@ POST   /api/goods-receipts               machine token — {source, reference, w
 PUT    /api/reservations                 machine token — {source, reference, warehouse_code, actor,
                                          lines}: what an order needs; answers {reservations, short}
 POST   /api/reservations/release         machine token — {source, reference, actor}; idempotent
-GET    /api/reservations                 what is promised to orders, with what is still reserved
+GET    /api/reservations                 ?limit=&offset= → {reservations, total, limit, offset}:
+                                         what is promised to orders and still reserved, oldest first
 ```
+
+The growing lists page with `?limit=&offset=`: 50 rows by default, at most
+200 (`422` beyond, or for a negative or fractional value). `total` counts
+every row matching the filters, which run in SQL before the page is cut —
+low stock and still-reserved included, though both are derived. Ties sort by
+id, so walking the pages yields every row exactly once
+(`test/pagination.test.ts`). Warehouses and suppliers are short master lists
+and come whole.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (receiving a draft, deleting an ordered PO)

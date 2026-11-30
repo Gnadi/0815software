@@ -32,23 +32,30 @@ function poLines(db: Database.Database, poId: number): PurchaseOrderLine[] {
     .all(poId) as PurchaseOrderLine[];
 }
 
-export function listPurchaseOrders(db: Database.Database): (PurchaseOrder & {
-  line_count: number;
-  qty_ordered: number;
-  qty_received: number;
-})[] {
-  return db
-    .prepare(
-      `SELECT o.id, o.po_number, o.supplier_id, s.name AS supplier_name, o.status, o.created_at,
+type PoListRow = PurchaseOrder & { line_count: number; qty_ordered: number; qty_received: number };
+
+const PO_LIST_SQL = `SELECT o.id, o.po_number, o.supplier_id, s.name AS supplier_name, o.status, o.created_at,
               COUNT(l.id) AS line_count,
               COALESCE(SUM(l.qty_ordered), 0) AS qty_ordered,
               COALESCE(SUM(l.qty_received), 0) AS qty_received
        FROM purchase_orders o
        JOIN suppliers s ON s.id = o.supplier_id
        LEFT JOIN purchase_order_lines l ON l.po_id = o.id
-       GROUP BY o.id ORDER BY o.id DESC`,
-    )
-    .all() as (PurchaseOrder & { line_count: number; qty_ordered: number; qty_received: number })[];
+       GROUP BY o.id ORDER BY o.id DESC`;
+
+/** Every purchase order — for the shell summary; the screen reads `listPurchaseOrdersPage`. */
+export function listPurchaseOrders(db: Database.Database): PoListRow[] {
+  return db.prepare(PO_LIST_SQL).all() as PoListRow[];
+}
+
+/** One page of purchase orders, newest first. */
+export function listPurchaseOrdersPage(
+  db: Database.Database,
+  page: { limit: number; offset: number },
+): { purchase_orders: PoListRow[]; total: number } {
+  const { total } = db.prepare('SELECT COUNT(*) AS total FROM purchase_orders').get() as { total: number };
+  const purchase_orders = db.prepare(`${PO_LIST_SQL} LIMIT ? OFFSET ?`).all(page.limit, page.offset) as PoListRow[];
+  return { purchase_orders, total };
 }
 
 export function purchaseOrderDetail(db: Database.Database, id: number): PurchaseOrderDetail {

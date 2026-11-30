@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MovementRow, Product } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDateTime, fmtQty } from '../format';
+import { Pager, usePagedList, type PageRequest } from '../paging';
 import { BarcodeLabel } from './BarcodeLabel';
 
 interface Props {
@@ -29,21 +30,35 @@ const TYPE_LABELS: Record<MovementRow['type'], string> = {
 export function ProductDetail({ id, onBack, onAuthLost }: Props) {
   const [product, setProduct] = useState<Product | null>(null);
   const [stock, setStock] = useState<StockEntry[]>([]);
-  const [movements, setMovements] = useState<MovementRow[] | null>(null);
   const [error, setError] = useState('');
+
+  const onError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) onAuthLost();
+      else setError(err instanceof Error ? err.message : 'Failed to load product');
+    },
+    [onAuthLost],
+  );
 
   const load = useCallback(async () => {
     try {
-      const [detail, history] = await Promise.all([api.productDetail(id), api.productMovements(id)]);
+      const detail = await api.productDetail(id);
       setProduct(detail.product);
       setStock(detail.stock);
-      setMovements(history.movements);
       setError('');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load product');
+      onError(err);
     }
-  }, [id, onAuthLost]);
+  }, [id, onError]);
+
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.productMovements(id, page, signal);
+      return { items: data.movements, total: data.total };
+    },
+    [id],
+  );
+  const { items: movements, total: movementTotal, offset, setOffset } = usePagedList<MovementRow>(fetchPage, String(id), onError);
 
   useEffect(() => {
     void load();
@@ -107,7 +122,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
         </div>
       </div>
 
-      <h2 className="section-title mono">MOVEMENT HISTORY · {movements.length} ENTRIES</h2>
+      <h2 className="section-title mono">MOVEMENT HISTORY · {movementTotal} ENTRIES</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -145,6 +160,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} total={movementTotal} onChange={setOffset} />
     </div>
   );
 }

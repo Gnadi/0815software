@@ -68,6 +68,7 @@ export function reservedQuantity(
   );
 }
 
+/** One order's reservation with its names — per row, so only for one order's few lines. */
 function toReservation(db: Database.Database, row: Row): Reservation {
   const product = db.prepare('SELECT sku, name FROM products WHERE id = ?').get(row.product_id) as { sku: string; name: string };
   const warehouse = db.prepare('SELECT code FROM warehouses WHERE id = ?').get(row.warehouse_id) as { code: string };
@@ -86,31 +87,58 @@ function toReservation(db: Database.Database, row: Row): Reservation {
 }
 
 /**
- * Still reserved per product over all warehouses — for the stock overview.
- * One grouped query for every open reservation rather than `issuedFor` per
- * row; the join is the one `issuedFor` makes, keyed by the reservation.
+ * What goods issues for reservation `r`'s order took of its product in its
+ * warehouse — `issuedFor` as a correlated subquery, so a list can derive it
+ * for every row in one statement.
  */
-export function reservedByProduct(db: Database.Database): Map<number, number> {
-  const rows = db
-    .prepare(
-      `SELECT r.product_id, r.quantity,
-              (SELECT COALESCE(-SUM(m.quantity), 0)
+const ISSUED_SQL = `(SELECT COALESCE(-SUM(m.quantity), 0)
                  FROM goods_issues g
                  JOIN movements m ON m.type = 'goods_issue' AND m.reference = g.reference AND m.warehouse_id = g.warehouse_id
                                  AND m.created_at = g.created_at AND m.note = g.source || ' · ' || g.actor
-                WHERE g.source = r.source AND g.order_reference = r.reference AND m.product_id = r.product_id AND g.warehouse_id = r.warehouse_id) AS issued
-         FROM reservations r WHERE r.released_at IS NULL`,
-    )
-    .all() as { product_id: number; quantity: number; issued: number }[];
+                WHERE g.source = r.source AND g.order_reference = r.reference AND m.product_id = r.product_id AND g.warehouse_id = r.warehouse_id)`;
+
+/**
+ * Still reserved per product over all warehouses — for the stock overview.
+ * One grouped query for every open reservation rather than `issuedFor` per
+ * row; `ids` narrows it to the products on one page of the overview.
+ */
+export function reservedByProduct(db: Database.Database, ids: number[] | null = null): Map<number, number> {
+  const only = ids === null ? '' : `AND r.product_id IN (${ids.map(() => '?').join(',') || 'NULL'})`;
+  const rows = db
+    .prepare(`SELECT r.product_id, r.quantity, ${ISSUED_SQL} AS issued FROM reservations r WHERE r.released_at IS NULL ${only}`)
+    .all(...(ids ?? [])) as { product_id: number; quantity: number; issued: number }[];
   const out = new Map<number, number>();
   for (const row of rows) out.set(row.product_id, round3((out.get(row.product_id) ?? 0) + round3(Math.max(0, row.quantity - round3(row.issued)))));
   return out;
 }
 
-/** Every reservation with something still reserved, oldest first. */
-export function listReservations(db: Database.Database): Reservation[] {
-  const rows = db.prepare('SELECT * FROM reservations WHERE released_at IS NULL ORDER BY created_at, id').all() as Row[];
-  return rows.map((r) => toReservation(db, r)).filter((r) => r.open > 0);
+/**
+ * One page of the reservations with something still reserved, oldest first.
+ * "Still reserved" is derived, so the filter is computed in SQL with the same
+ * rounding as `openOf` — filtering after LIMIT would leave short pages and a
+ * wrong total.
+ */
+export function listReservations(
+  db: Database.Database,
+  page: { limit: number; offset: number },
+): { reservations: Reservation[]; total: number } {
+  const open = `WITH open_r AS (
+      SELECT r.*, MAX(0, ROUND(r.quantity - ROUND(${ISSUED_SQL}, 3), 3)) AS open
+        FROM reservations r WHERE r.released_at IS NULL)`;
+  const { total } = db.prepare(`${open} SELECT COUNT(*) AS total FROM open_r WHERE open > 0`).get() as { total: number };
+  const reservations = db
+    .prepare(
+      `${open}
+       SELECT o.id, o.source, o.reference, p.sku, p.name AS product_name, w.code AS warehouse_code,
+              o.quantity, o.open, o.actor, o.updated_at
+         FROM open_r o
+         JOIN products p ON p.id = o.product_id
+         JOIN warehouses w ON w.id = o.warehouse_id
+        WHERE o.open > 0
+        ORDER BY o.created_at, o.id LIMIT ? OFFSET ?`,
+    )
+    .all(page.limit, page.offset) as Reservation[];
+  return { reservations, total };
 }
 
 export interface ReserveInput {
