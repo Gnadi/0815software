@@ -66,6 +66,7 @@ import { likeTerm } from './purchase-orders.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
+import { businessDate } from './business-date.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
 
@@ -704,7 +705,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const kind = input.kind === undefined ? 'receipt' : input.kind;
     if (kind !== 'receipt' && kind !== 'correction') errors.push({ field: 'kind', message: 'kind is receipt or correction' });
-    const receivedOn = optDate(input.received_on, 'received_on', errors) ?? new Date().toISOString().slice(0, 10);
+    // Today in the business time zone: the UTC day is still yesterday until 01:00/02:00.
+    const receivedOn = optDate(input.received_on, 'received_on', errors) ?? businessDate();
     const note = optText(input.note, 'note', errors, 300);
     const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
     const lines = raw.map((line, i) => {
