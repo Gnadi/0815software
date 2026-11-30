@@ -28,6 +28,12 @@ describe('IPv6 forms that embed an IPv4 address', () => {
     'http://[::1]/',
     'http://[fec0::1]/',
     'http://[0:0:0:0:0:ffff:7f00:1]/',
+    // Teredo, refused whatever it embeds: the RFC 4380 example (a public
+    // server, the obscured client 192.0.2.45), the bare prefix, and one whose
+    // server and obscured client are both 127.0.0.1.
+    'http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/',
+    'http://[2001::]/',
+    'http://[2001:0:7f00:1::80ff:fffe]/',
   ])('refuses %s', async (url) => {
     const verdict = await checkEgressTarget(url, BLOCKING, noDns);
     expect(verdict.allowed).toBe(false);
@@ -38,6 +44,8 @@ describe('IPv6 forms that embed an IPv4 address', () => {
     'https://[64:ff9b::808:808]/',
     'https://[2002:808:808::1]/',
     'https://[2606:4700:4700::1111]/',
+    // Outside 2001::/32, a neighbour of Teredo that is an ordinary public address.
+    'https://[2001:4860:4860::8888]/',
   ])('allows %s, whose embedded address is public', async (url) => {
     const verdict = await checkEgressTarget(url, BLOCKING, noDns);
     expect(verdict.allowed).toBe(true);

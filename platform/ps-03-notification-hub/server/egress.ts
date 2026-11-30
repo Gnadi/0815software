@@ -126,6 +126,11 @@ function ipv6IsInternal(address: string): boolean {
   if (zero(0, 6)) return ipv4IsInternal(ipv4From(g6, g7));
   if (g0 === 0x64 && g1 === 0xff9b && zero(2, 6)) return ipv4IsInternal(ipv4From(g6, g7)); // NAT64 64:ff9b::/96
   if (g0 === 0x2002) return ipv4IsInternal(ipv4From(g1, g2)); // 6to4 2002::/16
+  // Teredo 2001::/32 is refused whole rather than judged by what it embeds: it
+  // carries TWO IPv4 addresses (the relay server, and the client XOR-obscured
+  // in the last 32 bits), a tunnel endpoint is never an API, and a relay on
+  // the path can deliver to whichever address it decodes.
+  if (g0 === 0x2001 && g1 === 0) return true;
   if ((g0 & 0xfe00) === 0xfc00) return true; // unique local (fc00::/7)
   if ((g0 & 0xffc0) === 0xfe80) return true; // link-local (fe80::/10)
   if ((g0 & 0xffc0) === 0xfec0) return true; // site-local (fec0::/10), deprecated but still routed by some stacks
