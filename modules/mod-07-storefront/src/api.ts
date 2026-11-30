@@ -9,6 +9,16 @@ import type {
   ShopProduct,
   ShortageItem,
 } from '../shared/types';
+import type { PageRequest } from './paging';
+
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -110,8 +120,8 @@ export const admin = {
   deleteCategory: (id: number) =>
     request<{ ok: true }>(`/api/admin/categories/${id}`, { method: 'DELETE' }),
 
-  products: (params: URLSearchParams) =>
-    request<{ products: AdminProduct[] }>(`/api/admin/products?${params}`),
+  products: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ products: AdminProduct[] }>>(`/api/admin/products?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
   createProduct: (values: Record<string, unknown>) =>
     request<Product>('/api/admin/products', post(values)),
   updateProduct: (id: number, values: Record<string, unknown>) =>
@@ -121,7 +131,8 @@ export const admin = {
   deleteProduct: (id: number) =>
     request<{ ok: true }>(`/api/admin/products/${id}`, { method: 'DELETE' }),
 
-  orders: (params: URLSearchParams) => request<{ orders: OrderRow[] }>(`/api/admin/orders?${params}`),
+  orders: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ orders: OrderRow[] }>>(`/api/admin/orders?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
   order: (id: number) => request<OrderDetail>(`/api/admin/orders/${id}`),
   setStatus: (id: number, status: string) =>
     request<OrderDetail>(`/api/admin/orders/${id}/status`, post({ status })),

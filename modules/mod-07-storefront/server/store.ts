@@ -387,22 +387,23 @@ function paymentStatusOf(order: OrderStoredRow): PaymentStatus {
 
 function toRow(db: Database.Database, order: OrderStoredRow): { row: OrderRow; lines: OrderLine[] } {
   const lines = orderLines(db, order.id);
+  return { lines, row: rowOf(order, lines) };
+}
+
+function rowOf(order: OrderStoredRow, lines: OrderLine[]): OrderRow {
   const totals = computeTotals(lines);
   return {
-    lines,
-    row: {
-      id: order.id,
-      ref: order.ref,
-      status: order.status,
-      payment_status: paymentStatusOf(order),
-      customer_name: order.customer_name,
-      email: order.email,
-      item_count: lines.reduce((sum, l) => sum + l.quantity, 0),
-      net_cents: totals.net_cents,
-      vat_cents: totals.vat_cents,
-      gross_cents: totals.gross_cents,
-      created_at: order.created_at,
-    },
+    id: order.id,
+    ref: order.ref,
+    status: order.status,
+    payment_status: paymentStatusOf(order),
+    customer_name: order.customer_name,
+    email: order.email,
+    item_count: lines.reduce((sum, l) => sum + l.quantity, 0),
+    net_cents: totals.net_cents,
+    vat_cents: totals.vat_cents,
+    gross_cents: totals.gross_cents,
+    created_at: order.created_at,
   };
 }
 
@@ -412,7 +413,28 @@ export interface OrderListOptions {
   search?: string;
 }
 
-export function listOrders(db: Database.Database, opts: OrderListOptions = {}): OrderRow[] {
+/**
+ * Order rows with their derived totals. The lines of all of them are loaded
+ * in grouped batches — one query per 500 orders, not one per order — and the
+ * batch stays far below SQLite's limit on bound parameters.
+ */
+function rowsOf(db: Database.Database, orders: OrderStoredRow[]): OrderRow[] {
+  const linesBy = new Map<number, OrderLine[]>();
+  for (let i = 0; i < orders.length; i += 500) {
+    const ids = orders.slice(i, i + 500).map((o) => o.id);
+    const rows = db
+      .prepare(`SELECT * FROM order_lines WHERE order_id IN (${ids.map(() => '?').join(',')}) ORDER BY order_id, position, id`)
+      .all(...ids) as Omit<OrderLine, 'line_gross_cents'>[];
+    for (const row of rows) {
+      const list = linesBy.get(row.order_id) ?? [];
+      list.push({ ...row, line_gross_cents: lineGrossCents(row) });
+      linesBy.set(row.order_id, list);
+    }
+  }
+  return orders.map((order) => rowOf(order, linesBy.get(order.id) ?? []));
+}
+
+function orderWhere(opts: OrderListOptions): { where: string; params: (string | number)[] } {
   const clauses: string[] = [];
   const params: (string | number)[] = [];
   if (opts.status) {
@@ -428,13 +450,28 @@ export function listOrders(db: Database.Database, opts: OrderListOptions = {}): 
     const like = likeTerm(search);
     params.push(like, like, like);
   }
+  return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Every matching order — for the CSV export and the shell summary. */
+export function listOrders(db: Database.Database, opts: OrderListOptions = {}): OrderRow[] {
+  const { where, params } = orderWhere(opts);
+  const orders = db.prepare(`SELECT * FROM orders ${where} ORDER BY ref DESC, id DESC`).all(...params) as OrderStoredRow[];
+  return rowsOf(db, orders);
+}
+
+/** One page of the admin order list, newest reference first. */
+export function listOrdersPage(
+  db: Database.Database,
+  opts: OrderListOptions,
+  page: { limit: number; offset: number },
+): { orders: OrderRow[]; total: number } {
+  const { where, params } = orderWhere(opts);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM orders ${where}`).get(...params) as { total: number };
   const orders = db
-    .prepare(
-      `SELECT * FROM orders ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
-       ORDER BY ref DESC`,
-    )
-    .all(...params) as OrderStoredRow[];
-  return orders.map((order) => toRow(db, order).row);
+    .prepare(`SELECT * FROM orders ${where} ORDER BY ref DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as OrderStoredRow[];
+  return { orders: rowsOf(db, orders), total };
 }
 
 export function orderDetail(db: Database.Database, id: number): OrderDetail {

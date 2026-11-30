@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
 import { VAT_RATES } from '../shared/money.js';
 import {
@@ -40,6 +41,7 @@ import {
   getProduct,
   guestOrder,
   listOrders,
+  listOrdersPage,
   markPaid,
   nowIso,
   orderDetail,
@@ -477,6 +479,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Admin: products ──────────────────────────────────────────────────
   app.get('/api/admin/products', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -488,16 +492,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       clauses.push('p.category_id = ?');
       params.push(Number(req.query.category));
     }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM products p ${where}`).get(...params) as { total: number };
     const products = db
       .prepare(
         `SELECT p.*, c.name AS category_name,
                 (SELECT COUNT(*) FROM order_lines l WHERE l.product_id = p.id) AS order_line_count
          FROM products p JOIN categories c ON c.id = p.category_id
-         ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
-         ORDER BY p.sku`,
+         ${where}
+         ORDER BY p.sku, p.id LIMIT ? OFFSET ?`,
       )
-      .all(...params);
-    res.json({ products });
+      .all(...params, page.limit, page.offset);
+    res.json({ products, total, ...page });
   });
 
   app.post('/api/admin/products', (req, res) => {
@@ -612,7 +618,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   };
 
   app.get('/api/admin/orders', (req, res) => {
-    res.json({ orders: listOrders(db, orderListOptions(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listOrdersPage(db, orderListOptions(req), page), ...page });
   });
 
   app.get('/api/admin/orders/export.csv', (req, res) => {

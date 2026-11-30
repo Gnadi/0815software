@@ -247,7 +247,8 @@ POST   /api/admin/categories                {name, position?}
 PUT    /api/admin/categories/:id
 DELETE /api/admin/categories/:id            409 if it has products
 
-GET    /api/admin/products                  ?search=&category=
+GET    /api/admin/products                  ?search=&category=&limit=&offset= → {products, total,
+                                             limit, offset}, by SKU
 POST   /api/admin/products                  {sku, name, description?, unit_price_cents,
                                              vat_rate, stock?, category_id, accent?,
                                              archived?}
@@ -256,8 +257,9 @@ PUT    /api/admin/products/:id
 POST   /api/admin/products/:id/stock        {delta} — relative; below zero → 422
 DELETE /api/admin/products/:id              409 if referenced by order lines
 
-GET    /api/admin/orders                    ?status=&payment=&search=
-GET    /api/admin/orders/export.csv         same filters, RFC-4180, derived totals
+GET    /api/admin/orders                    ?status=&payment=&search=&limit=&offset= → {orders,
+                                             total, limit, offset}, newest reference first
+GET    /api/admin/orders/export.csv         same filters, every row (not paged), RFC-4180, derived totals
 GET    /api/admin/orders/:id                snapshot lines, VAT breakdown, events
 GET    /api/admin/orders/:id/payments       the PS-08 payments its checkout started:
                                             status, booked, problem
@@ -265,6 +267,14 @@ POST   /api/admin/orders/:id/status         {status} — next step only, skip �
 POST   /api/admin/orders/:id/cancel         restores stock; shipped/delivered/paid → 409
 POST   /api/admin/orders/:id/mark-paid      once; again or cancelled → 409
 ```
+
+The admin order and product lists page with `?limit=&offset=`: 50 rows by
+default, at most 200 (`422` beyond, or for a negative or fractional value);
+`total` counts every row the filters match, ties sort by id, and an order
+page's totals come from its lines loaded in one query
+(`test/pagination.test.ts`). The public catalogue and the category lists
+come whole — they are the shop's assortment, which the shop window shows
+grouped by category, not a record that grows with every sale.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; stock shortages additionally carry `items: [{product_id,
