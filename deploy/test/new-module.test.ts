@@ -131,6 +131,22 @@ describe('the copy-in files are still shared', () => {
   });
 });
 
+describe('the business date is one file', () => {
+  // Not a copy-in — only modules that date things carry it — but where it is,
+  // it is MOD-04's file to the byte: "today" past midnight was fixed there
+  // first, and a fix to one copy must not leave the others on UTC. Each
+  // module also declares BUSINESS_TIMEZONE (registry.test.ts holds that).
+  it('server/business-date.ts is MOD-04\'s copy in every module that has it', () => {
+    const reference = readFileSync(join(root, 'modules/mod-04-invoice-billing/server/business-date.ts'), 'utf8');
+    const carriers = (modules as { id: string; env: { optional: string[] } }[]).filter((m) => existsSync(join(root, 'modules', m.id, 'server/business-date.ts')));
+    expect(carriers.length).toBeGreaterThan(1);
+    for (const mod of carriers) {
+      expect(readFileSync(join(root, 'modules', mod.id, 'server/business-date.ts'), 'utf8'), mod.id).toBe(reference);
+      expect(mod.env.optional, mod.id).toContain('BUSINESS_TIMEZONE');
+    }
+  });
+});
+
 describe('is it a module at all? — the overlap check before anything is written', () => {
   const catalogue = readCatalogue();
   const homes = (title: string, slug: string, description: string) =>
