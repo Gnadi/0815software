@@ -115,6 +115,11 @@ invoice_lines      invoice, position, description, quantity (at most four
                    unit_price_cents, vat_rate (0 | 7 | 10 | 13 | 19 | 20)
 payments           invoice, date, amount_cents, note, actor (who recorded it;
                    NULL on payments from before the column)
+                   external_ref (a bank booking's key, or ps08:<intent>)
+                   UNIQUE (external_ref)   ← one arrival, one payment
+online_payments    invoice, PS-08 intent id / public_id, amount_cents,
+                   started_by, PS-08's last status, problem
+                   UNIQUE (public_id)      (only with PAYMENTS_URL set)
 invoice_counters   year → last_seq                           (the number source)
 accounting_settings  one row: DATEV / BMD export settings (JSON), who saved it
 seller_settings      one row: the seller fields the admin set (JSON), who saved it
@@ -406,6 +411,10 @@ POST   /api/invoices/:id/credit-notes  {reason, lines, issue_date?} — partial 
 GET    /api/invoices/:id/credit-notes/:noteId/pdf   the credit note as a PDF
 POST   /api/invoices/:id/payments      {amount_cents, date?, note?}
                                        overpayment → 422
+POST   /api/invoices/:id/pay           collect the open balance via PS-08 — 501 without
+                                       PAYMENTS_URL; 409 while one is processing, or when
+                                       the open amount changed before the charge
+GET    /api/invoices/:id/online-payments  the PS-08 payments started for it: status, booked, problem
 GET    /api/invoices/:id/pdf           the invoice as a generated PDF
 GET    /api/invoices/:id/einvoice      what XRechnung / ZUGFeRD / ebInterface would still refuse —
                                        for a draft as if sent now; the customer's format;
@@ -566,8 +575,26 @@ matching `*_URL` env vars are set, **issuing an invoice** also:
 - records an `invoice.issued` event on **PS-07 Audit Log**.
 
 With `PAYMENTS_URL` set, `POST /api/invoices/:id/pay` collects an invoice's
-open balance via **PS-08 Payments** (recording the payment on a synchronous
-success); without it, that endpoint returns `501`.
+open balance via **PS-08 Payments**; without it, that endpoint returns `501`
+and nothing below runs ([`server/online-payments.ts`](./server/online-payments.ts)):
+
+- **A payment that settles later is still booked.** The intent is kept in
+  `online_payments` and re-read from PS-08 every minute and whenever the
+  invoice is opened; once PS-08 says it succeeded it becomes a payment, named
+  after the person who pressed "pay". Failed and cancelled intents book
+  nothing. A PS-08 outage during a poll fails no read; it is asked again.
+- **One intent, at most one payment.** The payment's `external_ref` is
+  `ps08:<public_id>` under the UNIQUE index, so any number of polls cannot
+  book it twice.
+- **Checked before charging.** The intent is created, the open amount read
+  again, and only then confirmed — a change in between (a payment typed in, a
+  credit note) is a `409` with nothing charged. The idempotency key names the
+  open amount and the attempt, so a double-click is one charge and a payment
+  after a partial one is a new intent, not PS-08's `409`.
+- **Money the invoice can no longer take is parked**, not booked as an
+  overpayment: the row carries the problem for a person to resolve.
+
+Pinned by `test/platform.test.ts` ("pay-an-invoice via PS-08").
 
 With `NUMBER_URL` set, invoice numbers are sourced from **PS-10 Number**
 (authoritative, gapless) instead of the local per-year counter.

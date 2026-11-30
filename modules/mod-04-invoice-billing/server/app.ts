@@ -143,6 +143,7 @@ import {
   type TemplateInput,
 } from './recurring.js';
 import { inboxHandler } from './inbox.js';
+import { onlinePaymentsOf, reconcileInvoice, startOnlinePayment } from './online-payments.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
 
@@ -945,7 +946,10 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.status(result.replayed ? 200 : 201).json({ ...invoiceDetail(db, result.invoiceId), imported: !result.replayed });
   });
 
-  app.get('/api/invoices/:id', (req, res) => {
+  app.get('/api/invoices/:id', async (req, res) => {
+    // A PS-08 payment that settled since the last poll shows as paid here,
+    // not a minute later. Best-effort: an outage only means it is not yet.
+    await reconcileInvoice(db, platform, Number(req.params.id));
     res.json(invoiceDetail(db, Number(req.params.id)));
   });
 
@@ -1201,24 +1205,24 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ outcomes: applyReceivables(db, applications) });
   });
 
-  // Collect payment for an invoice's open balance via PS-08 Payments. When the
-  // payment settles synchronously it is recorded here; otherwise the intent is
-  // pending (settled later by PS-08's webhook/tick). 501 when Payments is unset.
+  // Collect payment for an invoice's open balance via PS-08 Payments
+  // (server/online-payments.ts). Booked now when PS-08 settles synchronously,
+  // otherwise followed up by the poll and on the next read. 501 when Payments
+  // is unset.
   app.post('/api/invoices/:id/pay', async (req, res) => {
-    const id = Number(req.params.id);
-    const detail = invoiceDetail(db, id);
-    if (detail.status !== 'sent') fail([{ field: 'status', message: 'Only a sent, unpaid invoice can be paid' }]);
-    if (detail.open_cents <= 0) fail([{ field: 'status', message: 'Invoice has no open balance' }]);
-
-    const result = await platform.payInvoice({ number: detail.number!, amountMinor: detail.open_cents, currency: 'EUR' });
+    const result = await startOnlinePayment(db, platform, Number(req.params.id), actorOf(res, auth));
     if (result === null) {
       res.status(501).json({ error: 'Payments are not configured (set PAYMENTS_URL)' });
       return;
     }
-    if (result.status === 'succeeded') {
-      recordPayment(db, id, { date: todayIso(), amountCents: detail.open_cents, note: `PS-08 ${result.public_id}`, actor: actorOf(res, auth) });
-    }
-    res.json({ payment: result, invoice: invoiceDetail(db, id) });
+    res.json(result);
+  });
+
+  app.get('/api/invoices/:id/online-payments', async (req, res) => {
+    const id = Number(req.params.id);
+    invoiceDetail(db, id); // 404 for an unknown invoice
+    await reconcileInvoice(db, platform, id);
+    res.json({ online_payments: onlinePaymentsOf(db, id) });
   });
 
   app.get('/api/invoices/:id/pdf', (req, res) => {

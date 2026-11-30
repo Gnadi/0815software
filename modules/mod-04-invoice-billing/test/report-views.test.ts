@@ -266,6 +266,7 @@ describe('the views exist and the migration is idempotent', () => {
       'invoice_lines',
       'invoices',
       'issued_documents',
+      'online_payments',
       'payment_run_items',
       'payment_runs',
       'payments',

@@ -19,6 +19,7 @@ import {
   NotificationClient,
   NumberClient,
   PaymentsClient,
+  type PaymentIntent,
 } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
 import { bookingKey, type BankBooking } from '../shared/matching.js';
@@ -155,10 +156,16 @@ export interface PayInvoiceInfo {
   number: string;
   amountMinor: number;
   currency: string;
+  /**
+   * Stable for one attempt at one open amount (server/online-payments.ts): a
+   * double-click converges on one intent, while a different amount after a
+   * partial payment is a new intent rather than PS-08's 409 forever.
+   */
+  idempotencyKey: string;
 }
 
-/** Result of a payment attempt, or null when Payments is not configured. */
-export type PaymentResult = { status: string; public_id: string } | null;
+/** A PS-08 intent as this module needs it, or null when Payments is not configured. */
+export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number } | null;
 
 /** A customer as PS-11 needs to see it. */
 export interface PartyInfo {
@@ -213,7 +220,16 @@ export type BankOrderResult = { orderId: string; status: string; message: string
 
 export interface PlatformHooks {
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
-  payInvoice(info: PayInvoiceInfo): Promise<PaymentResult>;
+  /**
+   * Create a PS-08 intent for an invoice WITHOUT charging it, so the route can
+   * re-check the open amount before anything moves. Null when PAYMENTS_URL is
+   * unset. Not best-effort: collecting money IS the operation.
+   */
+  createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult>;
+  /** Charge an intent created above. Null when Payments is not configured. */
+  confirmPaymentIntent(intentId: number): Promise<PaymentResult>;
+  /** Re-read an intent's status — how a payment that settles later is followed up. */
+  paymentIntentStatus(intentId: number): Promise<PaymentResult>;
   /** The next invoice number from PS-10, or null to use the local counter. */
   nextInvoiceNumber(): Promise<string | null>;
   /**
@@ -349,7 +365,13 @@ export const noopPlatform: PlatformHooks = {
   async invoiceIssued() {
     /* standalone: nothing to do */
   },
-  async payInvoice() {
+  async createPaymentIntent() {
+    return null;
+  },
+  async confirmPaymentIntent() {
+    return null;
+  },
+  async paymentIntentStatus() {
     return null;
   },
   async nextInvoiceNumber() {
@@ -444,6 +466,10 @@ async function postToPeer(url: string, payload: unknown, source: string, service
   return parsed;
 }
 
+function intentResult(intent: PaymentIntent): PaymentResult {
+  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor };
+}
+
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const notify = cfg.notificationUrl
     ? new NotificationClient({ baseUrl: cfg.notificationUrl, serviceToken: cfg.serviceToken })
@@ -522,17 +548,25 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       return n.formatted;
     },
 
-    async payInvoice(info: PayInvoiceInfo): Promise<PaymentResult> {
+    async createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult> {
       if (!payments) return null;
-      // Idempotent on the invoice number, so retries never double-charge.
       const intent = await payments.createIntent({
         reference: `invoice:${info.number}`,
         amount_minor: info.amountMinor,
         currency: info.currency,
-        confirm: true,
-        idempotency_key: `invoice:${info.number}`,
+        idempotency_key: info.idempotencyKey,
       });
-      return { status: intent.status, public_id: intent.public_id };
+      return intentResult(intent);
+    },
+
+    async confirmPaymentIntent(intentId: number): Promise<PaymentResult> {
+      if (!payments) return null;
+      return intentResult(await payments.confirm(intentId));
+    },
+
+    async paymentIntentStatus(intentId: number): Promise<PaymentResult> {
+      if (!payments) return null;
+      return intentResult(await payments.getIntent(intentId));
     },
 
     async resolveParty(info: PartyInfo): Promise<number | null> {

@@ -305,6 +305,32 @@ export function openDb(path: string): Database.Database {
     );
   }
 
+  // ── Payments collected through PS-08 (server/online-payments.ts) ──────
+  // One row per intent this module started. Most providers settle LATER than
+  // the request that charged them, so the intent has to be remembered to be
+  // followed up at all. `status` is PS-08's last word and stored for the same
+  // reason as payment_runs.bank_status: nothing here can recompute it. Whether
+  // the money was booked is NOT stored — it is the payment whose external_ref
+  // is `ps08:<public_id>`, and that index's UNIQUE is what makes booking one
+  // intent twice impossible however many polls see it succeed.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS online_payments (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      invoice_id   INTEGER NOT NULL REFERENCES invoices(id),
+      intent_id    INTEGER NOT NULL,
+      public_id    TEXT    NOT NULL UNIQUE,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      started_by   TEXT    NOT NULL,
+      started_at   TEXT    NOT NULL,
+      status       TEXT    NOT NULL,
+      checked_at   TEXT    NOT NULL,
+      -- Why money PS-08 captured could not be booked (the invoice was paid or
+      -- cancelled meanwhile). A person has to look; polling again cannot help.
+      problem      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_online_payments_invoice ON online_payments (invoice_id);
+  `);
+
   // The Austrian special credit transfers: a Finanzamtszahlung (TAXS) or a
   // Postbarzahlung (CPPP) carries a category purpose that an ordinary transfer
   // does not. A property of the whole run rather than of one bill, because
