@@ -63,7 +63,7 @@ wrap-up, or not at all — and on which device (docs/NOTIFICATIONS-PLAN.md).
 | `POST /api/push/subscriptions` · `GET` · `POST …/remove` | service token | A person's devices (a shell on their behalf). |
 | `GET/PUT /api/prefs` | service token | A person's preferences (overrides only are stored). |
 | `GET/PUT /api/notify/settings` | service token | Defaults, mail channel, `ops_recipients`. |
-| `GET /api/notifications` | service token | A person's recent notifications. |
+| `GET /api/notifications` | service token | A person's notifications, newest first, muted ones left out: `?recipient=` plus `?limit=` (default 50, max 200) and `?offset=`; answers `{ notifications, total, limit, offset }`. |
 | `POST /api/ops/events` · `POST /api/alerts/alertmanager` | service token (Bearer for Alertmanager) | The stack about itself. |
 
 Settings: `VAPID_PRIVATE_KEY` (32 bytes, base64url or 64 hex characters —
@@ -129,7 +129,7 @@ shared `SERVICE_TOKEN`. Errors are `{ error, details? }`.
 | `GET/POST /api/templates`, `GET /api/templates/:key` | Versioned templates. |
 | `POST /api/templates/:key/versions` | Append a version. |
 | `POST /api/templates/:key/preview` | Render without sending. |
-| `GET /api/messages`, `GET /api/messages/:id` | Queue view + event history. |
+| `GET /api/messages`, `GET /api/messages/:id` | Queue view + event history. The list is paged — `?limit=` (default 50, max 200), `?offset=`, `?status=` — and answers `{ messages, total, limit, offset }`, newest first. Channels, templates and a person's push devices stay whole: configuration, not growing records. |
 | `POST /api/messages/:id/retry` | Requeue a failed/dead message. |
 | `POST /api/tick` | Flush the delivery queue once. |
 

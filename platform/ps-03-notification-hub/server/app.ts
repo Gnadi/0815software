@@ -15,7 +15,7 @@ import {
   type SeamFetch,
 } from './auth.js';
 import type { TwilioConfig } from './providers/twilio-sms.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type { EgressPolicy, ResolveHost } from './egress.js';
 import { MIGRATIONS } from './db.js';
@@ -308,17 +308,24 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ recorded });
   });
 
-  /** The person's recent notifications, newest first — the in-app list. */
+  /**
+   * The person's notifications, newest first — the in-app list. Paged like
+   * every growing list; it used to stop silently at 50 with no way past.
+   */
   app.get('/api/notifications', (req, res) => {
     requireService(req);
     const recipient = recipientOf(req.query.recipient);
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     const rows = db
       .prepare(
         `SELECT id, module, kind, category, urgency, title, detail, href, state, created_at, delivered_at
-           FROM notify_events WHERE recipient = ? AND state != 'muted' ORDER BY id DESC LIMIT 50`,
+           FROM notify_events WHERE recipient = ? AND state != 'muted' ORDER BY id DESC LIMIT ? OFFSET ?`,
       )
-      .all(recipient);
-    res.json({ notifications: rows });
+      .all(recipient, limit, offset);
+    const { n } = db
+      .prepare(`SELECT COUNT(*) AS n FROM notify_events WHERE recipient = ? AND state != 'muted'`)
+      .get(recipient) as { n: number };
+    res.json({ notifications: rows, total: n, limit, offset });
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
@@ -417,13 +424,18 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(exportSubject(db, subject, nowIso(now())));
   });
 
+  // Paged: one row per message ever sent, the fastest-growing table here.
   app.get('/api/messages', (req, res) => {
-    const rows = (
-      typeof req.query.status === 'string'
-        ? db.prepare('SELECT * FROM messages WHERE status = ? ORDER BY id DESC').all(req.query.status)
-        : db.prepare('SELECT * FROM messages ORDER BY id DESC').all()
-    ) as MessageRow[];
-    res.json({ messages: rows.map(mapMessage) });
+    const q = req.query as Record<string, unknown>;
+    const { limit, offset } = pageParams(q);
+    const filtered = typeof q.status === 'string';
+    const where = filtered ? 'WHERE status = ?' : '';
+    const params = filtered ? [q.status] : [];
+    const rows = db
+      .prepare(`SELECT * FROM messages ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as MessageRow[];
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM messages ${where}`).get(...params) as { n: number };
+    res.json({ messages: rows.map(mapMessage), total: n, limit, offset });
   });
 
   app.get('/api/messages/:id', (req, res) => {
