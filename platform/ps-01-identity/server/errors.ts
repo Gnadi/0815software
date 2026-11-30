@@ -92,3 +92,25 @@ export function optionalInt(
   }
   return value;
 }
+
+/**
+ * `?limit=&offset=` for a list over a table that grows — the same in every
+ * service: 50 by default, 200 at most. Out of range is a 422, not a silent
+ * clamp: a caller asking for 1000 rows and quietly getting 200 would believe
+ * it had seen everything. The response carries `total`, `limit` and `offset`
+ * beside the list, so a caller that needs every row knows when to stop.
+ */
+export const PAGE_DEFAULT_LIMIT = 50;
+export const PAGE_MAX_LIMIT = 200;
+
+export interface PageParams {
+  limit: number;
+  offset: number;
+}
+
+export function pageParams(source: Record<string, unknown>): PageParams {
+  return {
+    limit: optionalInt(source, 'limit', 1, PAGE_MAX_LIMIT) ?? PAGE_DEFAULT_LIMIT,
+    offset: optionalInt(source, 'offset', 0, Number.MAX_SAFE_INTEGER) ?? 0,
+  };
+}

@@ -104,14 +104,14 @@ foreign tenant) · **409** (conflict).
 | `GET /api/orgs` | `org:read` | The caller's organization. |
 | `PATCH /api/orgs/current` | `user:write` | `{mfa_required: boolean}` — the org's sign-in policy. Switching it on ends every other session opened without a factor; each person sets one up at next sign-in. |
 | `POST /api/orgs` | `org:write` | Provision an organization (`{slug,name,owner?:{email,name,password}}`). Without an `owner` nobody can log into it. |
-| `GET /api/users` | `user:read` | List users in the caller's org. |
+| `GET /api/users` | `user:read` | List users in the caller's org, oldest first: `?limit=` (default 50, max 200) and `?offset=`; returns `{ users, total, limit, offset }`. Out-of-range values are 422. |
 | `POST /api/users` | `user:write` | Create a user (`{email,name,password,role_keys?}`). |
 | `GET /api/users/:id` | `user:read` | Fetch a user (foreign tenant → 404). |
 | `PATCH /api/users/:id` | `user:write` | Update name/status. |
 | `POST /api/users/:id/erase` | `user:write` | GDPR erasure: anonymizes email/name in place (row and id kept), scrambles the password, removes the second factor, ends sessions, disables the account for good, revokes the API keys it created. Not for an account above you. |
 | `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). |
 | `POST /api/users/:id/password` | `user:write` (other) or self | Set password (bumps `token_version`). Changing your **own** requires `current_password`. |
-| `GET /api/roles` | `role:read` | System roles + org custom roles. |
+| `GET /api/roles` | `role:read` | System roles + org custom roles — whole, not paged: a role is configuration, not a growing record. |
 | `POST /api/roles` | `role:write` | Create a custom role (`{key,name,permissions[]}`). |
 | `POST /api/users/:id/roles` | `role:write` | Assign a role (`{role_id}`). |
 | `DELETE /api/users/:id/roles/:roleId` | `role:write` | Unassign a role. Not from an account above you (403); never the last active holder of `org:write` (409). |

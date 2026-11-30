@@ -17,7 +17,7 @@ import {
   verifyToken,
   type SessionConfig,
 } from './auth.js';
-import { DomainError, fail, reqEmail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqEmail, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -1019,12 +1019,17 @@ export function createApp({
     return user;
   };
 
-  app.get('/api/users', (_req, res) => {
+  // Paged: an organization's people grow with it, and a directory of
+  // thousands sent whole on every admin-page load is the slow path.
+  app.get('/api/users', (req, res) => {
     require(res, 'user:read');
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    const orgId = principalOf(res).orgId;
     const rows = db
-      .prepare('SELECT * FROM users WHERE org_id = ? ORDER BY created_at, id')
-      .all(principalOf(res).orgId) as UserRow[];
-    res.json({ users: rows.map(mapUser) });
+      .prepare('SELECT * FROM users WHERE org_id = ? ORDER BY created_at, id LIMIT ? OFFSET ?')
+      .all(orgId, limit, offset) as UserRow[];
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM users WHERE org_id = ?').get(orgId) as { n: number };
+    res.json({ users: rows.map(mapUser), total: n, limit, offset });
   });
 
   app.post('/api/users', (req, res, next) => {
