@@ -152,7 +152,7 @@ PS-11 joined their stack.
 | `GET /api/metrics` | public | Prometheus text, incl. `customers_parties_total` and `customers_suppliers_total`. |
 | `POST /api/login` · `POST /api/logout` | public | Operator session. |
 | `POST /api/parties/resolve` | service token / admin | Find-or-create. 201 created, 200 matched. |
-| `GET /api/parties` | service token / admin | List; `q`, `kind`, `include_archived`, `limit`. |
+| `GET /api/parties` | service token / admin | List by name; `q`, `kind`, `include_archived`, paged with `limit` (default 50, max 200) and `offset`. Answers `{ parties, total, limit, offset }`; `total` counts every match. |
 | `POST /api/parties` | service token / admin | Create; honours `Idempotency-Key`. |
 | `GET /api/parties/:id` | service token / admin | One party plus its references. |
 | `PATCH /api/parties/:id` | service token / admin | Update the fields present in the body. |

@@ -42,7 +42,7 @@ beforeEach(() => {
 
 describe('P11-1 · A malformed limit is a bad request, not a broken service', () => {
   it('answers 422 rather than 500', async () => {
-    for (const qs of ['limit=abc', 'limit=0', 'limit=501', 'limit=-1', 'limit=1.5']) {
+    for (const qs of ['limit=abc', 'limit=0', 'limit=201', 'limit=-1', 'limit=1.5']) {
       const res = await request(app).get(`/api/parties?${qs}`).set(svc);
       expect(res.status, qs).toBe(422);
     }
@@ -57,7 +57,7 @@ describe('P11-1 · A malformed limit is a bad request, not a broken service', ()
 
   it('does not let a NaN reach SQLite from inside the process either', () => {
     expect(() => listParties(db, { limit: Number.NaN })).not.toThrow();
-    expect(listParties(db, { limit: Number.NaN })).toHaveLength(1);
+    expect(listParties(db, { limit: Number.NaN }).parties).toHaveLength(1);
   });
 });
 

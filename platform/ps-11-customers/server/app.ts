@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt } from './errors.js';
+import { DomainError, fail, pageParams } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -178,14 +178,14 @@ export function createApp(opts: AppOptions): express.Express {
     if (kind !== undefined && !(PARTY_KINDS as readonly string[]).includes(kind)) {
       fail(422, `kind must be one of: ${PARTY_KINDS.join(', ')}`);
     }
-    res.json({
-      parties: listParties(db, {
+    res.json(
+      listParties(db, {
         q: typeof req.query.q === 'string' && req.query.q !== '' ? req.query.q : undefined,
         kind,
         includeArchived: req.query.include_archived === 'true',
-        limit: optionalInt(req.query as Record<string, unknown>, 'limit', 1, 500),
+        ...pageParams(req.query as Record<string, unknown>),
       }),
-    });
+    );
   });
 
   app.post('/api/parties', requireCaller, (req, res) => {
