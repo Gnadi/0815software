@@ -96,7 +96,7 @@ export function seed(db: Database.Database): void {
       { name: 'Miriam Hofer', email: 'miriam.hofer@example.at', address: 'Neubaugasse 41/7\n1070 Wien\nAustria' },
       '2026-06-12T10:14:00Z',
     );
-    markPaid(db, o1, '2026-06-12T10:14:30Z');
+    markPaid(db, o1, 'admin', { at: '2026-06-12T10:14:30Z' });
     transitionOrder(db, o1, 'confirmed', '2026-06-12T13:02:00Z');
     transitionOrder(db, o1, 'shipped', '2026-06-13T08:41:00Z');
     transitionOrder(db, o1, 'delivered', '2026-06-16T11:20:00Z');
@@ -107,7 +107,7 @@ export function seed(db: Database.Database): void {
       { name: 'Jonas Brandstätter', email: 'j.brandstaetter@example.de', address: 'Lindwurmstraße 88\n80337 München\nGermany' },
       '2026-07-08T16:55:00Z',
     );
-    markPaid(db, o2, '2026-07-09T07:12:00Z');
+    markPaid(db, o2, 'admin', { at: '2026-07-09T07:12:00Z' });
     transitionOrder(db, o2, 'confirmed', '2026-07-09T07:15:00Z');
     transitionOrder(db, o2, 'shipped', '2026-07-10T09:03:00Z');
 
@@ -117,7 +117,7 @@ export function seed(db: Database.Database): void {
       { name: 'Lea Wintersteller', email: 'lea.w@example.at', address: 'Makartplatz 3\n5020 Salzburg\nAustria' },
       '2026-07-14T11:31:00Z',
     );
-    markPaid(db, o3, '2026-07-14T11:32:00Z');
+    markPaid(db, o3, 'admin', { at: '2026-07-14T11:32:00Z' });
     transitionOrder(db, o3, 'confirmed', '2026-07-14T14:00:00Z');
 
     // 4 — placed, unpaid (mixed VAT incl. the 0 % gift card)

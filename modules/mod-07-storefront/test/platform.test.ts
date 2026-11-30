@@ -7,6 +7,7 @@ import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { buildPlatform, noopPlatform, type PayOrderInfo, type PlatformHooks } from '../server/platform.js';
 import type { AuthConfig } from '../server/auth.js';
+import { reconcileOrderPayments } from '../server/online-payments.js';
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
 
@@ -33,33 +34,119 @@ beforeEach(() => {
   seed(db);
 });
 
+/** A stand-in for PS-08 whose intents can settle after checkout has answered. */
+function stubPayments(initial = 'processing') {
+  type Intent = { id: number; public_id: string; status: string; amount_minor: number };
+  const intents = new Map<number, Intent>();
+  const calls = { pay: [] as PayOrderInfo[], status: 0 };
+  const state = { down: false };
+  const hooks: PlatformHooks = {
+    async payOrder(info) {
+      calls.pay.push(info);
+      const id = intents.size + 1;
+      const intent = { id, public_id: `pi_${id}`, status: initial, amount_minor: info.amountMinor };
+      intents.set(id, intent);
+      return { ...intent };
+    },
+    async paymentIntentStatus(id) {
+      calls.status += 1;
+      if (state.down) throw new Error('PS-08 is down');
+      return { ...intents.get(id)! };
+    },
+  };
+  return { hooks, calls, state, settle: (id: number, status: string) => (intents.get(id)!.status = status) };
+}
+
+const orderRow = (ref: string) =>
+  db.prepare('SELECT id, paid_at, paid_by, payment_ref FROM orders WHERE ref = ?').get(ref) as {
+    id: number;
+    paid_at: string | null;
+    paid_by: string | null;
+    payment_ref: string | null;
+  };
+
+async function adminCookie(app: Express): Promise<string> {
+  const res = await request(app).post('/api/admin/login').send({ username: 'admin', password: 'test-password' });
+  return res.headers['set-cookie']![0]!.split(';')[0]!;
+}
+
 describe('checkout payment via PS-08', () => {
   it('passes the order total to payOrder and marks the order paid on success', async () => {
-    const calls: PayOrderInfo[] = [];
-    const app = appWith({
-      async payOrder(info) {
-        calls.push(info);
-        return { status: 'succeeded', public_id: 'pi_1' };
-      },
-    });
-    const res = await checkout(app);
+    const ps08 = stubPayments('succeeded');
+    const res = await checkout(appWith(ps08.hooks));
     expect(res.status).toBe(201);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]!.ref).toBe(res.body.ref);
-    expect(calls[0]!.amountMinor).toBe(res.body.order.totals.gross_cents);
-    expect(res.body.payment.status).toBe('succeeded');
+    expect(ps08.calls.pay).toHaveLength(1);
+    expect(ps08.calls.pay[0]!.ref).toBe(res.body.ref);
+    expect(ps08.calls.pay[0]!.amountMinor).toBe(res.body.order.totals.gross_cents);
+    expect(res.body.payment).toEqual({ status: 'succeeded', public_id: 'pi_1' });
     expect(res.body.order.payment_status).toBe('paid');
+    expect(orderRow(res.body.ref)).toMatchObject({ paid_by: 'customer', payment_ref: 'pi_1' });
   });
 
-  it('leaves the order unpaid when the intent is still processing', async () => {
-    const app = appWith({
-      async payOrder() {
-        return { status: 'processing', public_id: 'pi_2' };
-      },
-    });
-    const res = await checkout(app);
+  it('follows a processing intent up: paid exactly once when a later poll sees it succeed', async () => {
+    const ps08 = stubPayments('processing');
+    const res = await checkout(appWith(ps08.hooks));
     expect(res.body.payment.status).toBe('processing');
     expect(res.body.order.payment_status).toBe('unpaid');
+
+    expect(await reconcileOrderPayments(db, ps08.hooks)).toBe(0);
+    ps08.settle(1, 'succeeded');
+    expect(await reconcileOrderPayments(db, ps08.hooks)).toBe(1);
+    const again = await Promise.all([reconcileOrderPayments(db, ps08.hooks), reconcileOrderPayments(db, ps08.hooks)]);
+    expect(again).toEqual([0, 0]);
+    expect(orderRow(res.body.ref)).toMatchObject({ paid_by: 'customer', payment_ref: 'pi_1' });
+    // A paid order is not asked about again.
+    const asked = ps08.calls.status;
+    await reconcileOrderPayments(db, ps08.hooks);
+    expect(ps08.calls.status).toBe(asked);
+  });
+
+  it('settles lazily when the guest looks the order up', async () => {
+    const ps08 = stubPayments('processing');
+    const app = appWith(ps08.hooks);
+    const res = await checkout(app);
+    ps08.settle(1, 'succeeded');
+    const lookup = await request(app).get(`/api/shop/orders/${res.body.ref}`).query({ token: res.body.token }).expect(200);
+    expect(lookup.body.payment_status).toBe('paid');
+    const cookie = await adminCookie(app);
+    const id = orderRow(res.body.ref).id;
+    const listed = await request(app).get(`/api/admin/orders/${id}/payments`).set('Cookie', cookie).expect(200);
+    expect(listed.body.payments).toMatchObject([{ public_id: 'pi_1', status: 'succeeded', booked: true }]);
+  });
+
+  it.each(['failed', 'canceled'])('a %s intent marks nothing paid', async (status) => {
+    const ps08 = stubPayments('processing');
+    const res = await checkout(appWith(ps08.hooks));
+    ps08.settle(1, status);
+    await reconcileOrderPayments(db, ps08.hooks);
+    await reconcileOrderPayments(db, ps08.hooks);
+    expect(orderRow(res.body.ref).paid_at).toBeNull();
+  });
+
+  it('parks money captured for an order cancelled meanwhile, instead of marking it paid', async () => {
+    const ps08 = stubPayments('processing');
+    const app = appWith(ps08.hooks);
+    const res = await checkout(app);
+    const cookie = await adminCookie(app);
+    const id = orderRow(res.body.ref).id;
+    await request(app).post(`/api/admin/orders/${id}/cancel`).set('Cookie', cookie).expect(200);
+    ps08.settle(1, 'succeeded');
+    await reconcileOrderPayments(db, ps08.hooks);
+    expect(orderRow(res.body.ref).paid_at).toBeNull();
+    const listed = await request(app).get(`/api/admin/orders/${id}/payments`).set('Cookie', cookie).expect(200);
+    expect(listed.body.payments[0]).toMatchObject({ booked: false, problem: expect.stringContaining('cancelled') });
+  });
+
+  it('a PS-08 outage during a poll fails nothing and is asked again later', async () => {
+    const ps08 = stubPayments('processing');
+    const app = appWith(ps08.hooks);
+    const res = await checkout(app);
+    ps08.settle(1, 'succeeded');
+    ps08.state.down = true;
+    await expect(reconcileOrderPayments(db, ps08.hooks)).resolves.toBe(0);
+    await request(app).get(`/api/shop/orders/${res.body.ref}`).query({ token: res.body.token }).expect(200);
+    ps08.state.down = false;
+    expect(await reconcileOrderPayments(db, ps08.hooks)).toBe(1);
   });
 
   it('is standalone (order placed unpaid, no payment) when Payments is unset', async () => {
@@ -68,10 +155,12 @@ describe('checkout payment via PS-08', () => {
     expect(res.status).toBe(201);
     expect(res.body.payment).toBeNull();
     expect(res.body.order.payment_status).toBe('unpaid');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM order_payments').get()).toEqual({ n: 0 });
   });
 
   it('a failing payments call never fails the checkout (best-effort)', async () => {
     const app = appWith({
+      ...noopPlatform,
       async payOrder() {
         throw new Error('payments down');
       },

@@ -523,7 +523,12 @@ export function cancelOrder(db: Database.Database, id: number, at?: string): voi
 }
 
 /** Record that payment arrived (manually, or from a future PSP webhook). */
-export function markPaid(db: Database.Database, id: number, at?: string): void {
+export function markPaid(
+  db: Database.Database,
+  id: number,
+  by: string,
+  opts: { at?: string; paymentRef?: string } = {},
+): void {
   const order = getOrder(db, id);
   if (order.status === 'cancelled') {
     throw new DomainError(409, `Order ${order.ref} is cancelled and cannot be marked paid`);
@@ -531,5 +536,10 @@ export function markPaid(db: Database.Database, id: number, at?: string): void {
   if (order.paid_at) {
     throw new DomainError(409, `Order ${order.ref} is already marked paid (${order.paid_at})`);
   }
-  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(at ?? nowIso(), id);
+  db.prepare('UPDATE orders SET paid_at = ?, paid_by = ?, payment_ref = ? WHERE id = ?').run(
+    opts.at ?? nowIso(),
+    by,
+    opts.paymentRef ?? null,
+    id,
+  );
 }

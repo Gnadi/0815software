@@ -88,7 +88,7 @@ The server seeds an empty database automatically on first start, so
 
 ## Data model
 
-Seven tables, no stored derived state:
+Eight tables, no stored derived state:
 
 ```
 categories      name, position
@@ -98,10 +98,15 @@ products        sku, name, description, unit_price_cents (GROSS,
 carts           anonymous server-side carts (signed cookie holds the id)
 cart_lines      cart × product → quantity           (live prices, never snapshotted)
 orders          ref (ORD-<year>-<seq>, gapless), status, customer name,
-                email, shipping address, paid_at, cancelled_at
+                email, shipping address, paid_at + paid_by (who said
+                the money arrived), payment_ref (the PS-08 intent that
+                paid it, UNIQUE), cancelled_at
 order_lines     SNAPSHOT: product, sku, name, quantity,
                 unit_price_cents, vat_rate — frozen at checkout
 order_events    append-only status history (placed, confirmed, …)
+order_payments  the PS-08 intents checkouts started: intent id, public id
+                (UNIQUE), amount, PS-08's last status, problem
+                                                    (only with PAYMENTS_URL set)
 order_counters  year → last_seq                     (the ref source)
 ```
 
@@ -136,8 +141,9 @@ counts (from the live catalogue).
   placed with status `placed` and payment status `unpaid`, and an admin marks
   them paid. **Opt-in via PS-08 Payments** (see "Platform integration"): with
   `PAYMENTS_URL` set, `POST /api/shop/checkout` collects payment for the order
-  total and marks the order paid on a synchronous success — best-effort, so a
-  payments outage still places the order unpaid.
+  total — best-effort, so a payments outage still places the order unpaid.
+  A payment that settles later still marks the order paid (see "Platform
+  integration").
 - The confirmation page shows the order ref plus a signed lookup link
   (`/order/<ref>?token=…`) — the guest's only key to the order. The
   admin marks payment manually until a PSP exists.
@@ -247,6 +253,8 @@ DELETE /api/admin/products/:id              409 if referenced by order lines
 GET    /api/admin/orders                    ?status=&payment=&search=
 GET    /api/admin/orders/export.csv         same filters, RFC-4180, derived totals
 GET    /api/admin/orders/:id                snapshot lines, VAT breakdown, events
+GET    /api/admin/orders/:id/payments       the PS-08 payments its checkout started:
+                                            status, booked, problem
 POST   /api/admin/orders/:id/status         {status} — next step only, skip → 422
 POST   /api/admin/orders/:id/cancel         restores stock; shipped/delivered → 409
 POST   /api/admin/orders/:id/mark-paid      once; again or cancelled → 409
@@ -317,10 +325,23 @@ these, that's commissioned work — exactly the kind 0815software does:
 mod-07 consumes [PS-08 Payments](../../platform/ps-08-payments) through the
 shared [`@0815software/platform-clients`](../../platform/clients) package. When
 `PAYMENTS_URL` (+ `PLATFORM_SERVICE_TOKEN`) is set, checkout creates a payment
-intent for the order total (idempotent on the order ref) and marks the order
-paid on a synchronous success; otherwise the module runs standalone. The call
-is best-effort — a payments outage never fails a placed order. See
-`server/platform.ts`.
+intent for the order total (idempotent on the order ref and amount); otherwise
+the module runs standalone and nothing below runs. The call is best-effort — a
+payments outage never fails a placed order. See `server/platform.ts` and
+`server/online-payments.ts`:
+
+- **A payment that settles later still marks the order paid.** The intent is
+  kept in `order_payments` and re-read from PS-08 every minute and whenever
+  the order is looked up (guest or admin); once PS-08 says it succeeded the
+  order is paid, `paid_by` `customer`. Failed and cancelled intents mark
+  nothing. A PS-08 outage during a poll fails no read; it is asked again.
+- **One intent pays one order once:** `orders.payment_ref` is UNIQUE and a
+  paid order refuses a second payment, however many polls see the success.
+- **Money an order can no longer take is parked**, not applied: an order
+  cancelled while PS-08 was settling keeps the row's `problem` for a person
+  to refund.
+
+Pinned by `test/platform.test.ts`.
 - **Customer accounts** — guests are identified by the signed cart
   cookie and order-lookup link only. Accounts, order history and saved
   addresses are MOD-01 territory.

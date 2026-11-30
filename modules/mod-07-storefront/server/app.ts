@@ -52,6 +52,7 @@ import {
 import { ordersCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { likeTerm } from './store.js';
+import { orderPaymentsOf, recordCheckoutPayment, reconcileOrder } from './online-payments.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
@@ -297,12 +298,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     // Collect payment via PS-08 when configured. Best-effort: a payments outage
     // leaves the order placed-but-unpaid (an admin can mark it paid later), it
     // never fails the checkout. A synchronous success marks the order paid now;
-    // an async/mock intent settles later via PS-08's webhook/tick.
+    // anything else is followed up by server/online-payments.ts.
     let payment: { status: string; public_id: string } | null = null;
     try {
       const total = guestOrder(db, orderId).totals.gross_cents;
-      payment = await platform.payOrder({ ref, amountMinor: total, currency: 'EUR' });
-      if (payment && payment.status === 'succeeded') markPaid(db, orderId);
+      const intent = await platform.payOrder({ ref, amountMinor: total, currency: 'EUR' });
+      if (intent) {
+        recordCheckoutPayment(db, orderId, intent);
+        payment = { status: intent.status, public_id: intent.public_id };
+      }
     } catch (err) {
       console.warn('[mod-07] platform.payOrder failed:', err);
     }
@@ -316,7 +320,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Public: guest order lookup (signed token, no account) ────────────
-  app.get('/api/shop/orders/:ref', (req, res) => {
+  app.get('/api/shop/orders/:ref', async (req, res) => {
     const ref = req.params.ref;
     // Wrong/missing token → the same 404 as an unknown ref, so the
     // endpoint leaks nothing about which refs exist.
@@ -327,6 +331,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       | { id: number }
       | undefined;
     if (!order) throw new DomainError(404, 'Order not found');
+    // A guest checking whether their payment went through sees PS-08's
+    // latest answer, not the one from a minute ago.
+    await reconcileOrder(db, platform, order.id);
     res.json(guestOrder(db, order.id));
   });
 
@@ -595,8 +602,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.send(csv);
   });
 
-  app.get('/api/admin/orders/:id', (req, res) => {
-    res.json(orderDetail(db, Number(req.params.id)));
+  app.get('/api/admin/orders/:id', async (req, res) => {
+    const order = orderDetail(db, Number(req.params.id)); // 404 first
+    await reconcileOrder(db, platform, order.id);
+    res.json(orderDetail(db, order.id));
+  });
+
+  app.get('/api/admin/orders/:id/payments', async (req, res) => {
+    const order = orderDetail(db, Number(req.params.id));
+    await reconcileOrder(db, platform, order.id);
+    res.json({ payments: orderPaymentsOf(db, order.id) });
   });
 
   app.post('/api/admin/orders/:id/status', (req, res) => {
@@ -617,7 +632,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/admin/orders/:id/mark-paid', (req, res) => {
-    markPaid(db, Number(req.params.id));
+    markPaid(db, Number(req.params.id), auth.username);
     res.json(orderDetail(db, Number(req.params.id)));
   });
 
