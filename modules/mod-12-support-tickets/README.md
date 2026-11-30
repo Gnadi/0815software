@@ -410,7 +410,7 @@ Agent (require `mod12_session` cookie — else **401**):
 | `GET`  | `/api/config` | workflow + SLA policy (session probe) |
 | `GET`  | `/api/agents` | seeded roster |
 | `GET`  | `/api/dashboard` | derived SLA counts |
-| `GET`  | `/api/tickets?status=&priority=&assignee=&search=` | queue |
+| `GET`  | `/api/tickets?status=&priority=&assignee=&search=&limit=&offset=` | queue, one page: `{ tickets, total, limit, offset }` |
 | `GET`  | `/api/tickets/:ref` | detail + full timeline + `allowed_transitions` |
 | `POST` | `/api/tickets/:ref/status` | `{ to }` — illegal → 422 |
 | `POST` | `/api/tickets/:ref/priority` | `{ priority }` |
@@ -427,6 +427,14 @@ Agent (require `mod12_session` cookie — else **401**):
 
 Errors are `{ error, details? }`. Validation failures are **422** with a
 `details: [{ field, message }]` array.
+
+The queue is paged: `limit` defaults to 50, at most 200, `offset` from 0, and
+`total` counts every ticket the filters match. Out-of-range or non-integer
+values are a 422. Status, priority and assignee are folded from the timeline,
+so the filters derive them in SQL — the last event of each kind — before the
+page is cut; `test/paging.test.ts` holds that fold to `deriveState`. Agents,
+canned responses and SLA policy versions stay whole: short lists the office
+keeps.
 
 ---
 

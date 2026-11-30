@@ -24,6 +24,7 @@ import { evaluateSla, AT_RISK_MINUTES } from './sla-config.js';
 import { allowedTransitions, canTransition, INITIAL_STATUS } from './status-config.js';
 import { attachmentsByEvent, attachmentsByEventIn, storeAttachments, type NewAttachment } from './attachments.js';
 import { policyVersions, versionAt } from './policy.js';
+import type { Page, PageResult } from './paging.js';
 import { csatStats, ratingsOf, rateableResolution } from './csat.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
@@ -276,25 +277,70 @@ export interface ListOpts {
   search?: string;
 }
 
-export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number): TicketRow[] {
-  const search = opts.search?.trim();
-  const matches = search
-    ? 'ref LIKE @s ESCAPE \'\\\' OR subject LIKE @s ESCAPE \'\\\' OR requester_name LIKE @s ESCAPE \'\\\' OR requester_email LIKE @s ESCAPE \'\\\''
-    : null;
-  const params = search ? { s: likeTerm(search) } : {};
-  const tickets = db
-    .prepare(`SELECT * FROM tickets ${matches ? `WHERE ${matches}` : ''} ORDER BY created_at DESC, id DESC`)
-    .all(params) as TicketStoredRow[];
+/**
+ * `deriveState`'s status, priority and assignee as SQL — the last event of
+ * each kind wins, in the timeline's own order — so the queue's filters run
+ * before LIMIT. The page's rows are still built by `deriveState`; the paging
+ * tests hold the two to the same answer.
+ */
+const lastEvent = (select: string, where: string) =>
+  `(SELECT ${select} FROM ticket_events e WHERE e.ticket_id = t.id AND ${where} ORDER BY e.created_at DESC, e.id DESC LIMIT 1)`;
+const PRIORITY_LIST = PRIORITIES.map((p) => `'${p}'`).join(', ');
+const DERIVED_SQL = `
+  COALESCE(${lastEvent("json_extract(e.payload, '$.to')", "e.type = 'status_change' AND COALESCE(json_extract(e.payload, '$.to'), '') <> ''")},
+           '${INITIAL_STATUS}') AS d_status,
+  COALESCE(${lastEvent("json_extract(e.payload, '$.to_priority')", `e.type IN ('created', 'priority_change') AND json_extract(e.payload, '$.to_priority') IN (${PRIORITY_LIST})`)},
+           'normal') AS d_priority,
+  ${lastEvent("json_extract(e.payload, '$.assignee_id')", "e.type = 'assignment'")} AS d_assignee`;
 
+function ticketQuery(opts: ListOpts): { sql: string; params: Record<string, unknown> } {
+  const search = opts.search?.trim();
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
+  if (opts.status) {
+    clauses.push('d_status = @status');
+    params.status = opts.status;
+  }
+  if (opts.priority) {
+    clauses.push('d_priority = @priority');
+    params.priority = opts.priority;
+  }
+  if (opts.assignee === 'unassigned') clauses.push('d_assignee IS NULL');
+  else if (typeof opts.assignee === 'number') {
+    clauses.push('d_assignee = @assignee');
+    params.assignee = opts.assignee;
+  }
+  if (search) params.s = likeTerm(search);
+  const sql = `SELECT * FROM (
+      SELECT t.*, ${DERIVED_SQL} FROM tickets t
+      ${search ? "WHERE t.ref LIKE @s ESCAPE '\\' OR t.subject LIKE @s ESCAPE '\\' OR t.requester_name LIKE @s ESCAPE '\\' OR t.requester_email LIKE @s ESCAPE '\\'" : ''}
+    ) ${clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''}`;
+  return { sql, params };
+}
+
+function rowsFor(db: Database.Database, tickets: TicketStoredRow[], nowMs: number): TicketRow[] {
+  if (tickets.length === 0) return [];
   const versions = policyVersions(db);
   const agents = agentNames(db);
-  const events = eventsByTicket(db, matches ? `SELECT id FROM tickets WHERE ${matches}` : null, params);
-  let rows = tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  if (opts.priority) rows = rows.filter((r) => r.priority === opts.priority);
-  if (opts.assignee === 'unassigned') rows = rows.filter((r) => r.assignee_id === null);
-  else if (typeof opts.assignee === 'number') rows = rows.filter((r) => r.assignee_id === opts.assignee);
-  return rows;
+  // Ids come from the database as integers, so they are safe to inline.
+  const events = eventsByTicket(db, tickets.map((t) => t.id).join(', '));
+  return tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
+}
+
+/** Every matching ticket — for the summary and the inbox, which need them all. */
+export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number): TicketRow[] {
+  const { sql, params } = ticketQuery(opts);
+  return rowsFor(db, db.prepare(`${sql} ORDER BY created_at DESC, id DESC`).all(params) as TicketStoredRow[], nowMs);
+}
+
+/** One page of the queue, and how many tickets match in all. */
+export function listTicketsPage(db: Database.Database, opts: ListOpts, page: Page, nowMs: number): PageResult<TicketRow> {
+  const { sql, params } = ticketQuery(opts);
+  const tickets = db
+    .prepare(`${sql} ORDER BY created_at DESC, id DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit: page.limit, offset: page.offset }) as TicketStoredRow[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(params) as { total: number };
+  return { rows: rowsFor(db, tickets, nowMs), total };
 }
 
 // ── Public (requester-facing) projection ───────────────────────────────

@@ -13,6 +13,7 @@ import { accessOf, actorOf, checkCredentials, clearedCookie, createToken, requir
 import { checkIntakeSecret, INTAKE_HEADER, lookupToken, verifyLookupToken, type HelpdeskAuthConfig } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { SLA_POLICIES } from './sla-config.js';
 import { TRANSITIONS } from './status-config.js';
@@ -31,7 +32,7 @@ import {
   DomainError,
   eventsOf,
   listAgents,
-  listTickets,
+  listTicketsPage,
   nowIso,
   openTicketByRef,
   publicView,
@@ -671,18 +672,20 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     if (rawAssignee === 'unassigned') assignee = 'unassigned';
     else if (typeof rawAssignee === 'string' && /^\d+$/.test(rawAssignee)) assignee = Number(rawAssignee);
 
-    res.json({
-      tickets: listTickets(
-        db,
-        {
-          status: status as Status | undefined,
-          priority: priority as Priority | undefined,
-          assignee,
-          search: typeof req.query.search === 'string' ? req.query.search : undefined,
-        },
-        now(),
-      ),
-    });
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listTicketsPage(
+      db,
+      {
+        status: status as Status | undefined,
+        priority: priority as Priority | undefined,
+        assignee,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      },
+      page,
+      now(),
+    );
+    res.json({ tickets: rows, total, ...page });
   });
 
   app.get('/api/tickets/:ref', (req, res) => {
