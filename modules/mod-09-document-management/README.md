@@ -381,7 +381,8 @@ GET    /api/matters/:id/members       list members (viewer+)
 POST   /api/matters/:id/members       owner+ — {user_id, role} add/update a member
 DELETE /api/matters/:id/members/:uid  owner+ — remove a member
 
-GET    /api/documents                 ?matter= &tag= &search=  (title filter)
+GET    /api/documents                 ?matter= &tag= &search= (title filter) &limit= &offset=
+                                      → {documents, total, limit, offset}
 GET    /api/search                    ?q= &matter= &tag= → full-text hits with passages
 GET    /api/tags                      distinct tags across visible documents
 GET    /api/documents/:id             {document, versions, activity, matter_role}
@@ -423,6 +424,13 @@ GET    /api/shared/:token/download    ?grant= when the link has a password
 GET    /api/shared/:token/preview     PDF/image inline
 GET    /api/shared/:token/text        the text
 ```
+
+`GET /api/documents` is paged: `limit` defaults to 50, at most 200, `offset`
+from 0, and `total` counts every document the person may see that matches —
+the membership check, tag and title filter run in SQL before LIMIT. A value
+out of range or not an integer is a 422. `/api/search` answers its 50 best
+matches, ranked, and is not paged. Matters, users and retention classes stay
+whole: they are the office's own short lists, and the screens filter by them.
 
 Downloads set `Content-Disposition: attachment`, plus `X-Version-No` and
 `X-Content-SHA256` response headers.

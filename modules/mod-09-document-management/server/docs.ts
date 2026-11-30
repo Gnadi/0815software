@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import type { Page, PageResult } from './paging.js';
 import { ftsQuery, MATCH_END, MATCH_START } from './search.js';
 import {
   MATTER_ROLE_RANK,
@@ -201,19 +202,36 @@ function matterSummary(db: Database.Database, matter: MatterRow, role: MatterRol
 
 /** Matters the user can see: all for admins, granted ones for members. */
 export function listMatters(db: Database.Database, user: AuthUser): MatterSummary[] {
+  // One statement: the role, the document and member counts used to cost
+  // three queries per matter. Unpaged — matters are the office's files, the
+  // filter the documents screen is narrowed by, and it lists them all.
+  const counts = `(SELECT COUNT(*) FROM documents d WHERE d.matter_id = m.id AND d.deleted_at IS NULL) AS document_count,
+    (SELECT COUNT(*) FROM matter_members x WHERE x.matter_id = m.id) AS member_count`;
   const matters =
     user.role === 'admin'
-      ? (db.prepare('SELECT * FROM matters ORDER BY key').all() as MatterRow[])
+      ? (db.prepare(`SELECT m.*, 'owner' AS role, ${counts} FROM matters m ORDER BY m.key`).all() as MatterListRow[])
       : (db
           .prepare(
-            `SELECT m.* FROM matters m
+            `SELECT m.*, mm.role AS role, ${counts} FROM matters m
              JOIN matter_members mm ON mm.matter_id = m.id
              WHERE mm.user_id = ?
              ORDER BY m.key`,
           )
-          .all(user.id) as MatterRow[]);
-  return matters.map((m) => matterSummary(db, m, effectiveMatterRole(db, user, m.id)!));
+          .all(user.id) as MatterListRow[]);
+  return matters.map((m) => ({
+    id: m.id,
+    key: m.key,
+    name: m.name,
+    description: m.description,
+    created_at: m.created_at,
+    role: m.role,
+    document_count: m.document_count,
+    member_count: m.member_count,
+    retention_class_id: m.retention_class_id,
+  }));
 }
+
+type MatterListRow = MatterRow & { role: MatterRole; document_count: number; member_count: number };
 
 export function getMatter(db: Database.Database, user: AuthUser, matterId: number): MatterSummary {
   const role = requireMatterAccess(db, user, matterId, 'viewer');
@@ -310,10 +328,18 @@ const DOC_SUMMARY_FIELDS = `
   (SELECT MAX(uploaded_at) FROM document_versions v WHERE v.document_id = d.id) AS updated_at`;
 
 function attachTags(db: Database.Database, doc: Omit<DocumentSummary, 'tags'>): DocumentSummary {
-  const tags = db
-    .prepare('SELECT tag FROM document_tags WHERE document_id = ? ORDER BY tag')
-    .all(doc.id) as { tag: string }[];
-  return { ...doc, tags: tags.map((t) => t.tag) };
+  return attachAllTags(db, [doc])[0]!;
+}
+
+/** Tags for a whole page of documents in one query, not one per document. */
+function attachAllTags(db: Database.Database, docs: Omit<DocumentSummary, 'tags'>[]): DocumentSummary[] {
+  if (docs.length === 0) return [];
+  const rows = db
+    .prepare(`SELECT document_id, tag FROM document_tags WHERE document_id IN (${docs.map(() => '?').join(', ')}) ORDER BY tag`)
+    .all(...docs.map((d) => d.id)) as { document_id: number; tag: string }[];
+  const byDoc = new Map<number, string[]>();
+  for (const r of rows) byDoc.set(r.document_id, [...(byDoc.get(r.document_id) ?? []), r.tag]);
+  return docs.map((d) => ({ ...d, tags: byDoc.get(d.id) ?? [] }));
 }
 
 export interface DocumentFilter {
@@ -322,12 +348,16 @@ export interface DocumentFilter {
   search?: string;
 }
 
-/** List documents across every matter the user can see, with filters. */
+/**
+ * One page of the documents across every matter the user can see, with
+ * filters — all applied in SQL before LIMIT, so `total` counts every match.
+ */
 export function listDocuments(
   db: Database.Database,
   user: AuthUser,
   filter: DocumentFilter,
-): DocumentSummary[] {
+  page: Page,
+): PageResult<DocumentSummary> {
   const clauses = ['d.deleted_at IS NULL'];
   const params: (string | number)[] = [];
 
@@ -357,10 +387,14 @@ export function listDocuments(
        JOIN matters m ON m.id = d.matter_id
        JOIN users cu ON cu.id = d.created_by
        WHERE ${clauses.join(' AND ')}
-       ORDER BY updated_at DESC, d.id DESC`,
+       ORDER BY updated_at DESC, d.id DESC
+       LIMIT ? OFFSET ?`,
     )
-    .all(...params) as Omit<DocumentSummary, 'tags'>[];
-  return rows.map((r) => attachTags(db, r));
+    .all(...params, page.limit, page.offset) as Omit<DocumentSummary, 'tags'>[];
+  const { total } = db
+    .prepare(`SELECT COUNT(*) AS total FROM documents d WHERE ${clauses.join(' AND ')}`)
+    .get(...params) as { total: number };
+  return { rows: attachAllTags(db, rows), total };
 }
 
 function documentSummaryById(db: Database.Database, documentId: number): DocumentSummary {
@@ -669,5 +703,6 @@ export function searchDocuments(
        LIMIT ?`,
     )
     .all(...params, limit) as (Omit<DocumentSummary, 'tags'> & { snippet: string })[];
-  return rows.map((r) => ({ ...attachTags(db, r), snippet: r.snippet }));
+  const tagged = attachAllTags(db, rows);
+  return rows.map((r, i) => ({ ...tagged[i]!, snippet: r.snippet }));
 }

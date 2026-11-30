@@ -117,6 +117,21 @@ export function retentionInfo(db: Database.Database, documentId: number, now: nu
   return infoOf(docRetentionRow(db, documentId)!, now);
 }
 
+/** `retentionInfo` for every live document in one query — for the inbox and the watcher. */
+export function retentionInfoOfLive(db: Database.Database, now: number): Map<number, RetentionInfo> {
+  const rows = db
+    .prepare(
+      `SELECT d.id, d.created_at, d.document_date, d.retention_class_id, d.legal_hold_reason, d.legal_hold_at,
+              hu.name AS hold_by_name, rc.name AS class_name, rc.years, rc.basis
+       FROM documents d
+       LEFT JOIN retention_classes rc ON rc.id = d.retention_class_id
+       LEFT JOIN users hu ON hu.id = d.legal_hold_by
+       WHERE d.deleted_at IS NULL`,
+    )
+    .all() as DocRetentionRow[];
+  return new Map(rows.map((row) => [row.id, infoOf(row, now)]));
+}
+
 export function documentEvents(db: Database.Database, documentId: number): DocumentEvent[] {
   return db
     .prepare(

@@ -76,6 +76,7 @@ import {
   updateClass,
 } from './retention.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
@@ -482,13 +483,15 @@ export function createApp({
   // ── Documents ─────────────────────────────────────────────────────────
   app.get('/api/documents', (req, res) => {
     const matterId = str(req.query.matter) ? idParam(String(req.query.matter)) ?? undefined : undefined;
-    res.json({
-      documents: listDocuments(db, actor(res), {
-        matterId,
-        tag: str(req.query.tag),
-        search: str(req.query.search),
-      }),
-    });
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+    const { rows, total } = listDocuments(
+      db,
+      actor(res),
+      { matterId, tag: str(req.query.tag), search: str(req.query.search) },
+      page,
+    );
+    res.json({ documents: rows, total, ...page });
   });
 
   app.get('/api/tags', (_req, res) => {

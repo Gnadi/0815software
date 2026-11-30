@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { DocumentSummary, SearchHit } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { formatDate } from '../format';
 import { Snippet } from './Preview';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 interface Props {
   onOpen: (id: number) => void;
@@ -17,23 +20,45 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      // Words in the box search inside the files too; an empty box lists them.
-      if (search.trim()) setDocuments((await api.search(search, { tag: tag || undefined })).hits);
-      else setDocuments((await api.documents({ tag: tag || undefined })).documents);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, tag, onAuthLost]);
+  const [offset, setOffset] = useState(0);
+  // The plain list is paged; a search answers with its best matches, unpaged.
+  const [total, setTotal] = useState<number | null>(null);
+
+  // A new search or tag starts again at the first page.
+  useEffect(() => setOffset(0), [search, tag]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    // Debounced, and the previous request aborted, so typing neither fires
+    // a query per keystroke nor lets an older answer land last.
+    const controller = new AbortController();
+    const t = setTimeout(async () => {
+      setLoading(true);
+      try {
+        // Words in the box search inside the files too; an empty box lists them.
+        if (search.trim()) {
+          const { hits } = await api.search(search, { tag: tag || undefined });
+          if (controller.signal.aborted) return;
+          setDocuments(hits);
+          setTotal(null);
+        } else {
+          const page = await api.documents({ tag: tag || undefined }, { limit: PAGE_SIZE, offset }, controller.signal);
+          if (controller.signal.aborted) return;
+          setDocuments(page.documents);
+          setTotal(page.total);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) onAuthLost();
+        else setError(err instanceof Error ? err.message : 'Failed to load');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }, 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [search, tag, offset, onAuthLost]);
 
   useEffect(() => {
     void api.tags().then(({ tags: t }) => setTags(t)).catch(() => setTags([]));
@@ -78,7 +103,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
             CLEAR
           </button>
         )}
-        <span className="toolbar__count mono">{loading ? '…' : `${documents.length} DOCS`}</span>
+        <span className="toolbar__count mono">{loading ? '…' : `${total ?? documents.length} DOCS`}</span>
       </div>
 
       <div className="table-wrap">
@@ -127,6 +152,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      {total !== null && <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />}
     </>
   );
 }

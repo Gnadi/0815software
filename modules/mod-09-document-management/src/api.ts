@@ -107,13 +107,13 @@ export const api = {
       jsonInit('DELETE'),
     ),
 
-  documents: (filters: DocumentFilters = {}) => {
-    const params = new URLSearchParams();
+  documents: (filters: DocumentFilters = {}, page: { limit: number; offset: number } = { limit: 50, offset: 0 }, signal?: AbortSignal) => {
+    const params = new URLSearchParams({ limit: String(page.limit), offset: String(page.offset) });
     if (filters.matter !== undefined) params.set('matter', String(filters.matter));
     if (filters.tag) params.set('tag', filters.tag);
     if (filters.search) params.set('search', filters.search);
     const qs = params.toString();
-    return request<{ documents: DocumentSummary[] }>(`/api/documents${qs ? `?${qs}` : ''}`);
+    return request<{ documents: DocumentSummary[]; total: number; limit: number; offset: number }>(`/api/documents?${qs}`, { signal });
   },
   tags: () => request<{ tags: string[] }>('/api/tags'),
   document: (id: number) => request<DocumentDetail>(`/api/documents/${id}`),

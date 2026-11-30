@@ -11,6 +11,9 @@ import {
 } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
 import { formatDate } from '../format';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 interface Props {
   id: number;
@@ -23,26 +26,29 @@ interface Props {
 export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: Props) {
   const [matter, setMatter] = useState<MatterSummary | null>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
+  const [docOffset, setDocOffset] = useState(0);
+  const [docTotal, setDocTotal] = useState(0);
   const [members, setMembers] = useState<MatterMember[]>([]);
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
 
   const load = useCallback(async () => {
     try {
-      const [{ matter: m }, { documents: docs }, { members: mem }] = await Promise.all([
+      const [{ matter: m }, docs, { members: mem }] = await Promise.all([
         api.matter(id),
-        api.documents({ matter: id }),
+        api.documents({ matter: id }, { limit: PAGE_SIZE, offset: docOffset }),
         api.members(id),
       ]);
       setMatter(m);
-      setDocuments(docs);
+      setDocuments(docs.documents);
+      setDocTotal(docs.total);
       setMembers(mem);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.status === 404) setNotFound(true);
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }
-  }, [id, onAuthLost]);
+  }, [id, docOffset, onAuthLost]);
 
   useEffect(() => {
     void load();
@@ -78,7 +84,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
 
       {canEdit && <UploadForm matterId={id} onDone={() => void load()} />}
 
-      <h2 className="detail__heading mono">DOCUMENTS ({documents.length})</h2>
+      <h2 className="detail__heading mono">DOCUMENTS ({docTotal})</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -116,6 +122,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
           </tbody>
         </table>
       </div>
+      <Pager offset={docOffset} limit={PAGE_SIZE} total={docTotal} onOffset={setDocOffset} />
 
       <h2 className="detail__heading mono">RETENTION</h2>
       <MatterRetention matter={matter} canOwn={canOwn} onChange={() => void load()} />
