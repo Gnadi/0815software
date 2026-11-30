@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
 import type { People, PersonEvent } from '../server/people.js';
@@ -9,6 +9,7 @@ const people: People = { enabled: true, notify: (e) => void sent.push(e), flush:
 const T = '2026-11-09T09:00:00Z';
 const NOW = Date.parse(T);
 import { collectInbox, watchInvoicing } from '../server/inbox-rules.js';
+import { DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from '../server/business-date.js';
 
 /** MOD-04's notification rules: incoming invoices due, payment runs for a second pair of eyes. */
 
@@ -19,7 +20,18 @@ beforeEach(() => {
   watchInvoicing(db, people, NOW);
 });
 
+afterEach(() => setBusinessTimeZone(DEFAULT_BUSINESS_TIMEZONE));
+
 describe('MOD-04', () => {
+  it('"due tomorrow" counts from the office\'s day, not the UTC day', () => {
+    // 00:30 on 2 Jan in Vienna is still 1 Jan in UTC: tomorrow is 3 Jan, and
+    // a bill due on 1 Jan is already overdue rather than "due tomorrow".
+    setBusinessTimeZone('Europe/Vienna');
+    db.prepare("INSERT INTO bills (creditor_id, reference, amount_cents, due_date, created_at) VALUES (1, 'R-OLD', 100, '2026-01-01', ?), (1, 'R-NEW', 100, '2026-01-03', ?)").run(T, T);
+    watchInvoicing(db, people, Date.parse('2026-01-01T23:30:00Z'));
+    expect(sent.filter((e) => e.kind === 'bill-due').map((e) => e.detail.split(' · ')[1])).toEqual(['R-NEW']);
+  });
+
   it('an incoming invoice due tomorrow is told once to the desk, and waits in the inbox', () => {
     db.prepare("INSERT INTO bills (creditor_id, reference, amount_cents, due_date, created_at) VALUES (1, 'R-77', 12000, '2026-11-10', ?)").run(T);
     watchInvoicing(db, people, NOW);

@@ -1,13 +1,16 @@
 /**
- * Business dates — the day an invoice is issued, falls due, is paid, cancelled
- * or dunned — are days in the seller's time zone, not in UTC. In UTC it is
- * still yesterday until 01:00 (CET) or 02:00 (CEST): an invoice issued at
- * 00:30 was dated the day before, and on New Year's night numbered in the old
- * year (review N1). Timestamps (`created_at`, `cancelled_at`) stay instants
- * in UTC; only the day one falls on is read in this zone.
+ * Business dates — the day a document is issued, falls due, is paid or
+ * delivered, an hour is booked on, an offer expires — are days in the
+ * office's time zone, not in UTC. In UTC it is still yesterday until 01:00
+ * (CET) or 02:00 (CEST): an invoice issued at 00:30 was dated the day before,
+ * and on New Year's night numbered in the old year (MOD-04 review N1).
+ * Timestamps (`created_at`, `cancelled_at`) stay instants in UTC; only the
+ * day one falls on is read in this zone.
  *
- * One zone per process, BUSINESS_TIMEZONE (server/config.ts), set before the
- * database is opened: the report views count overdue days in it too.
+ * One zone per process, BUSINESS_TIMEZONE (server/config.ts), set at start-up
+ * before the database is opened: report views that count days in SQL
+ * (`businessDaySql`) read it too. The same file in every module that carries
+ * it (deploy/test/new-module.test.ts), so a fix reaches all of them.
  */
 
 export const DEFAULT_BUSINESS_TIMEZONE = 'Europe/Berlin';

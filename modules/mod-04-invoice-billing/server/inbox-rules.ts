@@ -6,6 +6,7 @@ import { consume } from './watch.js';
 import { mayAct } from './inbox.js';
 import { listBills } from './bills.js';
 import { listInvoices, todayIso } from './invoices.js';
+import { businessDate } from './business-date.js';
 
 /**
  * What waits for someone in invoicing, and whom which step concerns
@@ -76,9 +77,11 @@ export function watchInvoicing(db: Database.Database, people: People, nowMs: num
     people.notify({ kind: 'payment-run', category: 'approvals', urgency: 'digest', holders: 'manage', actor: r.created_by, title: 'A payment run waits to go to the bank', detail: `${r.message_id} · execution ${r.execution_date}`, href: `/payment-runs/${r.id}`, key: `run:${r.id}` });
   });
 
-  // Due tomorrow and not yet scheduled: once per bill and due date.
-  const tomorrow = addDays(new Date(nowMs).toISOString().slice(0, 10), 1);
-  for (const b of listBills(db, {}).filter((x) => x.status === 'open' && x.payment_run_id === null && x.due_date <= tomorrow && x.due_date >= new Date(nowMs).toISOString().slice(0, 10))) {
+  // Due tomorrow and not yet scheduled: once per bill and due date. Tomorrow
+  // in the office's zone — the UTC day still says today until 01:00/02:00.
+  const today = businessDate(new Date(nowMs));
+  const tomorrow = addDays(today, 1);
+  for (const b of listBills(db, {}, today).filter((x) => x.status === 'open' && x.payment_run_id === null && x.due_date <= tomorrow && x.due_date >= today)) {
     people.notify({ kind: 'bill-due', category: 'deadlines', urgency: 'digest', holders: 'edit', title: 'An incoming invoice is due tomorrow', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, href: `/bills/${b.id}`, key: `due:${b.id}:${b.due_date}` });
   }
 }
