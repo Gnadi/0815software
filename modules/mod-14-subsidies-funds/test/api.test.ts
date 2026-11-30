@@ -324,7 +324,8 @@ describe('reporting obligations (injected clock)', () => {
 
   it('pure obligationState agrees at the exact boundaries', async () => {
     const due = '2026-08-01';
-    const end = Date.parse('2026-08-01T23:59:59Z');
+    // The end of the day in the business time zone (Europe/Berlin, CEST).
+    const end = Date.parse('2026-08-01T23:59:59+02:00');
     expect(obligationState(due, false, end + 1)).toBe('overdue');
     expect(obligationState(due, false, end)).toBe('at_risk');
     expect(obligationState(due, false, end - 30 * DAY)).toBe('at_risk');

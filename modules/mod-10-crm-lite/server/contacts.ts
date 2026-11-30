@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import type { Contact, ContactRow } from '../shared/types.js';
 import { getCompany } from './companies.js';
 import { nowIso, requireRow } from './domain.js';
@@ -20,9 +21,13 @@ export function getContact(db: Database.Database, id: number): Contact {
   );
 }
 
-/** Today's date as YYYY-MM-DD (used to classify follow-ups as overdue). */
+/**
+ * Today's date as YYYY-MM-DD in the business time zone (used to classify
+ * follow-ups as overdue). Not the UTC day, which is still yesterday until
+ * 01:00/02:00.
+ */
 export function today(): string {
-  return nowIso().slice(0, 10);
+  return businessDate();
 }
 
 export function listContacts(db: Database.Database, opts: { search?: string; companyId?: number } = {}): ContactRow[] {

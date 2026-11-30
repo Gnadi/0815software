@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { ParamValues, ReportParam } from '../../shared/types';
 import { RELATIVE_DATES } from '../../shared/types';
+import { localToday } from '../format';
 
 /**
  * Values for a report's parameters. An empty field means "the default"; a
@@ -54,7 +55,7 @@ export function DateValueInput({ value, onChange, disabled }: { value: string; o
         disabled={disabled}
         onChange={(e) => {
           const m = e.target.value;
-          if (m === 'fixed') onChange(new Date().toISOString().slice(0, 10));
+          if (m === 'fixed') onChange(localToday());
           else if (m === 'offset') onChange('today-7');
           else onChange(m);
         }}

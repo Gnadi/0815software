@@ -207,6 +207,7 @@ Copy `.env.example` to `.env` (every value has a local-dev default):
 | `SESSION_SECRET`   | `dev-secret-change-me`| HMAC secret for the session cookie.       |
 | `SESSION_TTL_HOURS`| `12`                  | Session lifetime.                         |
 | `COOKIE_SECURE`    | `false`               | Set `true` behind HTTPS.                  |
+| `BUSINESS_TIMEZONE`| `Europe/Berlin`       | Zone "today" is read in (follow-ups due / overdue); an unknown zone stops the start. |
 
 Auth is a single admin, exactly as in MOD-03/04/06: credentials from env
 vars, a stateless HMAC-signed session token in an `HttpOnly` cookie. No

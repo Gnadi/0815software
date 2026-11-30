@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { computeTotalCents, lineNetCents } from '../shared/money.js';
 import type {
   Approval,
@@ -239,7 +240,8 @@ function writeLines(db: Database.Database, poId: number, lines: PoLineInput[]): 
 export function createPo(db: Database.Database, input: PoInput): number {
   getSupplier(db, input.supplierId);
   const createdAt = input.createdAt ?? nowIso();
-  const year = Number(createdAt.slice(0, 4));
+  // The year of the business date: on New Year's night UTC is still in the old one.
+  const year = Number(businessDate(new Date(createdAt)).slice(0, 4));
   return db.transaction(() => {
     const counter = db
       .prepare(

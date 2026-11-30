@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { fundingCapCents } from '../shared/money.js';
 import {
   APPLICATION_STATUSES,
@@ -354,7 +355,8 @@ export function transitionApplication(db: Database.Database, id: number, input: 
   db.transaction(() => {
     // Draft → submitted stamps a submission_date if we didn't record one.
     if (input.to === 'submitted' && app.submission_date === null) {
-      db.prepare('UPDATE applications SET submission_date = ? WHERE id = ?').run(at.slice(0, 10), id);
+      // The business date of the instant: at 00:30 the UTC day is still yesterday.
+      db.prepare('UPDATE applications SET submission_date = ? WHERE id = ?').run(businessDate(new Date(at)), id);
     }
     if (approvedAmount !== null) {
       db.prepare('UPDATE applications SET status = ?, approved_amount_cents = ? WHERE id = ?').run(

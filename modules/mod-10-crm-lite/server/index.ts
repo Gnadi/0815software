@@ -6,6 +6,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { seed } from './seed.js';
@@ -20,6 +21,8 @@ assertProductionConfig([
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
 ]);
+// Before anything reads today's date, the seed included.
+setBusinessTimeZone(config.businessTimeZone);
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the app is

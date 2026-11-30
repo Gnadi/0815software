@@ -277,6 +277,7 @@ All runtime settings via environment variables (see
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                    |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
 | `INVENTORY_URL`     | —                      | MOD-03, to book received stock lines (warehouse chosen under Matching) |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in (received-on default, PO number year); an unknown zone stops the start |
 
 Approval tiers and export profiles are deliberately *code* config
 (`server/approval-config.ts`, `server/export-profiles.ts`), not env
