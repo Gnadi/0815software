@@ -317,3 +317,24 @@ export interface AuditEvent extends AuditEventInput {
   prev_hash: string | null;
   recorded_at: string;
 }
+
+/**
+ * A page of a list over a table that grows: `limit` defaults to 50 and may be
+ * at most 200 (a larger value is a 422, not a silent clamp), `offset` counts
+ * rows to skip. The same in every Platform Service.
+ */
+export interface PageQuery {
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * What every paged list answers beside its rows. `total` counts every row the
+ * filters match, so a caller that needs them all walks the pages until it has
+ * `total` — one call is never "everything".
+ */
+export interface PageInfo {
+  total: number;
+  limit: number;
+  offset: number;
+}

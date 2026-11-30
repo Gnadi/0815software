@@ -22,6 +22,8 @@ export interface SearchResult {
   total: number;
   hits: SearchHit[];
   facets: { key: string; value: string; count: number }[];
+  limit: number;
+  offset: number;
 }
 
 /** Client for PS-09 Search (default port 4009). */

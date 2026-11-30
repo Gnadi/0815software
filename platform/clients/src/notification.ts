@@ -1,5 +1,5 @@
 import { BaseClient } from './http.js';
-import type { Message, SendMessageInput } from './types.js';
+import type { Message, PageInfo, PageQuery, SendMessageInput } from './types.js';
 
 /** How urgent an event is: interrupt now, wait for the next digest, or only count. */
 export type NotifyUrgency = 'now' | 'digest' | 'badge';
@@ -117,7 +117,11 @@ export class NotificationClient extends BaseClient {
     return this.apiPut('/api/notify/settings', input);
   }
 
-  notifications(recipient: string): Promise<{ notifications: NotificationEntry[] }> {
-    return this.apiGet(`/api/notifications?recipient=${encodeURIComponent(recipient)}`);
+  /** One page of the person's notifications, newest first. */
+  notifications(recipient: string, page: PageQuery = {}): Promise<{ notifications: NotificationEntry[] } & PageInfo> {
+    const qs = new URLSearchParams({ recipient });
+    if (page.limit !== undefined) qs.set('limit', String(page.limit));
+    if (page.offset !== undefined) qs.set('offset', String(page.offset));
+    return this.apiGet(`/api/notifications?${qs.toString()}`);
   }
 }

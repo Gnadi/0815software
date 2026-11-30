@@ -4,6 +4,7 @@ import {
   AiClient,
   AuditClient,
   BankingClient,
+  CustomersClient,
   FilesClient,
   IdentityClient,
   IntegrationClient,
@@ -169,6 +170,41 @@ describe('per-service client shapes', () => {
     expect(calls[0]!.url).toBe('http://bank/api/downloads?connection=main&kind=status');
     await client.listDownloads();
     expect(calls[1]!.url).toBe('http://bank/api/downloads');
+  });
+
+  it('every paged list method sends limit and offset, and omits them when unset', async () => {
+    const { fetch, calls } = recorder({ total: 0, limit: 50, offset: 0 });
+    const o = { baseUrl: 'http://x', serviceToken: 's', fetch };
+    const page = { limit: 20, offset: 40 };
+    await new AuditClient(o).list({ actor: 'u1', ...page });
+    await new PaymentsClient(o).listIntents(page);
+    await new PaymentsClient(o).ledger(page);
+    await new IdentityClient(o).users(page);
+    await new CustomersClient(o).list({ q: 'acme', ...page });
+    await new NotificationClient(o).notifications('ada@acme.test', page);
+    const bank = new BankingClient(o);
+    await bank.listOrders({ connection: 'main', ...page });
+    await bank.listDownloads({ kind: 'status', ...page });
+    await bank.listStatements(page);
+    await bank.findEntries({ credit: true, ...page });
+    await new SearchClient(o).search({ collection: 'c', q: 'q', ...page });
+    expect(calls.map((c) => c.url)).toEqual([
+      'http://x/api/events?actor=u1&limit=20&offset=40',
+      'http://x/api/intents?limit=20&offset=40',
+      'http://x/api/ledger?limit=20&offset=40',
+      'http://x/api/users?limit=20&offset=40',
+      'http://x/api/parties?q=acme&limit=20&offset=40',
+      'http://x/api/notifications?recipient=ada%40acme.test&limit=20&offset=40',
+      'http://x/api/orders?connection=main&limit=20&offset=40',
+      'http://x/api/downloads?kind=status&limit=20&offset=40',
+      'http://x/api/statements?limit=20&offset=40',
+      'http://x/api/entries?credit=1&limit=20&offset=40',
+      'http://x/api/search?collection=c&q=q&limit=20&offset=40',
+    ]);
+    await new PaymentsClient(o).ledger();
+    await bank.listOrders();
+    await new IdentityClient(o).users();
+    expect(calls.slice(-3).map((c) => c.url)).toEqual(['http://x/api/ledger', 'http://x/api/orders', 'http://x/api/users']);
   });
 
   it('SearchClient.search encodes facet filters as facet.<key> params', async () => {

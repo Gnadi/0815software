@@ -1,5 +1,5 @@
 import { BaseClient } from './http.js';
-import type { AuditEvent, AuditEventInput } from './types.js';
+import type { AuditEvent, AuditEventInput, PageInfo, PageQuery } from './types.js';
 
 /** Client for PS-07 Audit Log (default port 4007). */
 export class AuditClient extends BaseClient {
@@ -8,7 +8,10 @@ export class AuditClient extends BaseClient {
     return this.apiPost<AuditEvent>('/api/events', event);
   }
 
-  list(filter?: { actor?: string; resource?: string; action?: string; since?: string; limit?: number }): Promise<{ events: AuditEvent[] }> {
+  /** One page of events, newest first; `total` counts every match. */
+  list(
+    filter?: { actor?: string; resource?: string; action?: string; since?: string } & PageQuery,
+  ): Promise<{ events: AuditEvent[] } & PageInfo> {
     const qs = new URLSearchParams();
     for (const [k, v] of Object.entries(filter ?? {})) {
       if (v !== undefined) qs.set(k, String(v));

@@ -1,5 +1,5 @@
 import { BaseClient, ServiceError } from './http.js';
-import type { LoginResult, TokenVerdict } from './types.js';
+import type { LoginResult, PageInfo, PageQuery, TokenVerdict } from './types.js';
 
 /** Client for PS-01 Identity (default port 4001). */
 export class IdentityClient extends BaseClient {
@@ -36,8 +36,9 @@ export class IdentityClient extends BaseClient {
     return this.apiGet('/api/me');
   }
 
-  listUsers(): Promise<unknown[]> {
-    return this.apiGet('/api/users');
+  /** One page of the organization's people, oldest first. */
+  listUsers(page: PageQuery = {}): Promise<{ users: IdentityUser[] } & PageInfo> {
+    return this.users(page);
   }
 
   // ── The person's own account (identity token) ──────────────────────
@@ -79,8 +80,12 @@ export class IdentityClient extends BaseClient {
 
   // ── Administration (the caller's PS-01 permissions decide) ────────
 
-  users(): Promise<{ users: IdentityUser[] }> {
-    return this.apiGet('/api/users');
+  /** One page of the organization's people; `total` says how many there are. */
+  users(page: PageQuery = {}): Promise<{ users: IdentityUser[] } & PageInfo> {
+    const qs = new URLSearchParams();
+    if (page.limit !== undefined) qs.set('limit', String(page.limit));
+    if (page.offset !== undefined) qs.set('offset', String(page.offset));
+    return this.apiGet(`/api/users${qs.toString() ? `?${qs.toString()}` : ''}`);
   }
 
   resetUserMfa(userId: number): Promise<{ user: IdentityUser }> {
