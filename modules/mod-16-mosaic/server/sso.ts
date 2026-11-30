@@ -35,19 +35,20 @@ export type LoginOutcome =
        *
        * Carried out of the exchange because some Platform Services gate their
        * READS behind a principal rather than the machine token — PS-07 Audit
-       * Log is the one that matters here: any module may WRITE an event with
-       * the stack's service token, but reading the trail takes an identity,
-       * which is the right boundary for a log of everyone's actions. Forwarding
-       * this token as `Authorization: Bearer` is the sanctioned
+       * Log is the one that matters to a shell: any module may WRITE an event
+       * with the stack's service token, but reading the trail takes an
+       * identity, which is the right boundary for a log of everyone's actions.
+       * Forwarding this token as `Authorization: Bearer` is the sanctioned
        * identity-propagation path (`ClientOptions.identityToken`), and it means
-       * a shell reads the audit log AS the person looking at the board,
-       * with exactly their authority — not with a borrowed admin account.
+       * a shell reads the audit log AS the person looking at the board, with
+       * exactly their authority — not with a borrowed admin account. A module
+       * that reads nothing as the person ignores it; it never leaves the server.
        */
       identityToken: string;
       /**
        * Everything PS-01 says they hold. A shell signs its user into the other
-       * modules on the board, and tells each of them the level these grant
-       * there (`grants.ts`) — so it has to keep them, not just its own level.
+       * modules on the board and tells each the level these grant there
+       * (MOD-15/16 `grants.ts`), so it has to keep them, not just its own level.
        */
       permissions: string[];
     }

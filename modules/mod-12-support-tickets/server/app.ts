@@ -9,20 +9,8 @@ import {
   type Priority,
   type Status,
 } from '../shared/types.js';
-import {
-  accessOf,
-  actorOf,
-  checkCredentials,
-  checkIntakeSecret,
-  clearedCookie,
-  createToken,
-  INTAKE_HEADER,
-  lookupToken,
-  requireAuth,
-  sessionCookie,
-  verifyLookupToken,
-  type AuthConfig,
-} from './auth.js';
+import { accessOf, actorOf, checkCredentials, clearedCookie, createToken, requireAuth, sessionCookie } from './auth.js';
+import { checkIntakeSecret, INTAKE_HEADER, lookupToken, verifyLookupToken, type HelpdeskAuthConfig } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
@@ -139,7 +127,7 @@ export interface AppOptions {
   /** Optional transport hardening; omit it (as the tests do) to run unthrottled. */
   hardening?: HardeningConfig;
   db: Database.Database;
-  auth: AuthConfig;
+  auth: HelpdeskAuthConfig;
   /** Injectable clock — drives BOTH event timestamps and SLA "now". */
   now?: () => number;
   /** Absolute path to the built client (dist/client). Omit to serve API only. */

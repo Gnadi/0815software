@@ -7,7 +7,7 @@ import { loginModeOf } from '../server/sso.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { buildPlatform, noopPlatform, type PlatformHooks, type TicketCreatedInfo } from '../server/platform.js';
-import type { AuthConfig } from '../server/auth.js';
+import type { HelpdeskAuthConfig as AuthConfig } from '../server/tokens.js';
 
 const auth: AuthConfig = {
   username: 'agent',
@@ -185,17 +185,16 @@ describe('the session carries who is acting', () => {
     expect(me.body.agent).toBe('agent');
   });
 
-  it('does not sign out sessions issued before the actor existed', async () => {
-    // The pre-upgrade token shape: "<expiry>.<hmac(expiry)>" with no actor. It
-    // stays valid until it expires and reads as the local admin.
+  it('refuses the token shape from before the actor existed', async () => {
+    // "<expiry>.<hmac(expiry)>", MACed without the `session.` domain. Sessions
+    // now have one, so this shape can no longer be valid and is not parsed.
     const { createHmac } = await import('node:crypto');
     const expiry = String(Date.now() + 3600_000);
     const legacy = `${expiry}.${createHmac('sha256', auth.secret).update(expiry).digest('hex')}`;
     const app = createApp({ db, auth, now: () => Date.parse('2026-07-19T09:00:00Z') });
 
     const res = await request(app).get('/api/config').set('Cookie', `mod12_session=${legacy}`);
-    expect(res.status).toBe(200);
-    expect(res.body.agent).toBe('agent');
+    expect(res.status).toBe(401);
   });
 
   it('refuses a token whose actor was tampered with', async () => {

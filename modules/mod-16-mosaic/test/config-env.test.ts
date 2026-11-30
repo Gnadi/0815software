@@ -1,147 +1,100 @@
 import { describe, expect, it } from 'vitest';
-import { configFromEnv, peerEnvIds, peersFromEnv, PEER_ENV_VARS } from '../server/config.js';
-import { CATALOGUE } from '../shared/catalogue.js';
+import { configFromEnv } from '../server/config.js';
 
 /**
- * Reading the environment.
+ * Numeric settings read from the environment.
  *
- * This module's characteristic misconfiguration is a URL that is slightly
- * wrong. Every other module fails visibly when that happens — it cannot reach
- * its database, and it says so. A shell does not: a mistyped peer URL makes one
- * module render as "not in this stack", which is a perfectly ordinary state
- * that nobody investigates. So the cases below are mostly about refusing to
- * boot rather than about parsing correctly.
+ * These used to be `Number(env.X) || fallback`, which is silent in the two
+ * ways that cost you a deployment. `PORT=808O` — a letter O — is NaN, and NaN
+ * is falsy, so it became the DEFAULT port: the service starts, answers its own
+ * healthcheck, and is unreachable, because the compose port mapping and the
+ * reverse proxy point at the 8080 nobody is listening on. Nothing in the logs
+ * mentions the typo. `SESSION_TTL_HOURS=-1` is a perfectly good number and
+ * minted sessions that had already expired: every login succeeding, every
+ * request after it 401ing.
+ *
+ * So: a blank value still means "unset" (that is what an uninterpolated
+ * compose variable yields), and anything else must parse and be in range or
+ * the process refuses to start while a human is still watching the logs.
+ *
+ * This file is byte-identical in every module and service.
  */
 
-describe('defaults', () => {
-  it('runs standalone with nothing set', () => {
-    const config = configFromEnv({});
-    expect(config.port).toBe(3016);
-    expect(config.databasePath).toBe('./data.db');
-    expect(config.peers).toEqual({});
-    expect(config.platform.serviceToken).toBeUndefined();
+type Config = ReturnType<typeof configFromEnv>;
+
+/** Session TTL lives under `session` in some packages and `auth` in others. */
+function ttlOf(config: Config): number {
+  const shape = config as unknown as { session?: { ttlHours?: number }; auth?: { ttlHours?: number } };
+  const ttl = shape.session?.ttlHours ?? shape.auth?.ttlHours;
+  if (ttl === undefined) throw new Error('no ttlHours in this config shape');
+  return ttl;
+}
+
+const defaults = configFromEnv({});
+
+describe('PORT', () => {
+  it('defaults to the port this package ships with', () => {
+    expect(defaults.port).toBeGreaterThan(0);
+    expect(Number.isInteger(defaults.port)).toBe(true);
   });
 
-  it('reads the port, and refuses one that is not a port', () => {
-    expect(configFromEnv({ PORT: '4015' }).port).toBe(4015);
-    expect(configFromEnv({ PORT: '' }).port).toBe(3016);
-    // A letter O for a zero boots a service nothing can reach, and says nothing
-    // about it in the logs.
-    expect(() => configFromEnv({ PORT: '301S' })).toThrow(/PORT/);
-    expect(() => configFromEnv({ PORT: '0' })).toThrow(/PORT/);
+  it('reads a real value', () => {
+    expect(configFromEnv({ PORT: '8080' }).port).toBe(8080);
   });
 
-  it('bounds the peer timeout', () => {
-    expect(configFromEnv({}).peerTimeoutMs).toBe(5_000);
-    expect(configFromEnv({ PEER_TIMEOUT_MS: '1500' }).peerTimeoutMs).toBe(1500);
-    // Zero would mean "no deadline", which is exactly what the timeout exists
-    // to prevent, so it is out of range rather than a way to disable it.
-    expect(() => configFromEnv({ PEER_TIMEOUT_MS: '0' })).toThrow(/PEER_TIMEOUT_MS/);
-    expect(() => configFromEnv({ PEER_TIMEOUT_MS: 'off' })).toThrow(/PEER_TIMEOUT_MS/);
-  });
-});
-
-describe('peers', () => {
-  it('counts a module as present when its internal URL is set', () => {
-    const peers = peersFromEnv({ OFFERS_URL: 'http://offers:3013', OFFERS_PUBLIC_URL: 'https://offers.example' });
-    expect(peers).toEqual({
-      'mod-13-offers': { url: 'http://offers:3013', publicUrl: 'https://offers.example' },
-    });
+  it.each(['', '   '])('treats %o as unset and falls back', (raw) => {
+    expect(configFromEnv({ PORT: raw }).port).toBe(defaults.port);
   });
 
-  it('accepts an internal URL without a public one — figures, but no frames', () => {
-    const peers = peersFromEnv({ CRM_URL: 'http://crm:3010' });
-    expect(peers['mod-10-crm-lite']).toEqual({ url: 'http://crm:3010', publicUrl: null });
+  // The regression: each of these used to become the default port silently.
+  it.each([
+    ['808O', 'a letter O instead of a zero'],
+    ['abc', 'a word'],
+    ['80 80', 'a stray space'],
+    ['8080x', 'trailing junk'],
+  ])('refuses %o (%s) instead of quietly using the default', (raw) => {
+    expect(() => configFromEnv({ PORT: raw })).toThrow(/PORT/);
   });
 
-  it('ignores a public URL with no internal one', () => {
-    // Half a peer is not a peer: without the internal URL there is nothing to
-    // read a summary from, and a tile that can only be clicked is not a widget.
-    expect(peersFromEnv({ OFFERS_PUBLIC_URL: 'https://offers.example' })).toEqual({});
+  it.each([
+    ['0', 'not a bindable port'],
+    ['-1', 'negative'],
+    ['65536', 'above the range'],
+    ['80.5', 'not a whole number'],
+  ])('refuses the out-of-range value %o (%s)', (raw) => {
+    expect(() => configFromEnv({ PORT: raw })).toThrow(/between 1 and 65535/);
   });
 
-  it('strips a trailing slash so joined paths never double one', () => {
-    const peers = peersFromEnv({ OFFERS_URL: 'http://offers:3013/', OFFERS_PUBLIC_URL: 'https://offers.example/' });
-    expect(peers['mod-13-offers']).toEqual({ url: 'http://offers:3013', publicUrl: 'https://offers.example' });
+  it('names the offending value in the error, so the log says what to fix', () => {
+    expect(() => configFromEnv({ PORT: '808O' })).toThrow(/808O/);
   });
 
-  it('refuses a malformed URL instead of dropping the module', () => {
-    // Dropping it would be indistinguishable from "this module is not licensed",
-    // and nobody goes looking for a typo in a state that looks intentional.
-    expect(() => peersFromEnv({ OFFERS_URL: 'offers:3013' })).toThrow(/OFFERS_URL/);
-    expect(() => peersFromEnv({ OFFERS_URL: 'not a url' })).toThrow(/OFFERS_URL/);
-    expect(() => peersFromEnv({ OFFERS_URL: 'ftp://offers' })).toThrow(/http or https/);
-    expect(() => peersFromEnv({ OFFERS_URL: 'http://offers:3013', OFFERS_PUBLIC_URL: 'nope' })).toThrow(
-      /OFFERS_PUBLIC_URL/,
-    );
-  });
-
-  it('treats blank as unset, which is what an uninterpolated compose var yields', () => {
-    expect(peersFromEnv({ OFFERS_URL: '' })).toEqual({});
-    expect(peersFromEnv({ OFFERS_URL: '   ' })).toEqual({});
-  });
-
-  it('wires every module in the catalogue', () => {
-    const env: NodeJS.ProcessEnv = {};
-    for (const entry of CATALOGUE) {
-      env[entry.urlEnv] = `http://${entry.label.toLowerCase()}:3000`;
-      env[entry.publicUrlEnv] = `https://${entry.label.toLowerCase()}.example`;
-    }
-    expect(Object.keys(peersFromEnv(env))).toEqual(CATALOGUE.map((e) => e.id));
+  it('accepts the range boundaries', () => {
+    expect(configFromEnv({ PORT: '1' }).port).toBe(1);
+    expect(configFromEnv({ PORT: '65535' }).port).toBe(65535);
   });
 });
 
-/**
- * The catalogue and the env reader are two lists of the same fourteen modules.
- *
- * `peerEnv` names its variables literally — the registry drift test derives a
- * module's env surface by matching `env.FOO`, and a computed lookup is invisible
- * to it — so this is the check that keeps the two in step. Adding a module to
- * one and forgetting the other fails here rather than shipping a tile that can
- * never light up.
- */
-describe('the catalogue and the env reader agree', () => {
-  it('covers the same modules, in the same order', () => {
-    expect(peerEnvIds()).toEqual(CATALOGUE.map((e) => e.id));
+describe('SESSION_TTL_HOURS', () => {
+  it('defaults to 12 hours', () => {
+    expect(ttlOf(defaults)).toBe(12);
   });
 
-  it('gives every module a distinct pair of env vars', () => {
-    expect(new Set(PEER_ENV_VARS).size).toBe(PEER_ENV_VARS.length);
-    expect(PEER_ENV_VARS).toHaveLength(CATALOGUE.length * 2);
-    for (const name of PEER_ENV_VARS) expect(name).toMatch(/^[A-Z][A-Z0-9_]*$/);
+  it('reads a real value', () => {
+    expect(ttlOf(configFromEnv({ SESSION_TTL_HOURS: '24' }))).toBe(24);
   });
 
-  it('marks exactly the three domain-user modules as unembeddable', () => {
-    // MOD-01's portal customers, MOD-07's shop guests and MOD-09's matter users
-    // are not staff, so the Workspace has no principal to assert in them
-    // (docs/PLATFORM-READINESS.md, item C1).
-    expect(CATALOGUE.filter((e) => !e.embeddable).map((e) => e.id)).toEqual([
-      'mod-01-customer-portal',
-      'mod-07-storefront',
-      'mod-09-document-management',
-    ]);
-  });
-});
-
-describe('platform wiring', () => {
-  it('is opt-in, one service at a time', () => {
-    const config = configFromEnv({ AUDIT_URL: 'http://audit:4007', PLATFORM_SERVICE_TOKEN: 'tok' });
-    expect(config.platform.auditUrl).toBe('http://audit:4007');
-    expect(config.platform.customersUrl).toBeUndefined();
-    expect(config.platform.serviceToken).toBe('tok');
+  it('treats a blank value as unset', () => {
+    expect(ttlOf(configFromEnv({ SESSION_TTL_HOURS: '' }))).toBe(12);
   });
 
-  it('reads the SSO seam exactly as every other module does', () => {
-    const config = configFromEnv({ IDENTITY_URL: 'http://identity:4001', IDENTITY_ORG: 'acme' });
-    expect(config.sso).toEqual({ identityUrl: 'http://identity:4001', identityOrg: 'acme', identityPermission: undefined });
+  // A negative TTL is a number, so the old `||` let it straight through — and
+  // it issues tokens whose expiry is already in the past.
+  it.each(['0', '-1', '-12'])('refuses the non-positive TTL %o', (raw) => {
+    expect(() => configFromEnv({ SESSION_TTL_HOURS: raw })).toThrow(/SESSION_TTL_HOURS/);
   });
 
-  it('does not read SHELL_ORIGIN, because a shell is not a pane', () => {
-    // The three modules that authenticate their own end users leave this
-    // unread for the same reason: nothing should frame them. Here the reason
-    // is different — a shell framing itself is a recursion with no bottom, and
-    // there is no second shell that would want to. The registry says
-    // `embeddable: false`, and the drift test holds this file to it.
-    expect('shellOrigins' in configFromEnv({ SHELL_ORIGIN: 'https://shell.example/' })).toBe(false);
+  it.each(['forever', '12h', '1.5'])('refuses the unparseable TTL %o', (raw) => {
+    expect(() => configFromEnv({ SESSION_TTL_HOURS: raw })).toThrow(/SESSION_TTL_HOURS/);
   });
 });

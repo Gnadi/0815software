@@ -22,13 +22,12 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createEmbedToken,
   createToken,
   requireAuth,
   sessionCookie,
-  verifyEmbedToken,
   type AuthConfig,
 } from './auth.js';
+import { createEmbedToken, verifyEmbedToken } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
