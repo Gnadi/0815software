@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -141,8 +141,7 @@ export function createApp(opts: AppOptions): express.Express {
         q,
         tenant: typeof req.query.tenant === 'string' ? req.query.tenant : null,
         filters,
-        limit: optionalInt(req.query as Record<string, unknown>, 'limit', 1, 100),
-        offset: optionalInt(req.query as Record<string, unknown>, 'offset', 0, 100_000),
+        ...pageParams(req.query as Record<string, unknown>),
       }),
     );
   });

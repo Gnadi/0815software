@@ -92,7 +92,7 @@ describe('index & search', () => {
 
   it('returns empty for a blank query', async () => {
     const res = await request(app).get('/api/search?collection=products&q=').set(svc);
-    expect(res.body).toEqual({ total: 0, hits: [], facets: [] });
+    expect(res.body).toEqual({ total: 0, hits: [], facets: [], limit: 50, offset: 0 });
   });
 });
 
