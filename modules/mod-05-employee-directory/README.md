@@ -163,6 +163,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `SESSION_SECRET`    | `dev-secret-change-me` | HMAC key for the session cookie     |
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                    |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in (onboarding windows); an unknown zone stops the start |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the

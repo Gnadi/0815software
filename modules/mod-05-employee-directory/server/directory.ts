@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import type {
   DepartmentRow,
   EmployeeDetail,
@@ -32,9 +33,13 @@ export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-/** "YYYY-MM-DD" for today (UTC) — the reference date for onboarding windows. */
+/**
+ * "YYYY-MM-DD" for today in the business time zone — the reference date for
+ * onboarding windows. Not the UTC day, which is still yesterday until
+ * 01:00/02:00: someone starting today read as starting tomorrow.
+ */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return businessDate();
 }
 
 /** date + n days, both as "YYYY-MM-DD". */
@@ -480,7 +485,7 @@ export function orgChart(db: Database.Database): OrgNode[] {
 /**
  * "Starting soon / just started": ACTIVE employees whose start date is
  * within the next 30 days or the last 14 days, with their stored
- * checklist flags. The window is relative to `today` (UTC).
+ * checklist flags. The window is relative to `today` (the business date).
  */
 export function onboardingLists(db: Database.Database, today = todayIso()): OnboardingLists {
   const from = addDays(today, -14);
