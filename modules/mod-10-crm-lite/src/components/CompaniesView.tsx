@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { Company, CompanyRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Field, Modal } from './ui';
 import { Can } from '../access';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 
 export function CompaniesView({
   onOpen,
@@ -11,24 +12,28 @@ export function CompaniesView({
   onOpen: (id: number) => void;
   onAuthLost: () => void;
 }) {
-  const [companies, setCompanies] = useState<CompanyRow[]>([]);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
-      setCompanies((await api.companies(search || undefined)).companies);
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.companies(query, page, signal);
       setError('');
-    } catch (err) {
+      return { items: data.companies, total: data.total };
+    },
+    [query],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load companies');
-    }
-  }, [search, onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  const page = usePagedList<CompanyRow>(fetchPage, query, onError);
+  const companies = page.items ?? [];
 
   return (
     <div>
@@ -55,7 +60,7 @@ export function CompaniesView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{companies.length} COMPANIES</span>
+        <span className="toolbar__count mono">{page.total} COMPANIES</span>
       </div>
 
       <div className="table-wrap">
@@ -91,6 +96,7 @@ export function CompaniesView({
           </tbody>
         </table>
       </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
 
       {creating && (
         <CompanyEditor

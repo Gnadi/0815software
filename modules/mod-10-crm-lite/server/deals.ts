@@ -42,7 +42,6 @@ function getDealRow(db: Database.Database, id: number): DealStoredRow {
 }
 
 function toRow(db: Database.Database, deal: DealStoredRow): DealRow {
-  const stage = stageByKey(deal.stage)!;
   const company = db.prepare('SELECT name FROM companies WHERE id = ?').get(deal.company_id) as {
     name: string;
   };
@@ -52,13 +51,26 @@ function toRow(db: Database.Database, deal: DealStoredRow): DealRow {
       : (db.prepare('SELECT name FROM contacts WHERE id = ?').get(deal.primary_contact_id) as
           | { name: string }
           | undefined) ?? null;
+  return rowOf({ ...deal, company_name: company.name, contact_name: contact ? contact.name : null });
+}
+
+/** A deal with its company's and contact's names already joined in. */
+type DealJoinedRow = DealStoredRow & { company_name: string; contact_name: string | null };
+
+const DEAL_JOINED_SQL = `SELECT d.*, c.name AS company_name, k.name AS contact_name
+       FROM deals d
+       JOIN companies c ON c.id = d.company_id
+       LEFT JOIN contacts k ON k.id = d.primary_contact_id`;
+
+function rowOf(deal: DealJoinedRow): DealRow {
+  const stage = stageByKey(deal.stage)!;
   return {
     id: deal.id,
     title: deal.title,
     company_id: deal.company_id,
-    company_name: company.name,
+    company_name: deal.company_name,
     primary_contact_id: deal.primary_contact_id,
-    primary_contact_name: contact ? contact.name : null,
+    primary_contact_name: deal.contact_name,
     value_cents: deal.value_cents,
     stage: deal.stage,
     stage_label: stage.label,
@@ -76,10 +88,14 @@ export function stageEvents(db: Database.Database, dealId: number): StageEvent[]
     .all(dealId) as StageEvent[];
 }
 
-export function listDeals(
-  db: Database.Database,
-  opts: { stage?: string; search?: string; companyId?: number; contactId?: number } = {},
-): DealRow[] {
+export interface DealListOptions {
+  stage?: string;
+  search?: string;
+  companyId?: number;
+  contactId?: number;
+}
+
+function dealWhere(opts: DealListOptions): { where: string; params: Record<string, unknown> } {
   const term = opts.search?.trim();
   const where: string[] = [];
   const params: Record<string, unknown> = {};
@@ -99,14 +115,31 @@ export function listDeals(
     where.push('d.primary_contact_id = @contactId');
     params.contactId = opts.contactId;
   }
+  return { where: where.length ? `WHERE ${where.join(' AND ')}` : '', params };
+}
+
+/**
+ * Every matching deal, newest first — for the summary and a company's or
+ * contact's own deals. Names come joined in, not looked up per row.
+ */
+export function listDeals(db: Database.Database, opts: DealListOptions = {}): DealRow[] {
+  const { where, params } = dealWhere(opts);
+  const deals = db.prepare(`${DEAL_JOINED_SQL} ${where} ORDER BY d.created_at DESC, d.id DESC`).all(params) as DealJoinedRow[];
+  return deals.map(rowOf);
+}
+
+/** One page of deals, newest first. */
+export function listDealsPage(
+  db: Database.Database,
+  opts: DealListOptions,
+  page: { limit: number; offset: number },
+): { deals: DealRow[]; total: number } {
+  const { where, params } = dealWhere(opts);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM deals d ${where}`).get(params) as { total: number };
   const deals = db
-    .prepare(
-      `SELECT d.* FROM deals d
-       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       ORDER BY d.created_at DESC, d.id DESC`,
-    )
-    .all(params) as DealStoredRow[];
-  return deals.map((d) => toRow(db, d));
+    .prepare(`${DEAL_JOINED_SQL} ${where} ORDER BY d.created_at DESC, d.id DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, ...page }) as DealJoinedRow[];
+  return { deals: deals.map(rowOf), total };
 }
 
 export function dealRow(db: Database.Database, id: number): DealRow {

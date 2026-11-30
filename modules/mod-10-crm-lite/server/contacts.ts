@@ -30,7 +30,15 @@ export function today(): string {
   return businessDate();
 }
 
-export function listContacts(db: Database.Database, opts: { search?: string; companyId?: number } = {}): ContactRow[] {
+/**
+ * Contacts by name, with derived deal and open follow-up counts. Without
+ * `page`, every match (one company's contacts); the contact list passes one.
+ */
+export function listContacts(
+  db: Database.Database,
+  opts: { search?: string; companyId?: number } = {},
+  page?: { limit: number; offset: number },
+): { contacts: ContactRow[]; total: number } {
   const term = opts.search?.trim();
   const where: string[] = [];
   const params: Record<string, unknown> = { today: today() };
@@ -42,7 +50,8 @@ export function listContacts(db: Database.Database, opts: { search?: string; com
     where.push('k.company_id = @companyId');
     params.companyId = opts.companyId;
   }
-  return db
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const contacts = db
     .prepare(
       `SELECT k.*, c.name AS company_name,
               (SELECT COUNT(*) FROM deals d WHERE d.primary_contact_id = k.id) AS deal_count,
@@ -50,10 +59,13 @@ export function listContacts(db: Database.Database, opts: { search?: string; com
                  WHERE a.contact_id = k.id AND a.due_date IS NOT NULL AND a.done = 0) AS open_followup_count
        FROM contacts k
        LEFT JOIN companies c ON c.id = k.company_id
-       ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
-       ORDER BY k.name`,
+       ${clause}
+       ORDER BY k.name, k.id ${page ? 'LIMIT @limit OFFSET @offset' : ''}`,
     )
-    .all(params) as ContactRow[];
+    .all(page ? { ...params, ...page } : params) as ContactRow[];
+  if (!page) return { contacts, total: contacts.length };
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM contacts k ${clause}`).get(params) as { total: number };
+  return { contacts, total };
 }
 
 export function createContact(db: Database.Database, input: ContactInput): number {

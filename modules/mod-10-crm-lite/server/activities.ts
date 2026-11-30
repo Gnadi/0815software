@@ -42,8 +42,29 @@ export function activitiesForContact(db: Database.Database, contactId: number): 
     .all(contactId) as Activity[];
 }
 
-export function listActivities(db: Database.Database): Activity[] {
-  return db.prepare(`${ACTIVITY_SELECT} ORDER BY a.created_at DESC, a.id DESC`).all() as Activity[];
+/** One page of the activity log, newest first. */
+export function listActivities(db: Database.Database, page: { limit: number; offset: number }): { activities: Activity[]; total: number } {
+  const { total } = db.prepare('SELECT COUNT(*) AS total FROM activities').get() as { total: number };
+  const activities = db
+    .prepare(`${ACTIVITY_SELECT} ORDER BY a.created_at DESC, a.id DESC LIMIT ? OFFSET ?`)
+    .all(page.limit, page.offset) as Activity[];
+  return { activities, total };
+}
+
+const FOLLOW_UP_WHERE = (opts: { includeDone?: boolean }) => `a.due_date IS NOT NULL ${opts.includeDone ? '' : 'AND a.done = 0'}`;
+
+/**
+ * How many follow-ups `listFollowUps` would answer without a page, and how
+ * many of them are overdue — by the same rule as its `overdue` flag, so the
+ * screen can say so while showing only one page.
+ */
+export function followUpCounts(db: Database.Database, opts: { includeDone?: boolean } = {}): { total: number; overdue: number } {
+  return db
+    .prepare(
+      `SELECT COUNT(*) AS total, COALESCE(SUM(a.done = 0 AND a.due_date < ?), 0) AS overdue
+         FROM activities a WHERE ${FOLLOW_UP_WHERE(opts)}`,
+    )
+    .get(today()) as { total: number; overdue: number };
 }
 
 /**
@@ -51,14 +72,18 @@ export function listActivities(db: Database.Database): Activity[] {
  * soonest due first. `overdue` is derived (due_date < today), never
  * stored, so it is always correct relative to the current date.
  */
-export function listFollowUps(db: Database.Database, opts: { includeDone?: boolean } = {}): FollowUp[] {
+export function listFollowUps(
+  db: Database.Database,
+  opts: { includeDone?: boolean } = {},
+  page?: { limit: number; offset: number },
+): FollowUp[] {
   const rows = db
     .prepare(
       `${ACTIVITY_SELECT}
-       WHERE a.due_date IS NOT NULL ${opts.includeDone ? '' : 'AND a.done = 0'}
-       ORDER BY a.due_date ASC, a.id ASC`,
+       WHERE ${FOLLOW_UP_WHERE(opts)}
+       ORDER BY a.due_date ASC, a.id ASC ${page ? 'LIMIT ? OFFSET ?' : ''}`,
     )
-    .all() as Activity[];
+    .all(...(page ? [page.limit, page.offset] : [])) as Activity[];
   const t = today();
   return rows.map((a) => ({ ...a, overdue: a.done === 0 && a.due_date !== null && a.due_date < t }));
 }

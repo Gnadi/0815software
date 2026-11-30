@@ -177,19 +177,28 @@ one the API returns **401**.
 | `POST /api/logout`                | Clear the session.                                  |
 | `GET /api/me`                     | Current admin username.                             |
 | `GET /api/config`                 | Pipeline stages + activity types (the UI's source). |
-| `GET/POST /api/companies`         | List / create companies.                            |
+| `GET/POST /api/companies`         | List (`?search=`, paged) / create companies.        |
+| `GET /api/companies/options`      | Every company's `{id, name}`, whole — the form pickers. |
 | `GET/PUT/DELETE /api/companies/:id` | Detail (with contacts + deals) / update / delete. Delete → **409** if it has contacts or deals. |
-| `GET/POST /api/contacts`          | List (filter `?search=`, `?company_id=`) / create.  |
+| `GET/POST /api/contacts`          | List (filter `?search=`, `?company_id=`, paged) / create. |
 | `GET/PUT/DELETE /api/contacts/:id`  | Detail (with deals + activity timeline) / update / delete. |
-| `GET/POST /api/deals`             | List (filter `?stage=`, `?search=`) / create.       |
+| `GET/POST /api/deals`             | List (filter `?stage=`, `?search=`, paged) / create. |
 | `GET/PUT/DELETE /api/deals/:id`   | Detail (stage history + activities) / update / delete. |
 | `POST /api/deals/:id/stage`       | Move to `{ stage, note? }`.                         |
 | `POST /api/deals/:id/reopen`      | Reopen a terminal deal to `{ stage?, note? }`.      |
-| `GET/POST /api/activities`        | Full log / append an activity.                      |
+| `GET/POST /api/activities`        | The log, newest first (paged) / append an activity. |
 | `POST /api/activities/:id/done`   | Toggle a follow-up `{ done }`.                       |
-| `GET /api/followups`              | Open (or `?include_done=true`) follow-ups, overdue flagged. |
+| `GET /api/followups`              | Open (or `?include_done=true`) follow-ups, overdue flagged (paged; `overdue` counts all of them). |
 | `GET /api/metrics`                | Derived pipeline metrics (`?from=&to=` for win rate). |
 | `GET /api/deals.csv`              | CSV export of every deal.                           |
+
+Paged lists take `?limit=&offset=` and answer their rows under the usual
+key plus `total`, `limit` and `offset`: 50 rows by default, at most 200
+(**422** beyond, or for a negative or fractional value). `total` counts
+every row the filters match, and ties sort by id
+(`test/pagination.test.ts`). The board pages each stage's column; its
+counts and sums come from `/api/metrics`, over every deal. A company's
+detail carries its contacts and deals whole, and the CSV export every deal.
 
 Validation errors are **422** with a `details: [{ field, message }]`
 array; missing rows are **404**; lifecycle violations are **409**.

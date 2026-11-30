@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import { ACTIVITY_TYPES, type ActivityType, type FieldError } from '../shared/types.js';
@@ -30,6 +31,7 @@ import {
   deleteCompany,
   getCompany,
   listCompanies,
+  companyOptions,
   updateCompany,
   type CompanyInput,
 } from './companies.js';
@@ -41,12 +43,13 @@ import {
   updateContact,
   type ContactInput,
 } from './contacts.js';
-import { createDeal, dealDetail, dealRow, listDeals, moveStage, reopenDeal, updateDeal, type DealInput, assignDeal } from './deals.js';
+import { createDeal, dealDetail, dealRow, listDeals, listDealsPage, moveStage, reopenDeal, updateDeal, type DealInput, assignDeal } from './deals.js';
 import {
   activitiesForContact,
   createActivity,
   listActivities,
   listFollowUps,
+  followUpCounts,
   setFollowUpDone,
   type ActivityInput,
 } from './activities.js';
@@ -433,7 +436,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Companies ────────────────────────────────────────────────────────
   app.get('/api/companies', (req, res) => {
-    res.json({ companies: listCompanies(db, typeof req.query.search === 'string' ? req.query.search : undefined) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listCompanies(db, typeof req.query.search === 'string' ? req.query.search : undefined, page), ...page });
+  });
+
+  // The company pickers of the contact and deal forms, whole: a picker that
+  // offered only the first page would make every later company unselectable.
+  // Registered before /api/companies/:id so "options" is never read as an id.
+  app.get('/api/companies/options', (_req, res) => {
+    res.json({ companies: companyOptions(db) });
   });
 
   app.post('/api/companies', (req, res) => {
@@ -459,7 +471,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const company = getCompany(db, id);
     res.json({
       ...company,
-      contacts: listContacts(db, { companyId: id }),
+      contacts: listContacts(db, { companyId: id }).contacts,
       deals: listDeals(db, { companyId: id }),
     });
   });
@@ -482,12 +494,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const companyId = optId(req.query.company_id, 'company_id', errors);
     if (errors.length > 0) fail(errors);
-    res.json({
-      contacts: listContacts(db, {
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-        companyId: companyId ?? undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    res.json({ ...listContacts(db, { search, companyId: companyId ?? undefined }, page), ...page });
   });
 
   app.post('/api/contacts', (req, res) => {
@@ -528,12 +538,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (rawStage && !isStageKey(rawStage)) {
       fail([{ field: 'stage', message: `stage must be one of: ${STAGES.map((s) => s.key).join(', ')}` }]);
     }
-    res.json({
-      deals: listDeals(db, {
-        stage: rawStage,
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    res.json({ ...listDealsPage(db, { stage: rawStage, search }, page), ...page });
   });
 
   app.post('/api/deals', (req, res) => {
@@ -604,8 +612,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Activities & follow-ups ──────────────────────────────────────────
-  app.get('/api/activities', (_req, res) => {
-    res.json({ activities: listActivities(db) });
+  app.get('/api/activities', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listActivities(db, page), ...page });
   });
 
   app.post('/api/activities', (req, res) => {
@@ -623,7 +633,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/followups', (req, res) => {
-    res.json({ followups: listFollowUps(db, { includeDone: req.query.include_done === 'true' }) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const opts = { includeDone: req.query.include_done === 'true' };
+    res.json({ followups: listFollowUps(db, opts, page), ...followUpCounts(db, opts), ...page });
   });
 
   app.post('/api/activities/:id/done', (req, res) => {

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { FollowUp } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { ActivityBadge } from './ui';
 import { Can } from '../access';
+import { Pager, usePagedList, type PageRequest } from '../paging';
 
 export function FollowUpsView({
   onOpenDeal,
@@ -13,22 +14,26 @@ export function FollowUpsView({
   onOpenContact: (id: number) => void;
   onAuthLost: () => void;
 }) {
-  const [followups, setFollowups] = useState<FollowUp[]>([]);
   const [error, setError] = useState('');
+  // Overdue across every page, not just this one — the server counts it.
+  const [overdueCount, setOverdueCount] = useState(0);
 
-  const load = useCallback(async () => {
-    try {
-      setFollowups((await api.followups()).followups);
-      setError('');
-    } catch (err) {
+  const fetchPage = useCallback(async (page: PageRequest, signal: AbortSignal) => {
+    const data = await api.followups(page, signal);
+    setOverdueCount(data.overdue);
+    setError('');
+    return { items: data.followups, total: data.total };
+  }, []);
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load follow-ups');
-    }
-  }, [onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  const page = usePagedList<FollowUp>(fetchPage, '', onError);
+  const followups = page.items ?? [];
+  const load = page.reload;
 
   async function markDone(id: number) {
     try {
@@ -40,7 +45,6 @@ export function FollowUpsView({
     }
   }
 
-  const overdue = followups.filter((f) => f.overdue);
 
   return (
     <div>
@@ -49,7 +53,7 @@ export function FollowUpsView({
           <div className="resource__eyebrow mono">FOLLOW-UPS</div>
           <h1 className="resource__title">Open follow-ups</h1>
           <p className="resource__desc">
-            Derived from activities with a due date that are not yet done. {overdue.length} overdue.
+            Derived from activities with a due date that are not yet done. {overdueCount} overdue.
           </p>
         </div>
       </div>
@@ -90,6 +94,7 @@ export function FollowUpsView({
           </div>
         ))}
       </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
     </div>
   );
 }

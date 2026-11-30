@@ -21,18 +21,32 @@ export function getCompany(db: Database.Database, id: number): Company {
   );
 }
 
-export function listCompanies(db: Database.Database, search?: string): CompanyRow[] {
+/** One page of companies by name, with derived contact and deal counts. */
+export function listCompanies(
+  db: Database.Database,
+  search: string | undefined,
+  page: { limit: number; offset: number },
+): { companies: CompanyRow[]; total: number } {
   const term = search?.trim();
-  return db
+  const where = term ? 'WHERE c.name LIKE @s ESCAPE \'\\\' OR c.domain LIKE @s ESCAPE \'\\\'' : '';
+  const params = term ? { s: likeTerm(term) } : {};
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM companies c ${where}`).get(params) as { total: number };
+  const companies = db
     .prepare(
       `SELECT c.*,
               (SELECT COUNT(*) FROM contacts k WHERE k.company_id = c.id) AS contact_count,
               (SELECT COUNT(*) FROM deals d WHERE d.company_id = c.id) AS deal_count
        FROM companies c
-       ${term ? 'WHERE c.name LIKE @s ESCAPE \'\\\' OR c.domain LIKE @s ESCAPE \'\\\'' : ''}
-       ORDER BY c.name`,
+       ${where}
+       ORDER BY c.name, c.id LIMIT @limit OFFSET @offset`,
     )
-    .all(term ? { s: likeTerm(term) } : {}) as CompanyRow[];
+    .all({ ...params, ...page }) as CompanyRow[];
+  return { companies, total };
+}
+
+/** Every company's id and name, whole — the pickers of the contact and deal forms. */
+export function companyOptions(db: Database.Database): { id: number; name: string }[] {
+  return db.prepare('SELECT id, name FROM companies ORDER BY name, id').all() as { id: number; name: string }[];
 }
 
 export function createCompany(db: Database.Database, input: CompanyInput): number {

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppConfig, DealRow } from '../../shared/types';
+import type { AppConfig, DealRow, StageInfo, StageMetric } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
 import { DealEditor } from './DealEditor';
 import { Can } from '../access';
+import { Pager, usePagedList, type PageRequest } from '../paging';
 
 export function PipelineBoard({
   config,
@@ -14,24 +15,30 @@ export function PipelineBoard({
   onOpen: (id: number) => void;
   onAuthLost: () => void;
 }) {
-  const [deals, setDeals] = useState<DealRow[]>([]);
+  const [totals, setTotals] = useState<StageMetric[]>([]);
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
+  // Bumped after a move: every column fetches its page again.
+  const [version, setVersion] = useState(0);
 
-  const load = useCallback(async () => {
-    try {
-      const res = await api.deals(new URLSearchParams());
-      setDeals(res.deals);
-      setError('');
-    } catch (err) {
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load deals');
-    }
-  }, [onAuthLost]);
+    },
+    [onAuthLost],
+  );
 
+  // A column's count and sums cover all its deals, not the page it shows:
+  // they come from the server's derived metrics.
   useEffect(() => {
-    void load();
-  }, [load]);
+    api
+      .metrics()
+      .then((m) => setTotals(m.stages))
+      .catch(onError);
+  }, [version, onError]);
+
+  const load = useCallback(async () => setVersion((v) => v + 1), []);
 
   async function move(deal: DealRow, toStage: string) {
     const note = window.prompt(`Move "${deal.title}" to ${toStage} — note (optional):`, '');
@@ -68,59 +75,18 @@ export function PipelineBoard({
       {error && <div className="resource__error mono">{error}</div>}
 
       <div className="board">
-        {config.stages.map((stage) => {
-          const columnDeals = deals.filter((d) => d.stage === stage.key);
-          const value = columnDeals.reduce((n, d) => n + d.value_cents, 0);
-          const expected = columnDeals.reduce((n, d) => n + d.expected_value_cents, 0);
-          const targets = config.stages.filter((s) => s.key !== stage.key && !stage.terminal);
-          return (
-            <div className={`board__col ${stage.terminal ? 'is-terminal' : ''}`} key={stage.key}>
-              <div className="board__colhead">
-                <div className="board__coltitle">
-                  <span className="board__colname">{stage.label}</span>
-                  <span className="board__colprob mono">{stage.probability}%</span>
-                </div>
-                <div className="board__coltotals mono">
-                  <span>
-                    <strong>{columnDeals.length}</strong> deal{columnDeals.length === 1 ? '' : 's'} · {fmtEur(value)}
-                  </span>
-                  <span>expected {fmtEur(expected)}</span>
-                </div>
-              </div>
-              <div className="board__cards">
-                {columnDeals.length === 0 && <div className="board__empty mono">EMPTY</div>}
-                {columnDeals.map((deal) => (
-                  <div className="card" key={deal.id}>
-                    <button className="card__title linklike" onClick={() => onOpen(deal.id)}>
-                      {deal.title}
-                    </button>
-                    <div className="card__company mono">{deal.company_name}</div>
-                    <div className="card__row">
-                      <span className="card__value">{fmtEur(deal.value_cents)}</span>
-                      <span className="card__expected mono">exp {fmtEur(deal.expected_value_cents)}</span>
-                    </div>
-                    {!stage.terminal && targets.length > 0 && (
-                      <Can>
-                        <div className="card__move">
-                          {targets.map((t) => (
-                            <button
-                              key={t.key}
-                              className="card__movebtn"
-                              onClick={() => void move(deal, t.key)}
-                              title={`Move to ${t.label}`}
-                            >
-                              → {t.label}
-                            </button>
-                          ))}
-                        </div>
-                      </Can>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          );
-        })}
+        {config.stages.map((stage) => (
+          <BoardColumn
+            key={stage.key}
+            stage={stage}
+            stages={config.stages}
+            metric={totals.find((t) => t.key === stage.key)}
+            version={version}
+            onOpen={onOpen}
+            onMove={move}
+            onError={onError}
+          />
+        ))}
       </div>
 
       {creating && (
@@ -134,6 +100,90 @@ export function PipelineBoard({
           onAuthLost={onAuthLost}
         />
       )}
+    </div>
+  );
+}
+
+/** One stage's deals, a page at a time. */
+function BoardColumn({
+  stage,
+  stages,
+  metric,
+  version,
+  onOpen,
+  onMove,
+  onError,
+}: {
+  stage: StageInfo;
+  stages: StageInfo[];
+  metric: StageMetric | undefined;
+  version: number;
+  onOpen: (id: number) => void;
+  onMove: (deal: DealRow, toStage: string) => Promise<void>;
+  onError: (err: unknown) => void;
+}) {
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const res = await api.deals(new URLSearchParams({ stage: stage.key }), page, signal);
+      return { items: res.deals, total: res.total };
+    },
+    [stage.key],
+  );
+  const page = usePagedList<DealRow>(fetchPage, stage.key, onError);
+  const { reload } = page;
+  useEffect(() => {
+    if (version > 0) void reload();
+  }, [version, reload]);
+
+  const columnDeals = page.items ?? [];
+  const count = metric?.count ?? page.total;
+  const targets = stages.filter((s) => s.key !== stage.key && !stage.terminal);
+  return (
+    <div className={`board__col ${stage.terminal ? 'is-terminal' : ''}`}>
+      <div className="board__colhead">
+        <div className="board__coltitle">
+          <span className="board__colname">{stage.label}</span>
+          <span className="board__colprob mono">{stage.probability}%</span>
+        </div>
+        <div className="board__coltotals mono">
+          <span>
+            <strong>{count}</strong> deal{count === 1 ? '' : 's'} · {fmtEur(metric?.value_cents ?? 0)}
+          </span>
+          <span>expected {fmtEur(metric?.expected_value_cents ?? 0)}</span>
+        </div>
+      </div>
+      <div className="board__cards">
+        {columnDeals.length === 0 && <div className="board__empty mono">EMPTY</div>}
+        {columnDeals.map((deal) => (
+          <div className="card" key={deal.id}>
+            <button className="card__title linklike" onClick={() => onOpen(deal.id)}>
+              {deal.title}
+            </button>
+            <div className="card__company mono">{deal.company_name}</div>
+            <div className="card__row">
+              <span className="card__value">{fmtEur(deal.value_cents)}</span>
+              <span className="card__expected mono">exp {fmtEur(deal.expected_value_cents)}</span>
+            </div>
+            {!stage.terminal && targets.length > 0 && (
+              <Can>
+                <div className="card__move">
+                  {targets.map((t) => (
+                    <button
+                      key={t.key}
+                      className="card__movebtn"
+                      onClick={() => void onMove(deal, t.key)}
+                      title={`Move to ${t.label}`}
+                    >
+                      → {t.label}
+                    </button>
+                  ))}
+                </div>
+              </Can>
+            )}
+          </div>
+        ))}
+      </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { CompanyRow, ContactRow } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
+import type { ContactRow } from '../../shared/types';
+import { api, ApiError, type CompanyOption } from '../api';
 import { Field, Modal } from './ui';
 import { Can } from '../access';
 
@@ -11,26 +12,30 @@ export function ContactsView({
   onOpen: (id: number) => void;
   onAuthLost: () => void;
 }) {
-  const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [error, setError] = useState('');
   const [creating, setCreating] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
       const params = new URLSearchParams();
-      if (search) params.set('search', search);
-      setContacts((await api.contacts(params)).contacts);
+      if (query) params.set('search', query);
+      const data = await api.contacts(params, page, signal);
       setError('');
-    } catch (err) {
+      return { items: data.contacts, total: data.total };
+    },
+    [query],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load contacts');
-    }
-  }, [search, onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  const page = usePagedList<ContactRow>(fetchPage, query, onError);
+  const contacts = page.items ?? [];
 
   return (
     <div>
@@ -57,7 +62,7 @@ export function ContactsView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{contacts.length} CONTACTS</span>
+        <span className="toolbar__count mono">{page.total} CONTACTS</span>
       </div>
 
       <div className="table-wrap">
@@ -97,6 +102,7 @@ export function ContactsView({
           </tbody>
         </table>
       </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
 
       {creating && (
         <ContactEditor
@@ -129,14 +135,14 @@ export function ContactEditor({
   const [phone, setPhone] = useState(contact?.phone ?? '');
   const [title, setTitle] = useState(contact?.title ?? '');
   const [companyId, setCompanyId] = useState(contact?.company_id ? String(contact.company_id) : '');
-  const [companies, setCompanies] = useState<CompanyRow[]>([]);
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     void (async () => {
       try {
-        setCompanies((await api.companies()).companies);
+        setCompanies((await api.companyOptions()).companies);
       } catch {
         /* ignore */
       }
