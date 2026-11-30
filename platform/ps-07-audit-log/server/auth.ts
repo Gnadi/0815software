@@ -30,7 +30,7 @@ const SEAM_CACHE_TTL_MS = 30_000;
 // The request waits on this call, so a PS-01 that never answers would hang
 // every seam-authenticated request with it; a timeout fails it closed instead.
 const SEAM_TIMEOUT_MS = 5_000;
-const seamCache = new Map<string, { ok: boolean; expires: number }>();
+const seamCache = new Map<string, { principal: string | null; expires: number }>();
 
 /**
  * Verify a token against PS-01's cross-service contract. The principal must
@@ -43,9 +43,23 @@ export async function verifyIdentityToken(
   token: string,
   doFetch: SeamFetch,
 ): Promise<boolean> {
+  return (await verifyIdentityPrincipal(identityUrl, token, doFetch)) !== null;
+}
+
+/**
+ * The same verification, answering WHO: `ps-01:user:<id>` for a person's
+ * session, `ps-01:api-key` for a PS-01 machine key (which names no one), null
+ * when refused. A prune of the audit log is itself an audited act, and filing
+ * it under this service's own name said nothing about who ordered it.
+ */
+export async function verifyIdentityPrincipal(
+  identityUrl: string,
+  token: string,
+  doFetch: SeamFetch,
+): Promise<string | null> {
   const cacheKey = `${identityUrl}\n${token}`;
   const cached = seamCache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.ok;
+  if (cached && cached.expires > Date.now()) return cached.principal;
   try {
     const res = await doFetch(`${identityUrl.replace(/\/+$/, '')}/api/tokens/verify`, {
       method: 'POST',
@@ -53,19 +67,21 @@ export async function verifyIdentityToken(
       body: JSON.stringify({ token }),
       signal: AbortSignal.timeout(SEAM_TIMEOUT_MS),
     });
-    let ok = false;
+    let principal: string | null = null;
     if (res.ok) {
-      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[] };
-      ok =
+      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[]; claims?: { userId?: unknown } };
+      const ok =
         verdict.valid === true &&
         Array.isArray(verdict.permissions) &&
         verdict.permissions.includes(REQUIRED_SEAM_PERMISSION);
+      const userId = verdict.claims?.userId;
+      if (ok) principal = Number.isSafeInteger(userId) ? `ps-01:user:${userId as number}` : 'ps-01:api-key';
     }
     if (seamCache.size > 5_000) seamCache.clear();
-    seamCache.set(cacheKey, { ok, expires: Date.now() + SEAM_CACHE_TTL_MS });
-    return ok;
+    seamCache.set(cacheKey, { principal, expires: Date.now() + SEAM_CACHE_TTL_MS });
+    return principal;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -176,20 +192,38 @@ export function clearedCookie(): string {
   return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
-/** Admin gate: a valid session cookie or `Authorization: Bearer <token>`. */
+/**
+ * Who the gate let through, for the events this service writes about its own
+ * operation. `service` only when nothing named a caller — never for a request
+ * that came through `requireAuth`, which always sets one.
+ */
+export function principalOf(res: Response): string {
+  const principal = res.locals.principal as unknown;
+  return typeof principal === 'string' && principal !== '' ? principal : 'service';
+}
+
+/**
+ * Admin gate: a valid session cookie or `Authorization: Bearer <token>`.
+ * Puts the caller in `res.locals.principal` (see `principalOf`).
+ */
 export function requireAuth(config: AuthConfig, seam?: { fetch?: SeamFetch }) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
     if (token && verifyToken(config, token)) {
+      res.locals.principal = config.username;
       next();
       return;
     }
     if (token && config.identityUrl) {
       const doFetch = seam?.fetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(config.identityUrl, token, doFetch)
-        .then((ok) => {
-          if (ok) next();
-          else res.status(401).json({ error: 'Authentication required' });
+      void verifyIdentityPrincipal(config.identityUrl, token, doFetch)
+        .then((principal) => {
+          if (principal === null) {
+            res.status(401).json({ error: 'Authentication required' });
+            return;
+          }
+          res.locals.principal = principal;
+          next();
         })
         .catch(() => res.status(401).json({ error: 'Authentication required' }));
       return;

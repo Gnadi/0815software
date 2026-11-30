@@ -120,6 +120,52 @@ describe('retention with chain integrity', () => {
     expect(verifyChain(db).valid).toBe(true);
   });
 
+  describe('the prune names the person who asked for it', () => {
+    const pruneEvent = (): { actor: string } =>
+      db.prepare("SELECT actor FROM audit_events WHERE action = 'audit.pruned' ORDER BY id DESC LIMIT 1").get() as {
+        actor: string;
+      };
+    const aged = async (): Promise<void> => {
+      await record('a');
+      clock += 30 * DAY;
+    };
+
+    it('under the admin session’s user', async () => {
+      await aged();
+      app = createApp({ db, auth, now: () => clock, retentionDays: 1 });
+      expect((await request(app).post('/api/rotate').set(as(await token())).send({})).body.pruned).toBe(1);
+      expect(pruneEvent().actor).toBe('admin');
+    });
+
+    it('under the PS-01 user behind a seam token, or the key when it names no one', async () => {
+      await aged();
+      const identityFetch = async (_url: string, init?: { body?: string }) => {
+        const tok = JSON.parse(init!.body!).token as string;
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            tok === 'psk_machine'
+              ? { valid: true, permissions: ['platform:admin'] }
+              : { valid: true, claims: { userId: 7, orgId: 1, tokenVersion: 0 }, permissions: ['platform:admin'] },
+        };
+      };
+      app = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test' }, now: () => clock, retentionDays: 1, identityFetch });
+      expect((await request(app).post('/api/rotate').set(as('ps01-person')).send({})).body.pruned).toBe(1);
+      expect(pruneEvent().actor).toBe('ps-01:user:7');
+
+      await record('b');
+      clock += 30 * DAY;
+      expect((await request(app).post('/api/rotate').set(as('psk_machine')).send({})).body.pruned).toBeGreaterThan(0);
+      expect(pruneEvent().actor).toBe('ps-01:api-key');
+    });
+
+    it('stays out of reach of a bare service token, which names no one', async () => {
+      app = createApp({ db, auth, now: () => clock, retentionDays: 1 });
+      expect((await request(app).post('/api/rotate').set(svc).send({})).status).toBe(401);
+    });
+  });
+
   it('detects tampering in the surviving segment after a prune', async () => {
     await record('a');
     clock += 10 * DAY;

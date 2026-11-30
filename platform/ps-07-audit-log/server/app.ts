@@ -6,6 +6,7 @@ import {
   clearedCookie,
   createToken,
   nowIso,
+  principalOf,
   requireAuth,
   SERVICE_HEADER,
   sessionCookie,
@@ -179,7 +180,8 @@ export function createApp(opts: AppOptions): express.Express {
       if ((raw as number) < retentionDays) refuse(`must be at least the configured ${retentionDays}`);
       days = raw as number;
     }
-    res.json(pruneForRetention(db, days, now(), 'ps-07:rotate'));
+    // Filed under whoever asked: a shortened trail has to say who shortened it.
+    res.json(pruneForRetention(db, days, now(), principalOf(res)));
   });
 
   // ── Terminal error middleware ──────────────────────────────────────
