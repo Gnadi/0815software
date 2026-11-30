@@ -134,7 +134,10 @@ POST   /api/login                      {username, password} → session cookie
 GET    /api/auth-mode                  local or SSO — which credentials to name
 POST   /api/logout
 GET    /api/config                     resource definitions
-GET    /api/:resource                  ?search=&f_<field>=&sort=&dir=&page=&pageSize=
+GET    /api/:resource                  ?search=&f_<field>=&sort=&dir=&limit=&offset=
+                                       → {rows, total, limit, offset}; limit 50 by
+                                       default, max 200 (422 beyond); total counts
+                                       every matching row; ties sort by id
 GET    /api/:resource/:id
 POST   /api/:resource                  create (422 + details on validation error)
 PUT    /api/:resource/:id              full update

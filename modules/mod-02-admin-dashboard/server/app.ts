@@ -19,6 +19,7 @@ import { toCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { validateRecord } from './validate.js';
+import { pageOr422 } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 function likeTerm(term: string): string {
@@ -29,8 +30,6 @@ interface ListQuery {
   where: string;
   params: (string | number)[];
   orderBy: string;
-  page: number;
-  pageSize: number;
 }
 
 function str(value: unknown): string | undefined {
@@ -78,15 +77,13 @@ function buildListQuery(resource: ResourceDef, query: Request['query']): ListQue
   const column = sort && sortable.has(sort) ? sort : 'id';
   const dir = str(query.dir) === 'desc' ? 'DESC' : 'ASC';
 
-  const page = Math.max(1, Number(str(query.page)) || 1);
-  const pageSize = Math.min(200, Math.max(1, Number(str(query.pageSize)) || 25));
-
   return {
     where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
     params,
-    orderBy: `ORDER BY "${column}" ${dir}`,
-    page,
-    pageSize,
+    // The id tiebreaker keeps pages stable: sorted by a column with ties
+    // (status, a shared city), SQLite may order the tied rows differently on
+    // each query, and a row could then appear on two pages or on none.
+    orderBy: column === 'id' ? `ORDER BY id ${dir}` : `ORDER BY "${column}" ${dir}, id ${dir}`,
   };
 }
 
@@ -394,14 +391,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const resource = findResource(req, res);
     if (!resource) return;
 
+    const page = pageOr422(req, res);
+    if (!page) return;
     const q = buildListQuery(resource, req.query);
     const { total } = db
       .prepare(`SELECT COUNT(*) AS total FROM "${resource.name}" ${q.where}`)
       .get(...q.params) as { total: number };
     const rows = db
       .prepare(`SELECT * FROM "${resource.name}" ${q.where} ${q.orderBy} LIMIT ? OFFSET ?`)
-      .all(...q.params, q.pageSize, (q.page - 1) * q.pageSize);
-    res.json({ rows, total, page: q.page, pageSize: q.pageSize });
+      .all(...q.params, page.limit, page.offset);
+    res.json({ rows, total, limit: page.limit, offset: page.offset });
   });
 
   app.get('/api/:resource/:id', (req, res) => {

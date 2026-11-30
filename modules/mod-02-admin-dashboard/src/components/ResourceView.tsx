@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { FieldDef, ResourceDef } from '../../shared/resources';
 import { api, ApiError, exportUrl, type Row } from '../api';
 import { RecordForm } from './RecordForm';
@@ -27,6 +27,9 @@ export function ResourceView({ resource, onAuthLost }: Props) {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
+  // What the list is actually filtered by: the search box, 300 ms after the
+  // last keystroke, so typing a name is one request rather than one per letter.
+  const [query, setQuery] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>({});
   const [sort, setSort] = useState('id');
   const [dir, setDir] = useState<SortDir>('asc');
@@ -37,37 +40,52 @@ export function ResourceView({ resource, onAuthLost }: Props) {
 
   const tableFields = useMemo(() => resource.fields.filter((f) => !f.hideInTable), [resource]);
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const inFlight = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(search);
+      setPage(1);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   const queryParams = useCallback(
     (paged: boolean): URLSearchParams => {
       const params = new URLSearchParams();
-      if (search) params.set('search', search);
+      if (query) params.set('search', query);
       for (const [field, value] of Object.entries(filters)) {
         if (value !== '') params.set(`f_${field}`, value);
       }
       params.set('sort', sort);
       params.set('dir', dir);
       if (paged) {
-        params.set('page', String(page));
-        params.set('pageSize', String(PAGE_SIZE));
+        params.set('limit', String(PAGE_SIZE));
+        params.set('offset', String((page - 1) * PAGE_SIZE));
       }
       return params;
     },
-    [search, filters, sort, dir, page],
+    [query, filters, sort, dir, page],
   );
 
   const load = useCallback(async () => {
+    // A slow answer for page 1 must not land on top of the page 2 the person
+    // has already moved to: the older request is cancelled, not raced.
+    inFlight.current?.abort();
+    const controller = new AbortController();
+    inFlight.current = controller;
     setLoading(true);
     try {
-      const data = await api.list(resource.name, queryParams(true));
+      const data = await api.list(resource.name, queryParams(true), controller.signal);
       setRows(data.rows);
       setTotal(data.total);
       setError('');
     } catch (err) {
+      if (controller.signal.aborted) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     } finally {
-      setLoading(false);
+      if (inFlight.current === controller) setLoading(false);
     }
   }, [resource.name, queryParams, onAuthLost]);
 
@@ -146,16 +164,14 @@ export function ResourceView({ resource, onAuthLost }: Props) {
           className="toolbar__search field__input"
           placeholder={`Search ${resource.label.toLowerCase()}…`}
           value={search}
-          onChange={(e) => {
-            setSearch(e.target.value);
-            setPage(1);
-          }}
+          onChange={(e) => setSearch(e.target.value)}
         />
         {hasActiveFilters && (
           <button
             className="toolbar__clear mono"
             onClick={() => {
               setSearch('');
+              setQuery('');
               setFilters({});
               setPage(1);
             }}
@@ -316,7 +332,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
           ← PREV
         </button>
         <span className="pager__info mono">
-          PAGE {page} / {pageCount}
+          {total === 0 ? '0' : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)}`} OF {total}
         </span>
         <button
           className="pager__btn mono"

@@ -5,9 +5,10 @@ export type Row = { id: number } & Record<string, string | number | null>;
 
 export interface ListResponse {
   rows: Row[];
+  /** Every row matching the search and filters, not just this page. */
   total: number;
-  page: number;
-  pageSize: number;
+  limit: number;
+  offset: number;
 }
 
 export interface ConfigResponse {
@@ -67,8 +68,8 @@ export const api = {
   /** Which credentials this deployment accepts — readable before signing in. */
   authMode: () => request<AuthMode>('/api/auth-mode'),
   config: () => request<ConfigResponse>('/api/config'),
-  list: (resource: string, params: URLSearchParams) =>
-    request<ListResponse>(`/api/${resource}?${params}`),
+  list: (resource: string, params: URLSearchParams, signal?: AbortSignal) =>
+    request<ListResponse>(`/api/${resource}?${params}`, { signal }),
   create: (resource: string, values: Record<string, unknown>) =>
     request<Row>(`/api/${resource}`, { method: 'POST', body: JSON.stringify(values) }),
   update: (resource: string, id: number, values: Record<string, unknown>) =>
