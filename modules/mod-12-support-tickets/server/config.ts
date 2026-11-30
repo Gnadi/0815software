@@ -1,4 +1,4 @@
-import type { AuthConfig } from './auth.js';
+import type { HelpdeskAuthConfig } from './tokens.js';
 import type { AttachmentLimits } from './attachments.js';
 import { shellOriginsFromEnv } from './hardening.js';
 import type { PlatformConfig } from './platform.js';
@@ -15,7 +15,7 @@ export interface ServerConfig {
    * refuses a malformed value rather than dropping it.
    */
   shellOrigins: string[];
-  auth: AuthConfig;
+  auth: HelpdeskAuthConfig;
   platform: PlatformConfig;
   sso: SsoConfig;
   attachments: AttachmentLimits;

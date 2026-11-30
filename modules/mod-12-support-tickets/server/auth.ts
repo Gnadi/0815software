@@ -9,33 +9,40 @@ export interface AuthConfig {
   secret: string;
   ttlHours: number;
   secureCookie: boolean;
-  /** Shared secret required in the X-Intake-Secret header on email intake. */
-  intakeSecret: string;
 }
 
 export const COOKIE_NAME = 'mod12_session';
-export const INTAKE_HEADER = 'x-intake-secret';
 
+/**
+ * The session MAC, and the only HMAC this file computes.
+ *
+ * `session.` is its domain. The same SESSION_SECRET also signs handoff tickets
+ * (`handoff.`, server/handoff.ts) and, in some modules, links handed to people
+ * outside (`server/tokens.ts`); without a domain of its own, any of those whose
+ * payload happened to look like a session would BE one. Every kind of token a
+ * module signs has a distinct domain — deploy/test/mac-domains.test.ts holds
+ * every module to that.
+ */
 function sign(payload: string, secret: string): string {
-  return createHmac('sha256', secret).update(payload).digest('hex');
+  return createHmac('sha256', secret).update(`session.${payload}`).digest('hex');
 }
 
-function safeEqual(a: string, b: string): boolean {
+/** Constant-time string compare — exported for a module's own `server/tokens.ts`. */
+export function safeEqual(a: string, b: string): boolean {
   const bufA = Buffer.from(a);
   const bufB = Buffer.from(b);
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
-// ── Agent session: stateless HMAC token ─────────
-
 /**
- * Stateless session token: "<expiryMillis>.<actor base64url>.<hmac(payload)>".
+ * Stateless session token:
+ * "<expiryMillis>.<actor base64url>.<access>.<hmac('session.' + payload)>".
  *
- * The actor is who logged in. Every operator signs in through one shared admin
- * account, so without it this module's audit entries and history rows all read
- * "admin" — true, and useless for answering who changed something. With SSO
- * configured the actor is the identity PS-01 itself validated; standalone it is
- * the local admin, exactly as before.
+ * The actor is who logged in: with SSO configured, the identity PS-01 itself
+ * validated; standalone, the local admin. Without it this module's audit
+ * entries and history rows would all read "admin" — true, and useless for
+ * answering who changed something. The access level is the one PS-01 granted
+ * (`server/access.ts`); the local admin always manages.
  */
 export function createToken(
   config: AuthConfig,
@@ -60,30 +67,14 @@ export interface Session {
 /** Verify a token and return whose it is, or null. */
 export function readToken(config: AuthConfig, token: string, now = Date.now()): Session | null {
   const parts = token.split('.');
-
-  // Two parts is the format from before the actor was carried. It stays valid
-  // until it expires — an upgrade should not sign everyone out — and can only
-  // have been minted for the local admin. Drop this branch once no session
-  // predating the upgrade can still be alive (one SESSION_TTL_HOURS).
-  if (parts.length === 2) {
-    const [expiry, mac] = parts as [string, string];
-    if (!/^\d+$/.test(expiry) || Number(expiry) < now) return null;
-    return safeEqual(mac, sign(expiry, config.secret)) ? { actor: config.username, access: 'manage' } : null;
-  }
-
-  // Three parts is the format from before the access level was carried. Like
-  // the two-part one above it stays valid until it expires, and it too can
-  // only have been minted for someone who managed this module: before access
-  // levels existed every session, local or SSO, was an administrator's. Drop
-  // it together with the two-part branch.
-  if (parts.length !== 3 && parts.length !== 4) return null;
-  const [expiry, actorPart] = parts as [string, string];
-  const accessPart = parts.length === 4 ? (parts[2] as string) : null;
-  const mac = parts[parts.length - 1] as string;
+  // One shape only. The formats from before the actor and the access level
+  // were carried were MACed without the `session.` domain, so no token of
+  // theirs can verify any more — accepting their shape would only keep a
+  // parser for input that is always refused.
+  if (parts.length !== 4) return null;
+  const [expiry, actorPart, access, mac] = parts as [string, string, string, string];
   if (!/^\d+$/.test(expiry) || Number(expiry) < now) return null;
-  const signed = accessPart === null ? `${expiry}.${actorPart}` : `${expiry}.${actorPart}.${accessPart}`;
-  if (!safeEqual(mac, sign(signed, config.secret))) return null;
-  const access = accessPart ?? 'manage';
+  if (!safeEqual(mac, sign(`${expiry}.${actorPart}.${access}`, config.secret))) return null;
   if (!isAccessLevel(access)) return null;
   const actor = Buffer.from(actorPart, 'base64url').toString('utf8');
   return actor === '' ? null : { actor, access };
@@ -92,38 +83,6 @@ export function readToken(config: AuthConfig, token: string, now = Date.now()): 
 export function verifyToken(config: AuthConfig, token: string, now = Date.now()): boolean {
   return readToken(config, token, now) !== null;
 }
-
-export function checkCredentials(config: AuthConfig, username: unknown, password: unknown): boolean {
-  return (
-    typeof username === 'string' &&
-    typeof password === 'string' &&
-    safeEqual(username, config.username) &&
-    safeEqual(password, config.password)
-  );
-}
-
-// ── Public ticket lookup token ─────────────────────────────────────────
-// A ticket ref (TKT-2026-0001) is guessable; the lookup token is not. It
-// is a stateless HMAC of the ref under the same server secret — no per-
-// ticket secret is stored. A wrong or missing token is indistinguishable
-// from "no such ticket": the caller always gets a 404.
-
-export function lookupToken(config: AuthConfig, ref: string): string {
-  return sign(`ticket:${ref}`, config.secret);
-}
-
-export function verifyLookupToken(config: AuthConfig, ref: string, token: unknown): boolean {
-  return typeof token === 'string' && safeEqual(token, lookupToken(config, ref));
-}
-
-// ── Email intake shared secret ─────────────────────────────────────────
-
-export function checkIntakeSecret(config: AuthConfig, provided: unknown): 'ok' | 'missing' | 'bad' {
-  if (typeof provided !== 'string' || provided.length === 0) return 'missing';
-  return safeEqual(provided, config.intakeSecret) ? 'ok' : 'bad';
-}
-
-// ── Cookie helpers ─────────────────────────────────────────────────────
 
 /**
  * Percent-decode a cookie value, keeping the raw text when the encoding is
@@ -155,6 +114,15 @@ export function parseCookies(header: string | undefined): Record<string, string>
     if (eq > 0) cookies[part.slice(0, eq).trim()] = decodeCookieValue(part.slice(eq + 1).trim());
   }
   return cookies;
+}
+
+export function checkCredentials(config: AuthConfig, username: unknown, password: unknown): boolean {
+  return (
+    typeof username === 'string' &&
+    typeof password === 'string' &&
+    safeEqual(username, config.username) &&
+    safeEqual(password, config.password)
+  );
 }
 
 export function sessionCookie(config: AuthConfig, token: string): string {

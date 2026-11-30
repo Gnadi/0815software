@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
-import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, parseCookies, readToken, type AuthConfig } from '../server/auth.js';
 import { createHandoff, isRedeemPath, TICKET_TTL_MS } from '../server/handoff.js';
+import { buildApp } from './fixture.js';
 
 /**
  * The shell handoff: how MOD-15 Workspace gets a signed-in view of this module
@@ -16,8 +16,8 @@ import { createHandoff, isRedeemPath, TICKET_TTL_MS } from '../server/handoff.js
  * what every standalone install runs and what the embed design promises.
  *
  * `server/handoff.ts` is byte-identical in every module that supports the
- * shell, and so is this suite apart from the module-relative paths it hands
- * off into — those necessarily differ, because they are each module's own.
+ * shell, and so is this suite; what building this module's app takes beyond
+ * the handoff options is in `test/fixture.ts`.
  */
 
 const auth: AuthConfig = {
@@ -36,7 +36,7 @@ let db: Database.Database;
  * ONE app per test, deliberately.
  *
  * Unredeemed tickets live in the process that minted them, so a second
- * `createApp` is a second module as far as a ticket is concerned. That is the
+ * `buildApp` is a second module as far as a ticket is concerned. That is the
  * right behaviour — a ticket is a baton, not a credential, and nothing should
  * persist it — but it means a helper that built a fresh app per request would
  * be testing two modules instead of one.
@@ -44,7 +44,7 @@ let db: Database.Database;
 let shell: Express;
 
 function build(overrides: { serviceToken?: string; shellOrigins?: string[] } = {}): Express {
-  return createApp({
+  return buildApp({
     db,
     auth,
     serviceToken: SERVICE_TOKEN,
@@ -105,7 +105,7 @@ describe('POST /api/session/handoff', () => {
     const res = await request(shell)
       .post('/api/session/handoff')
       .set('X-Service-Token', SERVICE_TOKEN)
-      .send({ actor: 'ada@example', path: '/invoices?status=overdue' })
+      .send({ actor: 'ada@example', path: '/?view=x' })
       .expect(200);
 
     expect(res.body.redeem_path).toMatch(/^\/session\/handoff\?ticket=/);
@@ -128,7 +128,7 @@ describe('POST /api/session/handoff', () => {
 });
 
 describe('GET /session/handoff', () => {
-  async function mint(actor = 'ada@example', path = '/invoices'): Promise<string> {
+  async function mint(actor = 'ada@example', path = '/'): Promise<string> {
     const res = await request(shell)
       .post('/api/session/handoff')
       .set('X-Service-Token', SERVICE_TOKEN)
@@ -138,10 +138,10 @@ describe('GET /session/handoff', () => {
   }
 
   it('sets this module’s own session and lands on the signed destination', async () => {
-    const redeemPath = await mint('ada@example', '/invoices?status=overdue');
+    const redeemPath = await mint('ada@example', '/?view=x');
     const res = await request(shell).get(redeemPath).expect(302);
 
-    expect(res.headers.location).toBe('/invoices?status=overdue');
+    expect(res.headers.location).toBe('/?view=x');
     const token = parseCookies(res.headers['set-cookie']![0]!.replace(/;/g, ';'))[COOKIE_NAME];
     // The session is a NORMAL session of this module, carrying the identity
     // the shell asserted — which is what makes the audit trail name a person.
@@ -219,20 +219,20 @@ describe('the ticket itself', () => {
   it('expires, and an expired ticket is refused even before it is spent', () => {
     const handoff = createHandoff(auth);
     const at = 1_000_000;
-    const { redeem_path } = handoff.issue('ada@example', '/invoices', at);
+    const { redeem_path } = handoff.issue('ada@example', '/', at);
     const ticket = ticketOf(redeem_path);
 
     expect(handoff.redeem(ticket, at + TICKET_TTL_MS - 1).ok).toBe(true);
 
     const second = createHandoff(auth);
-    const later = second.issue('ada@example', '/invoices', at);
+    const later = second.issue('ada@example', '/', at);
     expect(second.redeem(ticketOf(later.redeem_path), at + TICKET_TTL_MS)).toEqual({ ok: false, reason: 'expired' });
   });
 
   it('is bound to the issuing module’s secret, so a peer’s ticket is not redeemable here', () => {
     const mine = createHandoff(auth);
     const peer = createHandoff({ ...auth, secret: 'a-different-modules-secret' });
-    const { redeem_path } = peer.issue('ada@example', '/invoices');
+    const { redeem_path } = peer.issue('ada@example', '/');
     expect(mine.redeem(ticketOf(redeem_path))).toEqual({ ok: false, reason: 'malformed' });
   });
 
@@ -243,13 +243,13 @@ describe('the ticket itself', () => {
     // neither verifier accepts the other's output.
     expect(handoff.redeem(token).ok).toBe(false);
 
-    const { redeem_path } = handoff.issue('ada@example', '/invoices');
+    const { redeem_path } = handoff.issue('ada@example', '/');
     expect(readToken(auth, ticketOf(redeem_path))).toBeNull();
   });
 
   it('forgets a ticket once it is redeemed, so live tickets stay bounded', () => {
     const handoff = createHandoff(auth);
-    const paths = Array.from({ length: 5 }, () => handoff.issue('ada@example', '/invoices').redeem_path);
+    const paths = Array.from({ length: 5 }, () => handoff.issue('ada@example', '/').redeem_path);
     expect(handoff.liveTickets()).toBe(5);
     for (const path of paths) expect(handoff.redeem(ticketOf(path)).ok).toBe(true);
     expect(handoff.liveTickets()).toBe(0);
@@ -257,7 +257,7 @@ describe('the ticket itself', () => {
 
   it('refuses to mint one for an empty actor or a destination it cannot sign', () => {
     const handoff = createHandoff(auth);
-    expect(() => handoff.issue('', '/invoices')).toThrow(/actor/);
+    expect(() => handoff.issue('', '/')).toThrow(/actor/);
     expect(() => handoff.issue('ada@example', 'https://evil.example')).toThrow(/module-relative/);
   });
 });

@@ -21,14 +21,21 @@ import { safeEqual } from './auth.js';
 
 export const CART_COOKIE = 'mod07_cart';
 
-function sign(payload: string, secret: string): string {
-  return createHmac('sha256', secret).update(payload).digest('hex');
+// One MAC per token kind, each with its domain written into it — not a
+// shared `sign(payload)` whose callers each remember a prefix, which is how
+// two kinds end up in one domain (deploy/test/mac-domains.test.ts).
+function cartMac(secret: string, cartId: string): string {
+  return createHmac('sha256', secret).update(`cart.${cartId}`).digest('hex');
+}
+
+function orderMac(secret: string, ref: string): string {
+  return createHmac('sha256', secret).update(`order.${ref}`).digest('hex');
 }
 
 // ── Cart cookie ────────────────────────────────────────────────────────
 
 export function signCartId(secret: string, cartId: number): string {
-  return `${cartId}.${sign(`cart.${cartId}`, secret)}`;
+  return `${cartId}.${cartMac(secret, String(cartId))}`;
 }
 
 /** Returns the cart id, or null for a missing/malformed/tampered token. */
@@ -39,7 +46,7 @@ export function verifyCartToken(secret: string, token: string | undefined): numb
   const id = token.slice(0, dot);
   const mac = token.slice(dot + 1);
   if (!/^\d+$/.test(id)) return null;
-  return safeEqual(mac, sign(`cart.${id}`, secret)) ? Number(id) : null;
+  return safeEqual(mac, cartMac(secret, id)) ? Number(id) : null;
 }
 
 const CART_TTL_DAYS = 30;
@@ -63,7 +70,7 @@ export function clearedCartCookie(): string {
 // ── Order lookup token ─────────────────────────────────────────────────
 
 export function orderToken(secret: string, ref: string): string {
-  return sign(`order.${ref}`, secret);
+  return orderMac(secret, ref);
 }
 
 export function verifyOrderToken(secret: string, ref: string, token: unknown): boolean {

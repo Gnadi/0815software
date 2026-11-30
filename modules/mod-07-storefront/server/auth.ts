@@ -11,8 +11,10 @@ export interface AuthConfig {
 
 export const COOKIE_NAME = 'mod07_session';
 
+// MACed in the `session.` domain; the guest tokens in tokens.ts have domains
+// of their own under the same secret (deploy/test/mac-domains.test.ts).
 function sign(payload: string, secret: string): string {
-  return createHmac('sha256', secret).update(payload).digest('hex');
+  return createHmac('sha256', secret).update(`session.${payload}`).digest('hex');
 }
 
 export function safeEqual(a: string, b: string): boolean {
@@ -24,7 +26,7 @@ export function safeEqual(a: string, b: string): boolean {
 /** Stateless admin session token: "<expiryMillis>.<hmac('session.' + expiryMillis)>". */
 export function createToken(config: AuthConfig, now = Date.now()): string {
   const expiry = String(now + config.ttlHours * 3600_000);
-  return `${expiry}.${sign(`session.${expiry}`, config.secret)}`;
+  return `${expiry}.${sign(expiry, config.secret)}`;
 }
 
 export function verifyToken(config: AuthConfig, token: string, now = Date.now()): boolean {
@@ -33,7 +35,7 @@ export function verifyToken(config: AuthConfig, token: string, now = Date.now())
   const expiry = token.slice(0, dot);
   const mac = token.slice(dot + 1);
   if (!/^\d+$/.test(expiry) || Number(expiry) < now) return false;
-  return safeEqual(mac, sign(`session.${expiry}`, config.secret));
+  return safeEqual(mac, sign(expiry, config.secret));
 }
 
 /**

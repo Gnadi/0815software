@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
-import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, parseCookies, readToken, type AuthConfig } from '../server/auth.js';
 import { createHandoff, isRedeemPath, TICKET_TTL_MS } from '../server/handoff.js';
+import { buildApp } from './fixture.js';
 
 /**
  * The shell handoff: how MOD-15 Workspace gets a signed-in view of this module
@@ -16,8 +16,8 @@ import { createHandoff, isRedeemPath, TICKET_TTL_MS } from '../server/handoff.js
  * what every standalone install runs and what the embed design promises.
  *
  * `server/handoff.ts` is byte-identical in every module that supports the
- * shell, and so is this suite apart from the module-relative paths it hands
- * off into — those necessarily differ, because they are each module's own.
+ * shell, and so is this suite; what building this module's app takes beyond
+ * the handoff options is in `test/fixture.ts`.
  */
 
 const auth: AuthConfig = {
@@ -36,7 +36,7 @@ let db: Database.Database;
  * ONE app per test, deliberately.
  *
  * Unredeemed tickets live in the process that minted them, so a second
- * `createApp` is a second module as far as a ticket is concerned. That is the
+ * `buildApp` is a second module as far as a ticket is concerned. That is the
  * right behaviour — a ticket is a baton, not a credential, and nothing should
  * persist it — but it means a helper that built a fresh app per request would
  * be testing two modules instead of one.
@@ -44,7 +44,7 @@ let db: Database.Database;
 let shell: Express;
 
 function build(overrides: { serviceToken?: string; shellOrigins?: string[] } = {}): Express {
-  return createApp({
+  return buildApp({
     db,
     auth,
     serviceToken: SERVICE_TOKEN,

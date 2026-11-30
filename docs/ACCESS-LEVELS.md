@@ -116,9 +116,9 @@ change request).
   manages, everyone else is refused at login.
 - **`IDENTITY_PERMISSION` set** restores the old rule verbatim: that one
   permission admits, as `manage`.
-- **Sessions minted before the upgrade** (two- and three-part tokens) stay
-  valid until they expire, as `manage` — every session was an administrator's
-  then. Drop those branches in `auth.ts` once one `SESSION_TTL_HOURS` has passed.
+- **Sessions minted before the `session.` MAC domain** (every two-, three- and
+  four-part token from before it) no longer verify: the upgrade signs everyone
+  out once, and `auth.ts` parses the four-part shape only.
 
 ## Not yet
 

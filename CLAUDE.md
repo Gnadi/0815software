@@ -51,12 +51,22 @@ into its code or database.
 ## Copy-in files
 
 Some files are carried by every module, identical apart from the module's own
-number: `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`, `guard.ts`,
-`shared/summary.ts`, `scripts/backup.mjs`, the tsconfigs, and the tests
-`access`, `handoff`, `sign-out`, `transport-hardening`, `config-env`, `upgrade`.
-Change one → change it in **every** module that has it (a script, not by hand),
-and run each suite. `deploy/test/new-module.test.ts` fails when they drift
-apart. An installable app (registry `constraints.installable`) also carries the
+number. `deploy/test/new-module.test.ts` holds every module that has one to
+MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
+`scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
+`scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
+`guard.ts`, `shared/summary.ts`, `src/access.tsx`, and the tests `access`,
+`handoff`, `sign-out`, `transport-hardening`, `config-env`, `upgrade`. The one
+allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
+they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
+module needs beyond a copy-in goes in a file of its own, never into the copy:
+`server/tokens.ts` (other signed tokens), `scripts/backup-files.mjs` (directories
+backed up beside the database), `test/fixture.ts` (how the handoff and upgrade
+suites build and seed it). Change a copy-in in MOD-03, then
+`node scripts/new-module.mjs --sync` rewrites every copy; run each suite.
+Every HMAC under one `SESSION_SECRET` has its own literal domain (`session.`,
+`handoff.`, `embed:`…) — `deploy/test/mac-domains.test.ts` refuses a bare or
+shared one. An installable app (registry `constraints.installable`) also carries the
 PWA copy-in — `src/pwa/sw.js`, `src/pwa/register.ts`, `scripts/pwa-plugin.mjs`
 — kept identical by `deploy/test/pwa.test.ts`.
 

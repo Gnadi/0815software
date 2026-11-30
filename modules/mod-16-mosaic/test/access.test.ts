@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
@@ -56,6 +57,18 @@ describe('the session token carries the level', () => {
     expect(readToken(auth, [expiry, actor, 'manage', mac].join('.'))).toBeNull();
     // Nor by dropping the level to look like the older, admin-only format.
     expect(readToken(auth, [expiry, actor, mac].join('.'))).toBeNull();
+  });
+
+  it('is MACed in a domain of its own: an HMAC of the same text under the same secret is no session', () => {
+    // Handoff tickets and the links in server/tokens.ts are signed with this
+    // SESSION_SECRET too. Only the `session.` domain keeps one of them — or
+    // anything else that HMACs attacker-chosen text with it — from being a
+    // valid session for whatever that text says.
+    const payload = `${Date.now() + 60_000}.${Buffer.from('ada@example').toString('base64url')}.manage`;
+    const mac = (text: string) => createHmac('sha256', auth.secret).update(text).digest('hex');
+    expect(readToken(auth, `${payload}.${mac(payload)}`)).toBeNull();
+    expect(readToken(auth, `${payload}.${mac(`handoff.${payload}`)}`)).toBeNull();
+    expect(readToken(auth, `${payload}.${mac(`session.${payload}`)}`)).toEqual({ actor: 'ada@example', access: 'manage' });
   });
 });
 

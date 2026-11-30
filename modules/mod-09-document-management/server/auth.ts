@@ -56,12 +56,15 @@ export function dummyPasswordHash(): Promise<string> {
 }
 
 // ── Stateless HMAC-signed session token ────────────────────────────────
-// Token: "<userId>.<tokenVersion>.<expiryMillis>.<hmac(payload)>".
+// Token: "<userId>.<tokenVersion>.<expiryMillis>.<hmac('session.' + payload)>".
 // The token version is stored per user and bumped on password change,
 // which invalidates every previously issued token for that account.
 
+// MACed in the `session.` domain: SESSION_SECRET signs other things too, and
+// only a domain of its own keeps any of them from also being a valid session
+// (deploy/test/mac-domains.test.ts).
 function sign(payload: string, secret: string): string {
-  return createHmac('sha256', secret).update(payload).digest('hex');
+  return createHmac('sha256', secret).update(`session.${payload}`).digest('hex');
 }
 
 export interface SessionClaims {

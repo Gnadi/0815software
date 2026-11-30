@@ -28,6 +28,10 @@
  * that module; the reason is written into the new README. (Absences looked like
  * a module of their own and belonged in MOD-11, next to the time they replace.)
  *
+ * With --sync it scaffolds nothing: it rewrites every module's copy of the
+ * guarded copy-ins (GUARDED) from the reference, which is how a change to one
+ * of them is made.
+ *
  * With --register it also adds the registry entry (modules/registry.json) and
  * a placeholder copy block (src/data/modules.ts), and prints what is still
  * left to do by hand. Without it, nothing outside the new directory changes.
@@ -79,10 +83,56 @@ export const COPY_IN = [
   'test/access.test.ts',
   'test/people.test.ts',
   'test/handoff.test.ts',
+  'test/sign-out.test.ts',
   'test/transport-hardening.test.ts',
   'test/config-env.test.ts',
   'test/upgrade.test.ts',
 ];
+
+/**
+ * The copy-ins deploy/test/new-module.test.ts holds every module to: wherever
+ * a module carries one of these, it is the reference copy, renumbered, byte for
+ * byte. What a module needs beyond them lives in a file of its own beside them
+ * — `server/tokens.ts` (links it signs for people outside), `scripts/
+ * backup-files.mjs` (directories kept beside the database), `test/fixture.ts`
+ * (what the handoff and upgrade suites need to build and seed it) — so the
+ * shared file never has to bend. `node scripts/new-module.mjs --sync` rewrites
+ * every module's copy from the reference after a change.
+ */
+export const GUARDED = [
+  '.npmrc',
+  'tsconfig.json',
+  'tsconfig.server.json',
+  'scripts/backup.mjs',
+  'server/auth.ts',
+  'server/sso.ts',
+  'server/handoff.ts',
+  'server/hardening.ts',
+  'server/guard.ts',
+  'shared/summary.ts',
+  'src/access.tsx',
+  'test/access.test.ts',
+  'test/handoff.test.ts',
+  'test/sign-out.test.ts',
+  'test/transport-hardening.test.ts',
+  'test/config-env.test.ts',
+  'test/upgrade.test.ts',
+];
+
+/**
+ * The only modules allowed to carry a guarded file that is NOT the reference
+ * copy, and why. Kept to whole files, and as short as it can be: a module
+ * that needs a little more than a copy-in gives it a file of its own (see
+ * GUARDED) instead of joining this list.
+ */
+export const VARIANTS = {
+  'server/auth.ts': {
+    modules: ['mod-01-customer-portal', 'mod-07-storefront', 'mod-09-document-management'],
+    why:
+      'they sign in their own end users — portal customers, the shop owner, matter members — not staff ' +
+      'with PS-01 access levels (docs/ACCESS-LEVELS.md, "Not yet"), so they carry no sso.ts or handoff.ts either',
+  },
+};
 
 /**
  * Words that name the same thing, so "Urlaub" finds a README that says
@@ -204,7 +254,8 @@ function usage(problem) {
   console.error(
     'usage: node scripts/new-module.mjs --n <number> --slug <slug> --title <title> --label <label>\n' +
       '         [--description <text>] [--port <port>] [--scope "2–3 WKS"] [--out <dir>] [--register]\n' +
-      '         [--justify <why this is not part of an existing module>]',
+      '         [--justify <why this is not part of an existing module>]\n' +
+      '       node scripts/new-module.mjs --sync [--file <copy-in>]...   # copy-ins from MOD-03 into every module',
   );
   process.exit(problem ? 1 : 0);
 }
@@ -238,6 +289,47 @@ function fill(text, tokens) {
     if (!(key in tokens)) throw new Error(`unknown template token ${whole}`);
     return tokens[key];
   });
+}
+
+/** The tokens of a module already in the registry. */
+export function tokensForEntry(entry) {
+  const tokens = tokensFor({
+    n: Number(entry.n.slice(4)),
+    slug: entry.slug,
+    title: entry.title,
+    label: entry.label,
+    description: '',
+    port: entry.defaultPort,
+  });
+  return { ...tokens, ID: entry.id };
+}
+
+/** What `rel` must be in the module `entry`: the reference copy, renumbered. */
+export function expectedCopy(rel, entry) {
+  return renumber(readFileSync(join(REFERENCE, rel), 'utf8'), tokensForEntry(entry));
+}
+
+/**
+ * Rewrite every module's copy of the guarded files from the reference — how a
+ * change to a copy-in reaches the catalogue. Leaves alone a module that does
+ * not carry the file, and the VARIANTS. Returns what it changed.
+ */
+export function syncCopyIns(rels = GUARDED) {
+  const registry = JSON.parse(readFileSync(join(ROOT, 'modules', 'registry.json'), 'utf8'));
+  const changed = [];
+  for (const rel of rels) {
+    if (!GUARDED.includes(rel)) throw new Error(`${rel} is not a guarded copy-in`);
+    for (const entry of registry.modules) {
+      if (entry.id === REFERENCE_ID || VARIANTS[rel]?.modules.includes(entry.id)) continue;
+      const target = join(ROOT, 'modules', entry.id, rel);
+      if (!existsSync(target)) continue;
+      const want = expectedCopy(rel, entry);
+      if (readFileSync(target, 'utf8') === want) continue;
+      writeFileSync(target, want);
+      changed.push(`${entry.id}/${rel}`);
+    }
+  }
+  return changed;
 }
 
 /** A copy-in, renumbered: the reference module's own number becomes the new one. */
@@ -334,10 +426,18 @@ function main() {
       out: { type: 'string' },
       register: { type: 'boolean', default: false },
       justify: { type: 'string' },
+      sync: { type: 'boolean', default: false },
+      file: { type: 'string', multiple: true },
       help: { type: 'boolean', default: false },
     },
   });
   if (values.help) usage();
+  if (values.sync) {
+    const changed = syncCopyIns(values.file ?? GUARDED);
+    console.log(changed.length > 0 ? `rewrote from ${REFERENCE_ID}:\n  ${changed.join('\n  ')}` : 'every copy-in is the reference copy');
+    console.log('now run each changed module\'s suite, and `cd deploy && npx vitest run`');
+    return;
+  }
   for (const required of ['n', 'slug', 'title', 'label']) if (!values[required]) usage(`--${required} is required`);
 
   const n = Number(values.n);

@@ -26,9 +26,31 @@ export type LoginOutcome =
   | {
       ok: true;
       actor: string;
+      /** What PS-01 says they may do in this module. */
       access: AccessLevel;
       /** Set when this sign-in enrolled the second factor: shown to the person once. */
       recoveryCodes: string[] | null;
+      /**
+       * The PS-01 session token that validated this login.
+       *
+       * Carried out of the exchange because some Platform Services gate their
+       * READS behind a principal rather than the machine token — PS-07 Audit
+       * Log is the one that matters to a shell: any module may WRITE an event
+       * with the stack's service token, but reading the trail takes an
+       * identity, which is the right boundary for a log of everyone's actions.
+       * Forwarding this token as `Authorization: Bearer` is the sanctioned
+       * identity-propagation path (`ClientOptions.identityToken`), and it means
+       * a shell reads the audit log AS the person looking at the board, with
+       * exactly their authority — not with a borrowed admin account. A module
+       * that reads nothing as the person ignores it; it never leaves the server.
+       */
+      identityToken: string;
+      /**
+       * Everything PS-01 says they hold. A shell signs its user into the other
+       * modules on the board and tells each the level these grant there
+       * (MOD-15/16 `grants.ts`), so it has to keep them, not just its own level.
+       */
+      permissions: string[];
     }
   /**
    * `otp_required`: the password was right and the account has a second
@@ -120,7 +142,7 @@ export function buildLoginVerifier(cfg: SsoConfig): LoginVerifier {
       if (access === null) return { ok: false, reason: 'rejected' };
       // The PS-01 email is the identity worth recording: stable, unique within
       // the organization, and readable by whoever reads the trail later.
-      return { ok: true, actor: user.email, access, recoveryCodes: recovery_codes ?? null };
+      return { ok: true, actor: user.email, access, recoveryCodes: recovery_codes ?? null, identityToken: token, permissions: perms };
     } catch (err) {
       // Both fail closed — SSO, once configured, is never silently bypassed by
       // the local fallback. They are not the same answer to the caller though.

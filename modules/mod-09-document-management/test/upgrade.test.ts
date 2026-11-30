@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { openDb } from '../server/db.js';
-import { seed } from '../server/seed.js';
+import { seedForUpgrade } from './fixture.js';
 /**
  * This module has no migration runner: its schema is idempotent
  * `CREATE TABLE IF NOT EXISTS` plus guarded `ALTER TABLE`s, re-executed on
@@ -50,7 +50,7 @@ afterEach(() => {
 describe('upgrading an existing installation', () => {
   it('re-opens a populated database without changing the schema or losing rows', async () => {
     const db = openDb(dbPath);
-    await seed(db, join(work, "storage"));
+    await seedForUpgrade(db, work);
     const schema = schemaOf(db);
     const before = census(db);
     expect(Object.values(before).some((n) => n > 0), 'the seed produced no rows').toBe(true);
@@ -65,7 +65,7 @@ describe('upgrading an existing installation', () => {
 
   it('survives being opened repeatedly, as a restart loop would', async () => {
     const db = openDb(dbPath);
-    await seed(db, join(work, "storage"));
+    await seedForUpgrade(db, work);
     const before = census(db);
     db.close();
 
