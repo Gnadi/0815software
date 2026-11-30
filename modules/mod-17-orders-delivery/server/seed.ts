@@ -50,7 +50,10 @@ const { pathToFileURL } = await import('node:url');
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { openDb } = await import('./db.js');
   const { configFromEnv } = await import('./config.js');
+  const { setBusinessTimeZone } = await import('./business-date.js');
   const config = configFromEnv();
+  // As the server does: the example data is dated from today in this zone.
+  setBusinessTimeZone(config.businessTimeZone);
   const db = openDb(config.databasePath);
   seed(db);
   db.close();

@@ -1010,6 +1010,7 @@
       "env": {
         "required": [],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "SELLER_ADDRESS",
           "SELLER_NAME",
           "SELLER_REFRESH_MS",

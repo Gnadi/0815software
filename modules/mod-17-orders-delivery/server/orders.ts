@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { lineNetCents, milli, QTY_SCALE, totalsOf } from '../shared/money.js';
 import type {
   DeliveryNote,
@@ -23,7 +24,8 @@ export class DomainError extends Error {
   }
 }
 
-export const todayIso = (): string => new Date().toISOString().slice(0, 10);
+/** Today in the business time zone — not the UTC day, which lags until 01:00/02:00. */
+export const todayIso = (): string => businessDate();
 const nowIso = (): string => new Date().toISOString();
 
 // ── Numbering ──────────────────────────────────────────────────────────

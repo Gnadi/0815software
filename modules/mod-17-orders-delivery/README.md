@@ -134,6 +134,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `INVENTORY_URL` | — | MOD-03 Inventory, to book delivery notes as goods issues (switched on, and the warehouse chosen, in Settings) |
 | `SELLER_NAME` / `SELLER_ADDRESS` / `SELLER_VAT_ID` | placeholders | the default letterhead (`\|`-separated address), shared with MOD-04 and MOD-13 — the admin overrides it in Settings |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin` | IANA zone "today" is read in: order and delivery dates, the year a number counts in. An unknown zone stops the start |
 
 ## API
 
