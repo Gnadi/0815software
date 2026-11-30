@@ -24,6 +24,7 @@ import { offersCsv } from './csv.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { DealFetchError, noopPlatform, type PlatformHooks } from './platform.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { offerTransfer } from './transfer-export.js';
 import { importTransfer } from './transfer-import.js';
@@ -37,6 +38,7 @@ import {
   finalizeOffer,
   getCustomer,
   listOffers,
+  listOffersPage,
   nowIso,
   offerDetail,
   reviseOffer,
@@ -588,17 +590,18 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     if (rawStatus && !(STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${STATUSES.join(', ')}` }]);
     }
-    res.json({
-      offers: listOffers(
-        db,
-        {
-          search: typeof req.query.search === 'string' ? req.query.search : undefined,
-          status: rawStatus as OfferStatus | undefined,
-        },
-        today(),
-      ),
-      today: today(),
-    });
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listOffersPage(
+      db,
+      {
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        status: rawStatus as OfferStatus | undefined,
+      },
+      page,
+      today(),
+    );
+    res.json({ offers: rows, total, ...page, today: today() });
   });
 
   app.get('/api/offers/export.csv', (req, res) => {

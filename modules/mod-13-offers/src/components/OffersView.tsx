@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { OfferRow } from '../../shared/types';
 import { api, ApiError, offersCsvUrl } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 interface Props {
   /** Status filter to open with, from a deep link (`/offers?status=sent`). */
@@ -42,21 +45,36 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
     return p;
   }, [search, filter]);
 
-  const load = useCallback(async () => {
-    try {
-      const { offers } = await api.offers(params);
-      setRows(offers);
-      setError('');
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load offers');
-    }
-  }, [params, onAuthLost]);
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+
+  // A new search or filter starts again at the first page.
+  useEffect(() => setOffset(0), [params]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
-  }, [load]);
+    // Debounced, and the previous request aborted, so a fast typist neither
+    // fires a query per keystroke nor sees an older answer land last.
+    const controller = new AbortController();
+    const t = setTimeout(async () => {
+      try {
+        const paged = new URLSearchParams(params);
+        paged.set('limit', String(PAGE_SIZE));
+        paged.set('offset', String(offset));
+        const page = await api.offers(paged, controller.signal);
+        setRows(page.offers);
+        setTotal(page.total);
+        setError('');
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (err instanceof ApiError && err.status === 401) onAuthLost();
+        else setError(err instanceof Error ? err.message : 'Failed to load offers');
+      }
+    }, 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
+  }, [params, offset, onAuthLost]);
 
   return (
     <div>
@@ -94,7 +112,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} OFFERS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${total} OFFERS` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -143,6 +161,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />
     </div>
   );
 }

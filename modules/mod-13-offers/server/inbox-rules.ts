@@ -30,22 +30,27 @@ interface OpenOffer {
   title: string;
   valid_until: string;
   customer: string;
+  /** Who sent it, lowercased as `senderOf` does — read with the offer, not one query each. */
+  sender: string | null;
 }
 
 function expiringWithin(db: Database.Database, nowMs: number, days: number): OpenOffer[] {
   const today = businessDate(new Date(nowMs));
   const until = addDays(today, days);
-  return db
+  const rows = db
     .prepare(
-      `SELECT o.id, o.number, o.title, o.valid_until, c.name AS customer FROM offers o JOIN customers c ON c.id = o.customer_id
+      `SELECT o.id, o.number, o.title, o.valid_until, c.name AS customer,
+              (SELECT e.actor FROM offer_events e WHERE e.offer_id = o.id AND e.event = 'sent' ORDER BY e.id DESC LIMIT 1) AS sender
+         FROM offers o JOIN customers c ON c.id = o.customer_id
         WHERE o.status = 'sent' AND o.valid_until >= ? AND o.valid_until <= ? ORDER BY o.valid_until`,
     )
     .all(today, until) as OpenOffer[];
+  return rows.map((o) => ({ ...o, sender: o.sender?.toLowerCase() ?? null }));
 }
 
 export function collectInbox(db: Database.Database, person: string, _level: AccessLevel, nowMs = Date.now()): { count: number; items: InboxItem[] } {
   const items = expiringWithin(db, nowMs, 3)
-    .filter((o) => senderOf(db, o.id) === person)
+    .filter((o) => o.sender === person)
     .map<InboxItem>((o) => ({
       id: o.number,
       kind: 'expiring',
@@ -83,7 +88,7 @@ export function watchOffers(db: Database.Database, people: People, nowMs: number
       kind: 'offer-expiring',
       category: 'deadlines',
       urgency: 'digest',
-      recipients: [senderOf(db, o.id)],
+      recipients: [o.sender],
       title: 'An offer of yours expires soon without an answer',
       detail: `${o.number} · ${o.customer} · ${o.title} · valid until ${o.valid_until}`,
       href: `/offers/${o.id}`,

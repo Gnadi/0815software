@@ -237,8 +237,8 @@ Admin routes require the session cookie (`mod13_session`) from
 
 | Method & path                    | Purpose                                          |
 | -------------------------------- | ------------------------------------------------ |
-| `GET /api/offers`                | List (`?search=`, `?status=`)                    |
-| `GET /api/offers/export.csv`     | CSV export of the current filter                 |
+| `GET /api/offers`                | One page (`?search=`, `?status=`, `?limit=`, `?offset=`) → `{ offers, total, limit, offset, today }` |
+| `GET /api/offers/export.csv`     | CSV export of the current filter — every match, not a page |
 | `POST /api/offers`               | Create a draft                                   |
 | `GET /api/offers/:id`            | Offer detail (lines, VAT breakdown, timeline, token) |
 | `PUT /api/offers/:id`            | Update a draft — `409` once sent                 |
@@ -258,6 +258,12 @@ Admin routes require the session cookie (`mod13_session`) from
 | `GET /api/public/offers/:ref`          | Read-only view (`?token=`)       |
 | `POST /api/public/offers/:ref/accept`  | Customer accepts (`?token=`)     |
 | `POST /api/public/offers/:ref/reject`  | Customer rejects (`?token=`)     |
+
+The list is paged: `limit` defaults to 50, at most 200, `offset` from 0, and
+`total` counts every offer the search and status match. Out-of-range or
+non-integer values are a `422`. "expired" is derived in SQL from the clock, so
+the status filter runs before the page is cut (`test/paging.test.ts`).
+Customers stay whole — the offer editor picks from the full list.
 
 Errors are JSON `{ error, details? }` with status `401` (unauth), `404`
 (not found / bad token), `409` (illegal transition) or `422` (validation,
