@@ -1,40 +1,49 @@
-import { Fragment, useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useState } from 'react';
 import type { ParamValues, Report, RunRow, ScheduleRow } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
 import { ts } from '../format';
 import { Can, useCan } from '../access';
 import { ParamForm, describeValues, given } from './ParamForm';
+import { Pager, usePagedList, type PageRequest } from '../paging';
 
 interface Props {
   onAuthLost: () => void;
 }
 
 export function SchedulesView({ onAuthLost }: Props) {
-  const [reports, setReports] = useState<Report[]>([]);
   const [schedules, setSchedules] = useState<ScheduleRow[]>([]);
-  const [runs, setRuns] = useState<RunRow[]>([]);
   const canEdit = useCan();
   const [error, setError] = useState('');
   // The report whose parameter values are open for editing, and the draft.
   const [editing, setEditing] = useState<number | null>(null);
   const [draft, setDraft] = useState<ParamValues>({});
 
-  const load = useCallback(async () => {
-    try {
-      const [r, s, h] = await Promise.all([api.reports(), api.schedules(), api.runs()]);
-      setReports(r.reports);
-      setSchedules(s.schedules);
-      setRuns(h.runs);
-      setError('');
-    } catch (err) {
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       setError(err instanceof Error ? err.message : 'Failed to load');
-    }
-  }, [onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  // One row per report, a page at a time; the schedules are at most one per
+  // report and come whole, so every row on the page finds its own.
+  const fetchReports = useCallback(async (page: PageRequest, signal: AbortSignal) => {
+    const [r, s] = await Promise.all([api.reports('', page, signal), api.schedules()]);
+    setSchedules(s.schedules);
+    setError('');
+    return { items: r.reports, total: r.total };
+  }, []);
+  const reportPage = usePagedList<Report>(fetchReports, '', onError);
+  const reports = reportPage.items ?? [];
+  const fetchRuns = useCallback(async (page: PageRequest, signal: AbortSignal) => {
+    const h = await api.runs(page, signal);
+    return { items: h.runs, total: h.total };
+  }, []);
+  const runPage = usePagedList<RunRow>(fetchRuns, '', onError);
+  const runs = runPage.items ?? [];
+  const load = useCallback(async () => {
+    await Promise.all([reportPage.reload(), runPage.reload()]);
+  }, [reportPage.reload, runPage.reload]);
 
   const scheduleFor = (reportId: number): ScheduleRow | undefined =>
     schedules.find((s) => s.report_id === reportId);
@@ -230,8 +239,9 @@ export function SchedulesView({ onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={reportPage.offset} total={reportPage.total} onChange={reportPage.setOffset} />
 
-      <div className="section-title mono">RUN HISTORY · {runs.length}</div>
+      <div className="section-title mono">RUN HISTORY · {runPage.total}</div>
       <div className="table-wrap result-scroll">
         <table className="table">
           <thead>
@@ -276,6 +286,7 @@ export function SchedulesView({ onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={runPage.offset} total={runPage.total} onChange={runPage.setOffset} />
     </div>
   );
 }

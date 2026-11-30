@@ -491,7 +491,8 @@ GET    /api/me
 GET    /api/source                       source schema (tables/columns) + query policy
                                          (report_* only when SOURCE_VIEWS_ONLY=true)
 
-GET    /api/reports                      ?search= → saved reports
+GET    /api/reports                      ?search=&limit=&offset= → {reports, total, limit, offset},
+                                         saved reports by name
 POST   /api/reports                      {name, description?, sql, params?}  (SELECT-only → 422)
 GET    /api/reports/:id
 PUT    /api/reports/:id                  {name, description?, sql, params?}
@@ -518,7 +519,8 @@ PUT    /api/schedules/report/:reportId   {interval, enabled?, format?, params?} 
 DELETE /api/schedules/:id
 POST   /api/schedules/:id/run-now        run this schedule's report now
 
-GET    /api/runs                         ?report_id= → append-only run history (with bound values)
+GET    /api/runs                         ?report_id=&limit=&offset= → {runs, total, limit, offset}:
+                                         append-only run history, newest first (with bound values)
 
 GET    /api/reports/:id/alerts           the caller's own thresholds on this report
 POST   /api/reports/:id/alerts           {column, op: above|below, threshold} → one for the caller
@@ -530,6 +532,14 @@ PUT    /api/settings                     {timezone}  (manage)
 GET    /embed/chart/:id?token=…          PUBLIC signed SVG; bad/foreign token → 404
 GET    /api/health                       liveness
 ```
+
+The reports list and the run history page with `?limit=&offset=`: 50 rows
+by default, at most 200 (`422` beyond, or for a negative or fractional
+value); `total` counts every row the filters match and ties sort by id
+(`test/pagination.test.ts`). Run history used to stop at the newest 200
+without saying so. Charts and schedules come whole — both are authored by
+hand, a schedule at most one per report — and a report's result rows keep
+their own cap (`QUERY_POLICY.maxRows`).
 
 Validation failures return `422` with `{error, details?}`; missing
 resources return `404`.

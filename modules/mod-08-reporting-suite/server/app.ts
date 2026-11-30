@@ -1,5 +1,6 @@
 import { createAlert, deleteAlert, listAlerts } from './alerts.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import {
@@ -187,14 +188,16 @@ function validatePivotConfig(input: Record<string, unknown>): PivotConfig {
   return { row, col, measure, aggregation: aggregation as PivotConfig['aggregation'] };
 }
 
-function scheduleRow(db: Database.Database, schedule: ScheduleRow): Record<string, unknown> {
-  const report = db.prepare('SELECT name FROM reports WHERE id = ?').get(schedule.report_id) as
-    | { name: string }
-    | undefined;
+function scheduleRow(db: Database.Database, schedule: ScheduleRow & { report_name?: string | null }): Record<string, unknown> {
+  // The list joins the name in; a single schedule looks it up.
+  const name =
+    schedule.report_name !== undefined
+      ? schedule.report_name
+      : (db.prepare('SELECT name FROM reports WHERE id = ?').get(schedule.report_id) as { name: string } | undefined)?.name;
   return {
     ...schedule,
     param_values: parseParamValues(schedule.param_values),
-    report_name: report?.name ?? '(deleted report)',
+    report_name: name ?? '(deleted report)',
     next_due_at: nextDueAt(schedule),
   };
 }
@@ -504,15 +507,16 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // ── Reports CRUD ─────────────────────────────────────────────────────
   app.get('/api/reports', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const where = search ? 'WHERE name LIKE @s ESCAPE \'\\\' OR description LIKE @s ESCAPE \'\\\'' : '';
+    const filter = search ? { s: likeTerm(search) } : {};
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM reports ${where}`).get(filter) as { total: number };
     const reports = db
-      .prepare(
-        `SELECT * FROM reports
-         ${search ? 'WHERE name LIKE @s ESCAPE \'\\\' OR description LIKE @s ESCAPE \'\\\'' : ''}
-         ORDER BY name`,
-      )
-      .all(search ? { s: likeTerm(search) } : {}) as ReportRow[];
-    res.json({ reports: reports.map(toReport) });
+      .prepare(`SELECT * FROM reports ${where} ORDER BY name, id LIMIT @limit OFFSET @offset`)
+      .all({ ...filter, ...page }) as ReportRow[];
+    res.json({ reports: reports.map(toReport), total, ...page });
   });
 
   app.post('/api/reports', (req, res) => {
@@ -741,7 +745,9 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // ── Schedules ────────────────────────────────────────────────────────
   app.get('/api/schedules', (_req, res) => {
-    const schedules = db.prepare('SELECT * FROM schedules ORDER BY id').all() as ScheduleRow[];
+    const schedules = db
+      .prepare('SELECT s.*, r.name AS report_name FROM schedules s LEFT JOIN reports r ON r.id = s.report_id ORDER BY s.id')
+      .all() as (ScheduleRow & { report_name: string | null })[];
     res.json({ schedules: schedules.map((s) => scheduleRow(db, s)) });
   });
 
@@ -820,19 +826,28 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   // ── Run history (append-only) ────────────────────────────────────────
+  // Paged rather than cut at the newest 200: a fixed cap hid every older run
+  // without saying so, and the screen could not reach them at all.
   app.get('/api/runs', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
     const reportId = Number(req.query.report_id);
     const hasFilter = Number.isInteger(reportId) && reportId > 0;
+    const where = hasFilter ? 'WHERE run.report_id = @id' : '';
+    const filter = hasFilter ? { id: reportId } : {};
+    const { total } = db
+      .prepare(`SELECT COUNT(*) AS total FROM runs run JOIN reports r ON r.id = run.report_id ${where}`)
+      .get(filter) as { total: number };
     const runs = db
       .prepare(
         `SELECT run.*, r.name AS report_name
          FROM runs run JOIN reports r ON r.id = run.report_id
-         ${hasFilter ? 'WHERE run.report_id = @id' : ''}
+         ${where}
          ORDER BY run.id DESC
-         LIMIT 200`,
+         LIMIT @limit OFFSET @offset`,
       )
-      .all(hasFilter ? { id: reportId } : {}) as { params: string | null }[];
-    res.json({ runs: runs.map(withParams) });
+      .all({ ...filter, ...page }) as { params: string | null }[];
+    res.json({ runs: runs.map(withParams), total, ...page });
   });
 
   // ── Settings (writing is `manage`) ───────────────────────────────────

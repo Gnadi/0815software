@@ -1,4 +1,5 @@
 import type { AccessLevel } from './access';
+import type { PageRequest } from './paging';
 import type {
   Chart,
   ChartRow,
@@ -86,6 +87,15 @@ export interface SourceSchema {
  */
 export type AuthMode = { sso: false } | { sso: true; org: string };
 
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
+
 export const api = {
   login: (username: string, password: string, otp?: string) =>
     request<{ ok: true; recovery_codes?: string[] }>('/api/login', post({ username, password, ...(otp ? { otp } : {}) })),
@@ -95,10 +105,8 @@ export const api = {
   me: () => request<{ username: string; access: AccessLevel }>('/api/me'),
   source: () => request<SourceSchema>('/api/source'),
 
-  reports: (search?: string) =>
-    request<{ reports: Report[] }>(
-      `/api/reports${search ? `?search=${encodeURIComponent(search)}` : ''}`,
-    ),
+  reports: (search: string, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ reports: Report[] }>>(`/api/reports?${pageQuery(page, new URLSearchParams(search ? { search } : {}))}`, { signal }),
   report: (id: number) => request<Report>(`/api/reports/${id}`),
   createReport: (values: Record<string, unknown>) => request<Report>('/api/reports', post(values)),
   updateReport: (id: number, values: Record<string, unknown>) =>
@@ -133,8 +141,7 @@ export const api = {
   deleteAlert: (id: number) => request<{ ok: true }>(`/api/alerts/${id}`, { method: 'DELETE' }),
   runSchedule: (id: number) => request<Run>(`/api/schedules/${id}/run-now`, post()),
 
-  runs: (reportId?: number) =>
-    request<{ runs: RunRow[] }>(`/api/runs${reportId ? `?report_id=${reportId}` : ''}`),
+  runs: (page: PageRequest, signal?: AbortSignal) => request<Paged<{ runs: RunRow[] }>>(`/api/runs?${pageQuery(page)}`, { signal }),
 
   settings: () => request<ReportSettings>('/api/settings'),
   saveSettings: (values: Record<string, unknown>) => request<ReportSettings>('/api/settings', put(values)),
