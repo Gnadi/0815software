@@ -318,3 +318,26 @@ describe('what goes out at issue', () => {
     }
   });
 });
+
+describe('handing a payment run to PS-12', () => {
+  it('names the person who sent it, beside the service token', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ public_id: 'ord_1', status: 'accepted', message: null }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const hooks = buildPlatform({ bankingUrl: url, serviceToken: 't' });
+      await hooks.submitPaymentRun({ messageId: 'M1', xml: '<Document/>', actor: 'jane' });
+      expect(bodies[0]).toMatchObject({ connection: 'main', idempotency_key: 'payment-run:M1', actor: 'jane' });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});

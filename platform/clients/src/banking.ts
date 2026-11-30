@@ -28,6 +28,9 @@ export class BankingClient extends BaseClient {
       btf: input.btf,
       payload_base64: input.payload.toString('base64'),
       idempotency_key: input.idempotencyKey,
+      // Omitted rather than sent empty: PS-12 then falls back to its own
+      // caller identity, which for a service token is no person at all.
+      ...(input.actor === undefined ? {} : { actor: input.actor }),
     });
   }
 
@@ -222,6 +225,12 @@ export interface SubmitOrderInput {
   payload: Buffer;
   /** Stable per file — MOD-04 uses `payment-run:<MsgId>`. */
   idempotencyKey?: string;
+  /**
+   * The person who sent the file, for the order's event trail (at most 200
+   * characters, no control characters). A module calls with a service token,
+   * so without this PS-12 can only record "service" as having moved the money.
+   */
+  actor?: string;
 }
 
 /**

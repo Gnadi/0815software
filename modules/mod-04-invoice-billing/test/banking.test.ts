@@ -192,6 +192,8 @@ describe('sending a run to the bank', () => {
     // must be uploading the same file the bank already saw.
     expect(stub.sent[0]!.xml).toBe(downloaded.text);
     expect(stub.sent[0]!.messageId).toBe(run.message_id);
+    // PS-12 sees a service token; the person goes along by name.
+    expect(stub.sent[0]!.actor).toBe('admin');
   });
 
   it('leaves the bills scheduled — a file taken is not a bill paid', async () => {

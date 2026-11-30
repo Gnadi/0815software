@@ -149,6 +149,19 @@ describe('per-service client shapes', () => {
     expect(JSON.parse(calls[1]!.body!).idempotency_key).toBeUndefined();
   });
 
+  it('BankingClient.submitOrder names the person who sent the file, and only when given', async () => {
+    const { fetch, calls } = recorder({ public_id: 'ord_1', status: 'accepted' });
+    const client = new BankingClient({ baseUrl: 'http://bank', serviceToken: 's', fetch });
+    const payload = Buffer.from('<Document/>', 'utf8');
+    await client.submitOrder({ connection: 'main', payload, idempotencyKey: 'payment-run:M1', actor: 'jane' });
+    expect(JSON.parse(calls[0]!.body!).actor).toBe('jane');
+    await client.submitOrder({ connection: 'main', payload });
+    expect('actor' in JSON.parse(calls[1]!.body!)).toBe(false);
+    // A dry run moves no money, so it names nobody.
+    await client.previewOrder({ connection: 'main', payload, actor: 'jane' });
+    expect(JSON.parse(calls[2]!.body!).actor).toBeUndefined();
+  });
+
   it('BankingClient.listDownloads filters by connection and kind', async () => {
     const { fetch, calls } = recorder({ downloads: [] });
     const client = new BankingClient({ baseUrl: 'http://bank', serviceToken: 's', fetch });

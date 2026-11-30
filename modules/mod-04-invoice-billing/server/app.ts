@@ -1777,6 +1777,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     const result = await platform.submitPaymentRun({
       messageId: detail.message_id,
       xml: paymentRunXml(db, runId),
+      actor: actorOf(res, auth),
     });
     if (result === null) {
       throw new DomainError(

@@ -204,6 +204,8 @@ export interface PaymentRunSubmission {
   messageId: string;
   /** The file itself, byte-identical to what the download hands over. */
   xml: string;
+  /** Who pressed "send": PS-12 sees only this module's service token otherwise. */
+  actor: string;
 }
 
 /** What PS-12 said, or null when it is not configured. */
@@ -796,6 +798,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         // resubmission all converge on one bank order — and PS-12 checks the
         // file's own MsgId as well, so even a lost key cannot pay twice.
         idempotencyKey: `payment-run:${run.messageId}`,
+        actor: run.actor,
       });
       return { orderId: order.public_id, status: order.status, message: order.message };
     },
