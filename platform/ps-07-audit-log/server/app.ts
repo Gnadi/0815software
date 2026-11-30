@@ -13,7 +13,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -148,15 +148,16 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.get('/api/events', (req, res) => {
     const q = req.query;
-    const events = listEvents(db, {
+    const page = pageParams(q as Record<string, unknown>);
+    const result = listEvents(db, {
       actor: typeof q.actor === 'string' ? q.actor : undefined,
       resource: typeof q.resource === 'string' ? q.resource : undefined,
       action: typeof q.action === 'string' ? q.action : undefined,
       org: typeof q.org === 'string' ? q.org : undefined,
       since: typeof q.since === 'string' ? q.since : undefined,
-      limit: optionalInt(q as Record<string, unknown>, 'limit', 1, 1_000),
+      ...page,
     });
-    res.json({ events });
+    res.json(result);
   });
 
   app.get('/api/verify', (_req, res) => {

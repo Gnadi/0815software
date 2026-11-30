@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
+import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT } from './errors.js';
 import type { AuditEvent, AuditEventInput, ChainVerdict } from '../shared/types.js';
 
 interface EventRow {
@@ -134,10 +135,17 @@ export interface ListFilter {
   org?: string;
   since?: string;
   limit?: number;
+  offset?: number;
 }
 
-/** List events, newest first, with simple equality/`since` filters. */
-export function listEvents(db: Database.Database, filter: ListFilter = {}): AuditEvent[] {
+/**
+ * One page of events, newest first, with simple equality/`since` filters, and
+ * how many match in all — the filters apply before the page is cut.
+ */
+export function listEvents(
+  db: Database.Database,
+  filter: ListFilter = {},
+): { events: AuditEvent[]; total: number; limit: number; offset: number } {
   const clauses: string[] = [];
   const params: unknown[] = [];
   for (const [col, val] of [
@@ -160,11 +168,13 @@ export function listEvents(db: Database.Database, filter: ListFilter = {}): Audi
   // validator never saw, and NaN slips through `Math.min`/`Math.max` unchanged
   // to reach SQLite as an unbindable parameter.
   const requested = filter.limit;
-  const limit = Number.isInteger(requested) ? Math.min(Math.max(1, requested as number), 1000) : 100;
+  const limit = Number.isInteger(requested) ? Math.min(Math.max(1, requested as number), PAGE_MAX_LIMIT) : PAGE_DEFAULT_LIMIT;
+  const offset = Number.isInteger(filter.offset) ? Math.max(0, filter.offset as number) : 0;
   const rows = db
-    .prepare(`SELECT * FROM audit_events ${where} ORDER BY id DESC LIMIT ?`)
-    .all(...params, limit) as EventRow[];
-  return rows.map(mapEvent);
+    .prepare(`SELECT * FROM audit_events ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset) as EventRow[];
+  const { n } = db.prepare(`SELECT COUNT(*) AS n FROM audit_events ${where}`).get(...params) as { n: number };
+  return { events: rows.map(mapEvent), total: n, limit, offset };
 }
 
 const ANCHOR_KEY = 'retention_anchor';

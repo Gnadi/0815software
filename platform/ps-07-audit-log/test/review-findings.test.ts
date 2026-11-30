@@ -59,6 +59,6 @@ describe('P7-1 · A malformed limit is a bad request, not a broken service', () 
 
   it('does not let a NaN reach SQLite from inside the process either', () => {
     expect(() => listEvents(db, { limit: Number.NaN })).not.toThrow();
-    expect(listEvents(db, { limit: Number.NaN })).toHaveLength(1);
+    expect(listEvents(db, { limit: Number.NaN }).events).toHaveLength(1);
   });
 });
