@@ -744,6 +744,7 @@
       "env": {
         "required": [],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "SHELL_ORIGIN"
         ],
         "secrets": [

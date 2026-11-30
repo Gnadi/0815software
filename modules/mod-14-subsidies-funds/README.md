@@ -205,8 +205,10 @@ flag with `done_at`. Obligations attach to **approved** applications only
 Overdue / at-risk / upcoming is **derived at read time from an injectable
 clock** (`server/reporting-config.ts`), never stored:
 
-- A due date is treated as the **end of its calendar day** (23:59:59Z): an
-  obligation due today is not overdue until today is over.
+- A due date is treated as the **end of its calendar day** in
+  `BUSINESS_TIMEZONE` (Europe/Berlin unless set), not in UTC: an obligation
+  due today is not overdue until today is over where the office is — and is
+  overdue from midnight there (`test/business-date.test.ts`).
 - **overdue** — not done and `now` is past the end of the due day.
 - **at_risk** — not done, within `AT_RISK_DAYS` (default **30**) of the due
   day.
@@ -280,6 +282,7 @@ local-dev default. The **status workflow** and the **at-risk window** are
 | --- | ------- | ------- |
 | `PORT` | `3014` | API / production server port |
 | `DATABASE_PATH` | `./data.db` | SQLite file (created automatically) |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin` | Zone "today" is read in: when deadlines end, the submission date; an unknown zone stops the start |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | the single login |
 | `SESSION_SECRET` | `dev-secret-change-me` | signs the session cookie |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
