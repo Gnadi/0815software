@@ -11,6 +11,7 @@ import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
 import { watchShop } from './inbox-rules.js';
+import { startOrderPaymentPolling } from './online-payments.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -31,7 +32,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
-const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), serviceToken: config.platform.serviceToken });
+const platform = buildPlatform(config.platform);
+const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, serviceToken: config.platform.serviceToken });
+
+// PS-08 payments that settle after checkout are followed up here — only with
+// PAYMENTS_URL set; otherwise nothing runs.
+if (config.platform.paymentsUrl !== undefined) startOrderPaymentPolling(db, platform);
 
 
 // Notifications to people and the clock checks behind them

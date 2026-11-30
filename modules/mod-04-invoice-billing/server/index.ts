@@ -16,6 +16,7 @@ import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
 import { watchInvoicing } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
+import { startOnlinePaymentPolling } from './online-payments.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -81,6 +82,10 @@ const people = buildPeople({
   serviceToken: config.platform.serviceToken,
 });
 startWatch(db, people, watchInvoicing);
+
+// PS-08 payments that settle after the request that started them are
+// followed up here — only with PAYMENTS_URL set; otherwise nothing runs.
+if (config.platform.paymentsUrl !== undefined) startOnlinePaymentPolling(db, platform);
 
 app.listen(config.port, () => {
   console.log(`[mod-04] invoice & billing API on http://localhost:${config.port}`);

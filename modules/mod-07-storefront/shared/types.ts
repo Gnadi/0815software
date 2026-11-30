@@ -102,6 +102,8 @@ export interface OrderEvent {
   status: OrderStatus;
   at: string;
   note: string | null;
+  /** The admin's username, or 'customer' for the guest's own checkout. */
+  actor: string;
 }
 
 /** One row of the admin order list — money and payment status derived. */
@@ -122,6 +124,8 @@ export interface OrderRow {
 export interface OrderDetail extends OrderRow {
   address: string;
   paid_at: string | null;
+  /** Who said the money arrived: the admin's username, or 'customer' (PS-08). */
+  paid_by: string | null;
   cancelled_at: string | null;
   lines: OrderLine[];
   vat_breakdown: Totals['by_rate'];

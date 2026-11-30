@@ -8,7 +8,9 @@ import { createApp } from '../server/app.js';
 import { loginModeOf } from '../server/sso.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { buildPlatform, noopPlatform, type InvoiceIssuedInfo } from '../server/platform.js';
+import { buildPlatform, noopPlatform, type InvoiceIssuedInfo, type PayInvoiceInfo, type PlatformHooks } from '../server/platform.js';
+import { reconcileOnlinePayments } from '../server/online-payments.js';
+import { recordPayment } from '../server/invoices.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 
@@ -97,49 +99,224 @@ describe('platform integration on invoice finalize', () => {
   });
 });
 
+/**
+ * A stand-in for PS-08 with its real shape: create (no charge), confirm (the
+ * charge), and a status that can change later — which is the whole point.
+ */
+function stubPayments(confirmStatus = 'processing') {
+  type Intent = { id: number; public_id: string; status: string; amount_minor: number; key: string };
+  const intents = new Map<number, Intent>();
+  const calls = { create: [] as PayInvoiceInfo[], confirm: 0, status: 0, recorded: [] as { actor: string; invoiceNumber: string }[] };
+  const state = { confirmStatus, down: false, beforeCreateReturns: null as null | (() => void) };
+  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor });
+  const hooks: PlatformHooks = {
+    ...noopPlatform,
+    async createPaymentIntent(info) {
+      calls.create.push(info);
+      state.beforeCreateReturns?.();
+      const existing = [...intents.values()].find((i) => i.key === info.idempotencyKey);
+      if (existing) {
+        if (existing.amount_minor !== info.amountMinor) throw new Error('409 Idempotency key already used with a different amount');
+        return copy(existing);
+      }
+      const id = intents.size + 1;
+      const intent = { id, public_id: `pi_${id}`, status: 'requires_payment', amount_minor: info.amountMinor, key: info.idempotencyKey };
+      intents.set(id, intent);
+      return copy(intent);
+    },
+    async confirmPaymentIntent(id) {
+      calls.confirm += 1;
+      const intent = intents.get(id)!;
+      intent.status = state.confirmStatus;
+      return copy(intent);
+    },
+    async paymentRecorded(info) {
+      calls.recorded.push(info);
+    },
+    async paymentIntentStatus(id) {
+      calls.status += 1;
+      if (state.down) throw new Error('PS-08 is down');
+      return copy(intents.get(id)!);
+    },
+  };
+  return { hooks, intents, calls, state, settle: (id: number, status: string) => (intents.get(id)!.status = status) };
+}
+
+const paymentsOf = (invoiceId: number) =>
+  db.prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY id').all(invoiceId) as {
+    amount_cents: number;
+    external_ref: string | null;
+    actor: string | null;
+  }[];
+
 describe('pay-an-invoice via PS-08', () => {
-  it('records the payment when the intent settles synchronously', async () => {
-    const app = createApp({
-      db,
-      auth,
-      seller,
-      platform: {
-        ...noopPlatform,
-        async payInvoice() {
-          return { status: 'succeeded', public_id: 'pi_test' };
-        },
-      },
-    });
+  it('records the payment when the intent settles synchronously, naming who paid', async () => {
+    const ps08 = stubPayments('succeeded');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
     const { id, cookie } = await issueInvoice(app);
     const pay = await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
     expect(pay.status).toBe(200);
     expect(pay.body.payment.status).toBe('succeeded');
     expect(pay.body.invoice.payment_status).toBe('paid');
     expect(pay.body.invoice.open_cents).toBe(0);
+    expect(paymentsOf(id)).toMatchObject([{ amount_cents: 12_000, external_ref: 'ps08:pi_1', actor: 'admin' }]);
   });
 
-  it('leaves the invoice open when the intent is still processing', async () => {
-    const app = createApp({
-      db,
-      auth,
-      seller,
-      platform: {
-        ...noopPlatform,
-        async payInvoice() {
-          return { status: 'processing', public_id: 'pi_test' };
-        },
-      },
-    });
+  it('follows a processing intent up: booked exactly once when a later poll sees it succeed', async () => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
     const { id, cookie } = await issueInvoice(app);
     const pay = await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
     expect(pay.body.payment.status).toBe('processing');
     expect(pay.body.invoice.payment_status).not.toBe('paid');
+
+    expect(await reconcileOnlinePayments(db, ps08.hooks)).toBe(0); // still processing
+    expect(paymentsOf(id)).toHaveLength(0);
+
+    ps08.settle(1, 'succeeded');
+    expect(await reconcileOnlinePayments(db, ps08.hooks)).toBe(1);
+    // A second poll, two racing ones, and a read: still one payment.
+    await Promise.all([reconcileOnlinePayments(db, ps08.hooks), reconcileOnlinePayments(db, ps08.hooks)]);
+    const detail = await request(app).get(`/api/invoices/${id}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.payment_status).toBe('paid');
+    expect(paymentsOf(id)).toMatchObject([{ amount_cents: 12_000, external_ref: 'ps08:pi_1', actor: 'admin' }]);
+    // On the audit trail once, under the name of who pressed "pay".
+    expect(ps08.calls.recorded).toEqual([expect.objectContaining({ actor: 'admin', invoiceNumber: detail.body.number })]);
+    // A booked intent is not asked about again.
+    const asked = ps08.calls.status;
+    await reconcileOnlinePayments(db, ps08.hooks);
+    expect(ps08.calls.status).toBe(asked);
   });
 
-  it('returns 501 when Payments is not configured', async () => {
+  it('settles lazily when the invoice is read, before any tick', async () => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    ps08.settle(1, 'succeeded');
+    const detail = await request(app).get(`/api/invoices/${id}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.open_cents).toBe(0);
+    const listed = await request(app).get(`/api/invoices/${id}/online-payments`).set('Cookie', cookie).expect(200);
+    expect(listed.body.online_payments).toMatchObject([{ public_id: 'pi_1', status: 'succeeded', booked: true, started_by: 'admin' }]);
+  });
+
+  it.each(['failed', 'canceled'])('books nothing for a %s intent, and a retry is a new attempt', async (status) => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    ps08.settle(1, status);
+    await reconcileOnlinePayments(db, ps08.hooks);
+    await reconcileOnlinePayments(db, ps08.hooks);
+    expect(paymentsOf(id)).toHaveLength(0);
+
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    expect(ps08.calls.create.map((c) => c.idempotencyKey)).toEqual([
+      expect.stringMatching(/:12000:1$/),
+      expect.stringMatching(/:12000:2$/),
+    ]);
+  });
+
+  it('refuses a second payment while one is still processing', async () => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    const again = await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
+    expect(again.status).toBe(409);
+    expect(ps08.calls.confirm).toBe(1);
+  });
+
+  it('after a partial payment by hand, charges what is open under a new key instead of a 409', async () => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    // An attempt for the full amount that went nowhere…
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    ps08.settle(1, 'failed');
+    // …then part of it paid by hand.
+    await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', cookie).send({ amount_cents: 2_000 }).expect(201);
+    expect(paymentsOf(id)).toMatchObject([{ amount_cents: 2_000, actor: 'admin' }]);
+    const pay = await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
+    expect(pay.status).toBe(200);
+    expect(ps08.calls.create.at(-1)!.amountMinor).toBe(10_000);
+    expect(ps08.calls.create.at(-1)!.idempotencyKey).not.toBe(ps08.calls.create[0]!.idempotencyKey);
+  });
+
+  it('refuses before charging when the open amount changes while PS-08 answers', async () => {
+    const ps08 = stubPayments('succeeded');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    ps08.state.beforeCreateReturns = () => {
+      ps08.state.beforeCreateReturns = null;
+      recordPayment(db, id, { date: '2026-01-01', amountCents: 500, note: 'typed in meanwhile' });
+    };
+    const pay = await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
+    expect(pay.status).toBe(409);
+    expect(ps08.calls.confirm).toBe(0); // nothing was charged
+    expect(paymentsOf(id)).toHaveLength(1);
+  });
+
+  it('parks a captured payment the invoice can no longer take, rather than overpaying', async () => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    recordPayment(db, id, { date: '2026-01-01', amountCents: 12_000, note: 'paid by transfer' });
+    ps08.settle(1, 'succeeded');
+    await reconcileOnlinePayments(db, ps08.hooks);
+    expect(paymentsOf(id)).toHaveLength(1);
+    const listed = await request(app).get(`/api/invoices/${id}/online-payments`).set('Cookie', cookie).expect(200);
+    expect(listed.body.online_payments[0]).toMatchObject({ booked: false, problem: expect.stringContaining('exceeds the open amount') });
+    // Parked: not asked about again every minute.
+    const asked = ps08.calls.status;
+    await reconcileOnlinePayments(db, ps08.hooks);
+    expect(ps08.calls.status).toBe(asked);
+  });
+
+  it('a PS-08 outage during a poll fails nothing and is asked again later', async () => {
+    const ps08 = stubPayments('processing');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    ps08.settle(1, 'succeeded');
+    ps08.state.down = true;
+    await expect(reconcileOnlinePayments(db, ps08.hooks)).resolves.toBe(0);
+    await request(app).get(`/api/invoices/${id}`).set('Cookie', cookie).expect(200);
+    ps08.state.down = false;
+    expect(await reconcileOnlinePayments(db, ps08.hooks)).toBe(1);
+    expect(paymentsOf(id)).toHaveLength(1);
+  });
+
+  it('returns 501 when Payments is not configured, and starts nothing', async () => {
     const app = createApp({ db, auth, seller }); // noop platform
     const { id, cookie } = await issueInvoice(app);
     expect((await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie)).status).toBe(501);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM online_payments').get()).toEqual({ n: 0 });
+  });
+
+  it('the PS-08 client creates without charging, then confirms, then reads by intent id', async () => {
+    const seen: { method: string; url: string; body: Record<string, unknown> }[] = [];
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        seen.push({ method: req.method!, url: req.url!, body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {} });
+        const status = req.url === '/api/intents' ? 'requires_payment' : 'processing';
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ id: 7, public_id: 'pi_x', status, amount_minor: 100 }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const hooks = buildPlatform({ paymentsUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, serviceToken: 't' });
+      await hooks.createPaymentIntent({ number: 'INV-1', amountMinor: 100, currency: 'EUR', idempotencyKey: 'invoice:INV-1:100:1' });
+      await hooks.confirmPaymentIntent(7);
+      expect(await hooks.paymentIntentStatus(7)).toEqual({ id: 7, public_id: 'pi_x', status: 'processing', amount_minor: 100 });
+      expect(seen.map((r) => `${r.method} ${r.url}`)).toEqual(['POST /api/intents', 'POST /api/intents/7/confirm', 'GET /api/intents/7']);
+      expect(seen[0]!.body).toEqual({ reference: 'invoice:INV-1', amount_minor: 100, currency: 'EUR', idempotency_key: 'invoice:INV-1:100:1' });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 });
 
@@ -315,6 +492,29 @@ describe('what goes out at issue', () => {
       }
     } finally {
       await stub.close();
+    }
+  });
+});
+
+describe('handing a payment run to PS-12', () => {
+  it('names the person who sent it, beside the service token', async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (chunk) => (raw += chunk));
+      req.on('end', () => {
+        bodies.push(JSON.parse(raw) as Record<string, unknown>);
+        res.writeHead(201, { 'Content-Type': 'application/json' }).end(JSON.stringify({ public_id: 'ord_1', status: 'accepted', message: null }));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const hooks = buildPlatform({ bankingUrl: url, serviceToken: 't' });
+      await hooks.submitPaymentRun({ messageId: 'M1', xml: '<Document/>', actor: 'jane' });
+      expect(bodies[0]).toMatchObject({ connection: 'main', idempotency_key: 'payment-run:M1', actor: 'jane' });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
     }
   });
 });

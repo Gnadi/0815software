@@ -321,7 +321,8 @@ export function checkout(
       insertLine.run(orderId, i + 1, row.product_id, row.sku, row.name, row.quantity, row.unit_price_cents, row.vat_rate);
     });
 
-    appendEvent(db, orderId, 'placed', placedAt, null);
+    // The guest placed it; the shop keeps no account to name them by.
+    appendEvent(db, orderId, 'placed', placedAt, null, 'customer');
     db.prepare('DELETE FROM carts WHERE id = ?').run(cartId);
     return { orderId, ref };
   })();
@@ -337,6 +338,8 @@ interface OrderStoredRow {
   email: string;
   address: string;
   paid_at: string | null;
+  paid_by: string | null;
+  payment_ref: string | null;
   cancelled_at: string | null;
   created_at: string;
 }
@@ -367,12 +370,14 @@ function appendEvent(
   status: OrderStatus,
   at: string,
   note: string | null,
+  actor: string,
 ): void {
-  db.prepare('INSERT INTO order_events (order_id, status, at, note) VALUES (?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO order_events (order_id, status, at, note, actor) VALUES (?, ?, ?, ?, ?)').run(
     orderId,
     status,
     at,
     note,
+    actor,
   );
 }
 
@@ -439,6 +444,7 @@ export function orderDetail(db: Database.Database, id: number): OrderDetail {
     ...row,
     address: order.address,
     paid_at: order.paid_at,
+    paid_by: order.paid_by,
     cancelled_at: order.cancelled_at,
     lines,
     vat_breakdown: computeTotals(lines).by_rate,
@@ -478,6 +484,7 @@ export function transitionOrder(
   db: Database.Database,
   id: number,
   target: OrderStatus,
+  actor: string,
   at?: string,
 ): void {
   const order = getOrder(db, id);
@@ -495,7 +502,7 @@ export function transitionOrder(
   }
   db.transaction(() => {
     db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(target, id);
-    appendEvent(db, id, target, at ?? nowIso(), null);
+    appendEvent(db, id, target, at ?? nowIso(), null, actor);
   })();
 }
 
@@ -503,9 +510,10 @@ export function transitionOrder(
  * Cancel an unshipped order and RESTORE its stock — decrement and
  * restore are exact mirrors, so cancel + re-place is stock-neutral.
  * Shipped/delivered orders cannot be cancelled (409): the goods left
- * the building, returns are out of scope.
+ * the building, returns are out of scope. Paid orders cannot either (409):
+ * there is no refund path here.
  */
-export function cancelOrder(db: Database.Database, id: number, at?: string): void {
+export function cancelOrder(db: Database.Database, id: number, actor: string, at?: string): void {
   const order = getOrder(db, id);
   if (order.status === 'cancelled') {
     throw new DomainError(409, `Order ${order.ref} is already cancelled`);
@@ -513,17 +521,29 @@ export function cancelOrder(db: Database.Database, id: number, at?: string): voi
   if (order.status === 'shipped' || order.status === 'delivered') {
     throw new DomainError(409, `Order ${order.ref} is ${order.status} and can no longer be cancelled`);
   }
+  // Cancelling restores the stock and ends the order — and would leave the
+  // customer's money with us and nothing to show for it. The shop has no
+  // refund path, so a paid order is refunded outside it first, not cancelled
+  // here as if nobody had paid.
+  if (order.paid_at) {
+    throw new DomainError(409, `Order ${order.ref} is paid — refund the payment before cancelling it`);
+  }
   const when = at ?? nowIso();
   db.transaction(() => {
     const restore = db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?');
     for (const line of orderLines(db, id)) restore.run(line.quantity, line.product_id);
     db.prepare("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?").run(when, id);
-    appendEvent(db, id, 'cancelled', when, 'stock restored');
+    appendEvent(db, id, 'cancelled', when, 'stock restored', actor);
   })();
 }
 
 /** Record that payment arrived (manually, or from a future PSP webhook). */
-export function markPaid(db: Database.Database, id: number, at?: string): void {
+export function markPaid(
+  db: Database.Database,
+  id: number,
+  by: string,
+  opts: { at?: string; paymentRef?: string } = {},
+): void {
   const order = getOrder(db, id);
   if (order.status === 'cancelled') {
     throw new DomainError(409, `Order ${order.ref} is cancelled and cannot be marked paid`);
@@ -531,5 +551,10 @@ export function markPaid(db: Database.Database, id: number, at?: string): void {
   if (order.paid_at) {
     throw new DomainError(409, `Order ${order.ref} is already marked paid (${order.paid_at})`);
   }
-  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(at ?? nowIso(), id);
+  db.prepare('UPDATE orders SET paid_at = ?, paid_by = ?, payment_ref = ? WHERE id = ?').run(
+    opts.at ?? nowIso(),
+    by,
+    opts.paymentRef ?? null,
+    id,
+  );
 }
