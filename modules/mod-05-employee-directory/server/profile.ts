@@ -180,13 +180,35 @@ export function getRequest(db: Database.Database, id: number): ProfileRequest {
   return toRequest(db, row);
 }
 
-export function listRequests(db: Database.Database, filter: { employeeId?: number; status?: ProfileRequest['status'] } = {}): ProfileRequest[] {
+/**
+ * Change requests, newest first, each with the person's name and what the
+ * field holds today — joined in the one statement, where `toRequest` would
+ * take two lookups per row. Without `page`, every match (one person's own
+ * requests on their profile); HR's list passes one.
+ */
+export function listRequests(
+  db: Database.Database,
+  filter: { employeeId?: number; status?: ProfileRequest['status'] } = {},
+  page?: { limit: number; offset: number },
+): { requests: ProfileRequest[]; total: number } {
   const where: string[] = [];
   const params: unknown[] = [];
-  if (filter.employeeId !== undefined) (where.push('employee_id = ?'), params.push(filter.employeeId));
-  if (filter.status !== undefined) (where.push('status = ?'), params.push(filter.status));
-  const rows = db.prepare(`SELECT * FROM profile_requests ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY id DESC`).all(...params) as RequestRow[];
-  return rows.map((r) => toRequest(db, r));
+  if (filter.employeeId !== undefined) (where.push('r.employee_id = ?'), params.push(filter.employeeId));
+  if (filter.status !== undefined) (where.push('r.status = ?'), params.push(filter.status));
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const requests = db
+    .prepare(
+      `SELECT r.*, e.name AS employee_name, CASE r.field WHEN 'name' THEN e.name ELSE p.address END AS current
+         FROM profile_requests r
+         JOIN employees e ON e.id = r.employee_id
+         LEFT JOIN employee_private p ON p.employee_id = r.employee_id
+         ${clause} ORDER BY r.id DESC ${page ? 'LIMIT ? OFFSET ?' : ''}`,
+    )
+    .all(...params, ...(page ? [page.limit, page.offset] : [])) as ProfileRequest[];
+  const total = page
+    ? (db.prepare(`SELECT COUNT(*) AS n FROM profile_requests r ${clause}`).get(...params) as { n: number }).n
+    : requests.length;
+  return { requests, total };
 }
 
 export function requestChange(db: Database.Database, employeeId: number, input: Record<string, unknown>, actor: string): ProfileRequest {
@@ -285,7 +307,7 @@ export function ownProfile(db: Database.Database, employeeId: number): OwnProfil
   return {
     employee: getEmployeeRow(db, employeeId),
     private: privateOf(db, employeeId),
-    requests: listRequests(db, { employeeId }),
+    requests: listRequests(db, { employeeId }).requests,
     changes: changesOf(db, employeeId),
   };
 }

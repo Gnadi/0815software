@@ -1,4 +1,5 @@
 import type { AccessLevel } from './access';
+import type { PageRequest } from './paging';
 import type {
   DepartmentRow,
   EmployeeDetail,
@@ -55,6 +56,15 @@ function post(values?: Record<string, unknown>): RequestInit & { method: string 
  */
 export type AuthMode = { sso: false } | { sso: true; org: string };
 
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
+
 export const api = {
   login: (username: string, password: string, otp?: string) =>
     request<{ ok: true; recovery_codes?: string[] }>('/api/login', post({ username, password, ...(otp ? { otp } : {}) })),
@@ -68,7 +78,8 @@ export const api = {
   updateMyProfile: (values: Record<string, unknown>) => request<OwnProfile>('/api/me/profile', { method: 'PUT', body: JSON.stringify(values) }),
   requestChange: (values: { field: 'name' | 'address'; value: string; reason?: string }) => request<ProfileRequest>('/api/me/profile/requests', post(values)),
   withdrawChange: (id: number) => request<ProfileRequest>(`/api/me/profile/requests/${id}/withdraw`, post()),
-  profileRequests: (status?: string) => request<{ requests: ProfileRequest[] }>(`/api/profile-requests${status ? `?status=${status}` : ''}`),
+  profileRequests: (status: string | undefined, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ requests: ProfileRequest[] }>>(`/api/profile-requests?${pageQuery(page, new URLSearchParams(status ? { status } : {}))}`, { signal }),
   approveChange: (id: number) => request<ProfileRequest>(`/api/profile-requests/${id}/approve`, post()),
   rejectChange: (id: number, note: string) => request<ProfileRequest>(`/api/profile-requests/${id}/reject`, post({ note })),
   privateData: (id: number) => request<{ private: PrivateData; changes: ProfileChange[] }>(`/api/employees/${id}/private`),
@@ -84,8 +95,10 @@ export const api = {
   deleteDepartment: (id: number) =>
     request<{ ok: true }>(`/api/departments/${id}`, { method: 'DELETE' }),
 
-  employees: (params: URLSearchParams) =>
-    request<{ employees: EmployeeRow[]; today: string }>(`/api/employees?${params}`),
+  employees: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ employees: EmployeeRow[]; today: string }>>(`/api/employees?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
+  /** Every active person, whole — for the manager picker. */
+  employeeOptions: () => request<{ employees: { id: number; name: string; job_title: string }[] }>('/api/employees/options'),
   locations: () => request<{ locations: string[] }>('/api/locations'),
   employeeDetail: (id: number) => request<EmployeeDetail>(`/api/employees/${id}`),
   createEmployee: (values: Record<string, unknown>) =>

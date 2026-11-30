@@ -4,6 +4,7 @@ import { api, ApiError, exportCsvUrl } from '../api';
 import { fmtDate } from '../format';
 import { EmployeeModal } from './EmployeeModal';
 import { Can } from '../access';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -17,10 +18,10 @@ const STATUS_FILTERS = [
 ];
 
 export function DirectoryView({ onOpen, onAuthLost }: Props) {
-  const [rows, setRows] = useState<EmployeeRow[] | null>(null);
   const [departments, setDepartments] = useState<DepartmentRow[]>([]);
   const [locations, setLocations] = useState<string[]>([]);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [department, setDepartment] = useState('');
   const [location, setLocation] = useState('');
   const [status, setStatus] = useState('active');
@@ -29,28 +30,29 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
 
   const params = useMemo(() => {
     const p = new URLSearchParams();
-    if (search.trim()) p.set('search', search.trim());
+    if (query) p.set('search', query);
     if (department) p.set('department', department);
     if (location) p.set('location', location);
     if (status) p.set('status', status);
     return p;
-  }, [search, department, location, status]);
+  }, [query, department, location, status]);
 
-  const load = useCallback(async () => {
-    try {
-      const { employees } = await api.employees(params);
-      setRows(employees);
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.employees(params, page, signal);
       setError('');
-    } catch (err) {
+      return { items: data.employees, total: data.total };
+    },
+    [params],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load the directory');
-    }
-  }, [params, onAuthLost]);
-
-  useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  const { items: rows, total, offset, setOffset } = usePagedList<EmployeeRow>(fetchPage, params.toString(), onError);
 
   useEffect(() => {
     void (async () => {
@@ -116,7 +118,7 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} PEOPLE` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${total} PEOPLE` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -164,6 +166,7 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} total={total} onChange={setOffset} />
 
       {creating && (
         <EmployeeModal

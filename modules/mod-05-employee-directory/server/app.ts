@@ -17,6 +17,7 @@ import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { directoryCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
+import { pageOr422 } from './paging.js';
 import { decideRequest, employeeOf, erasePrivate, listRequests, ownProfile, privateOf, requestChange, requireOwn, updateOwnProfile, updatePrivateByHr, withdrawRequest, changesOf } from './profile.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
@@ -28,6 +29,7 @@ import {
   getDepartment,
   listDepartments,
   listEmployees,
+  listEmployeesPage,
   listLocations,
   offboardEmployee,
   onboardingLists,
@@ -383,7 +385,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   }
 
   app.get('/api/employees', (req, res) => {
-    res.json({ employees: listEmployees(db, filtersFrom(req)), today: todayIso() });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listEmployeesPage(db, filtersFrom(req), page), ...page, today: todayIso() });
+  });
+
+  // Everyone who can be named as a manager, whole: a picker that only offered
+  // the first page of the directory would make the rest unselectable. Light
+  // rows of active people only — bounded by the headcount, not by history.
+  app.get('/api/employees/options', (_req, res) => {
+    res.json({
+      employees: listEmployees(db, { status: 'active' }).map((e) => ({ id: e.id, name: e.name, job_title: e.job_title })),
+    });
   });
 
   app.get('/api/locations', (_req, res) => {
@@ -469,7 +482,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // ── HR's side of self-service ────────────────────────────────────────
   app.get('/api/profile-requests', (req, res) => {
     const status = typeof req.query.status === 'string' && ['pending', 'approved', 'rejected', 'withdrawn'].includes(req.query.status) ? (req.query.status as 'pending') : undefined;
-    res.json({ requests: listRequests(db, { status }) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listRequests(db, { status }, page), ...page });
   });
 
   const decide = (decision: 'approved' | 'rejected') => (req: Request, res: Response) => {

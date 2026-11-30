@@ -188,7 +188,7 @@ export interface EmployeeFilters {
   status?: EmployeeStatus;
 }
 
-export function listEmployees(db: Database.Database, filters: EmployeeFilters): EmployeeRow[] {
+function employeeWhere(filters: EmployeeFilters): { where: string; params: Record<string, unknown> } {
   const where: string[] = [];
   const params: Record<string, unknown> = {};
   if (filters.search) {
@@ -207,8 +207,27 @@ export function listEmployees(db: Database.Database, filters: EmployeeFilters): 
     where.push('e.status = @status');
     params.status = filters.status;
   }
-  const sql = `${EMPLOYEE_ROW_SQL}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY e.name`;
-  return db.prepare(sql).all(params) as EmployeeRow[];
+  return { where: where.length ? ` WHERE ${where.join(' AND ')}` : '', params };
+}
+
+/** Every matching employee — for the CSV export, the summary and the manager picker. */
+export function listEmployees(db: Database.Database, filters: EmployeeFilters): EmployeeRow[] {
+  const { where, params } = employeeWhere(filters);
+  return db.prepare(`${EMPLOYEE_ROW_SQL}${where} ORDER BY e.name, e.id`).all(params) as EmployeeRow[];
+}
+
+/** One page of the directory; the id tiebreaker keeps two people of one name on stable pages. */
+export function listEmployeesPage(
+  db: Database.Database,
+  filters: EmployeeFilters,
+  page: { limit: number; offset: number },
+): { employees: EmployeeRow[]; total: number } {
+  const { where, params } = employeeWhere(filters);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM employees e${where}`).get(params) as { total: number };
+  const employees = db
+    .prepare(`${EMPLOYEE_ROW_SQL}${where} ORDER BY e.name, e.id LIMIT @limit OFFSET @offset`)
+    .all({ ...params, ...page }) as EmployeeRow[];
+  return { employees, total };
 }
 
 export function getEmployeeRow(db: Database.Database, id: number): EmployeeRow {

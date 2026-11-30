@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { ProfileRequest } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { FIELD_LABEL } from './MyProfileView';
+import { Pager, usePagedList, type PageRequest } from '../paging';
 
 /**
  * HR's queue: name and address changes people asked for (server/profile.ts).
@@ -10,7 +11,6 @@ import { FIELD_LABEL } from './MyProfileView';
  * decides their own — the server refuses it, and the button is not offered.
  */
 export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { ownEmployeeId: number | null; onOpen: (id: number) => void; onAuthLost: () => void }) {
-  const [requests, setRequests] = useState<ProfileRequest[] | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [notes, setNotes] = useState<Record<number, string>>({});
   const [error, setError] = useState('');
@@ -24,17 +24,14 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
     [onAuthLost],
   );
 
-  const load = useCallback(async () => {
-    try {
-      setRequests((await api.profileRequests(showAll ? undefined : 'pending')).requests);
-    } catch (err) {
-      handle(err);
-    }
-  }, [showAll, handle]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.profileRequests(showAll ? undefined : 'pending', page, signal);
+      return { items: data.requests, total: data.total };
+    },
+    [showAll],
+  );
+  const { items: requests, total, offset, setOffset, reload: load } = usePagedList<ProfileRequest>(fetchPage, String(showAll), handle);
 
   async function run(action: () => Promise<unknown>) {
     setBusy(true);
@@ -120,6 +117,7 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} total={total} onChange={setOffset} />
     </div>
   );
 }

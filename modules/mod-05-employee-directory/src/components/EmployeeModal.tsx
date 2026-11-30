@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DepartmentRow, Employee, EmployeeRow } from '../../shared/types';
+import type { DepartmentRow, Employee } from '../../shared/types';
 import { api, ApiError } from '../api';
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
 /** Create/edit form for an employee, in a modal. */
 export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) {
   const [departments, setDepartments] = useState<DepartmentRow[]>([]);
-  const [managers, setManagers] = useState<EmployeeRow[]>([]);
+  const [managers, setManagers] = useState<{ id: number; name: string; job_title: string }[]>([]);
   const [values, setValues] = useState({
     name: initial?.name ?? '',
     email: initial?.email ?? '',
@@ -32,7 +32,7 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
       try {
         const [depts, emps] = await Promise.all([
           api.departments(),
-          api.employees(new URLSearchParams({ status: 'active' })),
+          api.employeeOptions(),
         ]);
         setDepartments(depts.departments);
         setManagers(emps.employees.filter((e) => e.id !== initial?.id));
