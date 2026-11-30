@@ -132,8 +132,8 @@ receiver is public but signature-verified. Errors are `{ error, details? }`.
 | `DELETE /api/connections/:id` · `POST /api/connections/:id/refresh` | Revoke / refresh the connection's token. |
 | `GET /api/connections/:provider/authorize` · `/callback` | OAuth connect flow (real when configured, mock otherwise). |
 | `POST /api/connections/:id/proxy` · `/graphql` | Generic REST / GraphQL proxy with injected auth. |
-| `GET /api/webhook-events`, `GET /api/webhook-events/:id` | Inbound webhook log. |
-| `POST /api/connections/:id/sync` · `GET /api/sync-jobs` · `POST /api/tick` | Enqueue and drive outbound sync jobs. |
+| `GET /api/webhook-events`, `GET /api/webhook-events/:id` | Inbound webhook log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ webhook_events, total, limit, offset }`. |
+| `POST /api/connections/:id/sync` · `GET /api/sync-jobs` · `POST /api/tick` | Enqueue and drive outbound sync jobs. `GET /api/sync-jobs` is paged like the webhook log: `{ sync_jobs, total, limit, offset }`. Connections stay whole — configuration, not a growing record. |
 
 ## Consumed by
 

@@ -80,6 +80,14 @@ export function createSyncJob(db: Database.Database, connectionId: number, kind:
   return db.prepare('SELECT * FROM sync_jobs WHERE id = ?').get(info.lastInsertRowid) as SyncJobRow;
 }
 
-export function listSyncJobs(db: Database.Database): SyncJobRow[] {
-  return db.prepare('SELECT * FROM sync_jobs ORDER BY id DESC').all() as SyncJobRow[];
+/** One page, newest first — a job per sync ever requested, so it grows. */
+export function listSyncJobs(
+  db: Database.Database,
+  page: { limit: number; offset: number },
+): { rows: SyncJobRow[]; total: number } {
+  const rows = db
+    .prepare('SELECT * FROM sync_jobs ORDER BY id DESC LIMIT ? OFFSET ?')
+    .all(page.limit, page.offset) as SyncJobRow[];
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM sync_jobs').get() as { n: number };
+  return { rows, total: n };
 }

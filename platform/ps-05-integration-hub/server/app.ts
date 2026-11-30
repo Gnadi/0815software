@@ -12,7 +12,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -417,9 +417,14 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Webhook event log ──────────────────────────────────────────────
-  app.get('/api/webhook-events', (_req, res) => {
-    const rows = db.prepare('SELECT * FROM webhook_events ORDER BY id DESC').all() as Parameters<typeof mapWebhookEvent>[0][];
-    res.json({ webhook_events: rows.map(mapWebhookEvent) });
+  // Paged: one row per inbound delivery from a provider.
+  app.get('/api/webhook-events', (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    const rows = db
+      .prepare('SELECT * FROM webhook_events ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(limit, offset) as Parameters<typeof mapWebhookEvent>[0][];
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM webhook_events').get() as { n: number };
+    res.json({ webhook_events: rows.map(mapWebhookEvent), total: n, limit, offset });
   });
   app.get('/api/webhook-events/:id', (req, res) => {
     const id = idParam(req);
@@ -434,8 +439,10 @@ export function createApp(opts: AppOptions): express.Express {
     const kind = reqText(body(req), 'kind', 120);
     res.status(201).json({ sync_job: mapSyncJob(createSyncJob(db, row.id, kind, now())) });
   });
-  app.get('/api/sync-jobs', (_req, res) => {
-    res.json({ sync_jobs: listSyncJobs(db).map(mapSyncJob) });
+  app.get('/api/sync-jobs', (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    const { rows, total } = listSyncJobs(db, { limit, offset });
+    res.json({ sync_jobs: rows.map(mapSyncJob), total, limit, offset });
   });
   // Drive the sync worker once: advance every pending job to done.
   app.post('/api/tick', (_req, res) => {
