@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { FieldError, RunningTimer, TimerSettings, TimerStopResult } from '../shared/types.js';
+import { businessTimeZone, DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from './business-date.js';
 import { readLeaveSettings } from './leave.js';
 import { createEntry, DomainError, getEntry, getEmployee, nowIso } from './tracking.js';
 
@@ -14,8 +15,10 @@ import { createEntry, DomainError, getEntry, getEmployee, nowIso } from './track
  * - **One per person.** Starting another stops the running one first, in the
  *   same transaction — two clocks for one person is double-booked time.
  * - **Days are local.** Entries are dates, so a timer belongs to the day it
- *   started *where the people work* (`timezone`, default Europe/Vienna): a
- *   start at 00:30 Vienna is that day, not the UTC day before.
+ *   started *where the people work* (`timezone`, BUSINESS_TIMEZONE until it
+ *   is saved here): a start at 00:30 Vienna is that day, not the UTC day
+ *   before. It is the module's one zone — saving it also moves "today"
+ *   (server/business-date.ts), so a typed entry and a timer agree on the day.
  * - **A forgotten timer is capped, and says so.** It ends at local midnight
  *   of the day it started and at the daily maximum (the working-time law's
  *   ten hours, from the calendar settings). The entry is marked as capped,
@@ -27,7 +30,7 @@ import { createEntry, DomainError, getEntry, getEmployee, nowIso } from './track
  */
 
 export const DEFAULT_TIMER_SETTINGS: TimerSettings = {
-  timezone: 'Europe/Vienna',
+  timezone: DEFAULT_BUSINESS_TIMEZONE,
   channel: 'transactional-email',
   week_reminder: { enabled: false, weekday: 1, hour: 9 },
   timer_reminder: { enabled: false, after_minutes: 540 },
@@ -38,6 +41,7 @@ export function readTimerSettings(db: Database.Database): TimerSettings {
   const stored = row ? (JSON.parse(row.settings) as Partial<TimerSettings>) : {};
   return {
     ...DEFAULT_TIMER_SETTINGS,
+    timezone: businessTimeZone(),
     ...stored,
     week_reminder: { ...DEFAULT_TIMER_SETTINGS.week_reminder, ...stored.week_reminder },
     timer_reminder: { ...DEFAULT_TIMER_SETTINGS.timer_reminder, ...stored.timer_reminder },
@@ -63,7 +67,7 @@ export function validTimezone(tz: unknown): tz is string {
 
 export function validateTimerSettings(input: Record<string, unknown>): TimerSettings {
   const errors: FieldError[] = [];
-  const tz = input.timezone ?? DEFAULT_TIMER_SETTINGS.timezone;
+  const tz = input.timezone ?? businessTimeZone();
   if (!validTimezone(tz)) errors.push({ field: 'timezone', message: 'timezone is an IANA time zone, e.g. Europe/Vienna' });
   const channel = typeof input.channel === 'string' ? input.channel.trim() : DEFAULT_TIMER_SETTINGS.channel;
   if (channel === '' || channel.length > 80) errors.push({ field: 'channel', message: 'channel is the PS-03 channel name (max 80 characters)' });
@@ -94,6 +98,7 @@ export function writeTimerSettings(db: Database.Database, settings: TimerSetting
     `INSERT INTO timer_settings (id, settings, updated_at, updated_by) VALUES (1, ?, ?, ?)
      ON CONFLICT (id) DO UPDATE SET settings = excluded.settings, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
   ).run(JSON.stringify(settings), nowIso(), actor);
+  setBusinessTimeZone(settings.timezone);
 }
 
 // ── Local time, without a library ───────────────────────────────────────

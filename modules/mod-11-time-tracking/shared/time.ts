@@ -59,9 +59,16 @@ export function fmtEur(cents: number): string {
 
 const DAY_MS = 86_400_000;
 
-/** "YYYY-MM-DD" for today (UTC) — the default entry date, server and screens alike. */
-export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+/**
+ * "YYYY-MM-DD" for today on the viewer's own calendar — the default of a date
+ * field on the screens. Never `toISOString()`, the UTC day: at 00:30 in Vienna
+ * that is still yesterday, and hours landed on yesterday's sheet. The server
+ * does not use this: its today is the business date (server/tracking.ts),
+ * not the zone its process happens to run in.
+ */
+export function todayIso(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
 /**

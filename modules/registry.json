@@ -604,6 +604,7 @@
       "env": {
         "required": [],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "REMINDER_TICK_SECONDS",
           "SHELL_ORIGIN"
         ],

@@ -4,6 +4,8 @@ import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
 import { mayAct } from './inbox.js';
+import { businessDate } from './business-date.js';
+import { addDays, weekStartOf } from '../shared/time.js';
 
 /**
  * What waits for someone in time tracking, and whom which decision concerns
@@ -26,11 +28,9 @@ const emailOf = (db: Database.Database, employeeId: number): string | null =>
 
 const LEAVE: Record<string, string> = { vacation: 'Vacation', sick: 'Sick leave', special: 'Special leave', unpaid: 'Unpaid leave', comp_time: 'Time off in lieu' };
 
+/** Monday of last week, counted from today where the people work, not in UTC. */
 function lastWeekStart(nowMs: number): string {
-  const d = new Date(nowMs);
-  const day = (d.getUTCDay() + 6) % 7;
-  d.setUTCDate(d.getUTCDate() - day - 7);
-  return d.toISOString().slice(0, 10);
+  return addDays(weekStartOf(businessDate(new Date(nowMs))), -7);
 }
 
 export function collectInbox(db: Database.Database, person: string, level: AccessLevel, nowMs = Date.now()): { count: number; items: InboxItem[] } {

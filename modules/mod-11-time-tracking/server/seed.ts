@@ -252,6 +252,12 @@ export function seed(db: Database.Database): void {
 if (process.argv[1] && process.argv[1].endsWith('seed.ts')) {
   const { openDb } = await import('./db.js');
   const { configFromEnv } = await import('./config.js');
-  const db = openDb(configFromEnv().databasePath);
+  const { setBusinessTimeZone } = await import('./business-date.js');
+  const { readTimerSettings } = await import('./timer.js');
+  const config = configFromEnv();
+  // As the server does: the example weeks are counted back from today in this zone.
+  setBusinessTimeZone(config.businessTimeZone);
+  const db = openDb(config.databasePath);
+  setBusinessTimeZone(readTimerSettings(db).timezone);
   seed(db);
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { CalendarDay, CalendarRow, Employee, LeaveBalance, LeaveRequest, LeaveType, ShownLeaveType } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
+import { todayIso } from '../format';
 import { LeaveSettingsPanel } from './LeaveSettingsPanel';
 
 /**
@@ -36,7 +37,7 @@ function StatusBadge({ status }: { status: string }) {
 
 const fmtDays = (d: number) => (Number.isInteger(d) ? String(d) : d.toFixed(1));
 const thisYear = () => new Date().getFullYear();
-const thisMonth = () => new Date().toISOString().slice(0, 7);
+const thisMonth = () => todayIso().slice(0, 7);
 
 function shiftMonth(month: string, by: number): string {
   const [y, m] = month.split('-').map(Number) as [number, number];
