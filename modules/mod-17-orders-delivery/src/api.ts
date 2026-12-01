@@ -50,11 +50,15 @@ export const api = {
   /** Who is signed in, and what they may do (`view` / `edit` / `manage`). */
   me: () => request<Me>('/api/me'),
 
-  orders: (filter: { status?: OrderStatus; search?: string } = {}) => {
-    const q = new URLSearchParams();
+  orders: (
+    filter: { status?: OrderStatus; search?: string } = {},
+    page: { limit: number; offset: number } = { limit: 50, offset: 0 },
+    signal?: AbortSignal,
+  ) => {
+    const q = new URLSearchParams({ limit: String(page.limit), offset: String(page.offset) });
     if (filter.status) q.set('status', filter.status);
     if (filter.search) q.set('search', filter.search);
-    return request<{ orders: OrderRow[] }>(`/api/orders${q.size > 0 ? `?${q}` : ''}`);
+    return request<{ orders: OrderRow[]; total: number; limit: number; offset: number }>(`/api/orders?${q}`, { signal });
   },
   order: (id: number) => request<OrderDetail>(`/api/orders/${id}`),
   createOrder: (values: NewOrder) => request<OrderDetail>('/api/orders', send('POST', values as unknown as Record<string, unknown>)),

@@ -142,7 +142,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | --- | --- | --- |
 | `POST /api/login` · `GET /api/auth-mode` | public | sign in; which credentials apply |
 | `GET /api/me` | view | who is signed in, and their `access` |
-| `GET /api/orders` | view | list; `?status=`, `?search=` |
+| `GET /api/orders` | view | one page; `?status=`, `?search=`, `?limit=`, `?offset=` → `{orders, total, limit, offset}` |
 | `GET /api/orders/:id` · `GET /api/orders/:id/pdf` | view | detail with lines, deliveries, history; the order confirmation |
 | `POST /api/orders` | edit | confirm an order entered by hand |
 | `POST /api/orders/import-offer` | edit | `{offer_number}` — confirm an accepted MOD-13 offer (501 without `OFFERS_URL`) |
@@ -157,6 +157,14 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/delivery-notes/:number/transfer` | machine token | the delivery as a `delivery` document transfer |
 | `POST /api/delivery-notes/:number/invoiced` | machine token | `{reference, actor}` — MOD-04 took it over (idempotent) |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
+
+The order list is paged: `limit` defaults to 50, at most 200, `offset` from 0,
+and `total` counts every order the search and status match; out-of-range or
+non-integer values are a 422. The delivery status is derived in SQL from the
+delivery notes, in thousandths as `milli` compares, so the filter runs before
+the page is cut (`test/paging.test.ts`). The search is a case-insensitive
+`LIKE` on number and customer, as in the other modules — SQLite folds only
+ASCII letters, so `ö` does not find `Ö`.
 
 ## Scripts
 

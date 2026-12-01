@@ -14,6 +14,7 @@ import {
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import type { PlatformSeller } from './seller.js';
@@ -26,7 +27,7 @@ import {
   createOrder,
   DomainError,
   getDeliveryNote,
-  listOrders,
+  listOrdersPage,
   markInvoiced,
   getOrderStored,
   orderDetail,
@@ -369,7 +370,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const status = typeof req.query.status === 'string' && (ORDER_STATUSES as readonly string[]).includes(req.query.status)
       ? (req.query.status as OrderStatus)
       : undefined;
-    res.json({ orders: listOrders(db, { status, search: typeof req.query.search === 'string' ? req.query.search : undefined }) });
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listOrdersPage(db, { status, search: typeof req.query.search === 'string' ? req.query.search : undefined }, page);
+    res.json({ orders: rows, total, ...page });
   });
 
   app.post('/api/orders', async (req, res) => {

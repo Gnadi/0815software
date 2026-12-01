@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
+import type { Page, PageResult } from './paging.js';
 import { lineNetCents, milli, QTY_SCALE, totalsOf } from '../shared/money.js';
 import type {
   DeliveryNote,
@@ -185,38 +186,83 @@ function toRow(order: OrderStored, lines: OrderLine[], n: number): OrderRow {
   };
 }
 
-export function listOrders(db: Database.Database, filter: { status?: OrderStatus; search?: string } = {}): OrderRow[] {
-  const orders = db.prepare('SELECT * FROM orders ORDER BY number DESC').all() as OrderStored[];
-  const term = filter.search?.trim().toLowerCase();
-  // Three grouped reads for the whole list instead of three statements per
-  // order. A delivery counts for a line only through a note of the line's own
-  // order — the same rows deliveredByLine sums for one order.
+export interface OrderFilter {
+  status?: OrderStatus;
+  search?: string;
+}
+
+// What each line has delivered — only through a note of the line's own
+// order, the same rows deliveredByLine sums for one order.
+const DELIVERED_SQL = `SELECT dl.order_line_id, SUM(dl.quantity) AS delivered
+    FROM delivery_note_lines dl
+    JOIN delivery_notes dn ON dn.id = dl.delivery_note_id
+    JOIN order_lines ol ON ol.id = dl.order_line_id AND ol.order_id = dn.order_id`;
+
+/**
+ * `statusOf` in SQL, so the status filter runs before LIMIT: quantities are
+ * compared in thousandths, as `milli` compares them, and an order with no
+ * line short is delivered.
+ */
+const STATUS_SQL = `CASE
+    WHEN o.status = 'cancelled' THEN 'cancelled'
+    WHEN NOT EXISTS (SELECT 1 FROM order_lines l LEFT JOIN (${DELIVERED_SQL} GROUP BY dl.order_line_id) d ON d.order_line_id = l.id
+                      WHERE l.order_id = o.id AND ROUND(COALESCE(d.delivered, 0) * ${QTY_SCALE}) < ROUND(l.quantity * ${QTY_SCALE}))
+      THEN 'delivered'
+    WHEN EXISTS (SELECT 1 FROM order_lines l JOIN (${DELIVERED_SQL} GROUP BY dl.order_line_id) d ON d.order_line_id = l.id
+                  WHERE l.order_id = o.id AND ROUND(d.delivered * ${QTY_SCALE}) > 0)
+      THEN 'partially_delivered'
+    ELSE 'open' END`;
+
+function orderWhere(filter: OrderFilter): { where: string; params: Record<string, unknown> } {
+  const term = filter.search?.trim();
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
+  if (term) {
+    clauses.push("(o.number LIKE @s ESCAPE '\\' OR o.customer_name LIKE @s ESCAPE '\\')");
+    params.s = `%${term.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+  }
+  if (filter.status) {
+    clauses.push(`${STATUS_SQL} = @status`);
+    params.status = filter.status;
+  }
+  return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Rows for these orders with three grouped reads, not three per order. */
+function rowsFor(db: Database.Database, orders: OrderStored[]): OrderRow[] {
+  if (orders.length === 0) return [];
+  const ids = orders.map((o) => o.id).join(', '); // integers from the database
   const linesByOrder = new Map<number, LineStored[]>();
-  for (const line of db.prepare('SELECT * FROM order_lines ORDER BY order_id, position').all() as LineStored[]) {
-    const list = linesByOrder.get(line.order_id) ?? [];
-    list.push(line);
-    linesByOrder.set(line.order_id, list);
+  for (const line of db.prepare(`SELECT * FROM order_lines WHERE order_id IN (${ids}) ORDER BY order_id, position`).all() as LineStored[]) {
+    linesByOrder.set(line.order_id, [...(linesByOrder.get(line.order_id) ?? []), line]);
   }
   const delivered = new Map(
-    (
-      db
-        .prepare(
-          `SELECT dl.order_line_id, SUM(dl.quantity) AS delivered
-             FROM delivery_note_lines dl
-             JOIN delivery_notes dn ON dn.id = dl.delivery_note_id
-             JOIN order_lines ol ON ol.id = dl.order_line_id AND ol.order_id = dn.order_id
-            GROUP BY dl.order_line_id`,
-        )
-        .all() as { order_line_id: number; delivered: number }[]
-    ).map((r) => [r.order_line_id, r.delivered]),
+    (db.prepare(`${DELIVERED_SQL} WHERE dn.order_id IN (${ids}) GROUP BY dl.order_line_id`).all() as { order_line_id: number; delivered: number }[]).map(
+      (r) => [r.order_line_id, r.delivered],
+    ),
   );
   const notes = new Map(
-    (db.prepare('SELECT order_id, COUNT(*) AS n FROM delivery_notes GROUP BY order_id').all() as { order_id: number; n: number }[]).map((r) => [r.order_id, r.n]),
+    (db.prepare(`SELECT order_id, COUNT(*) AS n FROM delivery_notes WHERE order_id IN (${ids}) GROUP BY order_id`).all() as { order_id: number; n: number }[]).map(
+      (r) => [r.order_id, r.n],
+    ),
   );
-  return orders
-    .filter((o) => !term || o.number.toLowerCase().includes(term) || o.customer_name.toLowerCase().includes(term))
-    .map((o) => toRow(o, deriveLines(o, linesByOrder.get(o.id) ?? [], delivered), notes.get(o.id) ?? 0))
-    .filter((r) => !filter.status || r.status === filter.status);
+  return orders.map((o) => toRow(o, deriveLines(o, linesByOrder.get(o.id) ?? [], delivered), notes.get(o.id) ?? 0));
+}
+
+/** Every matching order — for the shell summary, which needs them all. */
+export function listOrders(db: Database.Database, filter: OrderFilter = {}): OrderRow[] {
+  const { where, params } = orderWhere(filter);
+  return rowsFor(db, db.prepare(`SELECT o.* FROM orders o ${where} ORDER BY o.number DESC, o.id DESC`).all(params) as OrderStored[]);
+}
+
+/** One page of the order list, and how many orders match in all. */
+export function listOrdersPage(db: Database.Database, filter: OrderFilter, page: Page): PageResult<OrderRow> {
+  const { where, params } = orderWhere(filter);
+  const orders = db
+    .prepare(`SELECT o.* FROM orders o ${where} ORDER BY o.number DESC, o.id DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit: page.limit, offset: page.offset }) as OrderStored[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM orders o ${where}`).get(params) as { total: number };
+  return { rows: rowsFor(db, orders), total };
 }
 
 export function orderDetail(db: Database.Database, id: number): OrderDetail {
