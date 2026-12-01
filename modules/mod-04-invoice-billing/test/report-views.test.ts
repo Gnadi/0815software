@@ -258,6 +258,7 @@ describe('the views exist and the migration is idempotent', () => {
       'bills',
       'credit_note_lines',
       'credit_notes',
+      'creditor_history',
       'creditors',
       'customers',
       'dunning_notices',

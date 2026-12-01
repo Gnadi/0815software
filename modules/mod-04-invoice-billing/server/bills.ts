@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type {
+  BankChangeHold,
   BillLine,
   Bill,
   BillRow,
   BillStatus,
   Creditor,
+  CreditorHistoryEntry,
+  CreditorHistoryEvent,
   CreditorRow,
   PaymentConfig,
   PaymentRunDetail,
@@ -33,7 +36,7 @@ import {
 } from '../shared/sepa.js';
 import { buildEactRemittance } from '../shared/eact.js';
 import { finanzamtFor } from '../shared/finanzamt.js';
-import { DomainError, likeTerm, nowIso, todayIso } from './invoices.js';
+import { addDays, DomainError, likeTerm, nowIso, todayIso } from './invoices.js';
 import type { SellerConfig } from './config.js';
 import { billMatches } from './bill-match.js';
 import type { Page, PageResult } from './paging.js';
@@ -101,6 +104,7 @@ export function listCreditors(db: Database.Database, search?: string): CreditorR
       ...row,
       open_cents: row.open_cents ?? 0,
       finanzamt: office === null ? null : { office: office.office, name: office.name },
+      bank_hold: bankChangeHold(db, row.id),
     };
   });
 }
@@ -246,6 +250,24 @@ export interface CreditorInput {
 }
 
 /**
+ * How long a creditor's new bank account keeps its bills out of payment runs
+ * unless a second person confirms it.
+ *
+ * Payment redirection — "we have changed banks, please pay into…" — is the
+ * fraud a payables screen exists to stop, whether the letter comes from
+ * outside or the edit from inside. The money leaves on the next run and is
+ * gone within a day; two weeks is long enough for the real supplier to chase
+ * an invoice nobody paid, which is how such a change is usually discovered.
+ * A second person who checked the change (by phone, on a number already on
+ * file) lifts it at once.
+ */
+export const BANK_CHANGE_HOLD_DAYS = 14;
+
+/** The fields whose history is kept, and the two that move money. */
+const CREDITOR_FIELDS = ['name', 'iban', 'bic', 'note'] as const;
+const BANK_FIELDS: readonly string[] = ['iban', 'bic'];
+
+/**
  * Validate a creditor as strictly as the bank will, and normalize what it
  * stores. The IBAN check is the whole point of the function: it is the last
  * moment a typo is free.
@@ -269,40 +291,179 @@ function checkCreditor(input: CreditorInput): CreditorInput {
   return { name, iban, bic, note: input.note };
 }
 
-export function createCreditor(db: Database.Database, input: CreditorInput): number {
-  const value = checkCreditor(input);
-  const info = db
-    .prepare('INSERT INTO creditors (name, iban, bic, note, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(value.name, value.iban, value.bic, value.note, nowIso());
-  return Number(info.lastInsertRowid);
+/**
+ * Append what changed to `creditor_history`, one row per field, in the
+ * caller's transaction — so there is no stored creditor without the record of
+ * who made it so.
+ */
+function recordCreditorHistory(
+  db: Database.Database,
+  creditorId: number,
+  event: CreditorHistoryEvent,
+  before: Partial<CreditorInput>,
+  after: Partial<CreditorInput>,
+  actor: string,
+): string[] {
+  const at = nowIso();
+  const insert = db.prepare(
+    `INSERT INTO creditor_history (creditor_id, event, field, old_value, new_value, actor, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const changed: string[] = [];
+  for (const field of CREDITOR_FIELDS) {
+    if (!(field in after)) continue;
+    const old = before[field] ?? null;
+    const next = after[field] ?? null;
+    if (old === next) continue;
+    insert.run(creditorId, event, field, old, next, actor, at);
+    changed.push(field);
+  }
+  return changed;
 }
 
-export function updateCreditor(db: Database.Database, id: number, input: CreditorInput): void {
-  getCreditor(db, id);
+export function createCreditor(db: Database.Database, input: CreditorInput, actor: string): number {
   const value = checkCreditor(input);
-  db.prepare('UPDATE creditors SET name = ?, iban = ?, bic = ?, note = ? WHERE id = ?').run(
-    value.name,
-    value.iban,
-    value.bic,
-    value.note,
-    id,
-  );
+  return db.transaction((): number => {
+    const info = db
+      .prepare('INSERT INTO creditors (name, iban, bic, note, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(value.name, value.iban, value.bic, value.note, nowIso());
+    const id = Number(info.lastInsertRowid);
+    recordCreditorHistory(db, id, 'created', {}, value, actor);
+    return id;
+  })();
+}
+
+/**
+ * Change a creditor's name and note. The bank account is NOT changed here: an
+ * `iban` or `bic` that differs from the stored one is refused, because that
+ * change needs `manage` and a route of its own (`changeCreditorBankAccount`).
+ * Sending the stored values back — what a form does — is fine.
+ */
+export function updateCreditor(
+  db: Database.Database,
+  id: number,
+  input: { name: string; note: string | null; iban?: string; bic?: string | null },
+  actor: string,
+): string[] {
+  const current = getCreditor(db, id);
+  const value = checkCreditor({
+    name: input.name,
+    note: input.note,
+    iban: input.iban ?? current.iban,
+    bic: input.bic === undefined ? current.bic : input.bic,
+  });
+  const moved = BANK_FIELDS.filter((field) => value[field as 'iban' | 'bic'] !== current[field as 'iban' | 'bic']);
+  if (moved.length > 0) {
+    throw new DomainError(
+      422,
+      'The bank account is changed on its own, by someone who may manage payables',
+      moved.map((field) => ({ field, message: `use PUT /api/creditors/${id}/bank-account to change the ${field.toUpperCase()}` })),
+    );
+  }
+  return db.transaction((): string[] => {
+    db.prepare('UPDATE creditors SET name = ?, note = ? WHERE id = ?').run(value.name, value.note, id);
+    return recordCreditorHistory(db, id, 'changed', current, { name: value.name, note: value.note }, actor);
+  })();
+}
+
+/**
+ * Point a creditor's payments at another account — the change payment fraud
+ * is made of. `server/access.ts` reserves the route for `manage`; here the
+ * change is recorded, field by field, in the same transaction, and from then
+ * on `bankChangeHold` keeps the creditor's bills out of payment runs until a
+ * second person confirms or BANK_CHANGE_HOLD_DAYS pass.
+ */
+export function changeCreditorBankAccount(
+  db: Database.Database,
+  id: number,
+  input: { iban: string; bic: string | null },
+  actor: string,
+): string[] {
+  const current = getCreditor(db, id);
+  const value = checkCreditor({ name: current.name, note: current.note, iban: input.iban, bic: input.bic });
+  return db.transaction((): string[] => {
+    db.prepare('UPDATE creditors SET iban = ?, bic = ? WHERE id = ?').run(value.iban, value.bic, id);
+    return recordCreditorHistory(db, id, 'changed', current, { iban: value.iban, bic: value.bic }, actor);
+  })();
+}
+
+/**
+ * Whether the creditor's bank account changed recently enough, and without a
+ * second person's confirmation, that its bills must not be paid yet. Derived
+ * from the history at read time; nothing about the hold is stored.
+ */
+export function bankChangeHold(db: Database.Database, creditorId: number, today = todayIso()): BankChangeHold | null {
+  const change = db
+    .prepare(
+      `SELECT id, actor, at FROM creditor_history
+       WHERE creditor_id = ? AND event = 'changed' AND field IN ('iban', 'bic')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(creditorId) as { id: number; actor: string; at: string } | undefined;
+  if (change === undefined) return null;
+  const heldUntil = addDays(change.at.slice(0, 10), BANK_CHANGE_HOLD_DAYS);
+  if (today >= heldUntil) return null;
+  const confirmed = db
+    .prepare(
+      `SELECT 1 FROM creditor_history
+       WHERE creditor_id = ? AND event = 'confirmed' AND id > ? AND actor <> ?`,
+    )
+    .get(creditorId, change.id, change.actor);
+  if (confirmed !== undefined) return null;
+  return { changed_at: change.at, changed_by: change.actor, held_until: heldUntil };
+}
+
+/**
+ * A second person vouches for the new account, lifting the hold. Refused for
+ * the person who made the change — the point is that two people looked — and
+ * when there is nothing to confirm.
+ */
+export function confirmCreditorBankAccount(db: Database.Database, id: number, actor: string, today = todayIso()): void {
+  const current = getCreditor(db, id);
+  const hold = bankChangeHold(db, id, today);
+  if (hold === null) throw new DomainError(409, 'This bank account has no unconfirmed change');
+  if (hold.changed_by === actor) {
+    throw new DomainError(409, 'The person who changed the bank account cannot also confirm it — ask a colleague');
+  }
+  db.prepare(
+    `INSERT INTO creditor_history (creditor_id, event, field, old_value, new_value, actor, at)
+     VALUES (?, 'confirmed', 'iban', NULL, ?, ?, ?)`,
+  ).run(id, current.iban, actor, nowIso());
+}
+
+/** A creditor with what a screen needs to warn about it. */
+export function creditorDetail(db: Database.Database, id: number, today = todayIso()): Creditor & { bank_hold: BankChangeHold | null } {
+  return { ...getCreditor(db, id), bank_hold: bankChangeHold(db, id, today) };
+}
+
+/** Every change ever made to a creditor, newest first. Append-only. */
+export function creditorHistory(db: Database.Database, id: number): CreditorHistoryEntry[] {
+  getCreditor(db, id);
+  return db
+    .prepare('SELECT * FROM creditor_history WHERE creditor_id = ? ORDER BY id DESC')
+    .all(id) as CreditorHistoryEntry[];
 }
 
 /**
  * Delete a creditor, but only one nothing points at. A creditor with bills is
  * part of the payment history — the run items keep their own frozen copy of
- * the name and IBAN, but the bills would lose theirs.
+ * the name and IBAN, but the bills would lose theirs. Its history stays.
  */
-export function deleteCreditor(db: Database.Database, id: number): void {
-  getCreditor(db, id);
+export function deleteCreditor(db: Database.Database, id: number, actor: string): void {
+  const current = getCreditor(db, id);
   const { count } = db.prepare('SELECT COUNT(*) AS count FROM bills WHERE creditor_id = ?').get(id) as {
     count: number;
   };
   if (count > 0) {
     throw new DomainError(409, `This creditor has ${count} bill(s) — they would lose their payee`);
   }
-  db.prepare('DELETE FROM creditors WHERE id = ?').run(id);
+  db.transaction(() => {
+    db.prepare(
+      `INSERT INTO creditor_history (creditor_id, event, field, old_value, new_value, actor, at)
+       VALUES (?, 'deleted', 'name', ?, NULL, ?, ?)`,
+    ).run(id, current.name, actor, nowIso());
+    db.prepare('DELETE FROM creditors WHERE id = ?').run(id);
+  })();
 }
 
 // ── Bills ─────────────────────────────────────────────────────────────
@@ -671,6 +832,22 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
       `Only open bills can be paid — ${notPayable
         .map((b) => `${b.reference} is ${b.status}`)
         .join(', ')}`,
+    );
+  }
+  // A creditor whose account was just changed is not paid until a second
+  // person confirms it — or the hold runs out (bankChangeHold). Refused, not
+  // skipped: a run silently shorter than the selection is a supplier nobody
+  // paid and nobody noticed.
+  const redirected = bills.filter((b) => bankChangeHold(db, b.creditor_id, today) !== null);
+  if (redirected.length > 0) {
+    throw new DomainError(
+      409,
+      `New bank account not yet confirmed — ${redirected
+        .map((b) => {
+          const hold = bankChangeHold(db, b.creditor_id, today)!;
+          return `${b.reference} (${b.creditor_name}): changed by ${hold.changed_by} on ${hold.changed_at.slice(0, 10)}, held until ${hold.held_until}`;
+        })
+        .join('; ')}. A second person confirms it on the creditor.`,
     );
   }
   if (input.matchRequired) {

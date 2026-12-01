@@ -4,6 +4,7 @@ import type {
   BillReadingSettings,
   BillRow,
   Creditor,
+  CreditorHistoryEntry,
   CreditorRow,
   Customer,
   FieldError,
@@ -239,6 +240,12 @@ export const api = {
   updateCreditor: (id: number, values: Record<string, unknown>) =>
     request<Creditor>(`/api/creditors/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
   deleteCreditor: (id: number) => request<{ ok: true }>(`/api/creditors/${id}`, { method: 'DELETE' }),
+  creditorHistory: (id: number) => request<{ history: CreditorHistoryEntry[] }>(`/api/creditors/${id}/history`),
+  /** Repoint where the creditor is paid — `manage` only, and held until a second person confirms. */
+  changeCreditorBankAccount: (id: number, values: { iban: string; bic: string | null }) =>
+    request<CreditorRow>(`/api/creditors/${id}/bank-account`, { method: 'PUT', body: JSON.stringify(values) }),
+  confirmCreditorBankAccount: (id: number) =>
+    request<CreditorRow>(`/api/creditors/${id}/bank-account/confirm`, post({})),
 
   bills: (params: URLSearchParams, signal?: AbortSignal) =>
     request<{ bills: BillRow[]; total: number; limit: number; offset: number; totals: PayablesTotals; today: string }>(`/api/bills?${params}`, { signal }),

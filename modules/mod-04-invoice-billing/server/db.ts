@@ -97,6 +97,28 @@ export function openDb(path: string): Database.Database {
       created_at TEXT NOT NULL
     );
 
+    -- Every change to a creditor, one row per field, written in the same
+    -- transaction as the change and never updated or deleted — it outlives
+    -- the creditor. An IBAN repointed to someone else's account is the
+    -- payment fraud this module can do most to stop; this is who did it, and
+    -- what it was before. 'confirmed' is a second person vouching for a new
+    -- account (server/bills.ts, bankChangeHold).
+    CREATE TABLE IF NOT EXISTS creditor_history (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      creditor_id INTEGER NOT NULL,
+      event       TEXT    NOT NULL CHECK (event IN ('created', 'changed', 'confirmed', 'deleted')),
+      field       TEXT    NOT NULL CHECK (field IN ('name', 'iban', 'bic', 'note')),
+      old_value   TEXT,
+      new_value   TEXT,
+      actor       TEXT    NOT NULL,
+      at          TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_creditor_history_creditor ON creditor_history (creditor_id);
+    CREATE TRIGGER IF NOT EXISTS creditor_history_no_update BEFORE UPDATE ON creditor_history
+      BEGIN SELECT RAISE(ABORT, 'creditor_history is append-only'); END;
+    CREATE TRIGGER IF NOT EXISTS creditor_history_no_delete BEFORE DELETE ON creditor_history
+      BEGIN SELECT RAISE(ABORT, 'creditor_history is append-only'); END;
+
     CREATE TABLE IF NOT EXISTS bills (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       creditor_id  INTEGER NOT NULL REFERENCES creditors(id),
