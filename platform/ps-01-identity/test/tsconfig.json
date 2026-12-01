@@ -5,7 +5,11 @@
   // `astro/tsconfigs/strict` and fails in CI, where the root is not installed.
   // This file gives the tests a config of their own, as deploy/tsconfig.json
   // does for that package.
+  //
+  // `rootDir` is the repository's `platform/` folder, not this package: the
+  // contract suite imports `platform/clients/src` directly so that drift in the
+  // client surface fails here, and a rootDir of `..` refused those files.
   "extends": "../tsconfig.json",
-  "compilerOptions": { "noEmit": true, "rootDir": ".." },
+  "compilerOptions": { "noEmit": true, "rootDir": "../.." },
   "include": ["."]
 }
