@@ -21,7 +21,7 @@ let app: Express;
 beforeEach(async () => {
   db = openDb(':memory:');
   await seed(db);
-  app = createApp({ db, session, selfBaseUrl: SELF });
+  app = createApp({ db, session, selfBaseUrl: SELF, allowMockIdp: true });
 });
 
 /** Drive the offline mock IdP end to end and return the callback response. */

@@ -13,8 +13,8 @@ export interface ServerConfig {
   throttle: ThrottleConfig;
   /**
    * Whether an unconfigured provider may use the offline mock IdP, which
-   * resolves an identity WITHOUT any credential. Development only: off in
-   * production unless the operator sets OAUTH_ALLOW_MOCK=true deliberately.
+   * resolves an identity WITHOUT any credential. Off unless OAUTH_MOCK=true,
+   * and refused outright in production — see `mockIdpFromEnv`.
    */
   allowMockIdp: boolean;
   /** Extra origins a post-login `redirect_uri` may point at. */
@@ -71,6 +71,30 @@ function numberFromEnv(
   return value;
 }
 
+/**
+ * Read OAUTH_MOCK: the offline mock IdP, on only when asked for by name.
+ *
+ * It used to be on whenever NODE_ENV was not `production`, which made the
+ * difference between "anyone who can reach the authorize URL becomes a member
+ * of any organization" and a closed door one variable that compose files,
+ * staging boxes and hand-started containers routinely leave unset. A demo
+ * that wants the offline flow says so; nothing else gets it.
+ *
+ * In production it is not a choice at all: the process refuses to start, as it
+ * does on a default secret (`guard.ts`), rather than booting with a door that
+ * needs no key.
+ */
+export function mockIdpFromEnv(env: NodeJS.ProcessEnv): boolean {
+  const on = env.OAUTH_MOCK === 'true';
+  if (on && env.NODE_ENV === 'production') {
+    throw new Error(
+      'refusing to start in production with OAUTH_MOCK=true — the mock IdP signs anyone in without a credential. ' +
+        'Configure a real provider (OAUTH_<PROVIDER>_CLIENT_ID/_SECRET) instead.',
+    );
+  }
+  return on;
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const port = numberFromEnv('PORT', env.PORT, 4001, 1, 65535);
@@ -85,8 +109,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     oauth: oauthConfigFromEnv(env),
     throttle: throttleConfigFromEnv(env),
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
-    allowMockIdp:
-      env.OAUTH_ALLOW_MOCK !== undefined ? env.OAUTH_ALLOW_MOCK === 'true' : env.NODE_ENV !== 'production',
+    allowMockIdp: mockIdpFromEnv(env),
     notify: env.NOTIFICATION_URL
       ? { url: env.NOTIFICATION_URL, serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token' }
       : null,

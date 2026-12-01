@@ -92,8 +92,8 @@ export interface AppOptions {
   /**
    * Whether an UNCONFIGURED provider may fall back to the offline mock IdP.
    * The mock resolves an identity with no credential at all, so it is a
-   * development affordance only: `index.ts` turns it off in production.
-   * Defaults to true so tests and `npm run dev:api` work out of the box.
+   * development affordance only, and off unless asked for (`OAUTH_MOCK=true`,
+   * which production refuses to boot with — `config.ts`).
    */
   allowMockIdp?: boolean;
   /**
@@ -141,7 +141,7 @@ export function createApp({
   session,
   oauth = {},
   selfBaseUrl = `http://localhost:4001`,
-  allowMockIdp = true,
+  allowMockIdp = false,
   redirectAllowlist = [],
   autoProvisionOrgs = [],
   now = Date.now,

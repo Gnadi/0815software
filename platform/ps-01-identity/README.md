@@ -82,7 +82,7 @@ foreign tenant) · **409** (conflict).
 | `POST /api/login` | `{org_slug,email,password,otp?}` → `{token,user}` + session cookie. Repeated failures against one account slow every further attempt down (no lockout — see `server/throttle.ts`). |
 | `POST /api/login/mfa` | `{mfa_ticket,otp}` → `{token,user}`: the second half of a provider sign-in on an account with a second factor. |
 | `POST /api/logout` | Clear the session cookie. |
-| `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or the mock IdP). `?redirect_uri=` must be same-site or allowlisted. |
+| `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or, only with `OAUTH_MOCK=true`, the offline mock IdP — production refuses to boot with it). `?redirect_uri=` must be same-site or allowlisted. |
 | `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, links it to the account with that email, issues a session. Only an address the provider **verified** is taken (Google/OIDC `email_verified: true`; GitHub's primary verified `/user/emails` entry, never `login`; Microsoft only on a named tenant — `OAUTH_MICROSOFT_TENANT`, boot refuses `common`/`organizations`/`consumers`). An unknown identity is refused (403) unless its org is listed in `OAUTH_AUTO_PROVISION_ORGS`, where it becomes a new `member`. The mock IdP always provisions. |
 | `GET /api/directory/holders` | **Machine route**, `X-Service-Token` = `SERVICE_TOKEN` (401 missing, 403 wrong). `?org_slug=&permission=` → `{holders: [email…]}`: active accounts holding the permission, with the same implication `tokens/verify` applies. |
 

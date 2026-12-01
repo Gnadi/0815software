@@ -130,6 +130,21 @@ describe('the production boot guard refuses an unusable secret', () => {
     const res = await boot({ NODE_ENV: 'production', SESSION_SECRET: 'change-me', PORT }, false);
     expect(res.stderr).toMatch(/openssl rand -hex 32/);
   }, 40_000);
+
+  it('refuses the mock IdP, even with every secret real', async () => {
+    const res = await boot(
+      {
+        NODE_ENV: 'production',
+        SESSION_SECRET: 'a'.repeat(64),
+        SERVICE_TOKEN: 'c'.repeat(64),
+        OAUTH_MOCK: 'true',
+        PORT: String(await freePort()),
+      },
+      false,
+    );
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toMatch(/refusing to start in production with OAUTH_MOCK=true/);
+  }, 40_000);
 });
 
 describe('a correctly configured boot', () => {
@@ -145,7 +160,6 @@ describe('a correctly configured boot', () => {
         NODE_ENV: 'production',
         SESSION_SECRET: 'a'.repeat(64),
         SERVICE_TOKEN: 'c'.repeat(64),
-        OAUTH_ALLOW_MOCK: 'false',
         PORT: String(port),
       },
       true,
@@ -165,8 +179,8 @@ describe('a correctly configured boot', () => {
   }, 40_000);
 
   it('warns out loud when the offline mock IdP is left enabled', async () => {
-    // Development posture: no NODE_ENV, so the mock is on and the guard is off.
-    const res = await boot({ SESSION_SECRET: 'b'.repeat(64), PORT: String(await freePort()) }, true);
+    // Development posture: asked for by name, and no NODE_ENV, so the guard is off.
+    const res = await boot({ SESSION_SECRET: 'b'.repeat(64), OAUTH_MOCK: 'true', PORT: String(await freePort()) }, true);
     expect(res.stderr).toMatch(/mock IdP is enabled/);
     expect(res.stderr).toMatch(/without any credential/);
   }, 40_000);

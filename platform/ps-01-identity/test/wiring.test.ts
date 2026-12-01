@@ -26,18 +26,22 @@ describe('cookie and mock-IdP posture follow NODE_ENV unless told otherwise', ()
     expect(configFromEnv({ NODE_ENV: 'production', COOKIE_SECURE: 'false' }).session.secureCookie).toBe(false);
   });
 
-  it('turns the mock IdP off in production and on outside it', () => {
-    // The mock resolves an identity with NO credential, so this default is the
-    // difference between a demo affordance and an open door.
+  it('keeps the mock IdP off unless OAUTH_MOCK=true asks for it, in any environment', () => {
+    // The mock resolves an identity with NO credential: an unset NODE_ENV on a
+    // staging box must not be what opens it.
+    expect(configFromEnv({}).allowMockIdp).toBe(false);
+    expect(configFromEnv({ NODE_ENV: 'development' }).allowMockIdp).toBe(false);
     expect(configFromEnv({ NODE_ENV: 'production' }).allowMockIdp).toBe(false);
-    expect(configFromEnv({}).allowMockIdp).toBe(true);
+    expect(configFromEnv({ OAUTH_MOCK: 'true' }).allowMockIdp).toBe(true);
+    // Anything that is not the literal "true" is off — a typo does not open it.
+    expect(configFromEnv({ OAUTH_MOCK: 'yes' }).allowMockIdp).toBe(false);
+    // The old name no longer means anything.
+    expect(configFromEnv({ OAUTH_ALLOW_MOCK: 'true' }).allowMockIdp).toBe(false);
   });
 
-  it('lets OAUTH_ALLOW_MOCK override it, deliberately, in both directions', () => {
-    expect(configFromEnv({ NODE_ENV: 'production', OAUTH_ALLOW_MOCK: 'true' }).allowMockIdp).toBe(true);
-    expect(configFromEnv({ OAUTH_ALLOW_MOCK: 'false' }).allowMockIdp).toBe(false);
-    // Anything that is not the literal "true" is off — a typo does not open it.
-    expect(configFromEnv({ NODE_ENV: 'production', OAUTH_ALLOW_MOCK: 'yes' }).allowMockIdp).toBe(false);
+  it('refuses to configure production with the mock IdP on', () => {
+    expect(() => configFromEnv({ NODE_ENV: 'production', OAUTH_MOCK: 'true' })).toThrow(/OAUTH_MOCK=true/);
+    expect(() => configFromEnv({ NODE_ENV: 'production', OAUTH_MOCK: 'false' })).not.toThrow();
   });
 
   it('reads the redirect allowlist as a trimmed, empty-free list', () => {

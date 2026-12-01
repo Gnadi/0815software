@@ -23,7 +23,7 @@ beforeEach(async () => {
   await seed(db);
   clock = Date.parse('2026-11-07T09:00:00Z');
   sent = [];
-  app = createApp({ db, session, now: () => clock, sleep: async () => {}, securityNotify: (e) => void sent.push(e) });
+  app = createApp({ db, session, allowMockIdp: true, now: () => clock, sleep: async () => {}, securityNotify: (e) => void sent.push(e) });
 });
 
 const login = (email: string, password: string, extra: Record<string, unknown> = {}) =>

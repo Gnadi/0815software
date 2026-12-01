@@ -27,7 +27,7 @@ beforeEach(async () => {
 });
 
 const appWith = (opts: Parameters<typeof createApp>[0] extends infer T ? Partial<T> : never): Express =>
-  createApp({ db, session, selfBaseUrl: SELF, ...opts });
+  createApp({ db, session, selfBaseUrl: SELF, allowMockIdp: true, ...opts });
 
 describe('mock IdP', () => {
   it('is refused when disabled, for both authorize and callback', async () => {
@@ -38,7 +38,7 @@ describe('mock IdP', () => {
     expect((db.prepare('SELECT COUNT(*) AS n FROM oauth_states').get() as { n: number }).n).toBe(0);
   });
 
-  it('still works when explicitly enabled (the dev default)', async () => {
+  it('works only when explicitly enabled', async () => {
     const app = appWith({ allowMockIdp: true });
     const authorize = await request(app).get('/api/oauth/google/authorize?org_slug=acme').redirects(0);
     expect(authorize.status).toBe(302);
@@ -93,7 +93,7 @@ describe('redirect_uri allowlist', () => {
 describe('OAuth state lifetime', () => {
   it('refuses a state older than the TTL and clears it', async () => {
     let clock = Date.parse('2026-01-01T00:00:00Z');
-    const app = createApp({ db, session, selfBaseUrl: SELF, now: () => clock });
+    const app = createApp({ db, session, selfBaseUrl: SELF, allowMockIdp: true, now: () => clock });
     const authorize = await request(app).get('/api/oauth/google/authorize?org_slug=acme').redirects(0);
     const q = new URLSearchParams((authorize.headers['location'] as string).split('?')[1]);
 

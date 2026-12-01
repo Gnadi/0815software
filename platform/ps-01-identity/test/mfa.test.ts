@@ -21,7 +21,7 @@ beforeEach(async () => {
   await seed(db);
   clock = Date.parse('2026-11-07T09:00:00Z');
   slept = [];
-  app = createApp({ db, session, now: () => clock, sleep: async (ms) => void slept.push(ms) });
+  app = createApp({ db, session, allowMockIdp: true, now: () => clock, sleep: async (ms) => void slept.push(ms) });
 });
 
 /** The code an authenticator app shows right now — `offset` steps away. */

@@ -15,7 +15,7 @@ let db: Database.Database;
 beforeAll(async () => {
   db = openDb(':memory:');
   await seed(db);
-  app = createApp({ db, session });
+  app = createApp({ db, session, allowMockIdp: true });
 });
 
 interface Login {

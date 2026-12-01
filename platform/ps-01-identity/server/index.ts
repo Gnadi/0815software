@@ -43,7 +43,7 @@ app.listen(config.port, () => {
   if (config.allowMockIdp) {
     console.warn(
       '[ps-01] WARNING: the offline mock IdP is enabled — an unconfigured OAuth provider issues sessions ' +
-        'without any credential. Configure a provider (or set OAUTH_ALLOW_MOCK=false) before exposing this.',
+        'without any credential. Configure a provider and unset OAUTH_MOCK before exposing this.',
     );
   }
 });
