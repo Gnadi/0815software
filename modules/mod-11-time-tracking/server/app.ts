@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import { weekStartOf } from '../shared/time.js';
@@ -81,7 +82,7 @@ import {
   holidaysOf,
   leaveSettingsStamp,
   listEntitlements,
-  listRequests,
+  listRequestsPage,
   readLeaveSettings,
   requestEvents,
   validateLeaveSettings,
@@ -689,14 +690,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.get('/api/leave/requests', (req, res) => {
     const status = typeof req.query.status === 'string' && (LEAVE_STATUSES as readonly string[]).includes(req.query.status) ? (req.query.status as LeaveStatus) : undefined;
-    res.json({
-      requests: listRequests(db, viewerOf(res), {
-        employeeId: optInt(req.query.employee_id),
-        year: optInt(req.query.year),
-        status,
-        toDecide: req.query.to_decide === '1',
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const filter = { employeeId: optInt(req.query.employee_id), year: optInt(req.query.year), status, toDecide: req.query.to_decide === '1' };
+    res.json({ ...listRequestsPage(db, viewerOf(res), filter, page), ...page });
   });
 
   app.post('/api/leave/requests', (req, res) => {
@@ -1151,7 +1148,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Trips ───────────────────────────────────────────────────────────
   app.get('/api/expenses/trips', (req, res) => {
-    res.json({ trips: listTrips(db, viewerOf(res), itemFilter(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listTrips(db, viewerOf(res), itemFilter(req), page), ...page });
   });
   app.post('/api/expenses/trips', (req, res) => {
     const viewer = viewerOf(res);
@@ -1172,7 +1171,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Mileage ─────────────────────────────────────────────────────────
   app.get('/api/expenses/mileage', (req, res) => {
-    res.json({ mileage: listMileage(db, viewerOf(res), itemFilter(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listMileage(db, viewerOf(res), itemFilter(req), page), ...page });
   });
   app.post('/api/expenses/mileage', (req, res) => {
     const viewer = viewerOf(res);
@@ -1193,7 +1194,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Receipts ────────────────────────────────────────────────────────
   app.get('/api/expenses/receipts', (req, res) => {
-    res.json({ receipts: listReceipts(db, viewerOf(res), itemFilter(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listReceipts(db, viewerOf(res), itemFilter(req), page), ...page });
   });
   app.post('/api/expenses/receipts', (req, res) => {
     const viewer = viewerOf(res);
@@ -1260,7 +1263,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // ── Claims ──────────────────────────────────────────────────────────
   app.get('/api/expenses/claims', (req, res) => {
     const status = typeof req.query.status === 'string' && (CLAIM_STATUSES as readonly string[]).includes(req.query.status) ? (req.query.status as ClaimStatus) : undefined;
-    res.json({ claims: listClaims(db, viewerOf(res), { employeeId: optInt(req.query.employee_id), status, toDecide: req.query.to_decide === '1' }) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listClaims(db, viewerOf(res), { employeeId: optInt(req.query.employee_id), status, toDecide: req.query.to_decide === '1' }, page), ...page });
   });
 
   app.post('/api/expenses/claims', async (req, res) => {

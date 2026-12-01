@@ -93,7 +93,7 @@ function tasksOf(db: Database.Database, projectId: number): Task[] {
   return rows.map(toTask);
 }
 
-function toProject(db: Database.Database, row: ProjectStored): Project {
+function toProjectHead(row: ProjectStored): Omit<Project, 'entry_count' | 'tasks'> {
   return {
     id: row.id,
     name: row.name,
@@ -103,6 +103,12 @@ function toProject(db: Database.Database, row: ProjectStored): Project {
     active: row.active === 1,
     created_at: row.created_at,
     budget_minutes: row.budget_minutes,
+  };
+}
+
+function toProject(db: Database.Database, row: ProjectStored): Project {
+  return {
+    ...toProjectHead(row),
     entry_count: (
       db.prepare('SELECT COUNT(*) AS n FROM time_entries WHERE project_id = ?').get(row.id) as {
         n: number;
@@ -120,11 +126,23 @@ export function getProject(db: Database.Database, id: number): Project {
   return toProject(db, row);
 }
 
+/**
+ * Every project with its tasks and entry count. Three queries whatever the
+ * number of projects — `toProject` would take two per project, and this list
+ * feeds every picker and the shell summary.
+ */
 export function listProjects(db: Database.Database, includeArchived = true): Project[] {
-  const rows = db
-    .prepare(`SELECT * FROM projects ${includeArchived ? '' : 'WHERE active = 1'} ORDER BY active DESC, name`)
-    .all() as ProjectStored[];
-  return rows.map((r) => toProject(db, r));
+  const where = includeArchived ? '' : 'WHERE active = 1';
+  const rows = db.prepare(`SELECT * FROM projects ${where} ORDER BY active DESC, name`).all() as ProjectStored[];
+  const counts = new Map(
+    (db.prepare('SELECT project_id, COUNT(*) AS n FROM time_entries GROUP BY project_id').all() as { project_id: number; n: number }[]).map((r) => [r.project_id, r.n]),
+  );
+  const tasks = new Map<number, Task[]>();
+  const taskRows = db
+    .prepare(`${TASK_SELECT} WHERE t.project_id IN (SELECT id FROM projects ${where}) ORDER BY t.name`)
+    .all() as TaskStored[];
+  for (const t of taskRows) tasks.set(t.project_id, [...(tasks.get(t.project_id) ?? []), toTask(t)]);
+  return rows.map((row) => ({ ...toProjectHead(row), entry_count: counts.get(row.id) ?? 0, tasks: tasks.get(row.id) ?? [] }));
 }
 
 export interface ProjectInput {
@@ -254,9 +272,36 @@ export function getEmployee(db: Database.Database, id: number): Employee {
   return toEmployee(db, row);
 }
 
+/**
+ * Every employee with today's schedule and entry count — three queries in
+ * all, not two per person. The schedule is the newest one in force today,
+ * as in `toEmployee` (UNIQUE (employee_id, valid_from) leaves no tie).
+ */
 export function listEmployees(db: Database.Database): Employee[] {
   const rows = db.prepare('SELECT * FROM employees ORDER BY name').all() as EmployeeStored[];
-  return rows.map((r) => toEmployee(db, r));
+  const today = todayIso();
+  const schedules = new Map(
+    (
+      db
+        .prepare(
+          `SELECT s.employee_id, s.work_days, s.weekly_minutes FROM work_schedules s
+            WHERE s.valid_from = (SELECT MAX(x.valid_from) FROM work_schedules x WHERE x.employee_id = s.employee_id AND x.valid_from <= ?)`,
+        )
+        .all(today) as { employee_id: number; work_days: string; weekly_minutes: number | null }[]
+    ).map((s) => [s.employee_id, s]),
+  );
+  const counts = new Map(
+    (db.prepare('SELECT employee_id, COUNT(*) AS n FROM time_entries GROUP BY employee_id').all() as { employee_id: number; n: number }[]).map((r) => [r.employee_id, r.n]),
+  );
+  return rows.map((row) => {
+    const schedule = schedules.get(row.id);
+    return {
+      ...row,
+      work_days: schedule?.work_days ?? '12345',
+      weekly_minutes: schedule?.weekly_minutes ?? null,
+      entry_count: counts.get(row.id) ?? 0,
+    };
+  });
 }
 
 export interface EmployeeInput {

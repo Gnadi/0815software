@@ -1,4 +1,5 @@
 import type { AccessLevel } from './access';
+import type { PageRequest } from './paging';
 import type {
   BoardTask,
   CalendarDay,
@@ -86,6 +87,22 @@ export interface SummaryResponse {
  */
 export type AuthMode = { sso: false } | { sso: true; org: string };
 
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
+
+/**
+ * The largest page: for work lists a person acts on as a whole — what waits
+ * for a decision, one's own unclaimed items, one's absences in a year. They
+ * stay well under it; a screen says so when one does not.
+ */
+export const WORKLIST: PageRequest = { limit: 200, offset: 0 };
+
 export const api = {
   login: (username: string, password: string, otp?: string) =>
     request<{ ok: true; recovery_codes?: string[] }>('/api/login', post({ username, password, ...(otp ? { otp } : {}) })),
@@ -130,12 +147,12 @@ export const api = {
     request<SummaryResponse>(`/api/summary?from=${from}&to=${to}`),
   exportProfiles: () => request<{ profiles: ExportProfileInfo[] }>('/api/export/profiles'),
 
-  leaveRequests: (query: { year?: number; employee_id?: number; to_decide?: boolean }) => {
-    const params = new URLSearchParams();
+  leaveRequests: (query: { year?: number; employee_id?: number; to_decide?: boolean }, page: PageRequest = WORKLIST) => {
+    const params = pageQuery(page);
     if (query.year) params.set('year', String(query.year));
     if (query.employee_id) params.set('employee_id', String(query.employee_id));
     if (query.to_decide) params.set('to_decide', '1');
-    return request<{ requests: LeaveRequest[] }>(`/api/leave/requests?${params.toString()}`);
+    return request<Paged<{ requests: LeaveRequest[] }>>(`/api/leave/requests?${params.toString()}`);
   },
   requestLeave: (v: Record<string, unknown>) => request<LeaveRequest>('/api/leave/requests', post(v)),
   approveLeave: (id: number, note: string | null) => request<LeaveRequest>(`/api/leave/requests/${id}/approve`, post({ note })),
@@ -175,25 +192,25 @@ export const api = {
   ratesInForce: (date?: string) => request<RatesInForce>(`/api/expenses/rates/in-force${date ? `?date=${date}` : ''}`),
   expenseRates: (kind?: string) => request<{ rates: ExpenseRate[] }>(`/api/expenses/rates${kind ? `?kind=${kind}` : ''}`),
   addExpenseRate: (v: Record<string, unknown>) => request<ExpenseRate>('/api/expenses/rates', post(v)),
-  trips: (q: ItemQuery = {}) => request<{ trips: ExpenseTrip[] }>(`/api/expenses/trips?${itemQuery(q)}`),
+  trips: (q: ItemQuery = {}, page: PageRequest = WORKLIST) => request<Paged<{ trips: ExpenseTrip[] }>>(`/api/expenses/trips?${itemQuery(q, page)}`),
   createTrip: (v: Record<string, unknown>) => request<ExpenseTrip>('/api/expenses/trips', post(v)),
   updateTrip: (id: number, v: Record<string, unknown>) => request<ExpenseTrip>(`/api/expenses/trips/${id}`, put(v)),
   deleteTrip: (id: number) => request<{ ok: true }>(`/api/expenses/trips/${id}`, { method: 'DELETE' }),
-  mileage: (q: ItemQuery = {}) => request<{ mileage: ExpenseMileage[] }>(`/api/expenses/mileage?${itemQuery(q)}`),
+  mileage: (q: ItemQuery = {}, page: PageRequest = WORKLIST) => request<Paged<{ mileage: ExpenseMileage[] }>>(`/api/expenses/mileage?${itemQuery(q, page)}`),
   createMileage: (v: Record<string, unknown>) => request<ExpenseMileage>('/api/expenses/mileage', post(v)),
   deleteMileage: (id: number) => request<{ ok: true }>(`/api/expenses/mileage/${id}`, { method: 'DELETE' }),
-  receipts: (q: ItemQuery = {}) => request<{ receipts: ExpenseReceipt[] }>(`/api/expenses/receipts?${itemQuery(q)}`),
+  receipts: (q: ItemQuery = {}, page: PageRequest = WORKLIST) => request<Paged<{ receipts: ExpenseReceipt[] }>>(`/api/expenses/receipts?${itemQuery(q, page)}`),
   createReceipt: (v: Record<string, unknown>) => request<ExpenseReceipt>('/api/expenses/receipts', post(v)),
   deleteReceipt: (id: number) => request<{ ok: true }>(`/api/expenses/receipts/${id}`, { method: 'DELETE' }),
   /** The picture, as bytes: the server tells a JPEG from a PDF by its first bytes. */
   uploadReceiptFile: (id: number, file: Blob) =>
     request<ExpenseReceipt>(`/api/expenses/receipts/${id}/file`, { method: 'PUT', body: file, headers: { 'Content-Type': file.type || 'application/octet-stream' } }),
-  claims: (q: { employee_id?: number; status?: string; to_decide?: boolean } = {}) => {
-    const p = new URLSearchParams();
+  claims: (q: { employee_id?: number; status?: string; to_decide?: boolean } = {}, page: PageRequest = WORKLIST, signal?: AbortSignal) => {
+    const p = pageQuery(page);
     if (q.employee_id) p.set('employee_id', String(q.employee_id));
     if (q.status) p.set('status', q.status);
     if (q.to_decide) p.set('to_decide', '1');
-    return request<{ claims: ExpenseClaim[] }>(`/api/expenses/claims?${p.toString()}`);
+    return request<Paged<{ claims: ExpenseClaim[] }>>(`/api/expenses/claims?${p.toString()}`, { signal });
   },
   claim: (id: number) => request<ClaimDetail>(`/api/expenses/claims/${id}`),
   submitClaim: (v: Record<string, unknown>) => request<ClaimDetail>('/api/expenses/claims', post(v)),
@@ -242,8 +259,8 @@ export interface ItemQuery {
   open?: boolean;
 }
 
-function itemQuery(q: ItemQuery): string {
-  const p = new URLSearchParams();
+function itemQuery(q: ItemQuery, page: PageRequest): string {
+  const p = pageQuery(page);
   if (q.employee_id) p.set('employee_id', String(q.employee_id));
   if (q.open) p.set('open', '1');
   return p.toString();

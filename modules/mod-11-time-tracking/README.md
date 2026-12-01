@@ -358,7 +358,8 @@ GET    /api/summary                       ?from=&to= → per-project & per-emplo
 GET    /api/export/profiles               the declared CSV profiles
 GET    /api/export/timesheets.csv         ?profile=&from=&to= → CSV download
 
-GET    /api/leave/requests                ?employee_id=&year=&status=&to_decide=1
+GET    /api/leave/requests                ?employee_id=&year=&status=&to_decide=1&limit=&offset=
+                                          → {requests, total, limit, offset}, newest start first
 POST   /api/leave/requests                {employee_id?, type, start_date, end_date?,
                                            half_day?, note?}  without employee_id: your own
 GET    /api/leave/requests/:id            request + its history
@@ -397,7 +398,8 @@ PUT    /api/expenses/settings             {payout_mode: payroll|invoicing, per_d
 GET    /api/expenses/rates                ?kind=&country= → every rate row, newest first (the history)
 GET    /api/expenses/rates/in-force       ?date= → domestic rates and every country's day and night rate on that day
 POST   /api/expenses/rates                {kind, country?, valid_from, amount_cents, basis?}  a new row, never an edit  (manage)
-GET    /api/expenses/trips                ?employee_id=&open=1  (own, or anyone's with manage)
+GET    /api/expenses/trips                ?employee_id=&open=1&limit=&offset=  (own, or anyone's with manage)
+                                          → {trips, total, limit, offset}
 POST   /api/expenses/trips                {purpose, destination, country?, start_local, end_local, border_out?, border_in?,
                                            meals: [0..2 per period], nights_flat, project_id?, note?, client_id?, employee_id?}
                                            → 201, or 200 with the first row for a known client_id
@@ -416,7 +418,8 @@ GET    /api/expenses/receipts/:id/file    to its person and manage
 DELETE /api/expenses/receipts/:id/file
 GET    /api/expenses/bank-account         ?employee_id= → the account and its history
 PUT    /api/expenses/bank-account         {holder, iban, bic?, employee_id?}  own, or anyone's with manage; mailed to the person
-GET    /api/expenses/claims               ?employee_id=&status=&to_decide=1
+GET    /api/expenses/claims               ?employee_id=&status=&to_decide=1&limit=&offset=
+                                          → {claims, total, limit, offset}, newest first
 POST   /api/expenses/claims               {trip_ids, mileage_ids, receipt_ids, title?, client_id?, employee_id?} → SP-YYYY-NNNN
 GET    /api/expenses/claims/:id           claim, its items priced as submitted, events, the payout account (masked)
 POST   /api/expenses/claims/:id/approve   {note?}  (manage; never one's own)
@@ -432,6 +435,17 @@ GET    /api/transfer/expense-claims/:number             the claim as an expense 
 POST   /api/transfer/expense-claims/:number/handed-over {reference, actor}  idempotent; then no "paid" by hand
 POST   /api/transfer/expense-claims/:number/paid        {bill, reference, actor}  idempotent
 ```
+
+Leave requests, trips, drives, receipts and claims page with
+`?limit=&offset=`: 50 rows by default, at most 200 (`422` beyond, or for a
+negative or fractional value). `total` counts every row the filters match —
+"open" (no claim holds the item) and "to decide" are worked out in SQL
+before the page is cut — and ties sort by id. A page is priced in bulk: the
+names, holding claims, files and rates of all its items are read once, not
+per item (`test/pagination.test.ts`). The project and employee lists stay
+whole — they are the pickers of every screen, master data rather than a
+record that grows with use — and are read in three queries each, not two
+per row; so is the portfolio.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (editing an approved week, submitting a
