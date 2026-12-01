@@ -68,7 +68,9 @@ import {
   isAllowedRedirect,
   isOAuthProvider,
   linkUser,
+  mintLoginCode,
   mockIdentity,
+  spendLoginCode,
   type FetchLike,
   type OAuthConfig,
 } from './oauth.js';
@@ -98,7 +100,7 @@ export interface AppOptions {
   allowMockIdp?: boolean;
   /**
    * Origins a post-login `redirect_uri` may point at, beyond this service's
-   * own. The callback appends the session token to that URL, so anything not
+   * own. The callback appends a login code to that URL, so anything not
    * listed here (and not a same-site path) is refused.
    */
   redirectAllowlist?: string[];
@@ -548,7 +550,7 @@ export function createApp({
     const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
     if (!org || org.status !== 'active') fail(404, 'Unknown organization');
     const redirect = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : null;
-    // The callback hands the session token to this URL — only ever to an
+    // The callback hands a login code to this URL — only ever to an
     // origin the operator vouched for.
     if (redirect !== null && !isAllowedRedirect(redirect, redirectAllowlist, selfBaseUrl)) {
       fail(422, 'redirect_uri is not an allowed redirect target');
@@ -602,27 +604,53 @@ export function createApp({
       // The provider proved the first factor only. See `mintMfaTicket`. An
       // organization that requires a factor gets the ticket too, and the
       // person sets the factor up on the way in (`secondFactorGate`).
-      if (hasSecondFactor(user) || orgRequiresMfa(org)) {
-        const mfaTicket = mintMfaTicket(session, user, now());
-        if (stateRow.redirect_uri && isAllowedRedirect(stateRow.redirect_uri, redirectAllowlist, selfBaseUrl)) {
-          const sep = stateRow.redirect_uri.includes('?') ? '&' : '?';
-          res.redirect(302, `${stateRow.redirect_uri}${sep}mfa_ticket=${encodeURIComponent(mfaTicket)}`);
-        } else {
-          res.json({ mfa_required: true, mfa_ticket: mfaTicket });
-        }
+      const needsFactor = hasSecondFactor(user) || orgRequiresMfa(org);
+      // A redirect carries a one-minute, single-use code, never the token or
+      // the ticket themselves — see `mintLoginCode`. The target trades it in
+      // at `POST /api/oauth/exchange`.
+      if (stateRow.redirect_uri && isAllowedRedirect(stateRow.redirect_uri, redirectAllowlist, selfBaseUrl)) {
+        const loginCode = mintLoginCode(db, user, needsFactor ? 'mfa' : 'session', now());
+        const sep = stateRow.redirect_uri.includes('?') ? '&' : '?';
+        res.redirect(302, `${stateRow.redirect_uri}${sep}login_code=${encodeURIComponent(loginCode)}`);
+        return;
+      }
+      if (needsFactor) {
+        res.json({ mfa_required: true, mfa_ticket: mintMfaTicket(session, user, now()) });
         return;
       }
       const token = issueSession(res, user);
       logEvent('login_ok', user.org_id, user.id, req, { via: `oauth:${provider}` });
       logEvent('token_issued', user.org_id, user.id, req);
       noteDevice(req, user, null);
+      res.json({ token, user: mapUser(user) });
+    })().catch(next);
+  });
 
-      if (stateRow.redirect_uri && isAllowedRedirect(stateRow.redirect_uri, redirectAllowlist, selfBaseUrl)) {
-        const sep = stateRow.redirect_uri.includes('?') ? '&' : '?';
-        res.redirect(302, `${stateRow.redirect_uri}${sep}token=${encodeURIComponent(token)}`);
-      } else {
-        res.json({ token, user: mapUser(user) });
+  /**
+   * The other half of a redirected provider sign-in: `{login_code}` →
+   * `{token, user}`, or `{mfa_required, mfa_ticket}` when the account still
+   * owes a second factor. One exchange per code; the account must still be
+   * the one the code was minted for (status, organization, `token_version`),
+   * so a revocation in that minute kills the code too.
+   */
+  app.post('/api/oauth/exchange', (req, res, next) => {
+    void (async () => {
+      const spent = spendLoginCode(db, body(req).login_code, now());
+      if (!spent) fail(401, 'Invalid or expired login code');
+      const user = userById.get(spent.userId) as UserRow | undefined;
+      const org = user ? (orgById.get(user.org_id) as OrgRow | undefined) : undefined;
+      if (!user || !org || org.status !== 'active' || user.status !== 'active' || user.token_version !== spent.tokenVersion) {
+        fail(401, 'Invalid or expired login code');
       }
+      if (spent.kind === 'mfa' || hasSecondFactor(user) || orgRequiresMfa(org)) {
+        res.json({ mfa_required: true, mfa_ticket: mintMfaTicket(session, user, now()) });
+        return;
+      }
+      const token = issueSession(res, user);
+      logEvent('login_ok', user.org_id, user.id, req, { via: 'oauth:login_code' });
+      logEvent('token_issued', user.org_id, user.id, req);
+      noteDevice(req, user, null);
+      res.json({ token, user: mapUser(user) });
     })().catch(next);
   });
 

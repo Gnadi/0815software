@@ -87,6 +87,14 @@ paths:
       security: []
       responses:
         '200': { description: Success }
+  /api/oauth/exchange:
+    post:
+      summary: Trade a redirect's single-use login code for the session (or MFA ticket)
+      tags: [ps-01-identity]
+      security: []
+      responses:
+        '200': { description: Success }
+        '401': { description: Invalid, spent or expired login code }
   /api/me:
     get:
       summary: Get me

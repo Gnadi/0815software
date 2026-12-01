@@ -318,6 +318,24 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 10,
+    name: 'login_codes',
+    up(db) {
+      // What an OAuth callback's redirect carries instead of a session token
+      // (server/oauth.ts `mintLoginCode`): only the hash is kept, a row lives
+      // a minute and is deleted by the exchange that spends it.
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS login_codes (
+        code_hash     TEXT    PRIMARY KEY,
+        user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        token_version INTEGER NOT NULL,
+        kind          TEXT    NOT NULL CHECK (kind IN ('session', 'mfa')),
+        expires_at    TEXT    NOT NULL
+      );
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

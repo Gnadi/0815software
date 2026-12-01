@@ -83,7 +83,8 @@ foreign tenant) · **409** (conflict).
 | `POST /api/login/mfa` | `{mfa_ticket,otp}` → `{token,user}`: the second half of a provider sign-in on an account with a second factor. |
 | `POST /api/logout` | Clear the session cookie. |
 | `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or, only with `OAUTH_MOCK=true`, the offline mock IdP — production refuses to boot with it). `?redirect_uri=` must be same-site or allowlisted. |
-| `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, links it to the account with that email, issues a session. Only an address the provider **verified** is taken (Google/OIDC `email_verified: true`; GitHub's primary verified `/user/emails` entry, never `login`; Microsoft only on a named tenant — `OAUTH_MICROSOFT_TENANT`, boot refuses `common`/`organizations`/`consumers`). An unknown identity is refused (403) unless its org is listed in `OAUTH_AUTO_PROVISION_ORGS`, where it becomes a new `member`. The mock IdP always provisions. |
+| `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, links it to the account with that email, issues a session. Only an address the provider **verified** is taken (Google/OIDC `email_verified: true`; GitHub's primary verified `/user/emails` entry, never `login`; Microsoft only on a named tenant — `OAUTH_MICROSOFT_TENANT`, boot refuses `common`/`organizations`/`consumers`). An unknown identity is refused (403) unless its org is listed in `OAUTH_AUTO_PROVISION_ORGS`, where it becomes a new `member`. The mock IdP always provisions. With a `redirect_uri` the 302 carries only `?login_code=` — never the token or the MFA ticket, which a URL would leave in history, proxy logs and `Referer`. |
+| `POST /api/oauth/exchange` | `{login_code}` → `{token,user}` + session cookie, or `{mfa_required, mfa_ticket}` when the account owes a second factor. The code is single-use, valid 60 seconds, stored only as SHA-256, and dies with a revocation in that minute; anything else is 401. |
 | `GET /api/directory/holders` | **Machine route**, `X-Service-Token` = `SERVICE_TOKEN` (401 missing, 403 wrong). `?org_slug=&permission=` → `{holders: [email…]}`: active accounts holding the permission, with the same implication `tokens/verify` applies. |
 
 ### Authenticated
@@ -145,7 +146,8 @@ pinned by `test/mfa.test.ts`.
   usable wherever a code is asked for. Using one is on the trail with how many
   are left.
 - **Provider sign-in (OAuth).** The provider proves the first factor only: for
-  an account with a factor the callback returns (or redirects with)
+  an account with a factor the callback returns (or, on a redirect, hands
+  over through `POST /api/oauth/exchange`)
   `mfa_ticket` instead of a session, valid five minutes, and
   `POST /api/login/mfa` trades it plus a code for the session.
 - **Changes ask for the password again**, so a stolen session can neither

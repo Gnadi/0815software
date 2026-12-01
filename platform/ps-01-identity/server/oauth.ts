@@ -42,11 +42,11 @@ export type OAuthConfig = Partial<Record<OAuthProvider, OAuthProviderConfig>>;
 export const STATE_TTL_MS = 10 * 60_000;
 
 /**
- * Is this a redirect target we are willing to append a session token to?
+ * Is this a redirect target we are willing to append a login code to?
  *
- * The callback hands the freshly minted token to `redirect_uri`, so an
+ * The callback hands a freshly minted login code to `redirect_uri`, so an
  * unvalidated value would let anyone mail a victim an authorize link and
- * collect their session. Accepted: a same-site path, this service's own
+ * trade it for their session. Accepted: a same-site path, this service's own
  * origin, or an operator-configured origin from `OAUTH_REDIRECT_ALLOWLIST`.
  */
 export function isAllowedRedirect(
@@ -376,4 +376,53 @@ export async function linkUser(
     }
     return db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as UserRow;
   })();
+}
+
+// ── The redirect's login code ──────────────────────────────────────────
+//
+// The callback ends on a redirect, and whatever rides on that URL is written
+// down in places nobody audits: the browser history, the reverse proxy's
+// access log, the `Referer` the landing page sends to its first third-party
+// asset. A session token there (`?token=`, as it used to be) is a twelve-hour
+// login handed to every one of them. So the URL carries a code instead: random,
+// good for one exchange and for a minute, worth nothing once spent, and stored
+// only as its SHA-256 so the table is no use to someone who reads it.
+
+/** How long a login code stays redeemable; the exchange is the very next request. */
+export const LOGIN_CODE_TTL_MS = 60_000;
+
+/** What the code is exchanged for: a session, or the half-way MFA ticket. */
+export type LoginCodeKind = 'session' | 'mfa';
+
+function hashLoginCode(code: string): string {
+  return createHash('sha256').update(code).digest('hex');
+}
+
+export function mintLoginCode(db: Database.Database, user: UserRow, kind: LoginCodeKind, now = Date.now()): string {
+  db.prepare('DELETE FROM login_codes WHERE expires_at < ?').run(nowIso(now));
+  const code = randomBytes(32).toString('base64url');
+  db.prepare(
+    'INSERT INTO login_codes (code_hash, user_id, token_version, kind, expires_at) VALUES (?, ?, ?, ?, ?)',
+  ).run(hashLoginCode(code), user.id, user.token_version, kind, nowIso(now + LOGIN_CODE_TTL_MS));
+  return code;
+}
+
+/**
+ * Spend a login code: the row is deleted by the statement that reads it, so
+ * two exchanges racing with one code cannot both get an answer. An expired
+ * code is spent and refused alike.
+ */
+export function spendLoginCode(
+  db: Database.Database,
+  code: unknown,
+  now = Date.now(),
+): { userId: number; tokenVersion: number; kind: LoginCodeKind } | null {
+  if (typeof code !== 'string' || code.length === 0 || code.length > 128) return null;
+  const row = db
+    .prepare('DELETE FROM login_codes WHERE code_hash = ? RETURNING user_id, token_version, kind, expires_at')
+    .get(hashLoginCode(code)) as
+    | { user_id: number; token_version: number; kind: LoginCodeKind; expires_at: string }
+    | undefined;
+  if (!row || Date.parse(row.expires_at) < now) return null;
+  return { userId: row.user_id, tokenVersion: row.token_version, kind: row.kind };
 }
