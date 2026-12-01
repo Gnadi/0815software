@@ -904,3 +904,37 @@ textarea.field__input {
   padding-left: 1.5em;
   user-select: all;
 }
+
+/* ── Pager ───────────────────────────────────────────────────────────── */
+.pager {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+
+.pager__btn {
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: var(--fg-dim);
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.pager__btn:hover:not(:disabled) {
+  color: var(--fg);
+  border-color: var(--line-strong);
+}
+
+.pager__btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.pager__info {
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: var(--fg-mute);
+}

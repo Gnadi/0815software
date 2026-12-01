@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import {
@@ -33,7 +34,7 @@ import {
   createApplication,
   dashboard,
   deleteApplication,
-  listApplications,
+  listApplicationsPage,
   recordTranche,
   toggleObligation,
   transitionApplication,
@@ -46,6 +47,7 @@ import {
   createProgram,
   deleteProgram,
   listPrograms,
+  listProgramsPage,
   programDetail,
   updateProgram,
   type ProgramInput,
@@ -405,13 +407,21 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     if (rawCategory && !isCategory(rawCategory)) {
       fail([{ field: 'category', message: `category must be one of: ${CATEGORIES.map((c) => c.value).join(', ')}` }]);
     }
-    res.json({
-      programs: listPrograms(db, {
-        status: rawStatus as ProgramStatus | undefined,
-        category: rawCategory,
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const opts = {
+      status: rawStatus as ProgramStatus | undefined,
+      category: rawCategory,
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    };
+    res.json({ ...listProgramsPage(db, opts, page), ...page });
+  });
+
+  // The programme picker of the application form, whole: every open
+  // programme must be choosable, not those on a first page. Registered before
+  // /api/programs/:id so "options" is never read as an id.
+  app.get('/api/programs/options', (_req, res) => {
+    res.json({ programs: listPrograms(db, { status: 'open' }).map((p) => ({ id: p.id, name: p.name, funding_rate: p.funding_rate, max_grant_cents: p.max_grant_cents })) });
   });
 
   app.post('/api/programs', (req, res) => {
@@ -444,13 +454,14 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       fail([{ field: 'status', message: `status must be one of: ${APPLICATION_STATUSES.join(', ')}` }]);
     }
     const rawProgram = typeof req.query.program_id === 'string' ? Number(req.query.program_id) : undefined;
-    res.json({
-      applications: listApplications(db, {
-        status: rawStatus as ApplicationStatus | undefined,
-        programId: rawProgram && Number.isInteger(rawProgram) ? rawProgram : undefined,
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const opts = {
+      status: rawStatus as ApplicationStatus | undefined,
+      programId: rawProgram && Number.isInteger(rawProgram) ? rawProgram : undefined,
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    };
+    res.json({ ...listApplicationsPage(db, opts, page), ...page });
   });
 
   app.post('/api/applications', (req, res) => {

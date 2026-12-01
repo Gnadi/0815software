@@ -1,4 +1,5 @@
 import type { AccessLevel } from './access';
+import type { PageRequest } from './paging';
 import type {
   ApplicationDetail,
   ApplicationRow,
@@ -57,6 +58,22 @@ export const EXPORT_URL = '/api/export/applications.csv';
  */
 export type AuthMode = { sso: false } | { sso: true; org: string };
 
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
+
+export interface ProgramOption {
+  id: number;
+  name: string;
+  funding_rate: number;
+  max_grant_cents: number;
+}
+
 export const api = {
   login: (username: string, password: string, otp?: string) =>
     request<{ ok: true; recovery_codes?: string[]; admin: string }>('/api/login', post({ username, password, ...(otp ? { otp } : {}) })),
@@ -69,14 +86,18 @@ export const api = {
   dashboard: () => request<Dashboard>('/api/dashboard'),
 
   // ── Programs ─────────────────────────────────────────────────────────
-  programs: (params: URLSearchParams) => request<{ programs: ProgramRow[] }>(`/api/programs?${params}`),
+  programs: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ programs: ProgramRow[] }>>(`/api/programs?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
+  /** Every open programme, whole — the application form's picker and filter. */
+  programOptions: () => request<{ programs: ProgramOption[] }>('/api/programs/options'),
   program: (id: number) => request<ProgramDetail>(`/api/programs/${id}`),
   createProgram: (values: Record<string, unknown>) => request<ProgramDetail>('/api/programs', post(values)),
   updateProgram: (id: number, values: Record<string, unknown>) => request<ProgramDetail>(`/api/programs/${id}`, put(values)),
   deleteProgram: (id: number) => request<{ ok: true }>(`/api/programs/${id}`, { method: 'DELETE' }),
 
   // ── Applications ─────────────────────────────────────────────────────
-  applications: (params: URLSearchParams) => request<{ applications: ApplicationRow[] }>(`/api/applications?${params}`),
+  applications: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ applications: ApplicationRow[] }>>(`/api/applications?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
   application: (id: number) => request<ApplicationDetail>(`/api/applications/${id}`),
   createApplication: (values: Record<string, unknown>) => request<ApplicationDetail>('/api/applications', post(values)),
   updateApplication: (id: number, values: Record<string, unknown>) =>

@@ -45,6 +45,10 @@ function applicationCount(db: Database.Database, programId: number): number {
 }
 
 function toRow(db: Database.Database, program: ProgramStoredRow): ProgramRow {
+  return toRowWith(program, applicationCount(db, program.id));
+}
+
+function toRowWith(program: ProgramStoredRow, count: number): ProgramRow {
   return {
     id: program.id,
     name: program.name,
@@ -57,27 +61,60 @@ function toRow(db: Database.Database, program: ProgramStoredRow): ProgramRow {
     currency: program.currency,
     application_deadline: program.application_deadline,
     status: program.status,
-    application_count: applicationCount(db, program.id),
+    application_count: count,
     created_at: program.created_at,
   };
 }
 
-export function listPrograms(
-  db: Database.Database,
-  opts: { status?: ProgramStatus; category?: string; search?: string } = {},
-): ProgramRow[] {
+export interface ProgramListOpts {
+  status?: ProgramStatus;
+  category?: string;
+  search?: string;
+}
+
+function programWhere(opts: ProgramListOpts): { where: string; params: Record<string, unknown> } {
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
   const search = opts.search?.trim();
-  const programs = db
-    .prepare(
-      `SELECT * FROM programs
-       ${search ? 'WHERE name LIKE @s ESCAPE \'\\\' OR funding_body LIKE @s ESCAPE \'\\\'' : ''}
-       ORDER BY status, name`,
-    )
-    .all(search ? { s: likeTerm(search) } : {}) as ProgramStoredRow[];
-  let rows = programs.map((p) => toRow(db, p));
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  if (opts.category) rows = rows.filter((r) => r.category === opts.category);
-  return rows;
+  if (search) {
+    clauses.push('(name LIKE @s ESCAPE \'\\\' OR funding_body LIKE @s ESCAPE \'\\\')');
+    params.s = likeTerm(search);
+  }
+  if (opts.status) {
+    clauses.push('status = @status');
+    params.status = opts.status;
+  }
+  if (opts.category) {
+    clauses.push('category = @category');
+    params.category = opts.category;
+  }
+  return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+// The application count joined in, not counted once per programme.
+const PROGRAM_SQL = `SELECT pr.*, (SELECT COUNT(*) FROM applications a WHERE a.program_id = pr.id) AS application_count
+    FROM programs pr`;
+
+const toRows = (rows: (ProgramStoredRow & { application_count: number })[]): ProgramRow[] => rows.map((p) => toRowWith(p, p.application_count));
+
+/** Every matching programme — for the summary and the programme pickers. */
+export function listPrograms(db: Database.Database, opts: ProgramListOpts = {}): ProgramRow[] {
+  const { where, params } = programWhere(opts);
+  return toRows(db.prepare(`${PROGRAM_SQL} ${where} ORDER BY status, name, id`).all(params) as (ProgramStoredRow & { application_count: number })[]);
+}
+
+/** One page of programmes, by status and name. */
+export function listProgramsPage(
+  db: Database.Database,
+  opts: ProgramListOpts,
+  page: { limit: number; offset: number },
+): { programs: ProgramRow[]; total: number } {
+  const { where, params } = programWhere(opts);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM programs ${where}`).get(params) as { total: number };
+  const rows = db
+    .prepare(`${PROGRAM_SQL} ${where} ORDER BY status, name, id LIMIT @limit OFFSET @offset`)
+    .all({ ...params, ...page }) as (ProgramStoredRow & { application_count: number })[];
+  return { programs: toRows(rows), total };
 }
 
 export function programDetail(db: Database.Database, id: number): ProgramDetail {
