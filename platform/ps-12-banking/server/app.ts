@@ -10,7 +10,7 @@ import {
   parseCookies,
   SERVICE_HEADER,
   sessionCookie,
-  verifyIdentityToken,
+  verifyIdentityPrincipal,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
@@ -286,17 +286,29 @@ export function createApp(opts: AppOptions): express.Express {
     return token !== undefined && token !== null && token !== '' && verifyToken(auth, token);
   };
 
+  // The person the admin gate let through, keyed by request so the many
+  // handlers that build an `exchangeCtx(req)` need not thread `res` along.
+  const principals = new WeakMap<Request, string>();
+
   /** A human. Everything to do with keys goes through this. */
   const requireAdmin = (req: Request, res: Response, next: NextFunction): void => {
     if (sessionOk(req)) {
+      principals.set(req, auth.username);
       next();
       return;
     }
     const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+      void verifyIdentityPrincipal(auth.identityUrl, token, doFetch)
+        .then((principal) => {
+          if (principal === null) {
+            res.status(401).json({ error: 'Authentication required' });
+            return;
+          }
+          principals.set(req, principal);
+          next();
+        })
         .catch(() => res.status(401).json({ error: 'Authentication required' }));
       return;
     }
@@ -318,7 +330,10 @@ export function createApp(opts: AppOptions): express.Express {
     requireAdmin(req, res, next);
   };
 
-  const actorOf = (req: Request): string => (sessionOk(req) ? auth.username : 'service');
+  // `service` only for a module's service token: a person signed in through
+  // PS-01 used to land here too, because only this service's own session
+  // was asked — and a payment then named no one.
+  const actorOf = (req: Request): string => principals.get(req) ?? 'service';
 
   /**
    * Who an order is on behalf of.
@@ -331,7 +346,7 @@ export function createApp(opts: AppOptions): express.Express {
    * its own user and ignores the field; without one, `service` stays.
    */
   const orderActorOf = (req: Request, b: Record<string, unknown>): string => {
-    if (sessionOk(req) || b.actor === undefined || b.actor === null) return actorOf(req);
+    if (principals.has(req) || b.actor === undefined || b.actor === null) return actorOf(req);
     const actor = reqText(b, 'actor', 200);
     if (/[\u0000-\u001f\u007f]/.test(actor)) {
       throw new DomainError(422, 'Validation failed', [{ field: 'actor', message: 'must not contain control characters' }]);
