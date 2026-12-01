@@ -46,11 +46,12 @@ import type { AuthConfig } from './auth.js';
  *    `SESSION_SECRET`, so a ticket minted by one module in the stack is not
  *    redeemable at another even though both trust the same shell.
  *
- * The shell may also say how much the person may do (`access`, see
+ * The shell must also say how much the person may do (`access`, see
  * `access.ts`); it is signed into the ticket like the destination. A shell
- * that says nothing gets `manage`, which is what every shell session was
- * before access levels existed — so a shell must say less, never more, than
- * it knows: it passes the level its own session carries.
+ * that says nothing is refused rather than given a default: the default used
+ * to be `manage`, so a shell that forgot the field — or predated it — handed
+ * out the highest level to everyone it framed. The shell passes the level
+ * PS-01 grants the person here, never more than it knows.
  */
 
 /** How long a ticket may be redeemed for. Deliberately short — it is a baton. */
@@ -144,9 +145,9 @@ export type RedeemResult =
 
 export interface Handoff {
   /** Mint a single-use ticket for `actor`, landing on `path` once redeemed. */
-  issue(actor: string, path: string, now?: number, access?: AccessLevel): IssuedTicket;
+  issue(actor: string, path: string, now: number, access: AccessLevel): IssuedTicket;
   /** Mint a session token for `actor` for a machine caller to replay. */
-  issueSession(actor: string, now?: number, access?: AccessLevel): IssuedSession;
+  issueSession(actor: string, now: number, access: AccessLevel): IssuedSession;
   /** Redeem a ticket. Never throws — a bad ticket is a verdict, not an error. */
   redeem(ticket: unknown, now?: number): RedeemResult;
   /** Live ticket count. Exposed for tests and for the prune assertions. */
@@ -165,7 +166,7 @@ export function createHandoff(auth: AuthConfig): Handoff {
   };
 
   return {
-    issue(actor: string, path: string, now = Date.now(), access: AccessLevel = 'manage'): IssuedTicket {
+    issue(actor: string, path: string, now: number, access: AccessLevel): IssuedTicket {
       if (actor === '') throw new Error('handoff actor must not be empty');
       if (!isRedeemPath(path)) throw new Error(`handoff path must be module-relative — got ${JSON.stringify(path)}`);
 
@@ -195,7 +196,7 @@ export function createHandoff(auth: AuthConfig): Handoff {
       };
     },
 
-    issueSession(actor: string, now = Date.now(), access: AccessLevel = 'manage'): IssuedSession {
+    issueSession(actor: string, now: number, access: AccessLevel): IssuedSession {
       if (actor === '') throw new Error('handoff actor must not be empty');
       return {
         cookie_name: COOKIE_NAME,
@@ -237,13 +238,12 @@ export function createHandoff(auth: AuthConfig): Handoff {
 }
 
 /**
- * The level a shell asked for: `manage` when it named none (every shell before
- * access levels existed), the level itself when valid, null — a 422 — for
- * anything else. Refusing an unknown value rather than defaulting it matters:
- * a typo must not quietly hand over the highest level.
+ * The level a shell asked for: the level itself when valid, null — a 422 —
+ * for anything else, a missing one included. Refusing rather than defaulting
+ * is the point: a typo, or a shell that never sent the field, must not
+ * quietly hand over a level nobody granted.
  */
 export function requestedAccess(value: unknown): AccessLevel | null {
-  if (value === undefined) return 'manage';
   return isAccessLevel(value) ? value : null;
 }
 

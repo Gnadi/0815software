@@ -77,7 +77,7 @@ describe('minting a ticket', () => {
     await request(app).post('/api/session/handoff').send({ actor: 'ada' }).expect(401);
     await request(app).post('/api/session/handoff').set('Cookie', cookie).send({ actor: 'ada' }).expect(401);
     await request(app).post('/api/session/handoff').set('X-Service-Token', 'wrong').send({ actor: 'ada' }).expect(401);
-    await request(app).post('/api/session/handoff').set('X-Service-Token', TOKEN).send({ actor: 'ada' }).expect(200);
+    await request(app).post('/api/session/handoff').set('X-Service-Token', TOKEN).send({ actor: 'ada', access: 'view' }).expect(200);
   });
 
   it('is closed when the stack has no machine token', async () => {
@@ -96,7 +96,8 @@ describe('minting a ticket', () => {
     // can be checked — and an absolute URL here would be an open redirect.
     await mint({ actor: 'ada', path: 'https://evil.example' }).expect(422);
     await mint({ actor: 'ada', path: '//evil.example' }).expect(422);
-    await mint({ actor: 'ada', path: '/boards' }).expect(200);
+    await mint({ actor: 'ada', path: '/boards' }).expect(422);
+    await mint({ actor: 'ada', path: '/boards', access: 'view' }).expect(200);
   });
 });
 
@@ -106,7 +107,7 @@ describe('redeeming a ticket', () => {
     const minted = await request(app)
       .post('/api/session/handoff')
       .set('X-Service-Token', TOKEN)
-      .send({ actor: 'ada@example', path: '/' })
+      .send({ actor: 'ada@example', path: '/', access: 'view' })
       .expect(200);
 
     const redeemed = await request(app).get(minted.body.redeem_path).expect(302);
@@ -124,7 +125,7 @@ describe('redeeming a ticket', () => {
     const minted = await request(app)
       .post('/api/session/handoff')
       .set('X-Service-Token', TOKEN)
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'view' })
       .expect(200);
 
     await request(app).get(minted.body.redeem_path).expect(302);
@@ -145,7 +146,7 @@ describe('issuing a session directly', () => {
     const issued = await request(app)
       .post('/api/session/issue')
       .set('X-Service-Token', TOKEN)
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'view' })
       .expect(200);
 
     expect(issued.body.cookie_name).toBe('mod15_session');

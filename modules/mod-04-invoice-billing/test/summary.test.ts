@@ -279,7 +279,7 @@ describe('a shell driving the offer → invoice action as the user', () => {
     const issued = await request(withOffers)
       .post('/api/session/issue')
       .set('X-Service-Token', SERVICE_TOKEN)
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'edit' })
       .expect(200);
 
     // 2. It replays that session against the ordinary import route.
@@ -318,7 +318,7 @@ describe('a shell driving the offer → invoice action as the user', () => {
     const ok = await request(app)
       .post('/api/session/issue')
       .set('X-Service-Token', SERVICE_TOKEN)
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'edit' })
       .expect(200);
     expect(ok.body.cookie_name).toBe(COOKIE_NAME);
   });

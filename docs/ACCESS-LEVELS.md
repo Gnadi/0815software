@@ -61,7 +61,7 @@ Four files, each with one job:
 | `server/access.ts` | `MODULE_SLUG` and the rules — the only file to read or change |
 | `server/sso.ts` | turns PS-01's permissions into a level at login (`accessLevelFor`); no grant = rejected login |
 | `server/auth.ts` | carries the level in the session token; `requireAuth` enforces the policy; `accessOf(res)` reads it |
-| `server/handoff.ts` | a shell may name a level (`access`), signed into the ticket; unnamed = `manage` |
+| `server/handoff.ts` | a shell names the level (`access`), signed into the ticket; none named = 422 |
 
 ## Through a shell
 
