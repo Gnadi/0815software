@@ -13,7 +13,7 @@ export function Pager({
   if (total <= limit && offset === 0) return null;
   const last = Math.min(offset + limit, total);
   return (
-    <div className="toolbar" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 }}>
+    <div className="toolbar" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
       <span className="toolbar__count mono">
         {total === 0 ? '0' : `${offset + 1}–${last}`} OF {total}
       </span>
