@@ -19,6 +19,7 @@ import {
 } from './auth.js';
 import { DomainError, fail, pageParams, reqEmail, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { forwardedClientIp, forwardedLoginLimiter, isLoginRequest } from './forwarded-login.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -171,10 +172,18 @@ export function createApp({
     // Behind the stack's reverse proxy every socket peer is the proxy, so the
     // forwarded chain is what per-IP limiting and audit logging must read.
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
-    app.use(hardeningMiddleware(hardening));
+    const direct = hardeningMiddleware(hardening);
+    // A sign-in a module forwards for its user is limited per (user's
+    // address, account) below instead of per socket — every user of one
+    // module would otherwise share one login bucket. See forwarded-login.ts.
+    const forwarded = hardeningMiddleware({ ...hardening, loginRateLimitRpm: 0 });
+    app.use((req, res, next) =>
+      (isLoginRequest(req) && forwardedClientIp(req, serviceToken) !== null ? forwarded : direct)(req, res, next),
+    );
   }
   app.use(requestTelemetry({ service: 'ps-01', log: logRequests === true }));
   app.use(express.json({ limit: '256kb' }));
+  if (hardening) app.use(forwardedLoginLimiter(hardening.loginRateLimitRpm, serviceToken));
 
   const attempts = new AttemptGuard(secondFactorLimits);
 
