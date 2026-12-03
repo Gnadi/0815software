@@ -77,7 +77,9 @@ real model — see [`.env.example`](./.env.example). Production build:
 
 ## API
 
-Call endpoints accept an admin session **or** the shared `SERVICE_TOKEN`.
+Call endpoints accept an admin session **or** a caller's own token from
+`SERVICE_CALLERS` granted that endpoint's scope (`chat`, `embeddings`, `rag`,
+`agents`, `extract`, …; 401 unknown token, 403 not granted).
 Prompt management requires the admin session. Errors are `{ error, details? }`.
 
 | Method & path | Auth | Purpose |

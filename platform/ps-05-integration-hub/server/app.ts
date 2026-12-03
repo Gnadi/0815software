@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
@@ -237,16 +237,24 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  // One exception: a module reads its mailbox as a machine, with the platform
-  // service token — the mail routes, and the redacted list of MAILBOXES it
-  // picks one from (not the other connections). Creating, revoking and
-  // proxying stay an administrator's.
+  // Two exceptions. A module reads its mailbox as a machine, with a token
+  // granted `mail` — the mail routes, and the redacted list of MAILBOXES it
+  // picks one from (not the other connections) — and the stack's ticker drives
+  // `/api/tick` with one granted `tick`. Creating, revoking and proxying stay
+  // an administrator's. On a machine route, a presented token decides the
+  // request: a wrong one is refused, not retried as an admin.
   const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
-  const machineRoute = (req: Request): boolean =>
-    (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) ||
-    (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap');
+  const machineScope = (req: Request): string | null => {
+    if (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) return 'mail';
+    if (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap') return 'mail';
+    if (req.method === 'POST' && req.path === '/tick') return 'tick';
+    return null;
+  };
   app.use('/api', (req, res, next) => {
-    if (machineRoute(req) && checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok') {
+    const scope = machineScope(req);
+    if (scope !== null && req.headers[SERVICE_HEADER] !== undefined) {
+      const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+      if (!admission.ok) fail(admission.status, admission.error);
       next();
       return;
     }

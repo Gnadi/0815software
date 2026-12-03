@@ -3,8 +3,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type Database from 'better-sqlite3';
 import { INSTANCE_STATUSES, isTriggerType, type InstanceDetail, type InstanceSummary } from '../shared/types.js';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
@@ -163,11 +163,15 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     res.json({ ok: true });
   });
 
-  // Event ingestion — authenticated by the shared service token.
+  /** A machine caller granted `scope`, or the matching 401/403. */
+  const requireMachine = (req: Request, scope: string): void => {
+    const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+    if (!admission.ok) fail(admission.status, admission.error);
+  };
+
+  // Event ingestion — a caller granted `events`.
   app.post('/api/events', (req, res) => {
-    const verdict = checkServiceToken(auth, req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
+    requireMachine(req, 'events');
     const b = body(req);
     const type = reqText(b, 'type', 120);
     const payload = (b.payload ?? {}) as Record<string, unknown>;
@@ -178,7 +182,7 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
   // Inbound webhook receiver — shared secret in the path. Fires both `event`
   // and `webhook` triggers whose configured event name matches.
   app.post('/api/hooks/:token', (req, res) => {
-    if (checkServiceToken(auth, req.params.token) !== 'ok') fail(403, 'Invalid hook token');
+    if (!admitService(auth, req.params.token, 'hooks').ok) fail(403, 'Invalid hook token');
     const b = body(req);
     const type = reqText(b, 'type', 120);
     const payload = (b.payload ?? {}) as Record<string, unknown>;
@@ -186,7 +190,18 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  app.use('/api', requireAuth(auth, { fetch: identityFetch }));
+  // One machine exception: the stack's ticker drives `/api/tick` with a token
+  // granted `tick`. Presenting a token commits the request to it — a wrong one
+  // is refused here, not retried as an admin.
+  const adminGate = requireAuth(auth, { fetch: identityFetch });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'POST' && req.path === '/tick' && req.headers[SERVICE_HEADER] !== undefined) {
+      requireMachine(req, 'tick');
+      next();
+      return;
+    }
+    adminGate(req, res, next);
+  });
 
   // ── Workflows ──────────────────────────────────────────────────────
   app.get('/api/workflows', (_req, res) => {

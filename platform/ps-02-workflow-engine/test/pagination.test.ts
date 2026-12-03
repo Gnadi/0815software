@@ -8,6 +8,7 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { serviceCaller } from '../server/callers.js';
 
 let app: Express;
 let db: Database.Database;
@@ -19,7 +20,7 @@ beforeAll(async () => {
   db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 't' },
+    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 't', ['*'])] },
   });
   const instance = db.prepare(
     "INSERT INTO workflow_instances (workflow_key, workflow_version, input, created_at) VALUES ('wf', 1, '{}', ?)",

@@ -5,6 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { cleanInput, createParty } from '../server/parties.js';
+import { serviceCaller } from '../server/callers.js';
 
 const svc = { 'X-Service-Token': 'test-service' };
 let app: Express;
@@ -13,7 +14,7 @@ beforeAll(() => {
   const db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
   });
   // Every name the same: only the id tiebreaker keeps pages apart.
   for (let i = 0; i < 120; i++) createParty(db, cleanInput({ name: 'Acme GmbH', kind: i % 3 === 0 ? 'supplier' : 'customer' }));

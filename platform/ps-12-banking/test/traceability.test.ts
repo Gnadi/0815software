@@ -21,6 +21,7 @@ import { verifyBankKeys } from '../server/connections.js';
 import { MockBank } from './mock-bank.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { BtfInput } from '../shared/types.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Can a human reconstruct one transfer, months later, from what we kept?
@@ -63,7 +64,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let db: Database.Database;

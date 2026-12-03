@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -49,26 +49,38 @@ export function createApp(opts: AppOptions): express.Express {
   app.use(requestTelemetry({ service: 'ps-10', log: opts.logRequests === true }));
   app.use(express.json({ limit: '64kb' }));
 
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, nextFn: NextFunction): void => {
-    if (callerOk(req)) {
-      nextFn();
-      return;
-    }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? nextFn() : res.status(401).json({ error: 'Authentication required' })))
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
-  };
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -107,24 +119,24 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // Allocate the next number for a scope (atomic, gapless).
-  app.post('/api/next', requireCaller, (req, res) => {
+  app.post('/api/next', requireCaller('next'), (req, res) => {
     const scope = reqText(body(req), 'scope', 120);
     res.status(201).json(next(db, scope, now()));
   });
 
   // Configure a scope's format + period.
-  app.post('/api/sequences', requireCaller, (req, res) => {
+  app.post('/api/sequences', requireCaller('sequences'), (req, res) => {
     const b = body(req);
     const scope = reqText(b, 'scope', 120);
     const format = reqText(b, 'format', 200);
     res.status(201).json(configure(db, scope, format, b.period ?? 'none', now()));
   });
 
-  app.get('/api/sequences', requireCaller, (_req, res) => {
+  app.get('/api/sequences', requireCaller('sequences'), (_req, res) => {
     res.json({ sequences: listConfigs(db) });
   });
 
-  app.get('/api/sequences/:scope', requireCaller, (req, res) => {
+  app.get('/api/sequences/:scope', requireCaller('sequences'), (req, res) => {
     const scope = req.params.scope as string;
     const config = getConfig(db, scope);
     res.json({ config: config ?? null, current: peek(db, scope, now()) });

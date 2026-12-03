@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
@@ -37,6 +37,10 @@ export interface AppOptions {
 
 function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function createApp(opts: AppOptions): express.Express {
@@ -100,11 +104,10 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
-  // Record an event — service-token gated, so any module can emit.
+  // Record an event — a caller granted `events`.
   app.post('/api/events', (req, res) => {
-    const verdict = checkServiceToken(auth, req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
+    const admission = admitService(auth, req.headers[SERVICE_HEADER], 'events');
+    if (!admission.ok) fail(admission.status, admission.error);
     const b = body(req);
     const actor = reqText(b, 'actor', 200);
     const action = reqText(b, 'action', 200);
@@ -125,7 +128,11 @@ export function createApp(opts: AppOptions): express.Express {
         org: typeof b.org === 'string' ? b.org : null,
         before: b.before,
         after: b.after,
-        metadata: (b.metadata ?? {}) as Record<string, unknown>,
+        // `actor` is the person the module says it acted for — its word.
+        // Which module said so is ours: the token's principal, written over
+        // anything the body put under the same key, and sealed into the chain
+        // with the rest. A module can no longer file an event as another.
+        metadata: { ...(isPlainObject(b.metadata) ? b.metadata : {}), caller: admission.caller.principal },
         idempotency_key: idempotencyKey,
       },
       now(),

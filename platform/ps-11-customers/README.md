@@ -175,8 +175,10 @@ through the identity seam. Health, readiness and metrics are public; everything
 else requires a caller.
 
 Under `NODE_ENV=production` the boot guard refuses to start while
-`SESSION_SECRET`, `ADMIN_PASSWORD` or `SERVICE_TOKEN` still carries a known dev
-default.
+`SESSION_SECRET` or `ADMIN_PASSWORD` still carries a known dev default, and
+`SERVICE_CALLERS` refuses the dev token, a short token or the `*` scope. A
+module's token is granted `parties`, `parties:write`, `self` as it needs;
+`parties:manage` and `self:write` stay an operator's.
 
 ## Who consumes it
 

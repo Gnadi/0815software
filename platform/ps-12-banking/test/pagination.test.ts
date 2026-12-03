@@ -10,6 +10,7 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { serviceCaller } from '../server/callers.js';
 
 const SERVICE = { 'X-Service-Token': 'test-service' };
 const AT = '2026-08-15T10:00:00Z';
@@ -32,7 +33,7 @@ beforeAll(async () => {
   db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
     keySecret: '55'.repeat(32),
   });
   const main = connection('main');

@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * PS-11 holds the primary copy of a counterparty's identity, so a subject
@@ -20,7 +21,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let db: Database.Database;

@@ -7,6 +7,7 @@ import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { FetchLike } from '../server/webhooks.js';
 import { MAX_ATTEMPTS } from '../server/retry.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -14,7 +15,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let app: Express;
@@ -127,7 +128,7 @@ describe('event ingestion & inbound hooks', () => {
     expect((await request(app).post('/api/events').send({ type: 'thing.happened' })).status).toBe(401);
     expect(
       (await request(app).post('/api/events').set('X-Service-Token', 'wrong').send({ type: 'thing.happened' })).status,
-    ).toBe(403);
+    ).toBe(401);
 
     const ok = await request(app)
       .post('/api/events')

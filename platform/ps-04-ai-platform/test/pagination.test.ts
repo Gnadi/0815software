@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { serviceCaller } from '../server/callers.js';
 
 const svc = { 'X-Service-Token': 'test-service' };
 let app: Express;
@@ -12,7 +13,7 @@ beforeAll(() => {
   const db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'admin', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'admin', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
   });
   const insert = db.prepare(
     `INSERT INTO completions (provider, model, request, response, created_at)

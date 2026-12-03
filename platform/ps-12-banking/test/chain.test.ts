@@ -25,6 +25,7 @@ import { submitOrder, type OrderContext } from '../server/orders.js';
 import { MockBank } from './mock-bank.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { BtfInput } from '../shared/types.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Tamper-evidence over this service's own history.
@@ -58,7 +59,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let db: Database.Database;

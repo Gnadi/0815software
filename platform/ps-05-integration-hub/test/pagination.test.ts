@@ -5,6 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { loadKey } from '../server/crypto.js';
+import { serviceCaller } from '../server/callers.js';
 
 const AT = '2026-01-01T00:00:00.000Z';
 let app: Express;
@@ -14,7 +15,7 @@ beforeAll(async () => {
   const db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 't' },
+    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 't', ['*'])] },
     encryptionKey: loadKey('11'.repeat(32)),
     webhookSecret: 'whsec-test',
   });

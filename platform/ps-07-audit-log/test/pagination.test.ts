@@ -5,6 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { recordEvent } from '../server/audit.js';
+import { serviceCaller } from '../server/callers.js';
 
 let app: Express;
 let token: string;
@@ -13,7 +14,7 @@ beforeAll(async () => {
   const db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 't' },
+    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 't', ['*'])] },
   });
   const at = Date.parse('2026-07-01T00:00:00Z');
   for (let i = 0; i < 140; i++) {

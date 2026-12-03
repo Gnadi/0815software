@@ -10,7 +10,6 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
-  { name: 'SERVICE_TOKEN', value: config.auth.serviceToken },
   { name: 'WEBHOOK_SECRET', value: config.webhookSecret },
   { name: 'INTEGRATION_ENCRYPTION_KEY', value: process.env.INTEGRATION_ENCRYPTION_KEY ?? '0'.repeat(64) },
 ]); // throws fast if INTEGRATION_ENCRYPTION_KEY is malformed

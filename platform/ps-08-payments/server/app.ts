@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -96,27 +96,38 @@ export function createApp(opts: AppOptions): express.Express {
   );
 
   // A caller is the admin (session) or a module (service token), with the
-  // optional PS-01 identity seam on the session path.
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (callerOk(req)) {
-      next();
-      return;
-    }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
-  };
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
 
   // ── Public ─────────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
@@ -217,7 +228,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Caller-gated ───────────────────────────────────────────────────
-  app.post('/api/intents', requireCaller, (req, res, next) => {
+  app.post('/api/intents', requireCaller('intents'), (req, res, next) => {
     void (async () => {
       const b = body(req);
       const reference = reqText(b, 'reference', 200);
@@ -232,16 +243,16 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/intents', requireCaller, (req, res) => {
+  app.get('/api/intents', requireCaller('intents'), (req, res) => {
     const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     res.json({ ...listIntents(db, { limit, offset }), limit, offset });
   });
 
-  app.get('/api/intents/:id', requireCaller, (req, res) => {
+  app.get('/api/intents/:id', requireCaller('intents'), (req, res) => {
     res.json(intentDetail(db, getIntentRow(db, idParam(req) ?? -1)));
   });
 
-  app.post('/api/intents/:id/confirm', requireCaller, (req, res, next) => {
+  app.post('/api/intents/:id/confirm', requireCaller('intents:confirm'), (req, res, next) => {
     void (async () => {
       const row = getIntentRow(db, idParam(req) ?? -1);
       await confirmIntent(db, providerFor(row.provider), row, now());
@@ -249,7 +260,7 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.post('/api/intents/:id/refund', requireCaller, (req, res, next) => {
+  app.post('/api/intents/:id/refund', requireCaller('refunds'), (req, res, next) => {
     void (async () => {
       const row = getIntentRow(db, idParam(req) ?? -1);
       const b = body(req);
@@ -260,13 +271,13 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/ledger', requireCaller, (req, res) => {
+  app.get('/api/ledger', requireCaller('ledger'), (req, res) => {
     const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     res.json({ ...listLedger(db, { limit, offset }), limit, offset });
   });
 
   // Settle processing mock intents (a real PSP settles via webhook instead).
-  app.post('/api/tick', requireCaller, (_req, res) => {
+  app.post('/api/tick', requireCaller('tick'), (_req, res) => {
     res.json({ settled: settleProcessing(db, now()) });
   });
 

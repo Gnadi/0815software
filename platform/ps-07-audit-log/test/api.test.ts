@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -12,7 +13,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 const svc = { 'X-Service-Token': 'test-service' };
@@ -44,7 +45,7 @@ describe('auth & recording', () => {
     expect((await request(app).get('/api/health')).body).toEqual({ ok: true });
     expect((await request(app).get('/api/events')).status).toBe(401);
     expect((await request(app).post('/api/events').send({ actor: 'a', action: 'x', resource: 'r' })).status).toBe(401);
-    expect((await request(app).post('/api/events').set({ 'X-Service-Token': 'no' }).send({ actor: 'a', action: 'x', resource: 'r' })).status).toBe(403);
+    expect((await request(app).post('/api/events').set({ 'X-Service-Token': 'no' }).send({ actor: 'a', action: 'x', resource: 'r' })).status).toBe(401);
   });
 
   it('records an event and validates required fields', async () => {

@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { createParty, listParties } from '../server/parties.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Defects found by the platform-wide review (docs/TEST-PLAN-PLATFORM.md).
@@ -18,7 +19,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let app: Express;

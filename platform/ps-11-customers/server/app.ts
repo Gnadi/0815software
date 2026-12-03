@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -76,26 +76,38 @@ export function createApp(opts: AppOptions): express.Express {
 
   const at = (): string => nowIso(now());
 
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, nextFn: NextFunction): void => {
-    if (callerOk(req)) {
-      nextFn();
-      return;
-    }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? nextFn() : res.status(401).json({ error: 'Authentication required' })))
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
-  };
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -147,18 +159,18 @@ export function createApp(opts: AppOptions): express.Express {
   // ── The self party: the stack owner's own identity (the seller) ──────
   // One home for what MOD-04 and MOD-13 otherwise each read from their own
   // SELLER_* environment variables.
-  app.get('/api/self', requireCaller, (_req, res) => {
+  app.get('/api/self', requireCaller('self'), (_req, res) => {
     res.json({ party: getSelf(db) });
   });
 
-  app.put('/api/self', requireCaller, (req, res) => {
+  app.put('/api/self', requireCaller('self:write'), (req, res) => {
     res.json({ party: putSelf(db, body(req), at()) });
   });
 
   // ── Parties ─────────────────────────────────────────────────────────
   // Find-or-create. Declared before /api/parties/:id so "resolve" is never
   // mistaken for an id.
-  app.post('/api/parties/resolve', requireCaller, (req, res) => {
+  app.post('/api/parties/resolve', requireCaller('parties:write'), (req, res) => {
     const result = resolveParty(db, body(req) as never, at());
     res.status(result.created ? 201 : 200).json(result);
   });
@@ -167,13 +179,13 @@ export function createApp(opts: AppOptions): express.Express {
    * Subject access / portability: everything this service holds about one
    * person. See server/export.ts for what that includes.
    */
-  app.get('/api/export', requireCaller, (req, res) => {
+  app.get('/api/export', requireCaller('export'), (req, res) => {
     const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
     if (!subject) fail(422, 'subject query parameter is required');
     res.json(exportSubject(db, subject, nowIso(now())));
   });
 
-  app.get('/api/parties', requireCaller, (req, res) => {
+  app.get('/api/parties', requireCaller('parties'), (req, res) => {
     const kind = typeof req.query.kind === 'string' ? (req.query.kind as PartyKind) : undefined;
     if (kind !== undefined && !(PARTY_KINDS as readonly string[]).includes(kind)) {
       fail(422, `kind must be one of: ${PARTY_KINDS.join(', ')}`);
@@ -188,7 +200,7 @@ export function createApp(opts: AppOptions): express.Express {
     );
   });
 
-  app.post('/api/parties', requireCaller, (req, res) => {
+  app.post('/api/parties', requireCaller('parties:write'), (req, res) => {
     const input = cleanInput(body(req));
     const key = req.headers['idempotency-key'];
     const { party, replayed } = createPartyIdempotent(db, input, typeof key === 'string' ? key : null, at());
@@ -197,7 +209,7 @@ export function createApp(opts: AppOptions): express.Express {
 
   // Reading a party follows any merge: a consumer holding a pre-merge id gets
   // the surviving record, with `requested_id` saying so, rather than a stale one.
-  app.get('/api/parties/:id', requireCaller, (req, res) => {
+  app.get('/api/parties/:id', requireCaller('parties'), (req, res) => {
     const requested = idParam(req);
     const party = resolveMerged(db, requested);
     res.json({
@@ -207,22 +219,22 @@ export function createApp(opts: AppOptions): express.Express {
     });
   });
 
-  app.patch('/api/parties/:id', requireCaller, (req, res) => {
+  app.patch('/api/parties/:id', requireCaller('parties:manage'), (req, res) => {
     res.json({ party: updateParty(db, idParam(req), body(req), at()) });
   });
 
-  app.post('/api/parties/:id/archive', requireCaller, (req, res) => {
+  app.post('/api/parties/:id/archive', requireCaller('parties:manage'), (req, res) => {
     res.json({ party: archiveParty(db, idParam(req), at()) });
   });
 
   // GDPR erasure: anonymize in place, keep the id so module references hold.
-  app.post('/api/parties/:id/erase', requireCaller, (req, res) => {
+  app.post('/api/parties/:id/erase', requireCaller('parties:manage'), (req, res) => {
     res.json({ party: eraseParty(db, idParam(req), at()) });
   });
 
   // Reconcile two records for one company: :id is merged INTO `into`. The
   // loser's row is kept as a redirect, so no module's reference breaks.
-  app.post('/api/parties/:id/merge', requireCaller, (req, res) => {
+  app.post('/api/parties/:id/merge', requireCaller('parties:manage'), (req, res) => {
     const into = Number(body(req).into);
     if (!Number.isInteger(into) || into <= 0) {
       fail(422, 'Validation failed', [{ field: 'into', message: 'must be the id of the surviving party' }]);
@@ -231,12 +243,12 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── References: a module's own id for a party ────────────────────────
-  app.get('/api/parties/:id/refs', requireCaller, (req, res) => {
+  app.get('/api/parties/:id/refs', requireCaller('parties'), (req, res) => {
     const party = requireParty(db, idParam(req));
     res.json({ refs: listRefs(db, party.id) });
   });
 
-  app.post('/api/parties/:id/refs', requireCaller, (req, res) => {
+  app.post('/api/parties/:id/refs', requireCaller('parties:write'), (req, res) => {
     const b = body(req);
     const source = typeof b.source === 'string' ? b.source.trim() : '';
     const externalId = typeof b.external_id === 'string' ? b.external_id.trim() : '';

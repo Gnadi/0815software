@@ -110,8 +110,9 @@ console. Production build: `npm run build && npm start`.
 
 ## API
 
-Admin routes need a session (`POST /api/login`); `POST /api/send` uses the
-shared `SERVICE_TOKEN`. Errors are `{ error, details? }`.
+Admin routes need a session (`POST /api/login`); machine routes take a caller's
+own token from `SERVICE_CALLERS`, scoped `send`, `events`, `people`,
+`settings`, `ops` or `tick` (401 unknown token, 403 not granted). Errors are `{ error, details? }`.
 
 ### Public / service-token
 

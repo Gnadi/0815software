@@ -9,6 +9,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { indexDoc } from '../server/search.js';
+import { serviceCaller } from '../server/callers.js';
 
 const svc = { 'X-Service-Token': 'test-service' };
 let app: Express;
@@ -17,7 +18,7 @@ beforeAll(() => {
   const db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
   });
   for (let i = 0; i < 130; i++) {
     indexDoc(db, { collection: 'invoices', id: `d${i}`, title: 'Acme widget', facets: { status: i % 2 ? 'paid' : 'open' } });

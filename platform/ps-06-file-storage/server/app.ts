@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -66,26 +66,48 @@ export function createApp(opts: AppOptions): express.Express {
   app.use(express.json({ limit: `${Math.ceil((maxBytes * 1.4) / (1024 * 1024)) + 1}mb` }));
 
   // A caller is either the admin (session) or a module (service token), with
-  // the optional PS-01 identity seam layered on the session path.
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (callerOk(req)) {
-      next();
-      return;
-    }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scopeOf: string | ((req: Request) => string)) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const scope = typeof scopeOf === 'string' ? scopeOf : scopeOf(req);
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
+  /**
+   * A machine is granted buckets, not the store: `objects:<bucket>` opens that
+   * bucket and nothing else, so the module filing invoices cannot read the
+   * support desk's attachments. Creating a bucket needs the grant for it too.
+   */
+  const inPathBucket = (req: Request): string => `objects:${String(req.params.bucket ?? '')}`;
+  const inBodyBucket = (req: Request): string => {
+    const name = (req.body as Record<string, unknown> | undefined)?.name;
+    return `objects:${typeof name === 'string' ? name.trim() : ''}`;
   };
 
   // ── Public ─────────────────────────────────────────────────────────
@@ -134,20 +156,20 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Buckets ────────────────────────────────────────────────────────
-  app.post('/api/buckets', requireCaller, (req, res) => {
+  app.post('/api/buckets', requireCaller(inBodyBucket), (req, res) => {
     const name = reqText(body(req), 'name', 200);
     res.status(201).json(createBucket(db, name, now()));
   });
-  app.get('/api/buckets', requireCaller, (_req, res) => {
+  app.get('/api/buckets', requireCaller('buckets'), (_req, res) => {
     res.json({ buckets: listBuckets(db) });
   });
-  app.get('/api/objects/:bucket', requireCaller, (req, res) => {
+  app.get('/api/objects/:bucket', requireCaller(inPathBucket), (req, res) => {
     const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     res.json({ ...listObjects(db, req.params.bucket as string, { limit, offset }), limit, offset });
   });
 
   // ── Objects ────────────────────────────────────────────────────────
-  app.put('/api/objects/:bucket/:key', requireCaller, (req, res) => {
+  app.put('/api/objects/:bucket/:key', requireCaller(inPathBucket), (req, res) => {
     const b = body(req);
     const base64 = typeof b.content_base64 === 'string' ? b.content_base64 : '';
     if (!base64) fail(422, 'content_base64 is required');
@@ -167,16 +189,16 @@ export function createApp(opts: AppOptions): express.Express {
     res.status(201).json(info);
   });
 
-  app.get('/api/objects/:bucket/:key', requireCaller, (req, res) => {
+  app.get('/api/objects/:bucket/:key', requireCaller(inPathBucket), (req, res) => {
     const { info, content } = getObject(db, req.params.bucket as string, req.params.key as string);
     res.json({ ...info, content_base64: content.toString('base64') });
   });
 
-  app.get('/api/objects/:bucket/:key/meta', requireCaller, (req, res) => {
+  app.get('/api/objects/:bucket/:key/meta', requireCaller(inPathBucket), (req, res) => {
     res.json(statObject(db, req.params.bucket as string, req.params.key as string));
   });
 
-  app.post('/api/objects/:bucket/:key/sign', requireCaller, (req, res) => {
+  app.post('/api/objects/:bucket/:key/sign', requireCaller(inPathBucket), (req, res) => {
     statObject(db, req.params.bucket as string, req.params.key as string); // 404 if missing
     /**
      * The TTL is bounded, and that bound is the whole point of the route.
@@ -194,7 +216,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(signDownloadUrl(signingSecret, req.params.bucket as string, req.params.key as string, ttl, now()));
   });
 
-  app.delete('/api/objects/:bucket/:key', requireCaller, (req, res) => {
+  app.delete('/api/objects/:bucket/:key', requireCaller(inPathBucket), (req, res) => {
     const deleted = deleteObject(db, req.params.bucket as string, req.params.key as string);
     if (!deleted) fail(404, 'Object not found');
     res.json({ deleted: true });

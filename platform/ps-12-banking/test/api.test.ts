@@ -7,6 +7,7 @@ import { openDb } from '../server/db.js';
 import { Transport } from '../server/transport.js';
 import type { AuthConfig } from '../server/auth.js';
 import { MockBank } from './mock-bank.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * The HTTP surface, and above all the line drawn through it.
@@ -28,7 +29,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 const KEY_SECRET = '55'.repeat(32);
@@ -598,7 +599,7 @@ describe('POST /api/orders', () => {
     expect(bank.received).toHaveLength(1);
   });
 
-  it('files a module-submitted order under the person the module names, or `service` without one', async () => {
+  it('files a module-submitted order under the person the module names, or the module’s own principal without one', async () => {
     const named = await request(app)
       .post('/api/orders')
       .set(SERVICE)
@@ -612,7 +613,7 @@ describe('POST /api/orders', () => {
       .set(SERVICE)
       .send({ connection: 'main', btf: BTF, payload_base64: pain001('A2') })
       .expect(201);
-    expect(anonymous.body.created_by).toBe('service');
+    expect(anonymous.body.created_by).toBe('stack:test');
 
     // A session is its own person; a body field cannot re-attribute it.
     const operator = await request(app)

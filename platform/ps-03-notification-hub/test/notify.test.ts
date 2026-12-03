@@ -9,6 +9,7 @@ import type { AuthConfig } from '../server/auth.js';
 import { generateVapidKeys } from '../server/webpush.js';
 import { localTime } from '../server/notify.js';
 import { createDecipheriv, createECDH, createHmac } from 'node:crypto';
+import { serviceCaller } from '../server/callers.js';
 
 /** Decrypt what the push service would carry, as the browser would (RFC 8291). */
 function decrypt(body: Uint8Array): Record<string, unknown> {
@@ -38,7 +39,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const svc = { 'X-Service-Token': 'test-service' };
 const vapid = { privateKey: generateVapidKeys().privateKey, subject: 'mailto:ops@example.test' };

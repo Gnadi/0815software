@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -12,7 +13,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let db: Database.Database;
@@ -66,11 +67,11 @@ describe('telemetry', () => {
     const spy = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     try {
       const logged = createApp({ db, auth, logRequests: true });
-      await request(logged).post(`/api/hooks/${auth.serviceToken}`).send({ type: 'order.paid' }).expect(202);
+      await request(logged).post(`/api/hooks/${'test-service'}`).send({ type: 'order.paid' }).expect(202);
       await request(logged).post('/api/hooks/wrong-guess').send({ type: 'order.paid' }).expect(403);
       const metrics = await request(logged).get('/api/metrics');
       expect(metrics.text).toContain('path="/api/hooks/:token",status="202"');
-      expect(metrics.text).not.toContain(auth.serviceToken);
+      expect(metrics.text).not.toContain('test-service');
       expect(metrics.text).not.toContain('wrong-guess');
     } finally {
       spy.mockRestore();
@@ -79,7 +80,7 @@ describe('telemetry', () => {
     expect(hookLines).toHaveLength(2);
     for (const line of hookLines) {
       expect(JSON.parse(line).path).toBe('/api/hooks/:token');
-      expect(line).not.toContain(auth.serviceToken);
+      expect(line).not.toContain('test-service');
     }
   });
 });

@@ -9,6 +9,7 @@ import type { AuthConfig } from '../server/auth.js';
 import { defaultMailTransport, type MailTransport } from '../server/imap.js';
 import { rawMessage, startFakeImap, type FakeImap } from './fixtures/fake-imap.js';
 import { TEST_CERT } from './fixtures/tls.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Mailbox connections (provider `imap`): created with validated credentials
@@ -17,7 +18,7 @@ import { TEST_CERT } from './fixtures/tls.js';
  * acknowledged only within the same UIDVALIDITY; behind the egress check.
  */
 
-const auth: AuthConfig = { username: 'admin', password: 'test-pass', secret: 'test-secret', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' };
+const auth: AuthConfig = { username: 'admin', password: 'test-pass', secret: 'test-secret', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] };
 const encKey = loadKey('11'.repeat(32));
 const SERVICE = { 'X-Service-Token': 'test-service' };
 let ADMIN: Record<string, string> = {};

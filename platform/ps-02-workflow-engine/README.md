@@ -71,8 +71,9 @@ queue on an internal timer. Production build: `npm run build && npm start`.
 ## API
 
 Admin routes need a session cookie or `Authorization: Bearer <token>`
-(from `POST /api/login`). Event ingestion and inbound hooks use the shared
-`SERVICE_TOKEN` instead. Errors are `{ error, details? }`.
+(from `POST /api/login`). Event ingestion takes a caller's own token from
+`SERVICE_CALLERS` (scope `events`; the ticker's `tick`) instead — 401 for an
+unknown token, 403 for one not granted the scope. Errors are `{ error, details? }`.
 
 ### Public / service-token
 

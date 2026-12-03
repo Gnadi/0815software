@@ -4,13 +4,14 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { serviceCaller } from '../server/callers.js';
 
 let app: Express;
 
 beforeAll(async () => {
   const db = openDb(':memory:');
   await seed(db);
-  app = createApp({ db, session: { secret: 's', ttlHours: 1, secureCookie: false }, serviceToken: 'stack-token' });
+  app = createApp({ db, session: { secret: 's', ttlHours: 1, secureCookie: false }, callers: [serviceCaller('mod-11-time-tracking', 'stack-token', ['directory']), serviceCaller('mod-07-storefront', 'shop-token', ['events'])] });
   const owner = (await request(app).post('/api/login').send({ org_slug: 'acme', email: 'owner@acme.test', password: 'demo-owner' })).body.token;
   const role = await request(app)
     .post('/api/roles')
@@ -26,9 +27,11 @@ const holders = (permission: string, token = 'stack-token') =>
   request(app).get(`/api/directory/holders?org_slug=acme&permission=${encodeURIComponent(permission)}`).set('X-Service-Token', token);
 
 describe('who holds a permission', () => {
-  it('needs the stack’s service token', async () => {
+  it('needs a service token granted `directory`', async () => {
     expect((await request(app).get('/api/directory/holders?org_slug=acme&permission=module:procurement:manage')).status).toBe(401);
-    expect((await holders('module:procurement:manage', 'wrong')).status).toBe(403);
+    // Nobody's token: 401. A known caller without the grant: 403.
+    expect((await holders('module:procurement:manage', 'wrong')).status).toBe(401);
+    expect((await holders('module:procurement:manage', 'shop-token')).status).toBe(403);
   });
 
   it('applies the implications: platform:admin and the granted level both count', async () => {

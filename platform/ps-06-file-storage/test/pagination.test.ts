@@ -5,6 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { createBucket, putObject } from '../server/storage.js';
+import { serviceCaller } from '../server/callers.js';
 
 const svc = { 'X-Service-Token': 'test-service' };
 let app: Express;
@@ -13,7 +14,7 @@ beforeAll(() => {
   const db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
     signingSecret: 'sign',
   });
   const now = Date.parse('2026-07-01T00:00:00Z');

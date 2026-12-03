@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { admit, type ServiceCaller } from './callers.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import { holdsPermission, MODULE_ACCESS_LEVELS } from '../shared/module-access.js';
@@ -130,8 +131,8 @@ export interface AppOptions {
   logRequests?: boolean;
   /** Security events to the person, through PS-03 (server/security-notify.ts). */
   securityNotify?: SecurityNotifier;
-  /** The stack's machine token, for `/api/directory/holders`. Unset = route closed. */
-  serviceToken?: string;
+  /** Machines that may call `/api/directory/holders` (scope `directory`). None = route closed. */
+  callers?: readonly ServiceCaller[];
 }
 
 function idParam(req: Request, name = 'id'): number | null {
@@ -159,7 +160,7 @@ export function createApp({
   hardening,
   logRequests,
   securityNotify = noopSecurityNotifier,
-  serviceToken,
+  callers = [],
 }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
   // so no request ever pays for generating it. Otherwise the first login
@@ -707,17 +708,14 @@ export function createApp({
   /**
    * Who holds a permission — "the people who may approve in Procurement" —
    * for a module that has to tell them something waits (docs/NOTIFICATIONS-PLAN.md).
-   * The machine token only: no person asks this, a module does, and PS-01
+   * A machine token granted `directory` only: no person asks this, a module does, and PS-01
    * stays the one place that knows who may do what. Emails of ACTIVE accounts
    * only, with the same implication `tokens/verify` applies (`manage` ⊃ `edit`
    * ⊃ `view`, `module:*`, `platform:admin`). Nothing else about anyone.
    */
   app.get('/api/directory/holders', (req, res) => {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string') fail(401, 'Service token required');
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) fail(403, 'Invalid service token');
+    const admission = admit(callers, req.headers['x-service-token'], 'directory');
+    if (!admission.ok) fail(admission.status, admission.error);
     const orgSlug = typeof req.query.org_slug === 'string' ? req.query.org_slug : '';
     const permission = typeof req.query.permission === 'string' ? req.query.permission : '';
     if (!isPermission(permission)) fail(422, 'Validation failed', [{ field: 'permission', message: 'is not a permission' }]);

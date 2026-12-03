@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -15,6 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
+import { identifyCaller, type ServiceCaller } from './callers.js';
 import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
@@ -312,28 +313,45 @@ export function createApp(opts: AppOptions): express.Express {
         .catch(() => res.status(401).json({ error: 'Authentication required' }));
       return;
     }
-    // Deliberately explicit: a module presenting a service token here is not
+    // Deliberately explicit: a module presenting its service token here is not
     // "unauthenticated", it is using the wrong credential for a human's job.
-    if (checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok') {
+    if (identifyCaller(auth.callers, req.headers[SERVICE_HEADER]) !== null) {
       res.status(403).json({ error: 'This route is for an operator with an admin session, not a service token' });
       return;
     }
     res.status(401).json({ error: 'Authentication required' });
   };
 
-  /** A human or a module. Orders only. */
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok') {
-      next();
-      return;
-    }
-    requireAdmin(req, res, next);
-  };
+  /**
+   * A human, or a module whose own token was granted `scope` — `orders`
+   * (submit and read payment orders), `statements` (what the bank sent back),
+   * `banks`, `tick`. A presented service token decides the request: a module
+   * outside its grant gets 403, an unknown token 401.
+   */
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      if (req.headers[SERVICE_HEADER] !== undefined && !sessionOk(req)) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      requireAdmin(req, res, next);
+    };
 
-  // `service` only for a module's service token: a person signed in through
-  // PS-01 used to land here too, because only this service's own session
-  // was asked — and a payment then named no one.
-  const actorOf = (req: Request): string => principals.get(req) ?? 'service';
+  // A person (this service's session, or one signed in through PS-01) is
+  // named; a machine call is the module behind its token, as `module:<id>`.
+  const actorOf = (req: Request): string => {
+    const person = principals.get(req);
+    if (person !== undefined) return person;
+    const caller = req.res?.locals.caller as ServiceCaller | undefined;
+    return caller?.principal ?? 'service';
+  };
 
   /**
    * Who an order is on behalf of.
@@ -342,8 +360,9 @@ export function createApp(opts: AppOptions): express.Express {
    * payment run MOD-04 submitted was filed under `service`, so the order
    * history could not answer "who sent this?". A module may therefore name
    * the person in `actor`, as it already does for PS-03 — its word, carried
-   * under the same token that is trusted to move the money. A session names
-   * its own user and ignores the field; without one, `service` stays.
+   * under its own token, which is granted `orders`. A session names its own
+   * user and ignores the field; without one, the module's principal
+   * (`module:<id>`) stands.
    */
   const orderActorOf = (req: Request, b: Record<string, unknown>): string => {
     if (principals.has(req) || b.actor === undefined || b.actor === null) return actorOf(req);
@@ -495,7 +514,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── The bank profile registry ──────────────────────────────────────
-  app.get('/api/banks', requireCaller, (_req, res) => {
+  app.get('/api/banks', requireCaller('banks'), (_req, res) => {
     res.json({ banks: publicRegistry() });
   });
 
@@ -763,7 +782,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Orders — what a module reaches ─────────────────────────────────
-  app.post('/api/orders', requireCaller, (req, res, next) => {
+  app.post('/api/orders', requireCaller('orders'), (req, res, next) => {
     void (async () => {
       const b = body(req);
       const input = {
@@ -788,14 +807,14 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/orders', requireCaller, (req, res) => {
+  app.get('/api/orders', requireCaller('orders'), (req, res) => {
     const query = req.query as Record<string, unknown>;
     const page = pageParams(query);
     const filter = { connection: optionalText(query, 'connection') };
     res.json({ orders: listOrders(db, { ...filter, ...page }), total: countOrders(db, filter), ...page });
   });
 
-  app.get('/api/orders/:public_id', requireCaller, (req, res) => {
+  app.get('/api/orders/:public_id', requireCaller('orders'), (req, res) => {
     res.json(orderDetail(db, req.params.public_id as string));
   });
 
@@ -831,14 +850,14 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Downloads — what the bank has for us ───────────────────────────
-  app.get('/api/downloads', requireCaller, (req, res) => {
+  app.get('/api/downloads', requireCaller('statements'), (req, res) => {
     const query = req.query as Record<string, unknown>;
     const page = pageParams(query);
     const filter = { connection: optionalText(query, 'connection'), kind: optionalText(query, 'kind') };
     res.json({ downloads: listDownloads(db, { ...filter, ...page }), total: countDownloads(db, filter), ...page });
   });
 
-  app.get('/api/downloads/:public_id', requireCaller, (req, res) => {
+  app.get('/api/downloads/:public_id', requireCaller('statements'), (req, res) => {
     res.json(downloadDetail(db, req.params.public_id as string));
   });
 
@@ -849,7 +868,7 @@ export function createApp(opts: AppOptions): express.Express {
    * XML, and so a module can stream a statement it wants to parse without
    * this service having an opinion about what is in it.
    */
-  app.get('/api/downloads/:public_id/content', requireCaller, (req, res) => {
+  app.get('/api/downloads/:public_id/content', requireCaller('statements'), (req, res) => {
     const detail = downloadDetail(db, req.params.public_id as string);
     res.type('application/xml').setHeader(
       'Content-Disposition',
@@ -895,7 +914,7 @@ export function createApp(opts: AppOptions): express.Express {
   // an invoice. Which invoice a payment settles depends on the invoices, and
   // those live in the module that issued them. This answers "what did the bank
   // book"; the module decides what that means.
-  app.get('/api/statements', requireCaller, (req, res) => {
+  app.get('/api/statements', requireCaller('statements'), (req, res) => {
     const page = pageParams(req.query as Record<string, unknown>);
     const filter = {
       ...(typeof req.query.connection === 'string' ? { connection: req.query.connection } : {}),
@@ -905,7 +924,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ statements: listStatements(db, { ...filter, ...page }), total: countStatements(db, filter), ...page });
   });
 
-  app.get('/api/statements/:public_id', requireCaller, (req, res) => {
+  app.get('/api/statements/:public_id', requireCaller('statements'), (req, res) => {
     res.json(statementDetail(db, req.params.public_id as string));
   });
 
@@ -917,7 +936,7 @@ export function createApp(opts: AppOptions): express.Express {
    * settled against a transaction that later vanishes — so a caller that
    * wants them has to say so.
    */
-  app.get('/api/entries', requireCaller, (req, res) => {
+  app.get('/api/entries', requireCaller('statements'), (req, res) => {
     const text = (name: string): string | undefined =>
       typeof req.query[name] === 'string' && req.query[name] !== '' ? (req.query[name] as string) : undefined;
     const query: EntryQuery = {
@@ -956,7 +975,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ downloads_queued: reparseStatements(db, connection) });
   });
 
-  app.post('/api/tick', requireCaller, (req, res, next) => {
+  app.post('/api/tick', requireCaller('tick'), (req, res, next) => {
     void (async () => {
       res.json(await tick(exchangeCtx(req)));
     })().catch(next);

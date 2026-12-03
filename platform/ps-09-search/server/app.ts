@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -49,26 +49,38 @@ export function createApp(opts: AppOptions): express.Express {
   app.use(requestTelemetry({ service: 'ps-09', log: opts.logRequests === true }));
   app.use(express.json({ limit: '512kb' }));
 
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (callerOk(req)) {
-      next();
-      return;
-    }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
-  };
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -107,7 +119,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // Index (upsert) a document.
-  app.post('/api/index', requireCaller, (req, res) => {
+  app.post('/api/index', requireCaller('index'), (req, res) => {
     const b = body(req);
     indexDoc(db, {
       collection: reqText(b, 'collection', 120),
@@ -120,14 +132,14 @@ export function createApp(opts: AppOptions): express.Express {
     res.status(201).json({ indexed: true });
   });
 
-  app.delete('/api/index/:collection/:id', requireCaller, (req, res) => {
+  app.delete('/api/index/:collection/:id', requireCaller('index'), (req, res) => {
     const tenant = typeof req.query.tenant === 'string' ? req.query.tenant : null;
     const deleted = deleteDoc(db, req.params.collection as string, req.params.id as string, tenant);
     res.json({ deleted });
   });
 
   // Search a collection. Facet filters come in as `facet.<key>=<value>`.
-  app.get('/api/search', requireCaller, (req, res) => {
+  app.get('/api/search', requireCaller('search'), (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const collection = typeof req.query.collection === 'string' ? req.query.collection : '';
     if (!collection) fail(422, 'collection is required');

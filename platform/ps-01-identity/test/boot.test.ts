@@ -136,7 +136,7 @@ describe('the production boot guard refuses an unusable secret', () => {
       {
         NODE_ENV: 'production',
         SESSION_SECRET: 'a'.repeat(64),
-        SERVICE_TOKEN: 'c'.repeat(64),
+        SERVICE_CALLERS: `mod-04-invoice-billing:${'c'.repeat(64)}:directory`,
         OAUTH_MOCK: 'true',
         PORT: String(await freePort()),
       },
@@ -148,9 +148,21 @@ describe('the production boot guard refuses an unusable secret', () => {
 });
 
 describe('a correctly configured boot', () => {
-  it('refuses to start in production with the shipped service token', async () => {
-    const res = await boot({ NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), PORT: String(await freePort()) }, false);
-    expect(res.stderr).toMatch(/still set to a shipped default: SERVICE_TOKEN/);
+  it('refuses to start in production accepting the shipped dev service token', async () => {
+    const res = await boot(
+      { NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), SERVICE_CALLERS: 'mod-04-invoice-billing:dev-service-token:directory', PORT: String(await freePort()) },
+      false,
+    );
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toMatch(/uses the shipped dev token in production/);
+  });
+
+  it('refuses to start in production presenting the shipped dev token to PS-03', async () => {
+    const res = await boot(
+      { NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), NOTIFICATION_URL: 'http://ps03:4003', PORT: String(await freePort()) },
+      false,
+    );
+    expect(res.stderr).toMatch(/still set to a shipped default: PLATFORM_SERVICE_TOKEN/);
   });
 
   it('starts, serves, and refuses an anonymous request', async () => {
@@ -159,7 +171,7 @@ describe('a correctly configured boot', () => {
       {
         NODE_ENV: 'production',
         SESSION_SECRET: 'a'.repeat(64),
-        SERVICE_TOKEN: 'c'.repeat(64),
+        SERVICE_CALLERS: `mod-04-invoice-billing:${'c'.repeat(64)}:directory`,
         PORT: String(port),
       },
       true,

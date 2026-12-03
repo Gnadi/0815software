@@ -15,7 +15,6 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
-  { name: 'SERVICE_TOKEN', value: config.auth.serviceToken },
   { name: 'EBICS_KEY_SECRET', value: config.keySecret },
 ]);
 

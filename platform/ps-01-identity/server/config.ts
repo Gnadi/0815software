@@ -1,4 +1,5 @@
 import type { SessionConfig } from './auth.js';
+import { parseServiceCallers, type ServiceCaller } from './callers.js';
 import { throttleConfigFromEnv, type ThrottleConfig } from './throttle.js';
 import { oauthConfigFromEnv, type OAuthConfig } from './oauth.js';
 
@@ -32,11 +33,11 @@ export interface ServerConfig {
    */
   notify: { url: string; serviceToken: string } | null;
   /**
-   * The stack's machine token: presented to PS-03, and accepted on the one
-   * machine route here (`/api/directory/holders`). Default is dev-only; the
-   * boot guard refuses it in production.
+   * The machines that may call this service (SERVICE_CALLERS,
+   * server/callers.ts) — for the one machine route here,
+   * `/api/directory/holders`, scope `directory`.
    */
-  serviceToken: string;
+  callers: ServiceCaller[];
 }
 
 /**
@@ -111,9 +112,11 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
     allowMockIdp: mockIdpFromEnv(env),
     notify: env.NOTIFICATION_URL
-      ? { url: env.NOTIFICATION_URL, serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token' }
+      ? // This service's own token towards PS-03 — not one it accepts. Dev default
+        // only; the boot guard refuses it in production.
+        { url: env.NOTIFICATION_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' }
       : null,
-    serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token',
+    callers: parseServiceCallers(env.SERVICE_CALLERS, env),
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')
       .split(',')
       .map((s) => s.trim())

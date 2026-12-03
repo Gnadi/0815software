@@ -15,9 +15,10 @@ import { Transport } from '../server/transport.js';
 import { sqliteRecorder } from '../server/exchanges.js';
 import { verifyChain, chainHead } from '../server/chain.js';
 import { MockBank } from '../test/mock-bank.js';
+import { serviceCaller } from '../server/callers.js';
 
 const AUTH = { username: 'admin', password: 'pw', secret: 's'.repeat(16), ttlHours: 12,
-  secureCookie: false, serviceToken: 'svc' };
+  secureCookie: false, callers: [serviceCaller('mod-04-invoice-billing', 'svc', ['orders', 'statements', 'banks', 'tick'])] };
 const KEY_SECRET = '5a'.repeat(32);
 const BTF = { service_name: 'SCT', scope: 'AT', msg_name: 'pain.001', msg_version: '03', container: 'XML' };
 

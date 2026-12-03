@@ -12,7 +12,6 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
-  { name: 'SERVICE_TOKEN', value: config.auth.serviceToken },
   { name: 'VAPID_PRIVATE_KEY', value: process.env.VAPID_PRIVATE_KEY },
 ]);
 const db = openDb(config.databasePath);

@@ -5,8 +5,9 @@ import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { serviceCaller } from '../server/callers.js';
 
-const auth = { username: 'admin', password: 'p', secret: 's', ttlHours: 1, secureCookie: false, serviceToken: 'stack' };
+const auth = { username: 'admin', password: 'p', secret: 's', ttlHours: 1, secureCookie: false, callers: [serviceCaller('test', 'stack', ['*'])] };
 let app: Express;
 let db: Database.Database;
 

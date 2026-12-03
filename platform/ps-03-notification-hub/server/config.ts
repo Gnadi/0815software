@@ -1,4 +1,5 @@
 import type { AuthConfig } from './auth.js';
+import { parseServiceCallers } from './callers.js';
 import { egressPolicyFromEnv, type EgressPolicy } from './egress.js';
 import type { TwilioConfig } from './providers/twilio-sms.js';
 import { DEFAULT_PUSH_HOSTS, vapidPublicKey } from './webpush.js';
@@ -93,7 +94,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
-      serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token',
+      // Who may call with a machine token, and for what. Unset = the dev token
+      // with every scope, which parseServiceCallers refuses in production.
+      callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
     },
     resendApiKey: env.RESEND_API_KEY ?? null,

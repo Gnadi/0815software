@@ -9,6 +9,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { serviceCaller } from '../server/callers.js';
 
 const svc = { 'X-Service-Token': 'test-service' };
 const AT = '2026-11-09T10:00:00.000Z';
@@ -23,7 +24,7 @@ beforeAll(async () => {
   seed(db);
   app = createApp({
     db,
-    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'admin', password: 'test-pass', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
   });
   sentBefore = (db.prepare("SELECT COUNT(*) AS n FROM messages WHERE status = 'sent'").get() as { n: number }).n;
   messagesBefore = (db.prepare('SELECT COUNT(*) AS n FROM messages').get() as { n: number }).n;

@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { admit, type Admission, type ServiceCaller } from './callers.js';
 
 export interface AuthConfig {
   username: string;
@@ -7,8 +8,11 @@ export interface AuthConfig {
   secret: string;
   ttlHours: number;
   secureCookie: boolean;
-  /** Shared secret for event ingestion and the inbound hook receiver. */
-  serviceToken: string;
+  /**
+   * The machines that may call this service, each with its own token and
+   * scopes (SERVICE_CALLERS, server/callers.ts).
+   */
+  callers: readonly ServiceCaller[];
   /**
    * Identity seam: when set, a Bearer token that is not this service's own
    * admin token is verified against PS-01 (`POST {identityUrl}/api/tokens/verify`)
@@ -116,9 +120,12 @@ export function checkCredentials(config: AuthConfig, username: unknown, password
   );
 }
 
-export function checkServiceToken(config: AuthConfig, provided: unknown): 'ok' | 'missing' | 'bad' {
-  if (typeof provided !== 'string' || provided.length === 0) return 'missing';
-  return safeEqual(provided, config.serviceToken) ? 'ok' : 'bad';
+/**
+ * Admit a machine call (`X-Service-Token`) for one scope: 401 when the token
+ * is missing or nobody's, 403 when its caller was not granted the scope.
+ */
+export function admitService(config: AuthConfig, provided: unknown, scope: string): Admission {
+  return admit(config.callers, provided, scope);
 }
 
 // ── Cookie / bearer helpers ────────────────────────────────────────────

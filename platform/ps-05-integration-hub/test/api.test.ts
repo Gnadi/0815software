@@ -9,6 +9,7 @@ import { providerEntry } from '../server/provider-registry.js';
 import { expectedSignature, timestampedSignature, webhookSecretFor } from '../server/webhooks.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { FetchLike } from '../server/proxy.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -16,7 +17,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const encKey = loadKey('11'.repeat(32));
 const webhookSecret = 'whsec-test';

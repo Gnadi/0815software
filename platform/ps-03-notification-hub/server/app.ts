@@ -2,8 +2,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type Database from 'better-sqlite3';
 import { isChannelType } from '../shared/types.js';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
@@ -155,11 +155,21 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
-  // Submit a message — authenticated by the shared service token.
+  /**
+   * A machine caller granted `scope`, or the matching 401/403. The scopes:
+   * `send` (a message to an address), `events` (a notification for people),
+   * `people` (a person's devices, preferences and feed — the shells, acting
+   * for whoever is signed into them), `settings` (the stack's defaults),
+   * `ops` (the stack reporting on itself), `tick`.
+   */
+  const requireService = (req: Request, scope: string, provided: unknown = req.headers[SERVICE_HEADER]): void => {
+    const admission = admitService(auth, provided, scope);
+    if (!admission.ok) fail(admission.status, admission.error);
+  };
+
+  // Submit a message — a caller granted `send`.
   app.post('/api/send', (req, res) => {
-    const verdict = checkServiceToken(auth, req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
+    requireService(req, 'send');
 
     const b = body(req);
     const channelName = reqText(b, 'channel', 120);
@@ -200,13 +210,8 @@ export function createApp(opts: AppOptions): express.Express {
   // ── Person notifications (service token) ───────────────────────────
   // Called by the modules (events) and by the shells on behalf of the person
   // signed into them (devices, preferences, the feed). The shell has checked
-  // who that person is; this service trusts the stack's service token for it,
-  // exactly as it trusts it for `/api/send`. See server/notify.ts.
-  const requireService = (req: Request): void => {
-    const verdict = checkServiceToken(auth, req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
-  };
+  // who that person is; this service trusts a token granted `people` for it —
+  // which is why only the shells hold that grant. See server/notify.ts.
   const recipientOf = (value: unknown): string => {
     const r = typeof value === 'string' ? value.trim().toLowerCase() : '';
     if (!/^[^\s@]+@[^\s@]+$/.test(r) || r.length > 320) {
@@ -223,13 +228,13 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.post('/api/events', (req, res) => {
-    requireService(req);
+    requireService(req, 'events');
     const input = parseEvent(body(req));
     res.status(201).json(recordEvent(db, input, now()));
   });
 
   app.post('/api/push/subscriptions', (req, res) => {
-    requireService(req);
+    requireService(req, 'people');
     if (!opts.vapid) fail(409, 'Push is not configured on this stack (VAPID_PRIVATE_KEY)');
     const b = body(req);
     const row = saveSubscription(
@@ -244,7 +249,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.get('/api/push/subscriptions', (req, res) => {
-    requireService(req);
+    requireService(req, 'people');
     const rows = db
       .prepare('SELECT * FROM push_subscriptions WHERE recipient = ? ORDER BY id')
       .all(recipientOf(req.query.recipient)) as SubscriptionRow[];
@@ -257,7 +262,7 @@ export function createApp(opts: AppOptions): express.Express {
    * (no endpoint) — the shells call the second on "sign out everywhere".
    */
   app.post('/api/push/subscriptions/remove', (req, res) => {
-    requireService(req);
+    requireService(req, 'people');
     const b = body(req);
     const recipient = recipientOf(b.recipient);
     const removed =
@@ -273,42 +278,40 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.get('/api/prefs', (req, res) => {
-    requireService(req);
+    requireService(req, 'people');
     const recipient = recipientOf(req.query.recipient);
     res.json({ prefs: effectivePrefs(db, recipient), overrides: readOverrides(db, recipient), defaults: readSettings(db).defaults });
   });
 
   app.put('/api/prefs', (req, res) => {
-    requireService(req);
+    requireService(req, 'people');
     const b = body(req);
     res.json({ prefs: writeOverrides(db, recipientOf(b.recipient), b.prefs, now()) });
   });
 
   /** The stack's defaults. The shell lets only an administrator reach this. */
   app.get('/api/notify/settings', (req, res) => {
-    requireService(req);
+    requireService(req, 'settings');
     res.json(readSettings(db));
   });
 
   app.put('/api/notify/settings', (req, res) => {
-    requireService(req);
+    requireService(req, 'settings');
     res.json(writeSettings(db, body(req), now()));
   });
 
   // ── The stack about itself (server/ops.ts) ──────────────────────────
   app.post('/api/ops/events', (req, res) => {
-    requireService(req);
+    requireService(req, 'ops');
     res.status(201).json(recordOps(db, parseOps(body(req)), now()));
   });
 
   /**
-   * Alertmanager's webhook. It presents the stack token as a Bearer
+   * Alertmanager's webhook. It presents its own token (granted `ops`) as a Bearer
    * credential (`http_config.authorization`), not as our header.
    */
   app.post('/api/alerts/alertmanager', (req, res) => {
-    const verdict = checkServiceToken(auth, parseBearer(req.headers.authorization) ?? req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
+    requireService(req, 'ops', parseBearer(req.headers.authorization) ?? req.headers[SERVICE_HEADER]);
     let recorded = 0;
     for (const event of fromAlertmanager(body(req))) recorded += recordOps(db, event, now()).recorded;
     res.json({ recorded });
@@ -319,7 +322,7 @@ export function createApp(opts: AppOptions): express.Express {
    * every growing list; it used to stop silently at 50 with no way past.
    */
   app.get('/api/notifications', (req, res) => {
-    requireService(req);
+    requireService(req, 'people');
     const recipient = recipientOf(req.query.recipient);
     const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     const rows = db
@@ -335,7 +338,18 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  app.use('/api', requireAuth(auth, { fetch: opts.identityFetch }));
+  // One machine exception: the stack's ticker drives `/api/tick` with a token
+  // granted `tick`. Presenting a token commits the request to it — a wrong one
+  // is refused here, not retried as an admin.
+  const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'POST' && req.path === '/tick' && req.headers[SERVICE_HEADER] !== undefined) {
+      requireService(req, 'tick');
+      next();
+      return;
+    }
+    adminGate(req, res, next);
+  });
 
   // ── Channels ───────────────────────────────────────────────────────
   app.get('/api/channels', (_req, res) => {

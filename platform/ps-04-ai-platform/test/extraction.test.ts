@@ -12,6 +12,7 @@ import { ibanValid, parseAmount, readInvoiceText } from '../server/invoice-text.
 import { decimalCents } from '../server/einvoice-read.js';
 import { parseXml } from '../server/xml.js';
 import type { InvoiceExtraction } from '../shared/types.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Reading a supplier invoice (server/extraction.ts).
@@ -24,7 +25,7 @@ import type { InvoiceExtraction } from '../shared/types.js';
  * XSDs and schematron — must read back to what MOD-04 wrote.
  */
 
-const auth: AuthConfig = { username: 'admin', password: 'p', secret: 's', ttlHours: 1, secureCookie: false, serviceToken: 'svc' };
+const auth: AuthConfig = { username: 'admin', password: 'p', secret: 's', ttlHours: 1, secureCookie: false, callers: [serviceCaller('test', 'svc', ['*'])] };
 const svc = { 'X-Service-Token': 'svc' };
 const FIXTURES = join(import.meta.dirname, 'fixtures');
 const file = (name: string) => readFileSync(join(FIXTURES, name));

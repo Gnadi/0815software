@@ -10,6 +10,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { createIntent } from '../server/payments.js';
+import { serviceCaller } from '../server/callers.js';
 
 const svc = { 'X-Service-Token': 'test-service' };
 const AT = '2026-07-01T00:00:00.000Z';
@@ -20,7 +21,7 @@ beforeAll(() => {
   db = openDb(':memory:');
   app = createApp({
     db,
-    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, serviceToken: 'test-service' },
+    auth: { username: 'a', password: 'p', secret: 's', ttlHours: 12, secureCookie: false, callers: [serviceCaller('test', 'test-service', ['*'])] },
     webhookSecret: 'whsec',
   });
   const event = db.prepare('INSERT INTO intent_events (intent_id, type, amount_minor, meta, created_at) VALUES (?, ?, ?, ?, ?)');
