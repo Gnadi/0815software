@@ -113,7 +113,7 @@ export async function importExpenseClaim(
         iban,
         bic: t.payee.bic ? normalizeBic(t.payee.bic) : null,
         note: `Employee — expense claims from MOD-11 (${t.employee.name})`,
-      });
+      }, actor);
     const billId = createBill(db, {
       creditorId,
       reference: number,

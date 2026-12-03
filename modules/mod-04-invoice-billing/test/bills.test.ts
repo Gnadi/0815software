@@ -378,11 +378,11 @@ describe('payment runs', () => {
     const run = await runOf([target.id]);
     const before = await request(app).get(`/api/payment-runs/${run.id}/sepa.xml`).set('Cookie', cookie);
 
-    const renamed = await request(app)
-      .put(`/api/creditors/${creditor.id}`)
+    const repointed = await request(app)
+      .put(`/api/creditors/${creditor.id}/bank-account`)
       .set('Cookie', cookie)
-      .send({ name: 'Wien Energie GmbH', iban: CREDITOR_DE });
-    expect(renamed.status).toBe(200);
+      .send({ iban: CREDITOR_DE });
+    expect(repointed.status).toBe(200);
 
     const after = await request(app).get(`/api/payment-runs/${run.id}/sepa.xml`).set('Cookie', cookie);
     expect(after.text).toBe(before.text);

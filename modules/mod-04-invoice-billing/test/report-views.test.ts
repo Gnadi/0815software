@@ -77,14 +77,59 @@ function sendDueDaysAgo(customerId: number, daysOverdue: number, lines = ONE_LIN
   return sendInvoice(customerId, lines, addDays(todayIso(), -daysOverdue), 0).number;
 }
 
-function reportInvoice(number: string): Record<string, any> {
-  return db.prepare('SELECT * FROM report_invoices WHERE invoice_number = ?').get(number) as any;
+/** The columns of the published views these cases read — not the whole contract. */
+interface ReportInvoiceRow {
+  invoice_number: string;
+  status: string;
+  is_cancelled: 0 | 1;
+  cancellation_reason: string | null;
+  cancelled_at: string | null;
+  cancelled_on: string | null;
+  net_cents: number;
+  vat_cents: number;
+  gross_cents: number;
+  paid_cents: number;
+  outstanding_cents: number;
+  days_overdue: number;
 }
 
-function agingFor(customerId: number): Record<string, any> | undefined {
+interface ReportLineRow {
+  invoice_number: string;
+  status: string;
+  is_cancelled: 0 | 1;
+  line_net_cents: number;
+}
+
+interface ReportPaymentRow {
+  invoice_number: string;
+  invoice_status: string;
+  invoice_is_cancelled: 0 | 1;
+  customer_name: string;
+  amount_cents: number;
+  note: string | null;
+}
+
+interface AgingRow {
+  customer_id: number;
+  customer_name: string;
+  customer_vat_id: string | null;
+  open_invoice_count: number;
+  outstanding_cents: number;
+  current_cents: number;
+  overdue_1_30_cents: number;
+  overdue_31_60_cents: number;
+  overdue_61_90_cents: number;
+  overdue_90_plus_cents: number;
+}
+
+function reportInvoice(number: string): ReportInvoiceRow {
+  return db.prepare('SELECT * FROM report_invoices WHERE invoice_number = ?').get(number) as ReportInvoiceRow;
+}
+
+function agingFor(customerId: number): AgingRow | undefined {
   return db
     .prepare('SELECT * FROM report_receivables_aging WHERE customer_id = ?')
-    .get(customerId) as any;
+    .get(customerId) as AgingRow | undefined;
 }
 
 beforeEach(() => {
@@ -258,6 +303,7 @@ describe('the views exist and the migration is idempotent', () => {
       'bills',
       'credit_note_lines',
       'credit_notes',
+      'creditor_history',
       'creditors',
       'customers',
       'dunning_notices',
@@ -377,7 +423,7 @@ describe('money matches the module’s own computation', () => {
 
     const rows = db
       .prepare('SELECT * FROM report_invoice_lines WHERE invoice_number = ? ORDER BY line_position')
-      .all(number) as any[];
+      .all(number) as ReportLineRow[];
     // 99 exactly; 33.6633 → 34; 12,497.5 → 12,498, half up.
     expect(rows.map((r) => r.line_net_cents)).toEqual([99, 34, 12_498]);
 
@@ -402,7 +448,7 @@ describe('money matches the module’s own computation', () => {
 
     const payments = db
       .prepare('SELECT * FROM report_payments WHERE invoice_number = ? ORDER BY payment_id')
-      .all(number) as any[];
+      .all(number) as ReportPaymentRow[];
     expect(payments).toHaveLength(2);
     expect(payments.map((p) => p.amount_cents)).toEqual([4_000, gross - 4_000]);
     expect(payments[0].customer_name).toBe('Paying GmbH');
@@ -469,7 +515,7 @@ describe('cancelled invoices are included and marked', () => {
 
     const lines = db
       .prepare('SELECT * FROM report_invoice_lines ORDER BY invoice_number, line_position')
-      .all() as any[];
+      .all() as ReportLineRow[];
     expect(lines).toHaveLength(3);
     for (const line of lines) {
       // Every published row is filterable: it says which invoice it belongs
@@ -484,7 +530,7 @@ describe('cancelled invoices are included and marked', () => {
 
     const payments = db
       .prepare('SELECT * FROM report_payments ORDER BY payment_id')
-      .all() as any[];
+      .all() as ReportPaymentRow[];
     expect(payments).toHaveLength(2);
     for (const payment of payments) {
       expect(payment.invoice_status).toMatch(/^(sent|cancelled)$/);
@@ -606,7 +652,7 @@ describe('days_overdue and the aging buckets', () => {
 
     const rows = db
       .prepare('SELECT * FROM report_receivables_aging ORDER BY customer_id')
-      .all() as any[];
+      .all() as AgingRow[];
     expect(rows.map((r) => r.customer_id)).toEqual([a, b]);
     expect(rows[0].open_invoice_count).toBe(2);
     expect(rows[0].outstanding_cents).toBe(24_000);

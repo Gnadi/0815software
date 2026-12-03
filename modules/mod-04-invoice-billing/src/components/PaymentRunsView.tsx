@@ -161,7 +161,6 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
     };
     // Only when the identity of the loaded run changes, never on every render:
     // this fires a request.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [run?.id, run?.status === 'submitted']);
 
   async function act(action: () => Promise<PaymentRunDetail>, fallback: string): Promise<void> {

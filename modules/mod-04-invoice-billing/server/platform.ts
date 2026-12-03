@@ -218,6 +218,14 @@ export interface PaymentRunSubmission {
 /** What PS-12 said, or null when it is not configured. */
 export type BankOrderResult = { orderId: string; status: string; message: string | null } | null;
 
+/** What `creditorChanged` records: the change, never the account number. */
+export interface CreditorChangedInfo {
+  actor: string;
+  creditorId: number;
+  action: 'created' | 'changed' | 'deleted' | 'bank_account_changed' | 'bank_account_confirmed';
+  fields: string[];
+}
+
 export interface PlatformHooks {
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
   /**
@@ -329,6 +337,13 @@ export interface PlatformHooks {
   paymentRecorded?(info: PaymentRecordedInfo): Promise<void>;
   /** A manager paid a held bill anyway — recorded on the audit trail (PS-07). */
   matchReleased?(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void>;
+  /**
+   * A creditor was created, edited, deleted, or its bank account changed or
+   * confirmed — recorded on the audit trail (PS-07): which fields and who,
+   * never the account itself. The values are in the module's own
+   * `creditor_history`. Best-effort.
+   */
+  creditorChanged?(info: CreditorChangedInfo): Promise<void>;
   /**
    * What arrived on the bank account, for matching against open invoices.
    *
@@ -780,6 +795,20 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       if (!audit) return;
       try {
         await audit.record({ actor: info.actor, action: 'bill.match_released', resource: `bill:${info.billId}`, metadata: { po_number: info.poNumber, reason: info.reason } });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
+    async creditorChanged(info: CreditorChangedInfo): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: `creditor.${info.action}`,
+          resource: `creditor:${info.creditorId}`,
+          metadata: { fields: info.fields },
+        });
       } catch (err) {
         console.warn('[mod-04] audit failed:', err);
       }

@@ -272,7 +272,7 @@ export function seed(db: Database.Database, seller?: SellerConfig): void {
       ['Kanzlei Weber & Partner', 'AT543477600000123456', null, 'Tax advisor — quarterly'],
     ];
     const creditorIds = creditors.map(([name, iban, bic, note]) =>
-      createCreditor(db, { name, iban, bic, note }),
+      createCreditor(db, { name, iban, bic, note }, 'seed'),
     );
     const [ENERGY, OFFICE, HOSTING, TAX] = creditorIds as [number, number, number, number];
 

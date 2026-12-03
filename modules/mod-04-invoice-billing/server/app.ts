@@ -82,13 +82,16 @@ import {
 import {
   cancelBill,
   createBill,
+  changeCreditorBankAccount,
+  confirmCreditorBankAccount,
   createCreditor,
+  creditorDetail,
+  creditorHistory,
   createPaymentRun,
   deleteBill,
   deleteCreditor,
   discardRun,
   getBill,
-  getCreditor,
   listBillsPage,
   listCreditors,
   listPaymentRuns,
@@ -285,14 +288,44 @@ function validateCreditor(input: Record<string, unknown>): CreditorInput {
   if (name === '' || name.length > 160) {
     errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   }
+  const { iban, bic } = bankAccountShape(input, errors);
+  const note = optText(input.note, 'note', errors, 300);
+  if (errors.length > 0) fail(errors);
+  return { name, iban, bic, note };
+}
+
+function bankAccountShape(input: Record<string, unknown>, errors: FieldError[]): { iban: string; bic: string | null } {
   const iban = typeof input.iban === 'string' ? input.iban.trim() : '';
   if (iban === '') errors.push({ field: 'iban', message: 'IBAN is required' });
   // Long enough to allow the spacing people paste ("GIBA ATWW XXX"); the real
   // 8-or-11 check happens after normalization, in bills.ts.
   const bic = optText(input.bic, 'bic', errors, 16);
+  return { iban, bic };
+}
+
+/**
+ * An edit of a creditor's name and note. `iban` and `bic` may come along —
+ * a form sends back what it showed — but leaving them out keeps the account;
+ * a different value is refused in bills.ts, since it needs its own route.
+ */
+function validateCreditorUpdate(input: Record<string, unknown>): { name: string; note: string | null; iban?: string; bic?: string | null } {
+  const errors: FieldError[] = [];
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (name === '' || name.length > 160) {
+    errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
+  }
   const note = optText(input.note, 'note', errors, 300);
+  const iban = input.iban === undefined ? undefined : typeof input.iban === 'string' ? input.iban : '';
+  const bic = input.bic === undefined ? undefined : optText(input.bic, 'bic', errors, 16);
   if (errors.length > 0) fail(errors);
-  return { name, iban, bic, note };
+  return { name, note, ...(iban === undefined ? {} : { iban }), ...(bic === undefined ? {} : { bic }) };
+}
+
+function validateBankAccount(input: Record<string, unknown>): { iban: string; bic: string | null } {
+  const errors: FieldError[] = [];
+  const account = bankAccountShape(input, errors);
+  if (errors.length > 0) fail(errors);
+  return account;
 }
 
 /**
@@ -1536,22 +1569,53 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ creditors: listCreditors(db, search || undefined) });
   });
 
-  app.post('/api/creditors', (req, res) => {
-    const creditorId = createCreditor(db, validateCreditor(body(req)));
-    res.status(201).json(getCreditor(db, creditorId));
+  app.post('/api/creditors', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = createCreditor(db, validateCreditor(body(req)), actor);
+    await platform.creditorChanged?.({ actor, creditorId, action: 'created', fields: ['name', 'iban', 'bic'] });
+    res.status(201).json(creditorDetail(db, creditorId));
   });
 
   app.get('/api/creditors/:id', (req, res) => {
-    res.json(getCreditor(db, Number(req.params.id)));
+    res.json(creditorDetail(db, Number(req.params.id)));
   });
 
-  app.put('/api/creditors/:id', (req, res) => {
-    updateCreditor(db, Number(req.params.id), validateCreditor(body(req)));
-    res.json(getCreditor(db, Number(req.params.id)));
+  app.get('/api/creditors/:id/history', (req, res) => {
+    res.json({ history: creditorHistory(db, Number(req.params.id)) });
   });
 
-  app.delete('/api/creditors/:id', (req, res) => {
-    deleteCreditor(db, Number(req.params.id));
+  // Name and note only — the account has its own route below.
+  app.put('/api/creditors/:id', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    const fields = updateCreditor(db, creditorId, validateCreditorUpdate(body(req)), actor);
+    if (fields.length > 0) await platform.creditorChanged?.({ actor, creditorId, action: 'changed', fields });
+    res.json(creditorDetail(db, creditorId));
+  });
+
+  // Where the money goes: `manage` only (server/access.ts), recorded, and
+  // held out of payment runs until a second person confirms it.
+  app.put('/api/creditors/:id/bank-account', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    const fields = changeCreditorBankAccount(db, creditorId, validateBankAccount(body(req)), actor);
+    if (fields.length > 0) await platform.creditorChanged?.({ actor, creditorId, action: 'bank_account_changed', fields });
+    res.json(creditorDetail(db, creditorId));
+  });
+
+  app.post('/api/creditors/:id/bank-account/confirm', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    confirmCreditorBankAccount(db, creditorId, actor);
+    await platform.creditorChanged?.({ actor, creditorId, action: 'bank_account_confirmed', fields: ['iban'] });
+    res.json(creditorDetail(db, creditorId));
+  });
+
+  app.delete('/api/creditors/:id', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    deleteCreditor(db, creditorId, actor);
+    await platform.creditorChanged?.({ actor, creditorId, action: 'deleted', fields: ['name'] });
     res.json({ ok: true });
   });
 

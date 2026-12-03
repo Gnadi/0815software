@@ -141,6 +141,10 @@ issued_documents     invoice, document (invoice | cancellation |
                      ← append-only; triggers refuse UPDATE and DELETE
 
 creditors          name, iban (validated), bic, note         (who we pay)
+creditor_history   APPEND-ONLY: creditor, event (created|changed|confirmed|
+                   deleted), field, old_value, new_value, actor, at
+                   ← one row per changed field; triggers refuse UPDATE and
+                     DELETE, and it outlives the creditor
 bills              creditor, reference, remittance, amount_cents (GROSS),
                    issue_date, due_date, note, paid_at, cancelled_at,
                    po_number?, net_cents?            (the MOD-06 PO it is for)
@@ -447,10 +451,13 @@ GET    /api/exports/bmd.csv            ?from=&to= — BMD NTCS booking import
 
 GET    /api/payment-config             the debtor account + whether it is usable
 
-GET    /api/creditors                  ?search= → creditors + bills + open total
+GET    /api/creditors                  ?search= → creditors + bills + open total + bank_hold
 POST   /api/creditors                  {name, iban, bic?, note?} — IBAN validated
-GET    /api/creditors/:id
-PUT    /api/creditors/:id
+GET    /api/creditors/:id              … + bank_hold {changed_at, changed_by, held_until} | null
+GET    /api/creditors/:id/history      → {history} newest first: event, field, old/new value, actor, at
+PUT    /api/creditors/:id              {name, note?} — 422 if iban/bic differ from the stored account
+PUT    /api/creditors/:id/bank-account {iban, bic?} — manage; holds the creditor's bills (below)
+POST   /api/creditors/:id/bank-account/confirm   manage, not the person who changed it; 409 otherwise
 DELETE /api/creditors/:id              409 if the creditor has bills
 
 GET    /api/bills                      ?search=&status=&overdue=1&limit=&offset=
@@ -1103,7 +1110,7 @@ some want a lead time on the execution date. **Run one file through your
 bank's file check before the first live upload**, the same way MOD-06's ERP
 export profiles are examples rather than certifications.
 
-### The five rules the tests pin
+### The six rules the tests pin
 
 1. **A bill is paid once.** A bill enters at most one *live* payment run.
    `server/bills.ts` checks it and answers 409; a partial unique index
@@ -1138,6 +1145,21 @@ export profiles are examples rather than certifications.
    even a lost idempotency key cannot pay twice. And what the bank later says
    about it wins: a run accepted at upload and refused by a `pain.002` two days
    later ends up `rejected`, with its bills released, not quietly "sent".
+6. **A repointed account is not paid on one person's word.** "We have new
+   bank details" is the classic payment redirection, from outside or from
+   inside. Only `manage` may change a creditor's IBAN or BIC, on a route of
+   its own (`PUT /api/creditors/:id/bank-account`); the ordinary edit refuses
+   a different account with 422. Every change to a creditor — each field,
+   old and new value, the person — goes into `creditor_history` in the same
+   transaction, append-only by trigger, and onto PS-07 as
+   `creditor.bank_account_changed` (fields only, never the IBAN). Then, for
+   `BANK_CHANGE_HOLD_DAYS` (14) days, a payment run with one of the
+   creditor's bills is **refused** with 409 naming who changed it, until a
+   second `manage` person confirms the new account — never the one who
+   changed it. The hold is derived from the history, not stored. A creditor
+   created with an account is not held: there was no account to redirect
+   from. `test/creditor-history.test.ts` pins all of it. (A one-person
+   installation waits out the fourteen days; that is the price of the rule.)
 
 ### Matched against the purchase order (MOD-06)
 
@@ -1391,7 +1413,7 @@ person signs in as themselves and gets the level PS-01 grants them here:
 | `module:invoice-billing:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
-method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `POST /api/payment-runs` → `manage`; `POST /api/payment-runs/:id/submit` → `manage`; `POST /api/payment-runs/:id/mark-executed` → `manage`; `POST /api/payment-runs/:id/discard` → `manage`; `PUT /api/settings/seller` → `manage`; `PUT /api/accounting-settings` → `manage`; `POST /api/bills/:id/release-match` → `manage`. A refused request answers **403**
+method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `PUT /api/creditors/:id/bank-account` → `manage`; `POST /api/creditors/:id/bank-account/confirm` → `manage`; `POST /api/payment-runs` → `manage`; `POST /api/payment-runs/:id/submit` → `manage`; `POST /api/payment-runs/:id/mark-executed` → `manage`; `POST /api/payment-runs/:id/discard` → `manage`; `PUT /api/settings/seller` → `manage`; `PUT /api/accounting-settings` → `manage`; `POST /api/bills/:id/release-match` → `manage`. A refused request answers **403**
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
