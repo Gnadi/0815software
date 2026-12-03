@@ -21,6 +21,7 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 
 // The source database must exist. If SOURCE_DB_PATH was set explicitly to
@@ -47,7 +48,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
-const app = createApp({ db, hardening: hardeningFromEnv(), sourceDb, sourceViewsOnly: config.sourceViewsOnly, auth: config.auth, exportsDir: config.exportsDir, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.platform.serviceToken, shellOrigins: config.shellOrigins });
+const app = createApp({ db, hardening: hardeningFromEnv(), sourceDb, sourceViewsOnly: config.sourceViewsOnly, auth: config.auth, exportsDir: config.exportsDir, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
 
 startScheduler(
   { db, sourceDb, exportsDir: config.exportsDir, sourceViewsOnly: config.sourceViewsOnly },

@@ -17,6 +17,7 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -31,7 +32,7 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 const platform = buildPlatform(config.platform);
 const peers = createPeerClient({
   peers: config.peers,
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   timeoutMs: config.peerTimeoutMs,
 });
 const sessions = createModuleSessions(peers);
@@ -50,7 +51,7 @@ const app = createApp({
   // sign-in cannot drift apart. Half-configured counts as unconfigured — the
   // board would otherwise promise separate identities it is not getting.
   loginMode: loginModeOf(config.sso),
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   shellOrigins: config.shellOrigins,
   identityUrl: loginModeOf(config.sso).sso ? config.sso.identityUrl! : null,
   notification:
@@ -72,8 +73,8 @@ app.listen(config.port, () => {
 
   // The two misconfigurations that produce a board which LOOKS broken rather
   // than one that reports a problem, so both are called out at boot.
-  if (!config.platform.serviceToken) {
-    console.warn('[mod-15] WARNING: PLATFORM_SERVICE_TOKEN is unset — no module will answer a summary');
+  if (!config.peerToken) {
+    console.warn('[mod-15] WARNING: PEER_TOKEN is unset — no module will answer a summary');
   }
   const framable = configured.filter((entry) => entry.embeddable && config.peers[entry.id]!.publicUrl === null);
   if (framable.length > 0) {

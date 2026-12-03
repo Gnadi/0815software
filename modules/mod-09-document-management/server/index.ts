@@ -17,6 +17,7 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.session.secret },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -47,7 +48,7 @@ const app = createApp({
   maxUploadBytes: config.maxUploadBytes,
   staticDir,
   platform: buildPlatform(config.platform),
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
 });
 
 

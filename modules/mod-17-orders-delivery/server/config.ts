@@ -30,6 +30,13 @@ export interface ServerConfig {
   businessTimeZone: string;
   auth: AuthConfig;
   platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
   sso: SsoConfig;
   seller: SellerConfig;
   /** How often PS-11's `self` party is re-read (ms); only with CUSTOMERS_URL. */
@@ -104,6 +111,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityOrg: env.IDENTITY_ORG || undefined,
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
+    peerToken: env.PEER_TOKEN || undefined,
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       offersUrl: env.OFFERS_URL || undefined,
@@ -114,6 +122,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // PS-03, for notifications to people (server/people.ts).
       notificationUrl: env.NOTIFICATION_URL || undefined,
       serviceToken: env.PLATFORM_SERVICE_TOKEN || undefined,
+      peerToken: env.PEER_TOKEN || undefined,
     },
     // Same variables and placeholders as MOD-04 and MOD-13, so a stack sets
     // the letterhead once (deploy/provision.mjs hoists SELLER_* to stack scope).

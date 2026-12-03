@@ -17,6 +17,13 @@ export interface ServerConfig {
   shellOrigins: string[];
   auth: HelpdeskAuthConfig;
   platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
   sso: SsoConfig;
   attachments: AttachmentLimits;
   /** Where requesters reach this module: the status and rating links in mails. */
@@ -90,6 +97,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityOrg: env.IDENTITY_ORG || undefined,
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
+    peerToken: env.PEER_TOKEN || undefined,
     platform: {
       notificationUrl: env.NOTIFICATION_URL || undefined,
       auditUrl: env.AUDIT_URL || undefined,

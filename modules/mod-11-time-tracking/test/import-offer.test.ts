@@ -324,7 +324,7 @@ describe('POST /api/projects/import-offer — what it refuses', () => {
     const app = createApp({
       db,
       auth,
-      platform: buildPlatform({ offersUrl: 'http://127.0.0.1:1', serviceToken: 'tok' }),
+      platform: buildPlatform({ offersUrl: 'http://127.0.0.1:1', peerToken: 'tok' }),
     });
     const cookie = await login(app);
 

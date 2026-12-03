@@ -126,7 +126,7 @@ export interface AppOptions {
   /** Optional Platform Services integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not

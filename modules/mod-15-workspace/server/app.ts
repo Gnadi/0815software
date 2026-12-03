@@ -100,7 +100,7 @@ export interface AppOptions {
    */
   grants?: Grants;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN), for the handoff routes
+   * The stack's peer token (PEER_TOKEN), for the handoff routes
    * below. This shell CONSUMES the token to call its peers; these two routes are
    * the other direction — another shell calling this one.
    */

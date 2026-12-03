@@ -23,6 +23,8 @@ export interface PlatformConfig {
   customersUrl?: string;
   inventoryUrl?: string;
   serviceToken?: string;
+  /** PEER_TOKEN, for the calls to other modules below — never sent to a service. */
+  peerToken?: string;
   channel?: string;
 }
 
@@ -122,7 +124,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     : null;
   const inventoryUrl = cfg.inventoryUrl?.replace(/\/+$/, '');
   if (!audit && !notify && !customers && !inventoryUrl) return noopPlatform;
-  const headers = { 'Content-Type': 'application/json', ...(cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {}) };
+  const headers = { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) };
 
   /** Call MOD-03; its refusals come back as PeerError carrying its message and field details. */
   async function inventory(path: string, init: RequestInit = {}): Promise<unknown> {

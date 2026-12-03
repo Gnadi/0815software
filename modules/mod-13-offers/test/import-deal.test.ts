@@ -410,7 +410,7 @@ describe('POST /api/offers/import-deal — what it refuses', () => {
       auth,
       seller,
       clock: () => CLOCK,
-      platform: buildPlatform({ crmUrl: 'http://127.0.0.1:1', serviceToken: 'tok' }),
+      platform: buildPlatform({ crmUrl: 'http://127.0.0.1:1', peerToken: 'tok' }),
     });
     const cookie = await login(app);
 

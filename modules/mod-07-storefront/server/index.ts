@@ -18,6 +18,7 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -33,7 +34,7 @@ const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/cli
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
 const platform = buildPlatform(config.platform);
-const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, serviceToken: config.platform.serviceToken });
+const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, serviceToken: config.peerToken });
 
 // PS-08 payments that settle after checkout are followed up here — only with
 // PAYMENTS_URL set; otherwise nothing runs.

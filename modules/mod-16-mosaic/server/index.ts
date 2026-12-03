@@ -16,6 +16,7 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -30,7 +31,7 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 const platform = buildPlatform(config.platform);
 const peers = createPeerClient({
   peers: config.peers,
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   timeoutMs: config.peerTimeoutMs,
 });
 
@@ -69,8 +70,8 @@ app.listen(config.port, () => {
     console.log(`[mod-16] ${tileable.length} module(s) tileable: ${tileable.map((e) => e.label).join(', ')}`);
   }
 
-  if (!config.platform.serviceToken) {
-    console.warn('[mod-16] WARNING: PLATFORM_SERVICE_TOKEN is unset — no module will mint a session, so every pane will fail');
+  if (!config.peerToken) {
+    console.warn('[mod-16] WARNING: PEER_TOKEN is unset — no module will mint a session, so every pane will fail');
   }
   const noPublic = configured.filter((entry) => entry.embeddable && config.peers[entry.id]!.publicUrl === null);
   if (noPublic.length > 0) {

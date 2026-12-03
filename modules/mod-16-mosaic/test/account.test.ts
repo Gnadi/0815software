@@ -20,6 +20,7 @@ import { createApp as createNotifyApp } from '../../../platform/ps-03-notificati
 import { openDb as openNotifyDb } from '../../../platform/ps-03-notification-hub/server/db.js';
 import { seed as seedNotify } from '../../../platform/ps-03-notification-hub/server/seed.js';
 import { generateVapidKeys } from '../../../platform/ps-03-notification-hub/server/webpush.js';
+import { serviceCaller } from '../../../platform/ps-03-notification-hub/server/callers.js';
 
 const auth: AuthConfig = { username: 'admin', password: 'local-only', secret: 'test-secret', ttlHours: 1, secureCookie: false };
 const TOKEN = 'stack-token';
@@ -53,7 +54,7 @@ beforeAll(async () => {
   const notifyUrl = listen(
     createNotifyApp({
       db: nDb,
-      auth: { username: 'a', password: 'b', secret: 'c', ttlHours: 1, secureCookie: false, serviceToken: TOKEN },
+      auth: { username: 'a', password: 'b', secret: 'c', ttlHours: 1, secureCookie: false, callers: [serviceCaller('mod-16-mosaic', TOKEN, ['people', 'settings'])] },
       resendApiKey: null,
       vapid: { privateKey: generateVapidKeys().privateKey, subject: 'mailto:ops@acme.test' },
     }),

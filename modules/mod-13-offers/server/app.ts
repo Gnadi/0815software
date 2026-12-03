@@ -189,7 +189,7 @@ export interface AppOptions {
    */
   loginMode?: LoginMode;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens GET /api/offers/:number/transfer — the
    * machine-to-machine hand-off to whatever bills an accepted offer, the
    * shell summary, and the two handoff routes. Unset means all of them are

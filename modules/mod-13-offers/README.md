@@ -332,7 +332,7 @@ side) and is self-checking — each line carries the net this module computed an
 the document carries its totals, so an importer can recompute and refuse rather
 than silently produce a wrong invoice.
 
-- Authenticated with `PLATFORM_SERVICE_TOKEN` in `X-Service-Token`, **not** a
+- Authenticated with `PEER_TOKEN` in `X-Service-Token`, **not** a
   staff session: the caller is another service in the same stack. With no token
   configured the endpoint is closed.
 - Only an accepted offer is exportable. A draft, a merely sent, a rejected, a
@@ -388,7 +388,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

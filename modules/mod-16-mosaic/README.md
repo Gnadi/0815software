@@ -65,7 +65,7 @@ A pane needs **three** things, and all three are the operator's to set:
 | `SHELL_ORIGIN` | on **that module** | its `frame-ancestors` must name this origin, or the browser refuses the frame |
 
 ```sh
-PLATFORM_SERVICE_TOKEN=…
+PEER_TOKEN=…   # the stack's module-to-module token; each pane's module must hold it too
 OFFERS_URL=http://offers:3013
 OFFERS_PUBLIC_URL=https://offers.acme.example
 ```

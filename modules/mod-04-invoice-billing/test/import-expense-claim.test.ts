@@ -200,7 +200,7 @@ describe('paid, and MOD-11 hears it', () => {
 });
 
 describe('the wire', () => {
-  it('asks MOD-11 at its transfer routes with the machine token', async () => {
+  it('asks MOD-11 at its transfer routes with the stack’s peer token, never its own platform token', async () => {
     const seen: { url: string; method: string; token: string | null; body: unknown }[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
       const headers = new Headers(init.headers);
@@ -209,7 +209,7 @@ describe('the wire', () => {
       if (url.endsWith('/handed-over') || url.endsWith('/paid')) return new Response(JSON.stringify({ ok: true }), { status: 200 });
       return new Response(JSON.stringify({ error: 'Claim not found' }), { status: 404 });
     });
-    app = createApp({ db, auth, seller, platform: buildPlatform({ timeTrackingUrl: 'http://time-tracking:3011/', serviceToken: 'svc' }) });
+    app = createApp({ db, auth, seller, platform: buildPlatform({ timeTrackingUrl: 'http://time-tracking:3011/', serviceToken: 'own-platform-token', peerToken: 'svc' }) });
     const bill = (await importClaim(CLERK).expect(201)).body;
     await request(app).post(`/api/bills/${bill.id}/mark-paid`).set('Cookie', CLERK).expect(200);
     expect(seen).toEqual([

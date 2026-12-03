@@ -37,6 +37,8 @@ export interface PlatformConfig {
   /** Base URL of MOD-13 Offers, for planning an accepted offer as a project. */
   offersUrl?: string;
   serviceToken?: string;
+  /** PEER_TOKEN, for the calls to other modules below — never sent to a service. */
+  peerToken?: string;
 }
 
 export interface AuditInfo {
@@ -103,7 +105,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       let res: Response;
       try {
         res = await fetch(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, {
-          headers: cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {},
+          headers: cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {},
           signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
         });
       } catch (err) {

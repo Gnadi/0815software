@@ -388,7 +388,7 @@ MIT © 0815software — see [LICENSE](LICENSE).
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures on a [MOD-15 Workspace](../mod-15-workspace) board. With no token
 configured the endpoint is closed, which is the standalone default.
 

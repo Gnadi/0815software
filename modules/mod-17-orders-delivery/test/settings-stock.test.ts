@@ -91,7 +91,7 @@ function boot(url: string | undefined): void {
     db,
     auth,
     seller: ENV_SELLER,
-    platform: { ...buildPlatform({ inventoryUrl: url, serviceToken: TOKEN }), audit: async (info) => void audits.push(info) },
+    platform: { ...buildPlatform({ inventoryUrl: url, serviceToken: 'own-platform-token', peerToken: TOKEN }), audit: async (info) => void audits.push(info) },
   });
 }
 

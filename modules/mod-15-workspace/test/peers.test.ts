@@ -382,7 +382,7 @@ describe('collecting summaries', () => {
     const app = build(stubFetch({}), { serviceToken: undefined });
     const cookie = await signIn(app);
     const res = await request(app).get('/api/summaries').set('Cookie', cookie).expect(200);
-    expect(res.body.summaries[0].problem).toMatch(/PLATFORM_SERVICE_TOKEN/);
+    expect(res.body.summaries[0].problem).toMatch(/PEER_TOKEN/);
   });
 });
 

@@ -23,6 +23,13 @@ export interface ServerConfig {
   businessTimeZone: string;
   auth: AuthConfig;
   platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
   sso: SsoConfig;
 }
 
@@ -98,6 +105,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityOrg: env.IDENTITY_ORG || undefined,
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
+    peerToken: env.PEER_TOKEN || undefined,
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       // PS-11 Customers — when set, a company created here is registered with

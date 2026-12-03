@@ -314,7 +314,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a
@@ -333,7 +333,7 @@ outright. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
 
 ## Handing a deal to whatever quotes it
 
-`GET /api/deals/:id/transfer`, also behind `PLATFORM_SERVICE_TOKEN`, hands a
+`GET /api/deals/:id/transfer`, also behind `PEER_TOKEN`, hands a
 deal **still in play** to another module as a neutral document transfer
 (`shared/transfer.ts`, byte-identical in every module that speaks it). MOD-13
 Offers consumes it at `POST /api/offers/import-deal` and produces a draft quote;
@@ -352,6 +352,6 @@ Three things this module deliberately does *not* do on the way out:
 - **It changes nothing.** Exporting is a read. Where a deal sits in the pipeline
   is the salesperson's call, made in this module's own UI.
 
-With `PLATFORM_SERVICE_TOKEN` unset — the standalone default — the endpoint is
+With `PEER_TOKEN` unset — the standalone default — the endpoint is
 closed and a deal never leaves. See
 [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).

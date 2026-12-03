@@ -21,6 +21,7 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 // Before anything reads today's date, the seed included.
 setBusinessTimeZone(config.businessTimeZone);
@@ -45,7 +46,7 @@ const platformSeller = new PlatformSeller();
 const usingPlatformSeller = await platformSeller.refresh(() => platform.fetchSelf());
 platformSeller.start(() => platform.fetchSelf(), config.sellerRefreshMs);
 
-const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, seller: config.seller, platformSeller, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.platform.serviceToken, shellOrigins: config.shellOrigins });
+const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, seller: config.seller, platformSeller, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
 
 
 // Notifications to people and the clock checks behind them

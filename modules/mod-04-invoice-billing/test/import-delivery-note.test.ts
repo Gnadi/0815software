@@ -79,7 +79,7 @@ afterEach(async () => {
 });
 
 function appWith(db: Database.Database): Express {
-  return createApp({ db, auth, seller, platform: { ...noopPlatform, ...buildPlatform({ ordersUrl, serviceToken: TOKEN }) } });
+  return createApp({ db, auth, seller, platform: { ...noopPlatform, ...buildPlatform({ ordersUrl, serviceToken: 'own-platform-token', peerToken: TOKEN }) } });
 }
 
 describe('POST /api/invoices/import-delivery-note', () => {

@@ -23,6 +23,7 @@ assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 // Before the database: the report views count overdue days in this zone.
 setBusinessTimeZone(config.businessTimeZone);
@@ -60,7 +61,7 @@ const app = createApp({
   bankingConfigured: config.platform.bankingUrl !== undefined,
   verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   shellOrigins: config.shellOrigins,
   austrianRemittance: config.austrianRemittance,
 });

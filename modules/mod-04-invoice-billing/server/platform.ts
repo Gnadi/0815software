@@ -94,6 +94,8 @@ export interface PlatformConfig {
   /** Base URL of MOD-11 Time Tracking, whose approved expense claims are paid here. */
   timeTrackingUrl?: string;
   serviceToken?: string;
+  /** PEER_TOKEN, for the calls to other modules below — never sent to a service. */
+  peerToken?: string;
   /** PS-03 channel name to send invoice emails through. */
   invoiceChannel?: string;
   /** PS-10 scope for invoice numbers (default "invoice"). */
@@ -613,12 +615,12 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async fetchOffer(offerNumber: string): Promise<unknown | null> {
       if (!offersUrl) return null;
-      return fetchTransfer(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, `offer ${offerNumber}`, 'offer source', cfg.serviceToken);
+      return fetchTransfer(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, `offer ${offerNumber}`, 'offer source', cfg.peerToken);
     },
 
     async fetchDeliveryNote(number: string): Promise<unknown | null> {
       if (!ordersUrl) return null;
-      return fetchTransfer(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/transfer`, `delivery note ${number}`, 'order source', cfg.serviceToken);
+      return fetchTransfer(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/transfer`, `delivery note ${number}`, 'order source', cfg.peerToken);
     },
 
     async deliveryNoteBilled(info: { number: string; invoiceId: number; actor: string }): Promise<void> {
@@ -626,7 +628,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       try {
         const res = await fetch(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(info.number)}/invoiced`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) },
           body: JSON.stringify({ reference: `mod-04-invoice-billing:draft ${info.invoiceId}`, actor: info.actor }),
           signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
         });
@@ -642,22 +644,22 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async listExpenseClaims(): Promise<unknown> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims`, 'the expense claims', 'time tracking module', cfg.serviceToken);
+      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims`, 'the expense claims', 'time tracking module', cfg.peerToken);
     },
 
     async fetchExpenseClaim(number: string): Promise<unknown> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(number)}`, `expense claim ${number}`, 'time tracking module', cfg.serviceToken);
+      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(number)}`, `expense claim ${number}`, 'time tracking module', cfg.peerToken);
     },
 
     async expenseClaimHandedOver(info: { number: string; reference: string; actor: string }): Promise<void> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/handed-over`, { reference: info.reference, actor: info.actor }, 'time tracking module', cfg.serviceToken);
+      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/handed-over`, { reference: info.reference, actor: info.actor }, 'time tracking module', cfg.peerToken);
     },
 
     async expenseClaimPaid(info: { number: string; bill: string; reference: string; actor: string }): Promise<void> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/paid`, { bill: info.bill, reference: info.reference, actor: info.actor }, 'time tracking module', cfg.serviceToken);
+      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/paid`, { bill: info.bill, reference: info.reference, actor: info.actor }, 'time tracking module', cfg.peerToken);
     },
 
     async matchInvoice(poNumber: string, invoicedNetCents: number, lines?: InvoicedLine[]): Promise<MatchVerdict> {
@@ -666,7 +668,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       try {
         res = await fetch(`${procurementUrl}/api/match`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) },
           body: JSON.stringify({ po_number: poNumber, invoiced_net_cents: invoicedNetCents, ...(lines && lines.length > 0 ? { lines } : {}) }),
           signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
         });

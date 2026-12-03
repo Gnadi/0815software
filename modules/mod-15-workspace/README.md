@@ -71,11 +71,12 @@ public one is what an iframe's `src` and a deep link must use, because a
 browser cannot reach a container name. Setting only the internal one is valid
 — that module's figures appear, but it cannot be embedded or linked to.
 
-Every module also needs the stack's `PLATFORM_SERVICE_TOKEN`: it is what a
-module requires before it will answer a summary at all.
+Every module also needs the stack's `PEER_TOKEN`: it is what a module
+requires before it will answer a summary at all. (`PLATFORM_SERVICE_TOKEN` is
+something else — each module's own credential towards the Platform Services.)
 
 ```sh
-PLATFORM_SERVICE_TOKEN=…
+PEER_TOKEN=…
 OFFERS_URL=http://offers:3013
 OFFERS_PUBLIC_URL=https://offers.acme.example
 INVOICING_URL=http://invoicing:3004

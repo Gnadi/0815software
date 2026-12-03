@@ -332,7 +332,7 @@ describe('when the offer source is down rather than merely unhappy', () => {
       db,
       auth,
       seller,
-      platform: buildPlatform({ offersUrl: 'http://127.0.0.1:1', serviceToken: 'tok' }),
+      platform: buildPlatform({ offersUrl: 'http://127.0.0.1:1', serviceToken: 'own-platform-token', peerToken: 'tok' }),
     });
     cookie = await login(app);
 
