@@ -36,7 +36,9 @@ const dataDir = mkdtempSync(join(tmpdir(), 'platform-smoke-'));
 const secrets = {
   SESSION_SECRET: randomBytes(32).toString('hex'),
   ADMIN_PASSWORD: randomBytes(16).toString('hex'),
-  SERVICE_TOKEN: randomBytes(16).toString('hex'),
+  // PS-01's own token towards PS-03; no service needs one to boot (an unset
+  // SERVICE_CALLERS in production admits no machine at all).
+  PLATFORM_SERVICE_TOKEN: randomBytes(16).toString('hex'),
   WEBHOOK_SECRET: randomBytes(16).toString('hex'),
   INTEGRATION_ENCRYPTION_KEY: randomBytes(32).toString('hex'),
 };

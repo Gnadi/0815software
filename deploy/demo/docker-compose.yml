@@ -23,7 +23,10 @@ x-service: &service
     # bucket shared by every visitor to a public demo — the first person to
     # click around fast throttles the next.
     TRUST_PROXY: "1"
-    SERVICE_TOKEN: ${SERVICE_TOKEN}
+    # The demo has one machine caller — its four apps and the init job — and
+    # it gets exactly the scopes they use, never `*`, which production refuses.
+    # A provisioned stack (deploy/provision.mjs) gives every module its own.
+    SERVICE_CALLERS: "demo:${SERVICE_TOKEN}:directory,events,send,extract,chat,objects:invoices,objects:documents,objects:mod-12-attachments,buckets,intents,intents:confirm,index,next,sequences,parties,parties:write,self"
     SESSION_SECRET: ${SESSION_SECRET}
     ADMIN_PASSWORD: ${ADMIN_PASSWORD}
   healthcheck: &hc
@@ -41,6 +44,8 @@ x-app: &app
     NODE_ENV: production
     TRUST_PROXY: "1"
     PLATFORM_SERVICE_TOKEN: ${SERVICE_TOKEN}
+    # Module to module (Offers -> Invoicing hand-over); not a service credential.
+    PEER_TOKEN: ${PEER_TOKEN}
     SESSION_SECRET: ${SESSION_SECRET}
     ADMIN_PASSWORD: ${ADMIN_PASSWORD}
     IDENTITY_URL: http://ps01:4001

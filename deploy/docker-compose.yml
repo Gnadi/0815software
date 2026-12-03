@@ -138,7 +138,7 @@ services:
       - |
         while true; do
           for url in http://ps02:4002/api/tick http://ps03:4003/api/tick http://ps05:4005/api/tick http://ps08:4008/api/tick; do
-            curl -fsS -X POST "$$url" -H "X-Service-Token: $$SERVICE_TOKEN" >/dev/null || echo "tick failed: $$url"
+            curl -fsS -X POST "$$url" -H "X-Service-Token: $$TICKER_TOKEN" >/dev/null || echo "tick failed: $$url"
           done
           sleep 60
         done

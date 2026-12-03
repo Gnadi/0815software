@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { moduleById, peersOf, resolveSelection, serviceById, servicesOf } from '../modules/registry.mjs';
+import { peerParticipants, planCallers } from './provision.mjs';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -287,7 +288,6 @@ function checkGeneratedEnv(stack) {
   const prefix = (id) => `${id.split('-')[0]}${id.split('-')[1]}_`.toUpperCase();
   for (const service of stack.services) {
     for (const name of service.secrets) {
-      if (name === 'SERVICE_TOKEN') continue; // the stack-wide PLATFORM_SERVICE_TOKEN
       const key = `${prefix(service.id)}${name}`;
       if (!values.get(key)) missing.push(key);
     }
@@ -298,7 +298,11 @@ function checkGeneratedEnv(stack) {
       if (!values.get(key)) missing.push(key);
     }
   }
-  if (!values.get('PLATFORM_SERVICE_TOKEN')) missing.push('PLATFORM_SERVICE_TOKEN');
+  // …and every machine token the callers of this stack hold.
+  for (const entries of planCallers(stack).values()) {
+    for (const { tokenVar } of entries) if (!values.get(tokenVar) && !missing.includes(tokenVar)) missing.push(tokenVar);
+  }
+  if (peerParticipants(stack.modules).size > 0 && !values.get('PEER_TOKEN')) missing.push('PEER_TOKEN');
   check(
     '.env defines every secret the registry declares for this stack',
     missing.length === 0,
@@ -318,6 +322,11 @@ function checkGeneratedEnv(stack) {
 }
 
 // ── Booting ──────────────────────────────────────────────────────────────────
+
+/** "ps-07-audit-log" -> "PS07_", the .env prefix provision.mjs uses. */
+function prefixOf(id) {
+  return `${id.split('-')[0]}${id.split('-')[1]}_`.toUpperCase();
+}
 
 function freshSecret() {
   return randomBytes(32).toString('hex');
@@ -340,17 +349,39 @@ function makeSourceDb(mod, port) {
   return path;
 }
 
+/**
+ * The smoke run's own caller: it plays the operator against PS-11 (resolve a
+ * party, set the seller identity) with exactly those scopes and nothing else.
+ */
+const SMOKE_CALLER = { serviceId: 'ps-11-customers', caller: 'smoke', scopes: ['parties:write', 'self:write'] };
+
 async function bootStack(stack) {
-  const serviceToken = freshSecret();
+  // One fresh token per caller, composed into each service's SERVICE_CALLERS
+  // exactly as provision.mjs does it — the smoke run proves the grants work.
+  const tokens = new Map();
+  const tokenOf = (name) => {
+    if (!tokens.has(name)) tokens.set(name, freshSecret());
+    return tokens.get(name);
+  };
+  const callers = planCallers(stack);
+  if (callers.has(SMOKE_CALLER.serviceId)) {
+    callers.get(SMOKE_CALLER.serviceId).push({ caller: SMOKE_CALLER.caller, tokenVar: 'SMOKE_TOKEN', scopes: SMOKE_CALLER.scopes });
+  }
+  const peering = peerParticipants(stack.modules);
+  const peerToken = freshSecret();
   const urls = new Map();
   const secrets = new Map();
 
   for (const service of stack.services) {
-    const env = { SERVICE_TOKEN: serviceToken, LOGIN_RATE_LIMIT_RPM: SMOKE_LOGIN_RATE_LIMIT_RPM };
-    for (const name of service.secrets) {
-      if (name === 'SERVICE_TOKEN') continue;
-      env[name] = freshSecret();
-    }
+    const env = {
+      SERVICE_CALLERS: callers
+        .get(service.id)
+        .map(({ caller, tokenVar, scopes }) => `${caller}:${tokenOf(tokenVar)}:${scopes.join(',')}`)
+        .join(' '),
+      PLATFORM_SERVICE_TOKEN: tokenOf(`${prefixOf(service.id)}PLATFORM_SERVICE_TOKEN`),
+      LOGIN_RATE_LIMIT_RPM: SMOKE_LOGIN_RATE_LIMIT_RPM,
+    };
+    for (const name of service.secrets) env[name] = freshSecret();
     if (service.id !== 'ps-01-identity' && stack.services.some((s) => s.id === 'ps-01-identity')) {
       env.IDENTITY_URL = `http://127.0.0.1:${serviceById('ps-01-identity').defaultPort}`;
     }
@@ -376,10 +407,11 @@ async function bootStack(stack) {
   const modules = [];
   for (const mod of stack.modules) {
     const env = {
-      PLATFORM_SERVICE_TOKEN: serviceToken,
+      PLATFORM_SERVICE_TOKEN: tokenOf(`${prefixOf(mod.id)}PLATFORM_SERVICE_TOKEN`),
       LOGIN_RATE_LIMIT_RPM: SMOKE_LOGIN_RATE_LIMIT_RPM,
       ...SMOKE_VALUES,
     };
+    if (peering.has(mod.id)) env.PEER_TOKEN = peerToken;
     for (const name of mod.env.secrets) env[name] = freshSecret();
     const wired = [];
     for (const service of servicesOf(mod)) {
@@ -411,7 +443,7 @@ async function bootStack(stack) {
     urls.set(mod.id, url);
   }
 
-  return { serviceToken, urls, secrets, modules };
+  return { smokeToken: tokenOf('SMOKE_TOKEN'), urls, secrets, modules };
 }
 
 // ── Assertions ───────────────────────────────────────────────────────────────
@@ -608,14 +640,14 @@ async function main(argv) {
     const resolve = (payload) =>
       fetch(`${url}/api/parties/resolve`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Service-Token': booted.serviceToken },
+        headers: { 'Content-Type': 'application/json', 'X-Service-Token': booted.smokeToken },
         body: JSON.stringify(payload),
       });
 
     const first = await resolve({ name: 'Smoke Party GmbH', vat_id: 'ATU00000001' });
     const firstBody = first.ok ? await first.json().catch(() => ({})) : {};
     check(
-      'PS-11 resolves a party with the stack machine token',
+      'PS-11 resolves a party for a caller granted parties:write',
       first.ok && typeof firstBody?.party?.id === 'number',
       `status ${first.status}`,
     );
@@ -668,7 +700,7 @@ async function main(argv) {
     const url = booted.urls.get('ps-11-customers');
     const res = await fetch(`${url}/api/self`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json', 'X-Service-Token': booted.serviceToken },
+      headers: { 'Content-Type': 'application/json', 'X-Service-Token': booted.smokeToken },
       body: JSON.stringify({ name: 'Smoke Seller GmbH', vat_id: 'ATU00000002', address_lines: ['Rauchweg 1'] }),
     });
     const body = res.ok ? await res.json().catch(() => ({})) : {};
@@ -768,7 +800,7 @@ async function main(argv) {
       id: stack.services[0].id,
       label: `${stack.services[0].n} ${stack.services[0].label}`,
       port: stack.services[0].defaultPort + 2500,
-      env: { SERVICE_TOKEN: freshSecret(), ADMIN_PASSWORD: freshSecret() },
+      env: { ADMIN_PASSWORD: freshSecret() },
     });
   }
 }

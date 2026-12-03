@@ -114,9 +114,14 @@ across services. Verification is delegated to PS-01 over HTTP — the services
 do not need to share PS-01's token format, only its `tokens/verify` endpoint.
 Leaving `IDENTITY_URL` unset keeps a service fully standalone.
 
-Machine-to-machine calls (module → service) continue to use each service's
-`SERVICE_TOKEN` — or a PS-01-issued, scoped API key (`psk_…`) verified through
-the same seam. A PS-01 principal needs the `platform:admin` permission to act
+Machine-to-machine calls (module → service) carry the caller's own token. Each
+service reads `SERVICE_CALLERS` (`<caller>:<token>:<scope>,…`, space-separated;
+`server/callers.ts`): an unknown token is 401, a known one without the route's
+scope is 403, and the caller is recorded as `module:<id>`. Unset outside
+production it admits the dev token with every scope; production refuses that,
+short tokens and `*`. `deploy/provision.mjs` composes it from the registry's
+`grants`. A PS-01-issued, scoped API key (`psk_…`) verified through the
+identity seam works as well. A PS-01 principal needs the `platform:admin` permission to act
 through the seam.
 
 ## Tenancy

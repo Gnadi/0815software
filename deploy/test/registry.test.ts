@@ -9,7 +9,7 @@
  *
  * Offline by construction: it reads source files, it does not boot anything.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { keywordsUsed, SUPPORTED_KEYWORDS, validate } from '../lib/json-schema.mjs';
@@ -33,6 +33,7 @@ const COMMON_MODULE_ENV = new Set([
   'IDENTITY_ORG',
   'IDENTITY_PERMISSION',
   'PLATFORM_SERVICE_TOKEN',
+  'PEER_TOKEN',
 ]);
 
 /**
@@ -60,6 +61,28 @@ function configSource(group: 'modules' | 'platform', id: string): string {
 }
 
 /** Every `env.FOO` / `env.FOO!` identifier a config.ts reads. */
+/** Every server source of a service, concatenated — where its scope literals live. */
+const serviceSources = new Map<string, string>();
+function serviceSource(id: string): string {
+  if (!serviceSources.has(id)) {
+    const dir = `${root}/platform/${id}/server`;
+    const files = readdirSync(dir).filter((f) => f.endsWith('.ts'));
+    serviceSources.set(id, files.map((f) => readFileSync(`${dir}/${f}`, 'utf8')).join('\n'));
+  }
+  return serviceSources.get(id)!;
+}
+
+/**
+ * Does the service ever ask a machine caller for this scope? Scopes are string
+ * literals at the route (`requireCaller('orders')`); PS-06's are built from
+ * the bucket (`objects:<bucket>`), so only the prefix is a literal there.
+ */
+function scopeChecked(serviceId: string, scope: string): boolean {
+  const source = serviceSource(serviceId);
+  if (scope.startsWith('objects:')) return source.includes('`objects:${');
+  return source.includes(`'${scope}'`);
+}
+
 function envVarsRead(source: string): Set<string> {
   return new Set([...source.matchAll(/\benv\.([A-Z][A-Z0-9_]*)\b/g)].map((m) => m[1]));
 }
@@ -238,6 +261,49 @@ describe.each(modules.map((m: any) => [m.id, m] as const))('module %s does not d
     const guard = index.match(/assertProductionConfig\(\[([\s\S]*?)\]\);/)?.[1] ?? '';
     expect(guard, `${mod.id} server/index.ts guard list`).toContain("name: 'PLATFORM_SERVICE_TOKEN'");
   });
+
+  it('refuses to boot in production on the shipped peer token', () => {
+    // PEER_TOKEN opens the module's peer routes (summary, inbox, transfers)
+    // to every other module of the stack; the dev default must not reach one.
+    if (!read.has('PEER_TOKEN')) return;
+    const index = readFileSync(`${root}/modules/${mod.id}/server/index.ts`, 'utf8');
+    const guard = index.match(/assertProductionConfig\(\[([\s\S]*?)\]\);/)?.[1] ?? '';
+    expect(guard, `${mod.id} server/index.ts guard list`).toContain("name: 'PEER_TOKEN'");
+  });
+
+  it('is granted scopes only on services it lists, and only scopes they check', () => {
+    // A grant is a credential provision mints; one on a service the module
+    // never calls, or for a scope the service never asks for, is a token with
+    // no use but abuse.
+    const listed = new Set([...mod.services.required, ...mod.services.optional]);
+    for (const [serviceId, scopes] of Object.entries(mod.grants as Record<string, string[]>)) {
+      expect(listed.has(serviceId), `${mod.id} granted on ${serviceId}, which it does not list`).toBe(true);
+      for (const scope of scopes) {
+        expect(scopeChecked(serviceId, scope), `${serviceId} never checks ${scope}`).toBe(true);
+        // A bucket grant must name the bucket the module actually writes to.
+        if (scope.startsWith('objects:')) {
+          const bucket = scope.slice('objects:'.length);
+          const dir = `${root}/modules/${mod.id}/server`;
+          const code = readdirSync(dir, { recursive: true })
+            .map(String)
+            .filter((f) => f.endsWith('.ts'))
+            .map((f) => readFileSync(`${dir}/${f}`, 'utf8'))
+            .join('\n');
+          expect(code.includes(bucket), `${mod.id} never names bucket ${bucket}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  it('holds a grant for every service it lists and reaches with the token', () => {
+    // The reverse: a listed service the module calls but holds no grant on
+    // would 401 in every provisioned stack. PS-01 is the one exception: a
+    // module that only signs people in through it (the SSO redirect) holds
+    // no machine credential there.
+    const listed = [...mod.services.required, ...mod.services.optional];
+    const missing = listed.filter((id: string) => !(id in mod.grants) && id !== 'ps-01-identity');
+    expect(missing, `${mod.id} lists services it holds no grant on`).toEqual([]);
+  });
 });
 
 describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not drift', (_id, svc: any) => {
@@ -256,7 +322,6 @@ describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not
     const secretish = new Set([
       'SESSION_SECRET',
       'ADMIN_PASSWORD',
-      'SERVICE_TOKEN',
       'WEBHOOK_SECRET',
       'INTEGRATION_ENCRYPTION_KEY',
       'SIGNING_SECRET',
@@ -271,6 +336,34 @@ describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not
     ]);
     const fromCode = [...read].filter((name) => secretish.has(name)).sort();
     expect([...svc.secrets].sort()).toEqual(fromCode);
+  });
+
+  it('takes its machine callers from SERVICE_CALLERS, never one shared token', () => {
+    expect(read.has('SERVICE_CALLERS'), `${svc.id} config.ts reads SERVICE_CALLERS`).toBe(true);
+    expect(read.has('SERVICE_TOKEN'), `${svc.id} config.ts still reads a shared SERVICE_TOKEN`).toBe(false);
+  });
+
+  it('declares callsModules only where its egress guard can be told about the modules', () => {
+    // provision hands the module hosts to callsModules services only, through
+    // EGRESS_ALLOW_HOSTS; a flag on a service that never reads it allows nothing.
+    if (svc.callsModules) expect(serviceSource(svc.id)).toContain('EGRESS_ALLOW_HOSTS');
+  });
+
+  it('is granted scopes only on services that check them', () => {
+    for (const [serviceId, scopes] of Object.entries((svc.grants ?? {}) as Record<string, string[]>)) {
+      for (const scope of scopes) expect(scopeChecked(serviceId, scope), `${serviceId} never checks ${scope}`).toBe(true);
+    }
+  });
+});
+
+describe('service callers', () => {
+  it('carry one identical server/callers.ts in every service', () => {
+    // The parser and the constant-time check are security code; a service
+    // with a drifted copy is the one an audit would miss.
+    const reference = readFileSync(`${root}/platform/${services[0].id}/server/callers.ts`, 'utf8');
+    for (const svc of services) {
+      expect(readFileSync(`${root}/platform/${svc.id}/server/callers.ts`, 'utf8'), svc.id).toBe(reference);
+    }
   });
 });
 

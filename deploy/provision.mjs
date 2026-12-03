@@ -25,6 +25,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   composeNameOf,
+  grantsOf,
   internalUrlOf,
   modules as allModules,
   peersOf,
@@ -61,11 +62,17 @@ const VOLUME_DIRS = {
 const STACK_SCOPED_ENV = (name) => name.startsWith('SELLER_');
 
 /**
- * A service's own name for the shared machine token. It is satisfied from the
- * stack-wide PLATFORM_SERVICE_TOKEN rather than getting a per-service value —
- * see generateSecrets() for why that is forced today.
+ * Stack plumbing that calls services with a machine token of its own, and the
+ * one scope each needs: the ticker drives /api/tick on every tick-driven
+ * service; `ops` is Alertmanager and the backup's ops-event script reporting
+ * to PS-03; `operator` is deploy/export-subject.mjs asking PS-11 for a data
+ * subject's record. None of them is a module, so none is in the registry.
  */
-const STACK_MACHINE_TOKEN = 'SERVICE_TOKEN';
+export const STACK_CALLERS = [
+  { id: 'ticker', tokenVar: 'STACK_TICKER_TOKEN', grants: (service) => (service.tickDriven ? ['tick'] : null) },
+  { id: 'ops', tokenVar: 'STACK_OPS_TOKEN', grants: (service) => (service.id === 'ps-03-notification-hub' ? ['ops'] : null) },
+  { id: 'operator', tokenVar: 'STACK_OPERATOR_TOKEN', grants: (service) => (service.id === 'ps-11-customers' ? ['export'] : null) },
+];
 
 /** What to tell the operator about a value they have to fill in themselves. */
 const PLACEHOLDER_HINTS = {
@@ -184,28 +191,81 @@ export function envPrefix(id) {
 }
 
 /**
- * Every secret the stack needs, freshly generated. Keys are the .env variable
- * names; nothing here can be a repo default and no two calls agree.
+ * Which machine may call which service of THIS stack, with which scopes, and
+ * under which .env variable its token lives — service id -> entries.
  *
- * The machine token is the one value deliberately shared INSIDE a stack: a
- * module carries exactly one PLATFORM_SERVICE_TOKEN and every service it calls
- * compares the header against its own SERVICE_TOKEN, so per-service machine
- * tokens cannot work until PS-01-issued scoped credentials replace the shared
- * token (docs/PLATFORM-READINESS.md, item A2). It is therefore generated once
- * per stack under one name — unique to this customer, never a default — and
- * each service's SERVICE_TOKEN points at it instead of getting its own entry.
+ * Every caller has a token of its own (docs/PLATFORM-READINESS.md, item A2):
+ * a module's `MODxx_PLATFORM_SERVICE_TOKEN`, a service's own when it calls
+ * another (PS-01 -> PS-03), and the stack plumbing above. A service accepts
+ * exactly the entries listed for it, so a module that does not list PS-12
+ * holds no credential PS-12 knows, and the shop's token opens payments and
+ * nothing else. Only services actually in the stack and actually wired are
+ * counted: a module that cannot use SSO is never handed IDENTITY_URL, so it
+ * gets no PS-01 grant either.
  */
-export function generateSecrets({ modules, services }, secret = newSecret) {
-  const env = { PLATFORM_SERVICE_TOKEN: secret() };
-  for (const service of services) {
-    for (const name of service.secrets) {
-      if (name === STACK_MACHINE_TOKEN) continue;
-      env[`${envPrefix(service.id)}${name}`] = secret();
+export function planCallers({ modules, services }) {
+  const byService = new Map(services.map((s) => [s.id, []]));
+  const add = (serviceId, caller, tokenVar, scopes) => {
+    if (scopes && byService.has(serviceId)) byService.get(serviceId).push({ caller, tokenVar, scopes });
+  };
+  for (const mod of modules) {
+    for (const [serviceId, scopes] of Object.entries(grantsOf(mod))) {
+      if (serviceId === 'ps-01-identity' && !mod.constraints.supportsSso) continue;
+      add(serviceId, mod.id, `${envPrefix(mod.id)}PLATFORM_SERVICE_TOKEN`, scopes);
     }
   }
+  for (const service of services) {
+    for (const [serviceId, scopes] of Object.entries(grantsOf(service))) {
+      add(serviceId, service.id, `${envPrefix(service.id)}PLATFORM_SERVICE_TOKEN`, scopes);
+    }
+  }
+  for (const caller of STACK_CALLERS) {
+    for (const service of services) add(service.id, caller.id, caller.tokenVar, caller.grants(service));
+  }
+  return byService;
+}
+
+/** SERVICE_CALLERS for one service, its tokens left to compose to interpolate from .env. */
+export function renderServiceCallers(entries) {
+  return entries.map(({ caller, tokenVar, scopes }) => `${caller}:\${${tokenVar}}:${scopes.join(',')}`).join(' ');
+}
+
+/**
+ * Modules that talk to each other in this stack — a declared peer, in either
+ * direction. Only they get the stack's PEER_TOKEN; a module nothing calls and
+ * that calls nothing holds no module-to-module credential at all.
+ */
+export function peerParticipants(modules) {
+  const ids = new Set(modules.map((m) => m.id));
+  const out = new Set();
   for (const mod of modules) {
+    for (const peer of peersOf(mod)) {
+      if (!ids.has(peer.id)) continue;
+      out.add(mod.id);
+      out.add(peer.id);
+    }
+  }
+  return out;
+}
+
+/**
+ * Every secret the stack needs, freshly generated. Keys are the .env variable
+ * names; nothing here can be a repo default and no two calls agree. Machine
+ * tokens come from planCallers(): one per caller, never shared between two.
+ */
+export function generateSecrets(stack, secret = newSecret) {
+  /** @type {Record<string, string>} */
+  const env = {};
+  for (const service of stack.services) {
+    for (const name of service.secrets) env[`${envPrefix(service.id)}${name}`] = secret();
+  }
+  for (const mod of stack.modules) {
     for (const name of mod.env.secrets) env[`${envPrefix(mod.id)}${name}`] = secret();
   }
+  for (const entries of planCallers(stack).values()) {
+    for (const { tokenVar } of entries) env[tokenVar] ??= secret();
+  }
+  if (peerParticipants(stack.modules).size > 0) env.PEER_TOKEN = secret();
   return env;
 }
 
@@ -239,6 +299,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   const sourceModule = options.sourceDb ? stack.modules.find((m) => m.id === options.sourceDb) : null;
 
   const secrets = generateSecrets(stack, secret);
+  const callers = planCallers(stack);
+  const peering = peerParticipants(stack.modules);
 
   const placeholders = [];
   const settings = {};
@@ -262,8 +324,11 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // the per-IP rate limiter sees only Caddy's address and throttles the
       // whole customer as one client.
       TRUST_PROXY: '1',
-      PLATFORM_SERVICE_TOKEN: '${PLATFORM_SERVICE_TOKEN}',
     };
+    // This module's OWN token — only when some service of the stack accepts it.
+    const ownToken = `${prefix}PLATFORM_SERVICE_TOKEN`;
+    if (secrets[ownToken] !== undefined) env.PLATFORM_SERVICE_TOKEN = `\${${ownToken}}`;
+    if (peering.has(mod.id)) env.PEER_TOKEN = '${PEER_TOKEN}';
     for (const name of mod.env.secrets) env[name] = `\${${prefix}${name}}`;
 
     for (const service of servicesOf(mod)) {
@@ -319,6 +384,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   const plannedServices = stack.services.map((service) => {
     const name = composeNameOf(service);
     const prefix = envPrefix(service.id);
+    /** @type {Record<string, string>} */
     const env = {
       NODE_ENV: 'production',
       PORT: String(service.defaultPort),
@@ -326,11 +392,15 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       TRUST_PROXY: '1',
       EGRESS_ALLOW_HOSTS: stackHosts,
     };
-    for (const secretName of service.secrets) {
-      env[secretName] =
-        secretName === STACK_MACHINE_TOKEN ? '${PLATFORM_SERVICE_TOKEN}' : `\${${prefix}${secretName}}`;
-    }
+    for (const secretName of service.secrets) env[secretName] = `\${${prefix}${secretName}}`;
+    // Set even when empty: unset means "dev token, every scope" outside
+    // production, and an empty list is the explicit "no machine may call".
+    env.SERVICE_CALLERS = renderServiceCallers(callers.get(service.id));
+    const ownToken = `${prefix}PLATFORM_SERVICE_TOKEN`;
+    if (secrets[ownToken] !== undefined) env.PLATFORM_SERVICE_TOKEN = `\${${ownToken}}`;
     if (service.id === 'ps-03-notification-hub') {
+      // The backup's ops-event script reports as the `ops` caller, as Alertmanager does.
+      env.OPS_EVENT_TOKEN = '${STACK_OPS_TOKEN}';
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
@@ -496,7 +566,7 @@ export function renderCompose(plan, buildContext) {
     services.ticker = {
       image: 'curlimages/curl:latest',
       restart: 'unless-stopped',
-      environment: { SERVICE_TOKEN: '${PLATFORM_SERVICE_TOKEN}' },
+      environment: { SERVICE_TOKEN: '${STACK_TICKER_TOKEN}' },
       networks: ['platform'],
       depends_on: plan.tickTargets.map(composeNameOf),
       entrypoint: ['/bin/sh', '-c'],
@@ -536,9 +606,9 @@ export function renderCompose(plan, buildContext) {
     restart: 'unless-stopped',
     volumes: ['./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro', 'alertmanager-data:/alertmanager'],
     networks: ['platform'],
-    // The stack token PS-03 accepts alerts with, written to a file at start —
+    // The `ops` token PS-03 accepts alerts with, written to a file at start —
     // never into alertmanager.yml, which is meant to be edited and shared.
-    environment: { STACK_TOKEN: '${PLATFORM_SERVICE_TOKEN}' },
+    environment: { STACK_TOKEN: '${STACK_OPS_TOKEN}' },
     entrypoint: ['/bin/sh', '-c'],
     command: [
       'umask 077 && printf %s "$$STACK_TOKEN" > /alertmanager/stack-token && ' +
@@ -876,7 +946,7 @@ export function renderEnv(plan) {
     '#',
     "# This file is the stack's key material. Keep it out of version control and",
     '# back it up separately from the volumes: losing it costs you the sessions',
-    '# and the machine token, not the data.',
+    '# and the machine tokens, not the data.',
     '',
     '# ── Customer settings ────────────────────────────────────────────────',
   ];
@@ -886,21 +956,29 @@ export function renderEnv(plan) {
     lines.push(`${name}=${value}`);
   }
 
+  const machine = Object.keys(plan.secrets).filter((name) => name.endsWith('_PLATFORM_SERVICE_TOKEN') || name.startsWith('STACK_'));
   lines.push(
     '',
-    '# ── Machine token (module → service, ticker → service) ───────────────',
-    '# One value per stack: a module carries exactly one PLATFORM_SERVICE_TOKEN',
-    '# and each service compares it against its own SERVICE_TOKEN. Rotate by',
-    '# replacing it here and restarting the stack.',
-    `PLATFORM_SERVICE_TOKEN=${plan.secrets.PLATFORM_SERVICE_TOKEN}`,
+    '# ── Machine tokens (caller → service) ────────────────────────────────',
+    '# One per caller, never shared: each service accepts exactly the callers in',
+    '# its SERVICE_CALLERS (docker-compose.yml), each with only the scopes the',
+    '# registry grants it. Rotate one by replacing it here and restarting the',
+    '# stack; nothing else holds it.',
+    ...machine.map((name) => `${name}=${plan.secrets[name]}`),
   );
+  if (plan.secrets.PEER_TOKEN !== undefined) {
+    lines.push(
+      '',
+      '# ── Module-to-module token (summaries, transfers, shell handoff) ─────',
+      '# Held only by modules that call or are called by another module here.',
+      `PEER_TOKEN=${plan.secrets.PEER_TOKEN}`,
+    );
+  }
 
   for (const { service, prefix } of plan.services) {
+    if (service.secrets.length === 0) continue;
     lines.push('', `# ── ${service.n} ${service.label} ──`);
-    for (const name of service.secrets) {
-      if (name === STACK_MACHINE_TOKEN) continue; // the one stack-wide value, above
-      lines.push(`${prefix}${name}=${plan.secrets[`${prefix}${name}`]}`);
-    }
+    for (const name of service.secrets) lines.push(`${prefix}${name}=${plan.secrets[`${prefix}${name}`]}`);
   }
   for (const { mod, prefix } of plan.modules) {
     if (mod.env.secrets.length === 0) continue;

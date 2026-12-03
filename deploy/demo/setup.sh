@@ -46,7 +46,7 @@ cd "$DEMO_DIR"
 if [ ! -f .env ]; then
   echo "==> Creating .env with freshly generated secrets…"
   cp .env.example .env
-  for KEY in SERVICE_TOKEN SESSION_SECRET ADMIN_PASSWORD WEBHOOK_SECRET INTAKE_SECRET; do
+  for KEY in SERVICE_TOKEN PEER_TOKEN SESSION_SECRET ADMIN_PASSWORD WEBHOOK_SECRET INTAKE_SECRET; do
     sed -i "s|^${KEY}=.*|${KEY}=$(openssl rand -hex 32)|" .env
   done
   echo

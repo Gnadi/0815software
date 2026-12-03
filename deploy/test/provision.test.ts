@@ -248,14 +248,29 @@ describe('secrets', () => {
   it('covers every secret the registry declares for the stack', () => {
     const plan = planStack(args('--modules', 'mod-12-support-tickets', '--all-services'));
     const secrets = plan.secrets as Record<string, string>;
-    // The stack machine token replaces the per-service SERVICE_TOKEN entry.
-    expect(secrets.PLATFORM_SERVICE_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    // Machine tokens are per caller; no service holds a shared SERVICE_TOKEN.
+    expect(secrets.MOD12_PLATFORM_SERVICE_TOKEN).toMatch(/^[0-9a-f]{64}$/);
+    expect(secrets.STACK_TICKER_TOKEN).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS05_INTEGRATION_ENCRYPTION_KEY).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS06_SIGNING_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS08_WEBHOOK_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.MOD12_INTAKE_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.MOD12_ADMIN_PASSWORD).toMatch(/^[0-9a-f]{64}$/);
     expect(Object.keys(secrets).filter((k) => /^PS\d\d_SERVICE_TOKEN$/.test(k))).toEqual([]);
+  });
+
+  it('gives every caller its own machine token', () => {
+    const secrets = planStack(args('--modules', 'mod-04-invoice-billing,mod-07-storefront,mod-13-offers')).secrets as Record<
+      string,
+      string
+    >;
+    const machine = Object.entries(secrets).filter(([name]) => name.endsWith('PLATFORM_SERVICE_TOKEN') || name.startsWith('STACK_'));
+    expect(machine.map(([name]) => name)).toEqual(
+      expect.arrayContaining(['MOD04_PLATFORM_SERVICE_TOKEN', 'MOD07_PLATFORM_SERVICE_TOKEN', 'MOD13_PLATFORM_SERVICE_TOKEN']),
+    );
+    expect(secrets.PLATFORM_SERVICE_TOKEN).toBeUndefined();
+    const values = machine.map(([, value]) => value);
+    expect(new Set(values).size).toBe(values.length);
   });
 
   it('names secrets by package: PS07_, MOD04_', () => {
@@ -275,6 +290,46 @@ describe('secrets', () => {
       },
     );
     expect(counted.length).toBeGreaterThan(5);
+  });
+});
+
+describe('service callers', () => {
+  const callersOf = (plan: any, serviceId: string): string =>
+    plan.services.find((s: any) => s.service.id === serviceId).env.SERVICE_CALLERS;
+
+  it('gives MOD-01 no token PS-12 knows, even with PS-12 in the stack', () => {
+    const plan = planStack(args('--modules', 'mod-01-customer-portal,mod-04-invoice-billing', '--all-services'));
+    expect(callersOf(plan, 'ps-12-banking')).not.toContain('MOD01_');
+    expect(callersOf(plan, 'ps-12-banking')).not.toContain('mod-01-customer-portal');
+    // Its one credential is for the audit log, which it does write to.
+    expect(callersOf(plan, 'ps-07-audit-log')).toContain('mod-01-customer-portal:${MOD01_PLATFORM_SERVICE_TOKEN}:events');
+  });
+
+  it('lets the shop pay but not bank: MOD-07 is on PS-08 with intents only, absent from PS-12', () => {
+    const plan = planStack(args('--modules', 'mod-07-storefront,mod-04-invoice-billing', '--all-services'));
+    expect(callersOf(plan, 'ps-08-payments')).toContain('mod-07-storefront:${MOD07_PLATFORM_SERVICE_TOKEN}:intents ');
+    expect(callersOf(plan, 'ps-12-banking')).not.toContain('mod-07-storefront');
+    expect(callersOf(plan, 'ps-12-banking')).toContain('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:orders,statements');
+  });
+
+  it('hands each module its own token and the peer token only when it has a peer here', () => {
+    const plan = planStack(args('--modules', 'mod-01-customer-portal,mod-04-invoice-billing,mod-13-offers'));
+    const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
+    expect(env('mod-04-invoice-billing').PLATFORM_SERVICE_TOKEN).toBe('${MOD04_PLATFORM_SERVICE_TOKEN}');
+    expect(env('mod-13-offers').PLATFORM_SERVICE_TOKEN).toBe('${MOD13_PLATFORM_SERVICE_TOKEN}');
+    expect(env('mod-04-invoice-billing').PEER_TOKEN).toBe('${PEER_TOKEN}');
+    expect(env('mod-13-offers').PEER_TOKEN).toBe('${PEER_TOKEN}');
+    expect(env('mod-01-customer-portal').PEER_TOKEN).toBeUndefined();
+  });
+
+  it('drives the ticker and alerting on tokens of their own', () => {
+    const plan = planStack(twoModules());
+    const compose = renderCompose(plan, '..');
+    expect(compose).not.toContain('${PLATFORM_SERVICE_TOKEN}');
+    expect(callersOf(plan, 'ps-03-notification-hub')).toContain('ops:${STACK_OPS_TOKEN}:ops');
+    for (const s of plan.services.filter((p: any) => p.service.tickDriven)) {
+      expect(s.env.SERVICE_CALLERS, s.service.id).toContain('ticker:${STACK_TICKER_TOKEN}:tick');
+    }
   });
 });
 

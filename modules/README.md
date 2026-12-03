@@ -82,6 +82,7 @@ Modules talk to the [Platform Services](../platform) through the shared
 [`@0815software/platform-clients`](../platform/clients) package — one typed
 client per service over the built-in `fetch`. Integration is always **opt-in
 and best-effort**: a module reads the relevant `*_URL` + `PLATFORM_SERVICE_TOKEN`
+(its own token, scoped per service by the registry's `grants`)
 env vars and, when they are set, delegates a cross-cutting concern (identity,
 notifications, workflow, AI, integrations, files, audit) to the service;
 unset, the module keeps its standalone behavior with no outbound calls, and a
@@ -113,7 +114,7 @@ There are two consumers, and a stack can run both:
   in a frame, already signed in, on a grid you arrange. Nothing is summarised
   and nothing is reimplemented.
 
-**None of it changes a standalone install.** With `PLATFORM_SERVICE_TOKEN` and
+**None of it changes a standalone install.** With `PEER_TOKEN` and
 `SHELL_ORIGIN` unset, the summary endpoint is closed, the handoff routes are
 not mounted and framing is denied outright — and each module's suite asserts
 that default rather than only the opt-in. See

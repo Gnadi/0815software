@@ -11,9 +11,14 @@
       "urlEnv": "IDENTITY_URL",
       "tickDriven": false,
       "secrets": [
-        "SESSION_SECRET",
-        "SERVICE_TOKEN"
-      ]
+        "SESSION_SECRET"
+      ],
+      "callsModules": false,
+      "grants": {
+        "ps-03-notification-hub": [
+          "events"
+        ]
+      }
     },
     {
       "id": "ps-02-workflow-engine",
@@ -25,9 +30,9 @@
       "tickDriven": true,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": true
     },
     {
       "id": "ps-03-notification-hub",
@@ -40,9 +45,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "VAPID_PRIVATE_KEY"
-      ]
+      ],
+      "callsModules": true
     },
     {
       "id": "ps-04-ai-platform",
@@ -54,9 +59,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-05-integration-hub",
@@ -69,10 +74,10 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "WEBHOOK_SECRET",
         "INTEGRATION_ENCRYPTION_KEY"
-      ]
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-06-file-storage",
@@ -85,9 +90,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "SIGNING_SECRET"
-      ]
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-07-audit-log",
@@ -99,9 +104,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-08-payments",
@@ -114,9 +119,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "WEBHOOK_SECRET"
-      ]
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-09-search",
@@ -128,9 +133,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-10-number",
@@ -142,9 +147,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-11-customers",
@@ -156,9 +161,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-12-banking",
@@ -171,9 +176,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "EBICS_KEY_SECRET"
-      ]
+      ],
+      "callsModules": false
     }
   ],
   "modules": [
@@ -189,6 +194,11 @@
         "required": [],
         "optional": [
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "env": {
@@ -222,6 +232,11 @@
         "optional": [
           "ps-01-identity",
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "env": {
@@ -259,6 +274,17 @@
           "ps-01-identity",
           "ps-03-notification-hub",
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "env": {
@@ -302,6 +328,40 @@
           "ps-10-number",
           "ps-11-customers",
           "ps-12-banking"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-04-ai-platform": [
+          "extract"
+        ],
+        "ps-06-file-storage": [
+          "objects:invoices"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-08-payments": [
+          "intents",
+          "intents:confirm"
+        ],
+        "ps-10-number": [
+          "next"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write",
+          "self"
+        ],
+        "ps-12-banking": [
+          "orders",
+          "statements"
         ]
       },
       "peers": {
@@ -383,6 +443,11 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
@@ -420,6 +485,22 @@
           "ps-03-notification-hub",
           "ps-07-audit-log",
           "ps-11-customers"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write"
         ]
       },
       "env": {
@@ -468,6 +549,17 @@
           "ps-08-payments"
         ]
       },
+      "grants": {
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-08-payments": [
+          "intents"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
@@ -501,6 +593,17 @@
           "ps-01-identity",
           "ps-03-notification-hub",
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "env": {
@@ -544,6 +647,20 @@
           "ps-09-search"
         ]
       },
+      "grants": {
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-06-file-storage": [
+          "objects:documents"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-09-search": [
+          "index"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
@@ -578,6 +695,21 @@
           "ps-03-notification-hub",
           "ps-07-audit-log",
           "ps-11-customers"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write"
         ]
       },
       "env": {
@@ -616,6 +748,18 @@
           "ps-01-identity",
           "ps-03-notification-hub",
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "env": {
@@ -668,6 +812,27 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-04-ai-platform": [
+          "chat"
+        ],
+        "ps-05-integration-hub": [
+          "mail"
+        ],
+        "ps-06-file-storage": [
+          "objects:mod-12-attachments"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
@@ -708,6 +873,23 @@
           "ps-03-notification-hub",
           "ps-07-audit-log",
           "ps-11-customers"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write",
+          "self"
         ]
       },
       "env": {
@@ -762,6 +944,18 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
@@ -799,6 +993,18 @@
           "ps-03-notification-hub",
           "ps-07-audit-log",
           "ps-11-customers"
+        ]
+      },
+      "grants": {
+        "ps-03-notification-hub": [
+          "people",
+          "settings"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties"
         ]
       },
       "peers": {
@@ -915,6 +1121,15 @@
           "ps-01-identity",
           "ps-03-notification-hub",
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-03-notification-hub": [
+          "people",
+          "settings"
+        ],
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "peers": {
@@ -1038,6 +1253,20 @@
           "ps-03-notification-hub",
           "ps-07-audit-log",
           "ps-11-customers"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "self"
         ]
       },
       "env": {

@@ -41,9 +41,11 @@ secrets, any module peers it bridges to, and its deployment constraints —
 `publishesReportViews`, `installable` (an app with a manifest and a service
 worker; it needs the HTTPS the generated stack serves, and the shells open it
 from the browser's copy when offline — see SHELL-CONTRACT.md, section 5).
-It also carries the twelve
+Each module also lists its **`grants`**: per service it calls, the scopes it
+needs there (`"ps-08-payments": ["intents"]`). It also carries the twelve
 Platform Services with their ports, Caddy route prefixes, URL env var,
-tick-driven flag and per-stack secrets.
+tick-driven flag, per-stack secrets and `callsModules` (the service rings back
+into modules: workflow and notification webhooks).
 
 Two properties make it trustworthy rather than decorative:
 
@@ -56,7 +58,9 @@ Two properties make it trustworthy rather than decorative:
   ports, which `*_URL` vars are actually read, the four constraints (three
   against `server/config.ts`, `publishesReportViews` against the `CREATE VIEW
   report_*` statements in `server/db.ts`), the tick-driven flag, per-service
-  secrets, and that no declared env var is fictional. Corrupt an entry and the
+  secrets, that every granted scope is one the service actually checks and every
+  bucket grant names a bucket the module uses, and that no declared env var is
+  fictional. Corrupt an entry and the
   suite fails naming the mismatch.
 
 Adding a module: first ask whether it is one. The generator compares the
@@ -96,6 +100,17 @@ What it decides for you:
   `ADMIN_PASSWORD` / `SESSION_SECRET` / `INTAKE_SECRET`. No two customers share a
   value and none is a repo default, which matters because every container runs
   `NODE_ENV=production` and the boot guard refuses known dev defaults.
+- **One machine token per caller.** Each module that calls a service gets its
+  own `MODxx_PLATFORM_SERVICE_TOKEN`; each service gets `SERVICE_CALLERS`
+  listing exactly the callers the registry grants on it, each with only those
+  scopes. A module that does not list a service holds no token it accepts —
+  MOD-01 has nothing PS-12 knows, the shop (MOD-07) may create payment intents
+  on PS-08 and do nothing else. The ticker (`STACK_TICKER_TOKEN`, `tick`),
+  alerting and the backup's ops events (`STACK_OPS_TOKEN`, `ops` on PS-03) and
+  the subject export (`STACK_OPERATOR_TOKEN`, `export` on PS-11) are callers of
+  their own; PS-01 has its own towards PS-03. Modules that bridge to each other
+  share `PEER_TOKEN` for summaries, transfers and the shell handoff, and only
+  they get it. Rotate a token by replacing it in `.env` and restarting.
 - **Routing.** One subdomain per module from its registry label
   (`invoicing.`, `offers.`), plus the platform subpath routes for the included
   services on the bare domain.

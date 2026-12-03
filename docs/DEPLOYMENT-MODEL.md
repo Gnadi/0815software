@@ -16,8 +16,8 @@ services:
 
 - separate containers/processes per customer,
 - separate volumes (every service's `DATABASE_PATH`, PS-06 blobs, backups),
-- separate secrets (`SESSION_SECRET`s, `SERVICE_TOKEN`s, encryption keys —
-  generated per customer, never shared),
+- separate secrets (`SESSION_SECRET`s, one machine token per caller, encryption
+  keys — generated per customer, never shared),
 - separate hostnames/TLS certificates.
 
 There is **no shared platform instance serving multiple customers**, so no

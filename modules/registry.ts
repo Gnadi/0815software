@@ -17,7 +17,14 @@ export interface PlatformServiceEntry {
   /** True when the service needs POST /api/tick to make progress. */
   tickDriven: boolean;
   secrets: string[];
+  /** True when the service calls back into the stack's modules (webhooks). */
+  callsModules: boolean;
+  /** Scopes this service holds on the services it calls (PS-01 -> PS-03). */
+  grants?: Grants;
 }
+
+/** Service id -> the scopes a caller is granted there (its own token, per service). */
+export type Grants = Record<string, string[]>;
 
 export interface ModuleServices {
   required: string[];
@@ -68,6 +75,8 @@ export interface ModuleRegistryEntry {
   defaultPort: number;
   scope: string;
   services: ModuleServices;
+  /** What this module may do on each service it calls (its own token per service). */
+  grants: Grants;
   /** Absent for every module that knows about no other module. */
   peers?: ModulePeers;
   env: ModuleEnv;
