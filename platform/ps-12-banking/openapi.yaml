@@ -622,20 +622,31 @@ paths:
           cheaper — the full pass re-hashes every stored envelope — but it
           cannot see a record edited or deleted in place. The response's
           `content_checked` says which pass answered.
+      - name: full
+        in: query
+        required: false
+        schema: { type: string, enum: ['1', 'true'] }
+        description: >-
+          Walk from the first link instead of from the last verified
+          checkpoint — the only pass that catches an edit made before it. At
+          most once a minute (429 with Retry-After otherwise). The response's
+          `checked_from_seq` says where the walk started.
     get:
       summary: Does this service's own history still hold?
       description: >-
         Walks the hash chain over `connection_events`, `order_events`,
         `bank_exchanges` and `downloads` and reports the first break — an
         edited record, a deleted one, one written past the log, a rewritten
-        link, or a truncated end. Full by default, and slow in proportion to
-        the bytes kept. The `head` in the response is worth copying somewhere
+        link, or a truncated end. Records are re-derived by default, from the
+        last verified checkpoint on; `?full=1` re-walks everything and is
+        slow in proportion to the bytes kept. The `head` in the response is worth copying somewhere
         outside this container: a chain cannot prove the whole database was
         not rewritten, and an external head hash can.
       tags: [ps-12-banking]
       security: [{adminSession: []}]
       responses:
         '200': { description: The verdict, valid or not }
+        '429': { description: A full verification ran less than a minute ago }
   /api/audit/head:
     get:
       summary: The chain head

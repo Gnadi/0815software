@@ -449,13 +449,27 @@ export function createApp(opts: AppOptions): express.Express {
    * Copy this head somewhere outside the container — a log shipper, a backup
    * manifest, a note — and the remaining hole becomes one an outsider can see.
    */
+  let lastFullVerify = -Infinity;
   app.get('/api/audit/chain', requireAdmin, (req, res) => {
-    // Full by default — this route is a deliberate act, not a timer. It reads
-    // and re-hashes every stored body, so it is slow in proportion to what is
-    // kept; `?quick=1` runs the links-only pass instead, and the response says
-    // which one answered.
-    const quick = (req.query as Record<string, unknown>).quick;
-    res.json(verifyChain(db, { content: quick !== '1' && quick !== 'true' }));
+    // Records re-derived by default, from the last verified checkpoint on: the
+    // work grows with what was appended since, not with the age of the log.
+    // `?quick=1` walks the links only. `?full=1` re-walks and re-hashes
+    // everything — the only pass that catches an edit before the checkpoint,
+    // and slow in proportion to the bytes kept, so at most one a minute: it
+    // blocks the event loop while it runs. The response says which answered.
+    const query = req.query as Record<string, unknown>;
+    const flag = (v: unknown): boolean => v === '1' || v === 'true';
+    const full = flag(query.full);
+    if (full) {
+      const t = Date.now();
+      if (t - lastFullVerify < 60_000) {
+        res.setHeader('Retry-After', String(Math.ceil((lastFullVerify + 60_000 - t) / 1000)));
+        res.status(429).json({ error: 'A full verification ran less than a minute ago' });
+        return;
+      }
+      lastFullVerify = t;
+    }
+    res.json(verifyChain(db, { content: !flag(query.quick), full }));
   });
 
   /** The cheap version: the head hash, without walking the chain to get it. */

@@ -161,6 +161,7 @@ export function linkHash(
 // ── Meta ──────────────────────────────────────────────────────────────
 
 const HEAD_KEY = 'chain_head';
+const CHECKPOINT_KEY = 'verified_checkpoint';
 
 function getMeta(db: Database.Database, key: string): string | undefined {
   return (db.prepare('SELECT value FROM chain_meta WHERE key = ?').get(key) as { value: string } | undefined)?.value;
@@ -262,6 +263,12 @@ export interface ChainVerdict {
    * On the wire so nobody reads a cheap pass as a full one.
    */
   content_checked: boolean;
+  /**
+   * The first link this pass walked: 1 for a full pass, the link after the
+   * verified checkpoint for a routine one. On the wire for the same reason as
+   * `content_checked` — an incremental pass vouches only for what it walked.
+   */
+  checked_from_seq: number;
 }
 
 interface ChainRow {
@@ -294,6 +301,29 @@ export interface VerifyOptions {
    * the full pass and the metrics gauge does not.
    */
   content?: boolean;
+  /**
+   * Walk from the first link (true) rather than from the verified checkpoint
+   * (default). Routine verification re-checks only what was appended since
+   * the last content-checked pass that held — the work grows with new rows,
+   * not with the age of the log. The trade: an edit to a record BEFORE the
+   * checkpoint is caught only by a full pass, so one still has to run now and
+   * then (`GET /api/audit/chain?full=1`).
+   */
+  full?: boolean;
+}
+
+interface Checkpoint {
+  seq: number;
+  hash: string;
+}
+
+function getCheckpoint(db: Database.Database): Checkpoint | undefined {
+  const raw = getMeta(db, CHECKPOINT_KEY);
+  if (raw === undefined || raw === '') return undefined;
+  const parsed = JSON.parse(raw) as Partial<Checkpoint>;
+  return typeof parsed.seq === 'number' && typeof parsed.hash === 'string'
+    ? { seq: parsed.seq, hash: parsed.hash }
+    : undefined;
 }
 
 /**
@@ -302,60 +332,92 @@ export interface VerifyOptions {
  * The first, not all of them: one edit invalidates every link after it, so a
  * list of a thousand broken links says the same thing as the first one and
  * buries it.
+ *
+ * Streamed with `.iterate()` and one prepared statement per source: the log
+ * only ever grows, and loading it whole (and preparing a statement per row)
+ * made one verification cost memory and time in proportion to its age.
+ *
+ * A break drops the checkpoint: once anything failed, no routine pass may go
+ * on vouching for history by skipping it — the next one walks from the start.
  */
 export function verifyChain(db: Database.Database, options: VerifyOptions = {}): ChainVerdict {
-  const checkContent = options.content !== false;
-  const rows = db.prepare('SELECT * FROM event_chain ORDER BY seq').all() as ChainRow[];
-  const head = chainHead(db);
-  let prevHash: string | null = null;
+  const verdict = walkChain(db, options);
+  if (!verdict.valid) setMeta(db, CHECKPOINT_KEY, '');
+  return verdict;
+}
 
+function walkChain(db: Database.Database, options: VerifyOptions): ChainVerdict {
+  const checkContent = options.content !== false;
+  const head = chainHead(db);
+  const total = (): number => (db.prepare('SELECT COUNT(*) AS n FROM event_chain').get() as { n: number }).n;
+  const selects = Object.fromEntries(
+    (Object.keys(SOURCES) as ChainSource[]).map((source) => [source, db.prepare(SOURCES[source].select)]),
+  ) as Record<ChainSource, Database.Statement>;
+
+  // Where to start. The checkpoint's own link must still carry the hash it
+  // had when it was vouched for; if it does not, the history behind it moved.
+  let prevHash: string | null = null;
+  let fromSeq = 1;
+  const checkpoint = options.full === true ? undefined : getCheckpoint(db);
+  if (checkpoint !== undefined) {
+    const at = db.prepare('SELECT * FROM event_chain WHERE seq = ?').get(checkpoint.seq) as ChainRow | undefined;
+    if (at === undefined || at.hash !== checkpoint.hash) {
+      return {
+        valid: false,
+        count: total(),
+        broken_at: at && { seq: at.seq, source: at.source, source_id: at.source_id },
+        broken_kind: 'link',
+        message: 'the last verified link was rewritten or removed — the history before it changed',
+        head,
+        content_checked: checkContent,
+        checked_from_seq: checkpoint.seq,
+      };
+    }
+    prevHash = checkpoint.hash;
+    fromSeq = checkpoint.seq + 1;
+  }
+
+  let last: Checkpoint | undefined = checkpoint;
+  const rows = db.prepare('SELECT * FROM event_chain WHERE seq >= ? ORDER BY seq').iterate(fromSeq) as IterableIterator<ChainRow>;
   for (const row of rows) {
     const at = { seq: row.seq, source: row.source, source_id: row.source_id };
+    const broken = (kind: 'link' | 'missing' | 'content', message: string): ChainVerdict => {
+      rows.return?.();
+      return {
+        valid: false,
+        count: total(),
+        broken_at: at,
+        broken_kind: kind,
+        message,
+        head,
+        content_checked: checkContent,
+        checked_from_seq: fromSeq,
+      };
+    };
     const expected = linkHash(
       { source: row.source, sourceId: row.source_id, digest: row.digest, recordedAt: row.recorded_at },
       prevHash,
     );
     if (expected !== row.hash || row.prev_hash !== prevHash) {
-      return {
-        valid: false,
-        count: rows.length,
-        broken_at: at,
-        broken_kind: 'link',
-        message: `the chain does not hold at ${row.source} #${row.source_id} — a link was rewritten, or one before it removed`,
-        head,
-        content_checked: checkContent,
-      };
+      return broken(
+        'link',
+        `the chain does not hold at ${row.source} #${row.source_id} — a link was rewritten, or one before it removed`,
+      );
     }
     prevHash = row.hash;
+    last = { seq: row.seq, hash: row.hash };
 
     // The link is sound. Does the record it stands for still say the same
     // thing? A pruned one is not expected to be there at all.
     if (checkContent && row.pruned_at === null) {
-      const record = db.prepare(SOURCES[row.source].select).get(row.source_id) as Record<string, unknown> | undefined;
-      if (record === undefined) {
-        return {
-          valid: false,
-          count: rows.length,
-          broken_at: at,
-          broken_kind: 'missing',
-          message: `${row.source} #${row.source_id} was recorded and is now gone`,
-          head,
-          content_checked: checkContent,
-        };
-      }
+      const record = selects[row.source].get(row.source_id) as Record<string, unknown> | undefined;
+      if (record === undefined) return broken('missing', `${row.source} #${row.source_id} was recorded and is now gone`);
       if (digestOf(row.source, record) !== row.digest) {
-        return {
-          valid: false,
-          count: rows.length,
-          broken_at: at,
-          broken_kind: 'content',
-          message: `${row.source} #${row.source_id} has been edited since it was recorded`,
-          head,
-          content_checked: checkContent,
-        };
+        return broken('content', `${row.source} #${row.source_id} has been edited since it was recorded`);
       }
     }
   }
+  const count = total();
 
   // Every link holds. Two things left that a valid chain alone would not show.
 
@@ -363,11 +425,12 @@ export function verifyChain(db: Database.Database, options: VerifyOptions = {}):
   if (head !== undefined && head !== prevHash) {
     return {
       valid: false,
-      count: rows.length,
+      count,
       broken_kind: 'truncated',
       message: 'the chain is internally consistent but no longer reaches the head recorded on the last append',
       head,
       content_checked: checkContent,
+      checked_from_seq: fromSeq,
     };
   }
 
@@ -383,15 +446,21 @@ export function verifyChain(db: Database.Database, options: VerifyOptions = {}):
     if (orphan !== undefined) {
       return {
         valid: false,
-        count: rows.length,
+        count,
         broken_at: { seq: 0, source, source_id: orphan.id },
         broken_kind: 'unchained',
         message: `${source} #${orphan.id} exists but was never chained — it was written past the log`,
         head,
         content_checked: checkContent,
+        checked_from_seq: fromSeq,
       };
     }
   }
 
-  return { valid: true, count: rows.length, head, content_checked: checkContent };
+  // Only a pass that re-derived the records may vouch for them: a links-only
+  // pass leaves the checkpoint where it was.
+  if (checkContent && last !== undefined && (checkpoint === undefined || last.seq !== checkpoint.seq)) {
+    setMeta(db, CHECKPOINT_KEY, JSON.stringify(last));
+  }
+  return { valid: true, count, head, content_checked: checkContent, checked_from_seq: fromSeq };
 }
