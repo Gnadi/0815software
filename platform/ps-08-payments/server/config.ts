@@ -6,8 +6,10 @@ export interface ServerConfig {
   auth: AuthConfig;
   /** When set, intents may be confirmed against the real Stripe adapter. */
   stripeSecretKey: string | null;
-  /** Shared secret used to verify inbound PSP webhook signatures. */
+  /** Master secret inbound webhook keys are derived from, per provider. */
   webhookSecret: string;
+  /** A provider's own webhook secret (`WEBHOOK_SECRET_STRIPE` — Stripe's `whsec_…`). */
+  webhookSecrets: Record<string, string>;
   /** When > 0, settle mock processing intents on an internal timer (ms). */
   tickIntervalMs: number;
 }
@@ -59,6 +61,12 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     },
     stripeSecretKey: env.STRIPE_SECRET_KEY ?? null,
     webhookSecret: env.WEBHOOK_SECRET ?? 'dev-webhook-secret',
+    webhookSecrets: Object.fromEntries(
+      [
+        ['stripe', env.WEBHOOK_SECRET_STRIPE],
+        ['mock', env.WEBHOOK_SECRET_MOCK],
+      ].filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== ''),
+    ),
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
   };
 }

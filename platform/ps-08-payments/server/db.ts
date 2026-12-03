@@ -76,6 +76,24 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 3,
+    name: 'webhook-replay',
+    // Signatures already accepted, until they could no longer verify anyway
+    // (server/webhooks.ts). A second delivery of one is a replay.
+    up(db) {
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS webhook_replay (
+        provider   TEXT    NOT NULL,
+        signature  TEXT    NOT NULL,
+        expires_at INTEGER NOT NULL,
+        PRIMARY KEY (provider, signature)
+      );
+      CREATE INDEX IF NOT EXISTS idx_webhook_replay_expiry ON webhook_replay(expires_at);
+      CREATE INDEX IF NOT EXISTS idx_webhook_received ON webhook_events(received_at);
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
