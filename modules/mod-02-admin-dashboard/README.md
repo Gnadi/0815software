@@ -175,6 +175,21 @@ This is an *internal* tool — put it behind your VPN or reverse proxy.
   per-record permissions are commissioned work — exactly the kind
   0815software does.
 
+## Out of scope
+
+- **Relations between resources.** A field holds a value, not a reference to
+  another resource's row; there are no joins, lookups or cascading deletes.
+  Data that relates belongs in the module that owns that domain.
+- **Business rules.** Validation is per field (required, type, options).
+  Derived values, workflows and state transitions are what the business
+  modules are for; this is a table editor over a data model.
+- **Schema migrations.** Tables are created from the config; changing the
+  fields of an existing table is an `ALTER TABLE` done by hand (see "Pointing
+  it at your own data model").
+- **Per-row permissions.** Access is per module (`view`/`edit`/`manage`), not
+  per resource or per row.
+- **Import.** Export is CSV; bulk import is not offered.
+
 ## License
 
 MIT © 0815software — see [LICENSE](LICENSE).
