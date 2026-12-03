@@ -44,7 +44,7 @@ async function adminToken(): Promise<string> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'test-pass' }),
   });
-  return (await res.json()).token as string;
+  return ((await res.json()) as { token: string }).token;
 }
 
 describe('WorkflowClient ↔ PS-02 contract', () => {
