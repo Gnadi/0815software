@@ -550,12 +550,12 @@ paths:
         - name: connection
           in: query
           schema: { type: string }
-        - name: limit
-          in: query
-          schema: { type: integer, minimum: 1, maximum: 1000 }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {orders, total, limit, offset} — total counts every match before the page is cut" }
         '401': { description: Authentication required }
+        '422': { description: limit or offset out of range }
     post:
       summary: Submit a file to the bank
       description: >-
@@ -670,8 +670,12 @@ paths:
         spoken to.
       tags: [ps-12-banking]
       security: [{adminSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {exchanges, total, limit, offset} — total counts every match before the page is cut" }
+        '422': { description: limit or offset out of range }
   /api/exchanges/{id}:
     parameters:
       - name: id
@@ -720,12 +724,12 @@ paths:
         - name: kind
           in: query
           schema: { type: string, enum: [statement, status, other] }
-        - name: limit
-          in: query
-          schema: { type: integer, minimum: 1, maximum: 1000 }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {downloads, total, limit, offset} — total counts every match before the page is cut" }
         '401': { description: Authentication required }
+        '422': { description: limit or offset out of range }
   /api/downloads/{public_id}:
     parameters:
       - name: public_id
@@ -784,11 +788,11 @@ paths:
             statement (camt.053), report (camt.052) or notification (camt.054). Unlike /api/entries this does
             NOT default — a list of what arrived is not a sum, so every message is the useful answer.
           schema: { type: string, enum: [statement, report, notification, any] }
-        - name: limit
-          in: query
-          schema: { type: integer }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: The statements }
+        '200': { description: "One page: {statements, total, limit, offset} — total counts every match before the page is cut" }
+        '422': { description: limit or offset out of range }
   /api/statements/{public_id}:
     parameters:
       - name: public_id
@@ -876,11 +880,10 @@ paths:
         - name: exclude_reversals
           in: query
           schema: { type: string }
-        - name: limit
-          in: query
-          schema: { type: integer }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: The bookings }
+        '200': { description: "One page: {entries, total, limit, offset} — total counts every match before the page is cut" }
         '422': { description: A numeric parameter was not an integer in range }
   /api/tick:
     post:
@@ -897,6 +900,17 @@ paths:
         '200': { description: '{downloads_fetched, orders_updated, problems}' }
         '401': { description: Authentication required }
 components:
+  parameters:
+    limit:
+      name: limit
+      in: query
+      description: Rows per page — 422 outside 1..200.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    offset:
+      name: offset
+      in: query
+      description: Rows to skip — 422 below 0. The order is stable, so pages never repeat a row.
+      schema: { type: integer, minimum: 0, default: 0 }
   securitySchemes:
     serviceToken:
       type: apiKey

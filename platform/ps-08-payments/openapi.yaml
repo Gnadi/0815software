@@ -72,9 +72,13 @@ paths:
       summary: Get intents
       tags: [ps-08-payments]
       security: [{serviceToken: []}, {adminSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {intents, total, limit, offset} — total counts every match before the page is cut" }
         '401': { description: Authentication required }
+        '422': { description: limit or offset out of range }
   /api/intents/{id}:
     parameters:
       - name: id
@@ -119,9 +123,13 @@ paths:
       summary: Get ledger
       tags: [ps-08-payments]
       security: [{serviceToken: []}, {adminSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {ledger, total, limit, offset} — total counts every match before the page is cut" }
         '401': { description: Authentication required }
+        '422': { description: limit or offset out of range }
   /api/tick:
     post:
       summary: Create tick
@@ -131,6 +139,17 @@ paths:
         '200': { description: Success }
         '401': { description: Authentication required }
 components:
+  parameters:
+    limit:
+      name: limit
+      in: query
+      description: Rows per page — 422 outside 1..200.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    offset:
+      name: offset
+      in: query
+      description: Rows to skip — 422 below 0. The order is stable, so pages never repeat a row.
+      schema: { type: integer, minimum: 0, default: 0 }
   securitySchemes:
     serviceToken:
       type: apiKey
