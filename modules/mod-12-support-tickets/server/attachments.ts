@@ -35,7 +35,6 @@ export interface NewAttachment {
 /** A name a download can carry: no path, no control characters. */
 export function safeFilename(raw: string): string {
   const base = raw.split(/[\\/]/).pop() ?? '';
-  // eslint-disable-next-line no-control-regex
   const clean = base.replace(/[\u0000-\u001f\u007f"]/g, '').trim().slice(0, 255);
   return clean === '' || clean === '.' || clean === '..' ? 'attachment' : clean;
 }

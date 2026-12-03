@@ -89,7 +89,6 @@ export function ScanBox({ onFound, onAuthLost, label = 'SCAN' }: Props) {
       stream?.getTracks().forEach((t) => t.stop());
     };
     // resolve is stable enough for the life of one camera session
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [camera]);
 
   return (
