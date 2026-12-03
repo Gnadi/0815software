@@ -114,6 +114,48 @@ describe('the gate', () => {
   });
 });
 
+describe('a write from another site’s page', () => {
+  const SHELL = 'https://workspace.example';
+  const app = (): express.Express => {
+    const a = express();
+    a.use('/api', requireAuth(auth, { allowedOrigins: [SHELL] }));
+    a.use((_req, res) => {
+      res.status(204).end();
+    });
+    return a;
+  };
+  const write = (headers: Record<string, string>) => {
+    const req = send(app(), 'POST', '/api/anything', cookieFor('manage')).set('Host', 'module.example');
+    for (const [name, value] of Object.entries(headers)) req.set(name, value);
+    return req;
+  };
+
+  it('is refused, whatever the level, when the browser names another origin', async () => {
+    for (const origin of ['https://evil.example', 'https://other.module.example', 'null', 'not a url']) {
+      const res = await write({ Origin: origin }).expect(403);
+      expect(res.body).toEqual({ error: 'Cross-site request refused' });
+    }
+    // A sibling module of the same stack is the same SITE, so SameSite=Lax
+    // sends the cookie — only the origin check stops it.
+    await write({ 'Sec-Fetch-Site': 'same-site' }).expect(403);
+    await write({ 'Sec-Fetch-Site': 'cross-site' }).expect(403);
+  });
+
+  it('passes from this origin, a configured one, and a caller that is not a browser', async () => {
+    await write({ Origin: 'https://module.example' }).expect(204);
+    // Scheme is not compared: TLS ends at the proxy in front of the module.
+    await write({ Origin: 'http://module.example' }).expect(204);
+    await write({ Origin: SHELL }).expect(204);
+    await write({ 'Sec-Fetch-Site': 'same-origin' }).expect(204);
+    await write({}).expect(204);
+  });
+
+  it('never stands in the way of a read, nor turns a missing session into anything but 401', async () => {
+    await send(app(), 'GET', '/api/anything', cookieFor('view')).set('Origin', 'https://evil.example').expect(204);
+    await request(app()).post('/api/anything').set('Origin', 'https://evil.example').expect(401);
+  });
+});
+
 describe('server/access.ts', () => {
   it('names only routes this module actually has', () => {
     const app = readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8');

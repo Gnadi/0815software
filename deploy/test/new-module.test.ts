@@ -77,7 +77,7 @@ describe('what the generator writes', () => {
 
   it('starts multi-user: sessions carry a level and the gate enforces the policy', () => {
     expect(read('server/auth.ts')).toContain("import { accessPolicy } from './access.js';");
-    expect(read('server/auth.ts')).toMatch(/requireAuth\(config: AuthConfig, policy/);
+    expect(read('server/auth.ts')).toMatch(/export function requireAuth\([^)]*policy = accessPolicy/);
     expect(read('server/sso.ts')).toContain('accessLevelFor(perms, MODULE_SLUG)');
     expect(read('server/app.ts')).toContain('access: accessOf(res)');
     expect(read('src/components/ItemsView.tsx')).toContain('canManage');

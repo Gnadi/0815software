@@ -258,7 +258,10 @@ export function createApp({
   });
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(auth, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
 
   // The person's account, notifications and what waits for them (server/account.ts).
   // The PS-01 token is the one `sessions` already holds for the activity feed.

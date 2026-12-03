@@ -14,6 +14,7 @@ import {
   sessionCookie,
   verifyPassword,
   verifyToken,
+  crossSiteWrite,
   type SessionConfig,
 } from './auth.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -328,6 +329,11 @@ export function createApp({
     if (claims) {
       const user = userById.get(claims.userId) as UserRow | undefined;
       if (user && user.token_version === claims.tokenVersion) {
+        // A write another site's page made with this cookie (auth.ts).
+        if (crossSiteWrite(req, hardening?.corsOrigins ?? [])) {
+          res.status(403).json({ error: 'Cross-site request refused' });
+          return;
+        }
         res.locals.user = user;
         next();
         return;

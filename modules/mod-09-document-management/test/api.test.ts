@@ -385,3 +385,25 @@ describe('admin management', () => {
     expect((created.body.matter as MatterSummary).role).toBe('owner');
   });
 });
+
+describe('a write from another site’s page', () => {
+  it('is refused with the person’s own cookie, and passes from this origin or a non-browser caller', async () => {
+    const cookie = await login(MARA);
+    const write = (headers: Record<string, string>) => {
+      const req = request(app).post('/api/logout').set('Cookie', cookie).set('Host', 'docs.example');
+      for (const [name, value] of Object.entries(headers)) req.set(name, value);
+      return req;
+    };
+    for (const origin of ['https://evil.example', 'null']) {
+      expect((await write({ Origin: origin }).expect(403)).body).toEqual({ error: 'Cross-site request refused' });
+    }
+    await write({ 'Sec-Fetch-Site': 'same-site' }).expect(403);
+    // Reads are never refused for their origin.
+    await request(app).get('/api/me').set('Cookie', cookie).set('Origin', 'https://evil.example').expect(200);
+    await write({ Origin: 'https://docs.example' }).expect(200);
+  });
+
+  it('passes a caller that sends neither header', async () => {
+    await request(app).post('/api/logout').set('Cookie', await login(MARA)).expect(200);
+  });
+});

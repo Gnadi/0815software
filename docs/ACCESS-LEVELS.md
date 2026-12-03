@@ -91,6 +91,16 @@ protect it. `test/access.test.ts` (byte-identical in every module) proves the
 default, every rule in both directions, that every rule names a route the
 module really has, and that `MODULE_SLUG` is the module's registry slug.
 
+**Writes from another site's page.** The session is a cookie, and
+`SameSite=Lax` does not keep it off a sibling subdomain (every module of a
+stack is the same site) or out of a browser that ignores the attribute. So
+`requireAuth` also refuses (403 `Cross-site request refused`) a
+`POST`/`PUT`/`PATCH`/`DELETE` whose `Origin` is neither this host nor in
+`CORS_ORIGINS`/`SHELL_ORIGIN`, or — with no `Origin` — whose `Sec-Fetch-Site`
+is not `same-origin`. A caller with neither header is not a browser (a shell's
+server replaying an issued session) and passes. MOD-01, 07 and 09 apply the
+same check in their own gates.
+
 **What the module stamps.** The actor (PS-01 email, or the local admin) rides
 next to the level and ends up on every audit entry and history row, as before.
 

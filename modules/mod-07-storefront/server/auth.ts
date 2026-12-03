@@ -38,6 +38,47 @@ export function verifyToken(config: AuthConfig, token: string, now = Date.now())
   return safeEqual(mac, sign(expiry, config.secret));
 }
 
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/**
+ * Is this a state-changing request a browser sent on behalf of ANOTHER site?
+ *
+ * The session is a cookie, and the browser attaches it to whatever page makes
+ * the request. `SameSite=Lax` keeps it off cross-site subresource and fetch
+ * writes, but not off a sibling subdomain (same SITE, other origin — every
+ * module of a stack is one), and not in a browser that ignores the attribute.
+ * So a write must also come from a page we know: this origin, or one the
+ * operator named (the CORS allow-list).
+ *
+ * `Origin` is what browsers send on every non-GET fetch and form post; the
+ * host is compared, not the scheme, because TLS ends at the stack's proxy and
+ * the module sees plain HTTP. Without it, `Sec-Fetch-Site` must say
+ * `same-origin`. With neither header the caller is not a browser — a shell's
+ * script with a cookie jar — and a
+ * forged cross-site request is exactly what cannot omit both, so it passes.
+ * `Origin: null` (sandboxed frames, opaque redirects) is refused: it names no
+ * page at all.
+ */
+export function crossSiteWrite(
+  req: Pick<Request, 'method' | 'headers'> & { host?: string },
+  allowedOrigins: readonly string[] = [],
+): boolean {
+  if (SAFE_METHODS.has(req.method.toUpperCase())) return false;
+  const origin = req.headers.origin;
+  if (typeof origin === 'string') {
+    if (allowedOrigins.includes(origin)) return false;
+    let host: string;
+    try {
+      host = new URL(origin).host;
+    } catch {
+      return true;
+    }
+    return host === '' || (host !== req.headers.host && host !== req.host);
+  }
+  const site = req.headers['sec-fetch-site'];
+  return typeof site === 'string' && site !== 'same-origin';
+}
+
 /**
  * Percent-decode a cookie value, keeping the raw text when the encoding is
  * malformed.
@@ -95,10 +136,14 @@ export function clearedCookie(): string {
   return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
-export function requireAuth(config: AuthConfig) {
+export function requireAuth(config: AuthConfig, allowedOrigins: readonly string[] = []) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
     if (token && verifyToken(config, token)) {
+      if (crossSiteWrite(req, allowedOrigins)) {
+        res.status(403).json({ error: 'Cross-site request refused' });
+        return;
+      }
       next();
       return;
     }

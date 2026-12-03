@@ -396,7 +396,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
-  app.use('/api/admin', requireAuth(auth));
+  app.use('/api/admin', requireAuth(auth, hardening?.corsOrigins ?? []));
 
   // Who an admin write names (rule 4). The shop has one staff login, so the
   // person is its username — the session proves nothing more specific.

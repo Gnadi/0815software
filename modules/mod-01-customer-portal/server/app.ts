@@ -15,6 +15,7 @@ import {
   sessionCookie,
   verifyPassword,
   verifyToken,
+  crossSiteWrite,
   type SessionConfig,
 } from './auth.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -205,6 +206,11 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       // Token versions must match: bumping the version on password change
       // invalidates every previously issued token for the account.
       if (customer && customer.token_version === claims.tokenVersion) {
+        // A write another site's page made with this cookie (auth.ts).
+        if (crossSiteWrite(req, hardening?.corsOrigins ?? [])) {
+          res.status(403).json({ error: 'Cross-site request refused' });
+          return;
+        }
         res.locals.customer = customer;
         next();
         return;

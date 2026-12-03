@@ -457,7 +457,10 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(auth, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
 
   app.post('/api/logout', (_req, res) => {
     res.setHeader('Set-Cookie', clearedCookie());

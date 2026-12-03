@@ -174,7 +174,9 @@ export function createApp({
   });
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the operator's CORS allow-list names the exceptions.
+  app.use('/api', requireAuth(auth, { allowedOrigins: hardening?.corsOrigins ?? [] }));
 
   // The person's account, notifications and what waits for them (server/account.ts).
   app.use(
