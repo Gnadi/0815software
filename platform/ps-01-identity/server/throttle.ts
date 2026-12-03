@@ -113,6 +113,95 @@ export function clearFailures(db: Database.Database, orgSlug: string, email: str
   db.prepare('DELETE FROM login_throttle WHERE key = ?').run(keyOf(orgSlug, email));
 }
 
+// ── What the backoff alone does not stop ────────────────────────────────
+//
+// The delay above is paid per request, not per account: a guesser who fires
+// fifty attempts at once has all fifty sleep side by side and all fifty judged
+// against the same failure count. And once someone HAS the password, the six
+// digits are a million-way guess that the backoff only slows down. So, beside
+// the backoff:
+//
+//  - one attempt in flight per (organization, email); a second is 429 at once;
+//  - a half-way MFA ticket dies after `perTicket` wrong codes — the attacker
+//    must start again with the password (or the provider) to get another;
+//  - `perAccount` wrong codes inside `windowMs` lock the second factor of that
+//    account with 429 + Retry-After. This one IS a lockout, which the backoff
+//    deliberately is not — but only someone who already passed the first
+//    factor can trigger it, so it cannot be used to keep an owner out by
+//    knowing their email address alone, and it is what makes a stolen
+//    password insufficient rather than merely slow.
+//
+// Kept in memory: a restart forgives these counters, which is no gift to an
+// attacker (they cannot restart the service) and spares a migration for state
+// that lives minutes. The persistent backoff above still applies after one.
+
+export interface SecondFactorLimits {
+  /** Wrong codes one MFA ticket survives. */
+  perTicket: number;
+  /** Wrong codes per account within the window before its second factor locks. */
+  perAccount: number;
+  windowMs: number;
+}
+
+export const DEFAULT_SECOND_FACTOR_LIMITS: SecondFactorLimits = {
+  perTicket: 5,
+  perAccount: 10,
+  windowMs: 15 * 60_000,
+};
+
+export class AttemptGuard {
+  private readonly inFlight = new Set<string>();
+  private readonly tickets = new Map<string, { fails: number; expiresAt: number }>();
+  private readonly accounts = new Map<string, { fails: number; since: number }>();
+
+  constructor(private readonly limits: SecondFactorLimits = DEFAULT_SECOND_FACTOR_LIMITS) {}
+
+  /** Claim the account's one attempt slot; null when another is running. Call the release in `finally`. */
+  enter(orgSlug: string, email: string): (() => void) | null {
+    const key = keyOf(orgSlug, email);
+    if (this.inFlight.has(key)) return null;
+    this.inFlight.add(key);
+    return () => void this.inFlight.delete(key);
+  }
+
+  /** Milliseconds the account's second factor stays locked; 0 when it is not. */
+  lockedFor(orgSlug: string, email: string, now: number): number {
+    const entry = this.accounts.get(keyOf(orgSlug, email));
+    if (!entry || entry.fails < this.limits.perAccount) return 0;
+    return Math.max(0, entry.since + this.limits.windowMs - now);
+  }
+
+  /** Has this ticket used up its wrong codes? */
+  ticketSpent(ticket: unknown): boolean {
+    if (typeof ticket !== 'string') return false;
+    const entry = this.tickets.get(ticket);
+    return entry !== undefined && entry.fails >= this.limits.perTicket;
+  }
+
+  recordSecondFactorFailure(
+    orgSlug: string,
+    email: string,
+    ticket: { value: string; expiresAt: number } | null,
+    now: number,
+  ): void {
+    const key = keyOf(orgSlug, email);
+    const entry = this.accounts.get(key);
+    if (!entry || now - entry.since > this.limits.windowMs) this.accounts.set(key, { fails: 1, since: now });
+    else entry.fails += 1;
+    if (ticket) {
+      for (const [t, e] of this.tickets) if (e.expiresAt < now) this.tickets.delete(t);
+      const t = this.tickets.get(ticket.value) ?? { fails: 0, expiresAt: ticket.expiresAt };
+      t.fails += 1;
+      this.tickets.set(ticket.value, t);
+    }
+  }
+
+  /** The code held: the account's count starts over. A spent ticket stays spent. */
+  clearSecondFactor(orgSlug: string, email: string): void {
+    this.accounts.delete(keyOf(orgSlug, email));
+  }
+}
+
 /** Drop records past the window so the table tracks live attempts only. */
 export function pruneThrottle(db: Database.Database, config: ThrottleConfig, now: number): number {
   return db.prepare('DELETE FROM login_throttle WHERE updated_at < ?').run(nowIso(now - config.windowMs)).changes;

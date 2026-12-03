@@ -57,7 +57,9 @@ import {
   pruneThrottle,
   realSleep,
   recordFailure,
+  AttemptGuard,
   DEFAULT_THROTTLE,
+  type SecondFactorLimits,
   type Sleep,
   type ThrottleConfig,
 } from './throttle.js';
@@ -117,6 +119,8 @@ export interface AppOptions {
   throttle?: ThrottleConfig;
   /** Injectable sleep so tests exercise the backoff without waiting for it. */
   sleep?: Sleep;
+  /** Caps on second-factor guessing (server/throttle.ts `AttemptGuard`). */
+  secondFactorLimits?: SecondFactorLimits;
   /** Injectable fetch for the OAuth token/userinfo exchange (tests). */
   fetch?: FetchLike;
   /** Rate limiting / security headers / CORS; omitted in tests, set on boot. */
@@ -149,6 +153,7 @@ export function createApp({
   now = Date.now,
   throttle = DEFAULT_THROTTLE,
   sleep = realSleep,
+  secondFactorLimits,
   fetch: injectedFetch,
   hardening,
   logRequests,
@@ -170,6 +175,25 @@ export function createApp({
   }
   app.use(requestTelemetry({ service: 'ps-01', log: logRequests === true }));
   app.use(express.json({ limit: '256kb' }));
+
+  const attempts = new AttemptGuard(secondFactorLimits);
+
+  /** 429 with the wait, for the two refusals below that are about time, not credentials. */
+  const tooMany = (res: Response, message: string, retryMs: number): never => {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil(retryMs / 1000))));
+    fail(429, message);
+  };
+
+  /** Run `attempt` holding the account's one slot; a concurrent second attempt is 429 at once. */
+  const oneAtATime = async (res: Response, orgSlug: string, email: string, attempt: () => Promise<void>): Promise<void> => {
+    const release = attempts.enter(orgSlug, email);
+    if (!release) return tooMany(res, 'Another sign-in for this account is in progress', 1_000);
+    try {
+      await attempt();
+    } finally {
+      release();
+    }
+  };
 
   const doFetch: FetchLike =
     injectedFetch ?? (globalThis.fetch as unknown as FetchLike);
@@ -292,10 +316,20 @@ export function createApp({
     otp: unknown,
     email: string,
     waited: number,
+    res: Response,
+    ticket: { value: string; expiresAt: number } | null,
   ): { recoveryCodes: string[] | null } => {
     const noCode = otp === undefined || otp === null || otp === '';
+    if (!noCode && (hasSecondFactor(user) || orgRequiresMfa(org))) {
+      const locked = attempts.lockedFor(org.slug, email, now());
+      if (locked > 0) {
+        logEvent('mfa_failed', user.org_id, user.id, req, { locked_ms: locked });
+        tooMany(res, 'Too many wrong codes for this account — try again later', locked);
+      }
+    }
     const wrongCode = (extra: Record<string, unknown> = {}): never => {
       recordFailure(db, org.slug, email, throttle, now());
+      attempts.recordSecondFactorFailure(org.slug, email, ticket, now());
       noteThrottle(user, org.slug, email);
       logEvent('mfa_failed', user.org_id, user.id, req, { delayed_ms: waited });
       throw new DomainError(401, 'Invalid code', [{ field: 'otp', message: 'is invalid' }], extra);
@@ -439,54 +473,56 @@ export function createApp({
       if (!orgSlug || !email || !password) {
         fail(422, 'org_slug, email and password are required');
       }
+      await oneAtATime(res, orgSlug, email, async () => {
+        // Guessing at ONE account has to get expensive, however many addresses
+        // the guesses come from — the per-IP limiter cannot see that. The wait
+        // is paid before the attempt is judged, so every guess costs it, and it
+        // is keyed on what was submitted, so the delay cannot be used to tell a
+        // real account from an invented one. See server/throttle.ts.
+        const waited = delayFor(failureCount(db, orgSlug, email, throttle, now()), throttle);
+        if (waited > 0) await sleep(waited);
 
-      // Guessing at ONE account has to get expensive, however many addresses
-      // the guesses come from — the per-IP limiter cannot see that. The wait
-      // is paid before the attempt is judged, so every guess costs it, and it
-      // is keyed on what was submitted, so the delay cannot be used to tell a
-      // real account from an invented one. See server/throttle.ts.
-      const waited = delayFor(failureCount(db, orgSlug, email, throttle, now()), throttle);
-      if (waited > 0) await sleep(waited);
+        const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
+        const user =
+          org && org.status === 'active'
+            ? (userByOrgEmail.get(org.id, email) as UserRow | undefined)
+            : undefined;
+        // Always run scrypt exactly once — against the real hash when there is a
+        // usable account, against the dummy otherwise — so response timing never
+        // reveals whether the organization, the email, or an ACTIVE account
+        // exists. (The previous form short-circuited on `status !== 'active'`,
+        // which skipped the hash and made a suspended account answer measurably
+        // faster than a live one.) The await puts that work on the threadpool
+        // instead of the event loop; see server/auth.ts.
+        const account = user && user.status === 'active' ? user : undefined;
+        const ok = await verifyPassword(password, account ? account.password_hash : await dummyPasswordHash());
 
-      const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
-      const user =
-        org && org.status === 'active'
-          ? (userByOrgEmail.get(org.id, email) as UserRow | undefined)
-          : undefined;
-      // Always run scrypt exactly once — against the real hash when there is a
-      // usable account, against the dummy otherwise — so response timing never
-      // reveals whether the organization, the email, or an ACTIVE account
-      // exists. (The previous form short-circuited on `status !== 'active'`,
-      // which skipped the hash and made a suspended account answer measurably
-      // faster than a live one.) The await puts that work on the threadpool
-      // instead of the event loop; see server/auth.ts.
-      const account = user && user.status === 'active' ? user : undefined;
-      const ok = await verifyPassword(password, account ? account.password_hash : await dummyPasswordHash());
+        if (!account || !ok) {
+          recordFailure(db, orgSlug, email, throttle, now());
+          noteThrottle(account, orgSlug, email);
+          logEvent('login_fail', org?.id ?? null, user?.id ?? null, req, { email, delayed_ms: waited });
+          fail(401, 'Invalid organization, email or password');
+        }
 
-      if (!account || !ok) {
-        recordFailure(db, orgSlug, email, throttle, now());
-        noteThrottle(account, orgSlug, email);
-        logEvent('login_fail', org?.id ?? null, user?.id ?? null, req, { email, delayed_ms: waited });
-        fail(401, 'Invalid organization, email or password');
-      }
+        // With a second factor on the account, the password alone is half a
+        // login. Only after the code also holds does the backoff end — clearing
+        // it on the password would hand anyone who has the password a fresh
+        // budget of cheap guesses at the six digits.
+        const { recoveryCodes } = secondFactorGate(req, account as UserMfaRow, org!, b.otp, email, waited, res, null);
+        attempts.clearSecondFactor(orgSlug, email);
 
-      // With a second factor on the account, the password alone is half a
-      // login. Only after the code also holds does the backoff end — clearing
-      // it on the password would hand anyone who has the password a fresh
-      // budget of cheap guesses at the six digits.
-      const { recoveryCodes } = secondFactorGate(req, account as UserMfaRow, org!, b.otp, email, waited);
-
-      // A correct password ends the backoff: the legitimate owner pays the
-      // wait once, not for as long as someone else keeps guessing.
-      clearFailures(db, orgSlug, email);
-      pruneThrottle(db, throttle, now());
-      // Re-read: enrolling during this sign-in bumped token_version.
-      const signedIn = userById.get(account.id) as UserRow;
-      const token = issueSession(res, signedIn);
-      logEvent('login_ok', signedIn.org_id, signedIn.id, req, hasSecondFactor(signedIn) ? { mfa: true } : {});
-      logEvent('token_issued', signedIn.org_id, signedIn.id, req);
-      noteDevice(req, signedIn, b.device);
-      res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+        // A correct password ends the backoff: the legitimate owner pays the
+        // wait once, not for as long as someone else keeps guessing.
+        clearFailures(db, orgSlug, email);
+        pruneThrottle(db, throttle, now());
+        // Re-read: enrolling during this sign-in bumped token_version.
+        const signedIn = userById.get(account.id) as UserRow;
+        const token = issueSession(res, signedIn);
+        logEvent('login_ok', signedIn.org_id, signedIn.id, req, hasSecondFactor(signedIn) ? { mfa: true } : {});
+        logEvent('token_issued', signedIn.org_id, signedIn.id, req);
+        noteDevice(req, signedIn, b.device);
+        res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+      });
     })().catch(next);
   });
 
@@ -501,7 +537,8 @@ export function createApp({
     void (async () => {
       const b = body(req);
       const ticket = verifyMfaTicket(session, b.mfa_ticket, now());
-      if (!ticket) fail(401, 'Invalid or expired sign-in ticket');
+      // A ticket that has used up its wrong codes is as dead as an expired one.
+      if (!ticket || attempts.ticketSpent(b.mfa_ticket)) fail(401, 'Invalid or expired sign-in ticket');
       const user = userById.get(ticket.userId) as UserMfaRow | undefined;
       const org = user ? (orgById.get(user.org_id) as OrgRow | undefined) : undefined;
       if (
@@ -514,16 +551,20 @@ export function createApp({
       ) {
         fail(401, 'Invalid or expired sign-in ticket');
       }
-      const waited = delayFor(failureCount(db, org.slug, user.email, throttle, now()), throttle);
-      if (waited > 0) await sleep(waited);
-      const { recoveryCodes } = secondFactorGate(req, user, org, b.otp, user.email, waited);
-      clearFailures(db, org.slug, user.email);
-      const signedIn = userById.get(user.id) as UserRow;
-      const token = issueSession(res, signedIn);
-      logEvent('login_ok', signedIn.org_id, signedIn.id, req, { via: 'mfa_ticket', mfa: true });
-      logEvent('token_issued', signedIn.org_id, signedIn.id, req);
-      noteDevice(req, signedIn, b.device);
-      res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+      await oneAtATime(res, org.slug, user.email, async () => {
+        const waited = delayFor(failureCount(db, org.slug, user.email, throttle, now()), throttle);
+        if (waited > 0) await sleep(waited);
+        const ticketRef = { value: b.mfa_ticket as string, expiresAt: ticket.expiresAt };
+        const { recoveryCodes } = secondFactorGate(req, user, org, b.otp, user.email, waited, res, ticketRef);
+        attempts.clearSecondFactor(org.slug, user.email);
+        clearFailures(db, org.slug, user.email);
+        const signedIn = userById.get(user.id) as UserRow;
+        const token = issueSession(res, signedIn);
+        logEvent('login_ok', signedIn.org_id, signedIn.id, req, { via: 'mfa_ticket', mfa: true });
+        logEvent('token_issued', signedIn.org_id, signedIn.id, req);
+        noteDevice(req, signedIn, b.device);
+        res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+      });
     })().catch(next);
   });
 

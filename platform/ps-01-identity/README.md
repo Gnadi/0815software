@@ -79,7 +79,7 @@ foreign tenant) · **409** (conflict).
 | Method & path | Purpose |
 | ------------- | ------- |
 | `GET /api/health` | Liveness. |
-| `POST /api/login` | `{org_slug,email,password,otp?}` → `{token,user}` + session cookie. Repeated failures against one account slow every further attempt down (no lockout — see `server/throttle.ts`). |
+| `POST /api/login` | `{org_slug,email,password,otp?}` → `{token,user}` + session cookie. Repeated failures against one account slow every further attempt down (no lockout on the password — see `server/throttle.ts`); one attempt per account at a time, and wrong second-factor codes are capped (see Two-factor sign-in). |
 | `POST /api/login/mfa` | `{mfa_ticket,otp}` → `{token,user}`: the second half of a provider sign-in on an account with a second factor. |
 | `POST /api/logout` | Clear the session cookie. |
 | `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or, only with `OAUTH_MOCK=true`, the offline mock IdP — production refuses to boot with it). `?redirect_uri=` must be same-site or allowlisted. |
@@ -135,6 +135,12 @@ pinned by `test/mfa.test.ts`.
   `is invalid`, is counted by the same per-account backoff as a wrong
   password, and goes on the trail as `mfa_failed`. The backoff is cleared
   only once the code holds, never by the password alone.
+- **Guessing caps.** One attempt per account at a time (a concurrent second
+  is **429**). An MFA ticket dies after 5 wrong codes — start again with the
+  password or the provider. 10 wrong codes on one account within 15 minutes
+  lock its second factor (**429** + `Retry-After`, even for the right code);
+  only someone past the password can trigger that, so it cannot be used to
+  lock an owner out by their email alone (`AttemptGuard`, `test/attempts.test.ts`).
 - **Every module.** A module that signs people in through PS-01
   (`server/sso.ts`, copy-in) carries the code across like the password, and
   answers with the same `details`; every login form shows the field when
