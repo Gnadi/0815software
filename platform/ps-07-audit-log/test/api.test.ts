@@ -65,7 +65,7 @@ describe('hash chain integrity', () => {
 
     const t = await token();
     const verify = await request(app).get('/api/verify').set(as(t));
-    expect(verify.body).toEqual({ valid: true, count: 2 });
+    expect(verify.body).toMatchObject({ valid: true, count: 2 });
   });
 
   it('detects tampering with a past event', async () => {

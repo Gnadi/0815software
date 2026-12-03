@@ -286,15 +286,64 @@ export function pruneForRetention(
   })();
 }
 
-/** Recompute the live chain and report the first broken link, if any.
- *  Starts from the retention anchor so pruning never breaks verification. */
-export function verifyChain(db: Database.Database): ChainVerdict {
+const CHECKPOINT_KEY = 'verified_checkpoint';
+
+export interface VerifyOptions {
+  /**
+   * Walk the whole live log (true) rather than only what was appended since
+   * the last pass that held (default). The routine pass is what keeps the
+   * metrics gauge and `GET /api/verify` cheap as the log grows; its trade is
+   * that an edit BEFORE the checkpoint is caught only by a full pass, so one
+   * still has to run now and then (`GET /api/verify?full=1`).
+   */
+  full?: boolean;
+}
+
+/**
+ * Recompute the live chain and report the first broken link, if any.
+ * Starts from the retention anchor so pruning never breaks verification —
+ * or, routinely, from the last verified checkpoint.
+ *
+ * A break drops the checkpoint: once anything failed, no routine pass may go
+ * on vouching for history by skipping it — the next one walks from the start.
+ */
+export function verifyChain(db: Database.Database, options: VerifyOptions = {}): ChainVerdict {
+  const verdict = walkChain(db, options.full === true);
+  if (!verdict.valid) setMeta(db, CHECKPOINT_KEY, '');
+  return verdict;
+}
+
+function walkChain(db: Database.Database, requestedFull: boolean): ChainVerdict {
+  const total = (): number => (db.prepare('SELECT COUNT(*) AS n FROM audit_events').get() as { n: number }).n;
+  let prevHash: string | null = getAnchor(db);
+  let fromId = 0;
+  let full = true;
+
+  // Resume after the checkpoint when its event still carries the hash it was
+  // vouched for. Gone — retention pruned past it — means a full walk from
+  // the anchor, which is what judges a missing tail. Present with another
+  // hash means the history behind it was rewritten.
+  const raw = requestedFull ? undefined : getMeta(db, CHECKPOINT_KEY);
+  const checkpoint = raw ? (JSON.parse(raw) as { id: number; hash: string }) : undefined;
+  if (checkpoint !== undefined) {
+    const at = db.prepare('SELECT hash FROM audit_events WHERE id = ?').get(checkpoint.id) as { hash: string } | undefined;
+    if (at !== undefined && at.hash !== checkpoint.hash) {
+      return { valid: false, count: total(), broken_at: checkpoint.id, broken_kind: 'link', checked_from_id: checkpoint.id, full: false };
+    }
+    if (at !== undefined) {
+      prevHash = checkpoint.hash;
+      fromId = checkpoint.id;
+      full = false;
+    }
+  }
+
   // Streamed, not `.all()`: the log only ever grows, and materialising every
   // row at once made one verification cost memory proportional to its age.
-  let prevHash: string | null = getAnchor(db);
-  let count = 0;
-  for (const row of db.prepare('SELECT * FROM audit_events ORDER BY id').iterate() as IterableIterator<EventRow>) {
-    count++;
+  let first: number | null = null;
+  let last: { id: number; hash: string } | undefined;
+  const rows = db.prepare('SELECT * FROM audit_events WHERE id > ? ORDER BY id').iterate(fromId) as IterableIterator<EventRow>;
+  for (const row of rows) {
+    first ??= row.id;
     const expected = computeHash(
       {
         actor: row.actor,
@@ -309,17 +358,20 @@ export function verifyChain(db: Database.Database): ChainVerdict {
       prevHash,
     );
     if (expected !== row.hash || row.prev_hash !== prevHash) {
+      rows.return?.();
       // `count` is the size of the log, not how far the walk got.
-      const total = (db.prepare('SELECT COUNT(*) AS n FROM audit_events').get() as { n: number }).n;
-      return { valid: false, count: total, broken_at: row.id, broken_kind: 'link' };
+      return { valid: false, count: total(), broken_at: row.id, broken_kind: 'link', checked_from_id: first, full };
     }
     prevHash = row.hash;
+    last = { id: row.id, hash: row.hash };
   }
+  const count = total();
   // Every link holds — but do the links still reach the head that was recorded
   // when the last event was appended? If not, the log was cut off at the end.
   const head = getHead(db);
   if (head !== undefined && head !== prevHash) {
-    return { valid: false, count, broken_kind: 'truncated' };
+    return { valid: false, count, broken_kind: 'truncated', checked_from_id: first, full };
   }
-  return { valid: true, count };
+  if (last !== undefined) setMeta(db, CHECKPOINT_KEY, JSON.stringify(last));
+  return { valid: true, count, checked_from_id: first, full };
 }

@@ -38,19 +38,45 @@ beforeEach(() => {
 });
 
 describe('tamper evidence', () => {
+  // These edits land BEFORE the checkpoint the verification in beforeEach
+  // left behind, so they are the full pass's to catch.
   it('catches a rewritten event', () => {
     db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 3").run();
-    expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 3, broken_kind: 'link' });
+    expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 3, broken_kind: 'link' });
   });
 
   it('catches an event removed from the middle', () => {
     db.prepare('DELETE FROM audit_events WHERE id = 3').run();
-    expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 4, broken_kind: 'link' });
+    expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 4, broken_kind: 'link' });
   });
 
   it('catches reordered events', () => {
     db.prepare('UPDATE audit_events SET id = 99 WHERE id = 2').run();
     expect(verifyChain(db).valid).toBe(false);
+  });
+
+  it('verifies routinely only what was appended since the last pass that held', () => {
+    expect(verifyChain(db)).toMatchObject({ valid: true, count: 5, checked_from_id: null, full: false });
+    recordEvent(db, { actor: 'u6', action: 'invoice.issued', resource: 'invoice/6' }, START + 6000);
+    expect(verifyChain(db)).toMatchObject({ valid: true, count: 6, checked_from_id: 6, full: false });
+    // A rewrite among the new events is caught by the routine pass itself.
+    recordEvent(db, { actor: 'u7', action: 'invoice.issued', resource: 'invoice/7' }, START + 7000);
+    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 7").run();
+    expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 7 });
+  });
+
+  it('leaves an edit before the checkpoint to the full pass, and then stops skipping it', () => {
+    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 3").run();
+    // The routine pass vouches only for what it walked — nothing, here — and says so.
+    expect(verifyChain(db)).toMatchObject({ valid: true, checked_from_id: null, full: false });
+    expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 3, checked_from_id: 1, full: true });
+    // The failure dropped the checkpoint: the next routine pass walks it all.
+    expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 3, full: true });
+  });
+
+  it('catches the checkpoint event itself being rewritten', () => {
+    db.prepare("UPDATE audit_events SET hash = 'forged' WHERE id = 5").run();
+    expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 5, broken_kind: 'link' });
   });
 
   it('catches a truncated tail — the edit that covers the attacker’s tracks', () => {
@@ -87,5 +113,21 @@ describe('tamper evidence', () => {
     db.prepare('DELETE FROM audit_events WHERE id >= 4').run();
     const after = await request(app).get('/api/verify').set({ Authorization: `Bearer ${token}` });
     expect(after.body).toMatchObject({ valid: false, broken_kind: 'truncated' });
+  });
+
+  it('re-verifies the whole log on ?full=1, at most once a minute', async () => {
+    let clock = START + 10_000;
+    const app: Express = createApp({ db, auth, now: () => clock });
+    const token = (await request(app).post('/api/login').send({ username: 'admin', password: 'test-pass' })).body
+      .token as string;
+    const as = { Authorization: `Bearer ${token}` };
+    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 2").run();
+
+    const full = await request(app).get('/api/verify?full=1').set(as).expect(200);
+    expect(full.body).toMatchObject({ valid: false, broken_at: 2, full: true });
+    const again = await request(app).get('/api/verify?full=1').set(as).expect(429);
+    expect(Number(again.headers['retry-after'])).toBeGreaterThan(0);
+    clock += 60_000;
+    await request(app).get('/api/verify?full=1').set(as).expect(200);
   });
 });

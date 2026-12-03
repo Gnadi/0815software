@@ -68,9 +68,18 @@ paths:
       summary: Get verify
       tags: [ps-07-audit-log]
       security: [{adminSession: []}]
+      parameters:
+        - name: full
+          in: query
+          required: false
+          schema: { type: string, enum: ['1', 'true'] }
+          description: >-
+            Walk the whole live log instead of what was appended since the last
+            verified checkpoint. At most once a minute.
       responses:
         '200': { description: Success }
         '401': { description: Authentication required }
+        '429': { description: A full verification ran less than a minute ago }
 components:
   securitySchemes:
     serviceToken:

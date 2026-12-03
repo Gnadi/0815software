@@ -160,8 +160,24 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(result);
   });
 
-  app.get('/api/verify', (_req, res) => {
-    res.json(verifyChain(db));
+  // Routine passes walk only what was appended since the last one that held.
+  // `?full=1` re-walks the whole live log — the only pass that catches an edit
+  // before that checkpoint — and is held to one a minute: it blocks the event
+  // loop for as long as the log is long.
+  let lastFullVerify = -Infinity;
+  app.get('/api/verify', (req, res) => {
+    const flag = (req.query as Record<string, unknown>).full;
+    const full = flag === '1' || flag === 'true';
+    if (full) {
+      const t = now();
+      if (t - lastFullVerify < 60_000) {
+        res.setHeader('Retry-After', String(Math.ceil((lastFullVerify + 60_000 - t) / 1000)));
+        res.status(429).json({ error: 'A full verification ran less than a minute ago' });
+        return;
+      }
+      lastFullVerify = t;
+    }
+    res.json(verifyChain(db, { full }));
   });
 
   // Retention: prune events older than the configured window, advancing the
