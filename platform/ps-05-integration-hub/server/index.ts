@@ -23,6 +23,7 @@ const app = createApp({
   auth: config.auth,
   encryptionKey: config.encryptionKey,
   webhookSecret: config.webhookSecret,
+  webhookSecrets: config.webhookSecrets,
   oauth: config.oauth,
   selfBaseUrl: config.selfBaseUrl,
   egress: config.egress,
