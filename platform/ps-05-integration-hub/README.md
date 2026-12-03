@@ -23,8 +23,18 @@ only).
   the OAuth token exchange alike — is checked first: a target resolving into
   private address space is refused with 403, so a connection cannot be aimed
   at the rest of the stack (`EGRESS_ALLOW_HOSTS` lists the exceptions).
-- **Inbound webhooks** are verified per provider (GitHub / Stripe / Shopify
-  HMAC schemes) and recorded with their `signature_valid` verdict.
+- **Inbound webhooks** are verified per provider, each with **its own
+  secret**: `WEBHOOK_SECRET_<PROVIDER>` when set (required for Stripe and
+  Shopify, which issue theirs), else a key derived from `WEBHOOK_SECRET` —
+  `printf 'webhook-secret:<provider>' | openssl dgst -sha256 -hmac "$WEBHOOK_SECRET"`.
+  The generic providers (`rest`, `graphql`) sign a timestamp with the body,
+  `X-Signature: t=<unix>,v1=<hex hmac("<t>.<body>")>`, as Stripe does; a
+  timestamp more than 5 minutes off is refused (403). Every accepted
+  signature is remembered until it could no longer verify, so a replay is
+  refused (409) — for GitHub and Shopify, whose schemes sign no timestamp,
+  for 7 days. A delivery that fails verification is **not stored**, only
+  counted (`integration_webhooks_rejected` on `/api/metrics`); stored ones are
+  capped at 256 kB (413 above), 10 000 per provider, and expire after 30 days.
 - **OAuth connect** (authorize/callback), **token refresh** and **sync jobs**
   all work: a real provider token exchange runs when that provider is
   configured, otherwise a deterministic offline mock completes the flow.
@@ -121,7 +131,7 @@ receiver is public but signature-verified. Errors are `{ error, details? }`.
 | ------------- | ------- |
 | `GET /api/health` | Liveness. |
 | `POST /api/login` · `POST /api/logout` | Admin session. |
-| `POST /api/webhooks/:provider` | Inbound receiver — 401 missing / 403 bad / 202 verified. |
+| `POST /api/webhooks/:provider` | Inbound receiver — 401 missing / 403 bad or stale / 409 replay / 413 too large / 202 verified. |
 
 ### Admin
 
@@ -150,7 +160,8 @@ npm test
 
 Covers fail-fast key validation, credentials encrypted at rest (no
 plaintext ever returned or stored), inbound webhook signature verification
-(401/403/202, verdict recorded), and the proxy injecting the correct auth
+(401/403/409/202, replay, stale timestamp, a secret per provider, nothing
+unverified stored), and the proxy injecting the correct auth
 header + shaping REST and GraphQL requests (against a mocked `fetch`).
 
 ## API contract

@@ -10,7 +10,7 @@ import {
   parseCookies,
   SERVICE_HEADER,
   sessionCookie,
-  verifyIdentityToken,
+  verifyIdentityPrincipal,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
@@ -286,17 +286,29 @@ export function createApp(opts: AppOptions): express.Express {
     return token !== undefined && token !== null && token !== '' && verifyToken(auth, token);
   };
 
+  // The person the admin gate let through, keyed by request so the many
+  // handlers that build an `exchangeCtx(req)` need not thread `res` along.
+  const principals = new WeakMap<Request, string>();
+
   /** A human. Everything to do with keys goes through this. */
   const requireAdmin = (req: Request, res: Response, next: NextFunction): void => {
     if (sessionOk(req)) {
+      principals.set(req, auth.username);
       next();
       return;
     }
     const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+      void verifyIdentityPrincipal(auth.identityUrl, token, doFetch)
+        .then((principal) => {
+          if (principal === null) {
+            res.status(401).json({ error: 'Authentication required' });
+            return;
+          }
+          principals.set(req, principal);
+          next();
+        })
         .catch(() => res.status(401).json({ error: 'Authentication required' }));
       return;
     }
@@ -318,7 +330,10 @@ export function createApp(opts: AppOptions): express.Express {
     requireAdmin(req, res, next);
   };
 
-  const actorOf = (req: Request): string => (sessionOk(req) ? auth.username : 'service');
+  // `service` only for a module's service token: a person signed in through
+  // PS-01 used to land here too, because only this service's own session
+  // was asked — and a payment then named no one.
+  const actorOf = (req: Request): string => principals.get(req) ?? 'service';
 
   /**
    * Who an order is on behalf of.
@@ -331,7 +346,7 @@ export function createApp(opts: AppOptions): express.Express {
    * its own user and ignores the field; without one, `service` stays.
    */
   const orderActorOf = (req: Request, b: Record<string, unknown>): string => {
-    if (sessionOk(req) || b.actor === undefined || b.actor === null) return actorOf(req);
+    if (principals.has(req) || b.actor === undefined || b.actor === null) return actorOf(req);
     const actor = reqText(b, 'actor', 200);
     if (/[\u0000-\u001f\u007f]/.test(actor)) {
       throw new DomainError(422, 'Validation failed', [{ field: 'actor', message: 'must not contain control characters' }]);
@@ -434,13 +449,27 @@ export function createApp(opts: AppOptions): express.Express {
    * Copy this head somewhere outside the container — a log shipper, a backup
    * manifest, a note — and the remaining hole becomes one an outsider can see.
    */
+  let lastFullVerify = -Infinity;
   app.get('/api/audit/chain', requireAdmin, (req, res) => {
-    // Full by default — this route is a deliberate act, not a timer. It reads
-    // and re-hashes every stored body, so it is slow in proportion to what is
-    // kept; `?quick=1` runs the links-only pass instead, and the response says
-    // which one answered.
-    const quick = (req.query as Record<string, unknown>).quick;
-    res.json(verifyChain(db, { content: quick !== '1' && quick !== 'true' }));
+    // Records re-derived by default, from the last verified checkpoint on: the
+    // work grows with what was appended since, not with the age of the log.
+    // `?quick=1` walks the links only. `?full=1` re-walks and re-hashes
+    // everything — the only pass that catches an edit before the checkpoint,
+    // and slow in proportion to the bytes kept, so at most one a minute: it
+    // blocks the event loop while it runs. The response says which answered.
+    const query = req.query as Record<string, unknown>;
+    const flag = (v: unknown): boolean => v === '1' || v === 'true';
+    const full = flag(query.full);
+    if (full) {
+      const t = Date.now();
+      if (t - lastFullVerify < 60_000) {
+        res.setHeader('Retry-After', String(Math.ceil((lastFullVerify + 60_000 - t) / 1000)));
+        res.status(429).json({ error: 'A full verification ran less than a minute ago' });
+        return;
+      }
+      lastFullVerify = t;
+    }
+    res.json(verifyChain(db, { content: !flag(query.quick), full }));
   });
 
   /** The cheap version: the head hash, without walking the chain to get it. */

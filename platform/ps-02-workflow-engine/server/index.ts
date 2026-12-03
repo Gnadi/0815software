@@ -5,7 +5,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { seed } from './seed.js';
 import { runSchedules } from './scheduler.js';
-import { defaultFetch, dispatch } from './webhooks.js';
+import { dispatch } from './webhooks.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -37,7 +37,7 @@ app.listen(config.port, () => {
       }
       // A rejected dispatch must be handled here: an unhandled rejection would
       // take the whole service down on a transient delivery failure.
-      dispatch(db, defaultFetch, Date.now(), { egress: config.egress }).catch((err) =>
+      dispatch(db, undefined, Date.now(), { egress: config.egress }).catch((err) =>
         console.error('[ps-02] dispatch error', err),
       );
     }, config.tickIntervalMs);

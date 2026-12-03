@@ -744,12 +744,22 @@ the bytes kept — measured at 2.5 s for 20 000 conversations, which a
 tick-driven connection reaches in about two weeks. Walking the links alone
 takes 0.2 s on the same data.
 
-So `GET /api/audit/chain` runs the full pass, because asking is a deliberate
-act; `?quick=1` runs the cheap one. `banking_chain_valid` on `/api/metrics`
-and the line printed at boot run the **cheap** pass — a full check on a
-scrape timer would block the event loop for seconds, once a minute, forever.
-Every verdict carries `content_checked`, so a green answer never claims more
-than it looked at.
+So `GET /api/audit/chain` re-derives the records, because asking is a
+deliberate act; `?quick=1` walks the links only. `banking_chain_valid` on
+`/api/metrics` and the line printed at boot run the **cheap** pass — a full
+check on a scrape timer would block the event loop for seconds, once a
+minute, forever. Every verdict carries `content_checked`, so a green answer
+never claims more than it looked at.
+
+**Routine passes are incremental.** A content-checked pass that holds stores
+a checkpoint (the last link's seq and hash); the next one starts after it,
+after confirming that link still carries the same hash, so the work grows
+with what was appended rather than with the age of the log. An edit to a
+record *before* the checkpoint is therefore caught only by `?full=1`, which
+walks and re-hashes everything — at most once a minute (429 otherwise), since
+it blocks the event loop while it runs. Run it on a schedule you choose. Every
+verdict carries `checked_from_seq`; any failed pass drops the checkpoint, so
+no later routine pass skips past a break.
 
 | | links only | full |
 | --- | --- | --- |

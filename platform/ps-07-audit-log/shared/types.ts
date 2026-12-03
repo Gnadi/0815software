@@ -45,4 +45,12 @@ export interface ChainVerdict {
    * the END of the log, which no per-row hash can reveal.
    */
   broken_kind?: 'link' | 'truncated';
+  /**
+   * The first event this pass walked. A routine pass starts after the last
+   * verified checkpoint and vouches only for what it walked; a full pass
+   * (`?full=1`) starts at the beginning of the live log. Null for an empty walk.
+   */
+  checked_from_id: number | null;
+  /** Whether this pass walked the whole live log or only what was new. */
+  full: boolean;
 }

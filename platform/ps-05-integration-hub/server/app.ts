@@ -20,8 +20,8 @@ import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import { providerEntry, publicRegistry, REGISTRY } from './provider-registry.js';
 import { connectionEvent, createConnection, credentialsOf, mapConnection, type ConnectionRow } from './connections.js';
 import { encrypt } from './crypto.js';
-import { storeWebhookEvent, verifySignature } from './webhooks.js';
-import { defaultFetch, guardedFetch, proxyGraphql, proxyRest, type FetchLike } from './proxy.js';
+import { claimDelivery, MAX_WEBHOOK_PAYLOAD_BYTES, storeWebhookEvent, verifyDelivery, webhookSecretFor } from './webhooks.js';
+import { guardedFetch, proxyGraphql, proxyRest, upstreamFetch, type FetchLike } from './proxy.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import { withRetry } from './retry-fetch.js';
 import { DEFAULT_IMAP_LIMITS, defaultMailTransport, type ImapLimits, type MailTransport } from './imap.js';
@@ -42,6 +42,8 @@ export interface AppOptions {
   auth: AuthConfig;
   encryptionKey: Buffer;
   webhookSecret: string;
+  /** Per-provider webhook secrets (`WEBHOOK_SECRET_<PROVIDER>`); see webhooks.ts. */
+  webhookSecrets?: Record<string, string>;
   now?: () => number;
   fetchImpl?: FetchLike;
   /** Which outbound targets are allowed; index.ts passes the real policy. */
@@ -79,7 +81,7 @@ export function createApp(opts: AppOptions): express.Express {
   // test double may still be pointed at an internal URL by the same route an
   // attacker would use.
   const fetchImpl = guardedFetch(
-    opts.fetchImpl ?? withRetry(defaultFetch),
+    opts.fetchImpl ?? withRetry(upstreamFetch(opts.egress ?? OPEN_EGRESS, opts.resolveHost)),
     opts.egress ?? OPEN_EGRESS,
     opts.resolveHost,
   );
@@ -140,7 +142,15 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
+  // Refused deliveries are counted, not stored: keeping each one let anyone
+  // who could reach the URL write to this database.
+  let webhooksRejected = 0;
   const gauges: Gauge[] = [
+    {
+      name: 'integration_webhooks_rejected',
+      help: 'Inbound webhook deliveries refused since start (bad, stale or replayed signature); none are stored.',
+      value: () => webhooksRejected,
+    },
     {
       name: 'integration_pending_sync_jobs',
       help: 'Sync jobs waiting to run or currently running.',
@@ -190,16 +200,27 @@ export function createApp(opts: AppOptions): express.Express {
     if (!entry || entry.transport === 'imap') fail(404, 'Unknown provider');
     const b = body(req);
     const eventType = typeof b.type === 'string' ? b.type : (typeof req.headers['x-event-type'] === 'string' ? (req.headers['x-event-type'] as string) : null);
+    const raw = rawBodyOf(req);
+    if (Buffer.byteLength(raw) > MAX_WEBHOOK_PAYLOAD_BYTES) fail(413, 'Webhook payload too large');
 
     if (entry.signature_scheme !== 'none') {
       const provided = entry.signature_header ? req.headers[entry.signature_header] : undefined;
-      if (typeof provided !== 'string' || provided.length === 0) fail(401, 'Missing webhook signature');
-      const valid = verifySignature(entry, webhookSecret, rawBodyOf(req), provided);
-      const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: valid, payload: rawBodyOf(req), now: now() });
-      if (!valid) {
-        res.status(403).json({ error: 'Invalid webhook signature', id, signature_valid: false });
-        return;
+      if (typeof provided !== 'string' || provided.length === 0) {
+        webhooksRejected++;
+        fail(401, 'Missing webhook signature');
       }
+      const t = now();
+      const secret = webhookSecretFor(webhookSecret, entry.key, opts.webhookSecrets);
+      const verdict = verifyDelivery(entry, secret, raw, provided, t);
+      if (!verdict.ok) {
+        webhooksRejected++;
+        fail(403, verdict.reason === 'stale' ? 'Webhook timestamp is outside the tolerance window' : 'Invalid webhook signature');
+      }
+      if (!claimDelivery(db, entry.key, verdict, t)) {
+        webhooksRejected++;
+        fail(409, 'This webhook delivery was already received');
+      }
+      const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: true, payload: raw, now: t });
       res.status(202).json({ id, signature_valid: true });
       return;
     }
@@ -211,7 +232,7 @@ export function createApp(opts: AppOptions): express.Express {
     // operator reviewing the log would otherwise see the same
     // `signature_valid: true` on a payload anyone could have sent as on one
     // whose HMAC checked out.
-    const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: false, payload: rawBodyOf(req), now: now() });
+    const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: false, payload: raw, now: now() });
     res.status(202).json({ id, signature_valid: false, signature_scheme: 'none' });
   });
 

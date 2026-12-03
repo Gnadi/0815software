@@ -21,6 +21,7 @@ const app = createApp({
   db,
   auth: config.auth,
   webhookSecret: config.webhookSecret,
+  webhookSecrets: config.webhookSecrets,
   stripeSecretKey: config.stripeSecretKey,
   hardening: hardeningFromEnv(), logRequests: true,
 });

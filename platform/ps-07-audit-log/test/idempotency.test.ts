@@ -47,7 +47,7 @@ describe('event idempotency', () => {
 
     const t = await token();
     const verify = await request(app).get('/api/verify').set(as(t));
-    expect(verify.body).toEqual({ valid: true, count: 1 });
+    expect(verify.body).toMatchObject({ valid: true, count: 1 });
   });
 
   it('keeps events without a key non-idempotent', async () => {

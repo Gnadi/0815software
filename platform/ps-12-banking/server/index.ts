@@ -5,7 +5,7 @@ import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { seed } from './seed.js';
 import { assertKeyStoreReadable, loadKeySecret } from './keystore.js';
-import { Transport, httpPost } from './transport.js';
+import { Transport } from './transport.js';
 import { tick } from './downloads.js';
 import { nowIso } from './connections.js';
 import { pruneExchanges, sqliteRecorder } from './exchanges.js';
@@ -48,12 +48,12 @@ const app = createApp({
   db,
   auth: config.auth,
   keySecret: config.keySecret,
-  transport: new Transport({ post: httpPost, egress: config.egress, record }),
+  transport: new Transport({ egress: config.egress, record }),
   hardening: hardeningFromEnv(),
   logRequests: true,
 });
 
-const transport = new Transport({ post: httpPost, egress: config.egress, record });
+const transport = new Transport({ egress: config.egress, record });
 
 app.listen(config.port, () => {
   console.log(`[ps-12] banking API on http://localhost:${config.port}`);

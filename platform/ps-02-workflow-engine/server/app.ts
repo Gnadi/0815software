@@ -34,7 +34,7 @@ import {
 } from './workflows.js';
 import { advanceInstance, ingestEvent, startInstance } from './events.js';
 import { runSchedules } from './scheduler.js';
-import { defaultFetch, dispatch, mapDelivery, mapWebhook, type DeliveryRow, type FetchLike, type WebhookRow } from './webhooks.js';
+import { dispatch, mapDelivery, mapWebhook, type DeliveryRow, type FetchLike, type WebhookRow } from './webhooks.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import type { WorkflowDefinitionBody } from '../shared/types.js';
 
@@ -64,7 +64,7 @@ function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
 }
 
-export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, identityFetch, egress = OPEN_EGRESS, resolveHost, hardening, logRequests }: AppOptions): express.Express {
+export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, egress = OPEN_EGRESS, resolveHost, hardening, logRequests }: AppOptions): express.Express {
   const app = express();
   if (hardening) {
     // Behind the stack's reverse proxy every socket peer is the proxy, so the

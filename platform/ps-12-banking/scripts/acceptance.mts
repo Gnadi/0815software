@@ -9,12 +9,12 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import request from 'supertest';
-import { createApp } from '/home/user/0815software/platform/ps-12-banking/server/app.js';
-import { openDb } from '/home/user/0815software/platform/ps-12-banking/server/db.js';
-import { Transport } from '/home/user/0815software/platform/ps-12-banking/server/transport.js';
-import { sqliteRecorder } from '/home/user/0815software/platform/ps-12-banking/server/exchanges.js';
-import { verifyChain, chainHead } from '/home/user/0815software/platform/ps-12-banking/server/chain.js';
-import { MockBank } from '/home/user/0815software/platform/ps-12-banking/test/mock-bank.js';
+import { createApp } from '../server/app.js';
+import { openDb } from '../server/db.js';
+import { Transport } from '../server/transport.js';
+import { sqliteRecorder } from '../server/exchanges.js';
+import { verifyChain, chainHead } from '../server/chain.js';
+import { MockBank } from '../test/mock-bank.js';
 
 const AUTH = { username: 'admin', password: 'pw', secret: 's'.repeat(16), ttlHours: 12,
   secureCookie: false, serviceToken: 'svc' };
@@ -273,7 +273,7 @@ async function areaF() {
       .send({ connection: 'main', btf: BTF, payload_base64: pain001('F5-1') });
     r.db.prepare("DELETE FROM bank_exchanges WHERE phase = 'order.initialisation'").run();
     const caught = verifyChain(r.db);
-    const { pruneExchanges } = await import('/home/user/0815software/platform/ps-12-banking/server/exchanges.js');
+    const { pruneExchanges } = await import('../server/exchanges.js');
     const pruned = pruneExchanges(r.db, 730, () => new Date().toISOString());
     const after = verifyChain(r.db);
     const marked = (r.db.prepare('SELECT COUNT(*) AS n FROM event_chain WHERE pruned_at IS NOT NULL')
@@ -355,7 +355,7 @@ async function areaG() {
 
 async function areaE() {
   console.log('\n5 · Status (the fold itself)');
-  const { foldStatus } = await import('/home/user/0815software/platform/ps-12-banking/server/orders.js');
+  const { foldStatus } = await import('../server/orders.js');
   const st = (...types: string[]) =>
     foldStatus(types.map((type) => ({ type, ebics_code: null, meta: {}, actor: null, created_at: '' })) as never);
 

@@ -36,7 +36,7 @@ app.listen(config.port, () => {
   if (config.tickIntervalMs > 0) {
     // Optional internal ticker: drain the delivery queue on a timer so no
     // external cron is needed. POST /api/tick still works either way.
-    const resolve = buildResolver({ resendApiKey: config.resendApiKey, twilio: config.twilio });
+    const resolve = buildResolver({ resendApiKey: config.resendApiKey, twilio: config.twilio, egress: config.egress });
     const timer = setInterval(() => {
       notifyTick(db, { vapid: config.vapid }, Date.now())
         .then(() => tick(db, resolve, Date.now(), config.retentionDays, { egress: config.egress }))

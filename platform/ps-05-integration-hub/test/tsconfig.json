@@ -6,6 +6,6 @@
   // This file gives the tests a config of their own, as deploy/tsconfig.json
   // does for that package.
   "extends": "../tsconfig.json",
-  "compilerOptions": { "noEmit": true, "rootDir": ".." },
+  "compilerOptions": { "noEmit": true, "rootDir": "../.." },
   "include": ["."]
 }

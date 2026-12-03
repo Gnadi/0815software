@@ -1,5 +1,8 @@
-import { isIP } from 'node:net';
+import type { LookupAddress } from 'node:dns';
 import { lookup } from 'node:dns/promises';
+import { request as httpRequest } from 'node:http';
+import { request as httpsRequest } from 'node:https';
+import { isIP, type LookupFunction } from 'node:net';
 
 /**
  * Outbound target policy — the guard on server-side request forgery.
@@ -15,14 +18,16 @@ import { lookup } from 'node:dns/promises';
  * `EGRESS_ALLOW_HOSTS`, which the generated stack fills in with its own
  * hostnames.
  *
- * Two deliberate limits, stated rather than hidden:
- *  - A name is resolved once, here, and then resolved again by `fetch`. A DNS
- *    entry that changes in between (rebinding) is not caught. Closing that
- *    needs the connection itself to be pinned to the checked address, which
- *    the built-in fetch does not expose.
- *  - A name that does not resolve is allowed through: there is nothing to
- *    reach, and `fetch` fails on its own a moment later. Refusing here would
- *    turn every DNS hiccup into a policy error.
+ * The check runs twice: once before a call, for a refusal that can name its
+ * reason, and again inside the connect (`egressFetch`), on the very addresses
+ * the socket is about to use. The second one is what stops DNS rebinding — a
+ * name that answers public for the check and private a moment later for the
+ * connect — which the built-in `fetch`, resolving on its own, let through.
+ *
+ * One deliberate limit, stated rather than hidden: a name that does not
+ * resolve is allowed through the pre-flight check. There is nothing to reach,
+ * and the connect fails on its own a moment later; refusing there would turn
+ * every DNS hiccup into a policy error.
  */
 
 export type EgressMode = 'block' | 'observe' | 'off';
@@ -217,4 +222,126 @@ export function enforceEgress(verdict: EgressVerdict, policy: EgressPolicy, serv
     return true;
   }
   return false;
+}
+
+/**
+ * What `egressFetch` answers: the status and the whole body. Redirects come
+ * back as a 3xx like any other answer — `node:http` never follows one, which
+ * is the rule every caller here wants (the check vetted this URL, not wherever
+ * a 302 points).
+ */
+export interface EgressResponse {
+  ok: boolean;
+  status: number;
+  body: Buffer;
+  text: () => Promise<string>;
+}
+
+export interface EgressRequest {
+  method: string;
+  headers: Record<string, string>;
+  body?: string | Uint8Array;
+  /** Aborts the request — connect, send and the whole response. */
+  signal?: AbortSignal;
+}
+
+/**
+ * The connect-time half of the check: a `lookup` for the socket that resolves
+ * the name itself and refuses when any answer is internal. The socket then
+ * connects to an address this function vetted, not to whatever a second
+ * resolution says — a DNS answer that flips from public to private between
+ * the pre-flight check and the connect (rebinding) is caught here.
+ */
+function pinnedLookup(policy: EgressPolicy, bypass: boolean, resolve: ResolveHost): LookupFunction {
+  return (hostname, options, callback) => {
+    const done = callback as (err: Error | null, address: string | LookupAddress[], family?: number) => void;
+    resolve(hostname).then(
+      (addresses) => {
+        const internal = addresses.find((address) => addressIsInternal(address));
+        if (internal !== undefined && !bypass && policy.mode !== 'off') {
+          const reason = `${hostname} resolves to the internal address ${internal}`;
+          if (policy.mode === 'block') {
+            done(Object.assign(new Error(`refused by egress policy: ${reason}`), { code: 'EEGRESS' }), '');
+            return;
+          }
+          console.warn(`[egress] connect would be blocked (observe mode): ${reason}`);
+        }
+        const entries = addresses
+          .map((address) => ({ address, family: isIP(address) }))
+          .filter((entry) => entry.family !== 0 && (!options.family || entry.family === options.family));
+        if (entries.length === 0) {
+          done(Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' }), '');
+          return;
+        }
+        if (options.all) done(null, entries);
+        else done(null, entries[0]!.address, entries[0]!.family);
+      },
+      (err: unknown) => done(err instanceof Error ? err : new Error(String(err)), ''),
+    );
+  };
+}
+
+/**
+ * One outbound HTTP(S) request with the connection pinned to an address the
+ * egress policy approved. The built-in `fetch` resolves the name a second time
+ * and offers no hook into that, so every outbound call of this service goes
+ * through here instead. A literal address gets no lookup at all, so it is
+ * judged here directly.
+ */
+export function egressFetch(
+  policy: EgressPolicy,
+  resolve: ResolveHost = defaultResolve,
+): (url: string, init: EgressRequest) => Promise<EgressResponse> {
+  return (rawUrl, init) =>
+    new Promise<EgressResponse>((settle, reject) => {
+      const url = new URL(rawUrl);
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        reject(new Error(`refused by egress policy: protocol ${url.protocol} is not allowed`));
+        return;
+      }
+      const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+      const port = url.port || (url.protocol === 'https:' ? '443' : '80');
+      const bypass = policy.allowHosts.has(hostname) || policy.allowHosts.has(`${hostname}:${url.port}`);
+      if (policy.mode === 'block' && !bypass && isIP(hostname) !== 0 && addressIsInternal(hostname)) {
+        reject(new Error(`refused by egress policy: ${hostname} is an internal address`));
+        return;
+      }
+      const headers: Record<string, string> = { ...init.headers };
+      const body = init.body === undefined ? undefined : typeof init.body === 'string' ? Buffer.from(init.body) : init.body;
+      // A length rather than chunked encoding: some receivers (banks among
+      // them) refuse a chunked POST, and `fetch` sent a length too.
+      if (body !== undefined && !Object.keys(headers).some((h) => h.toLowerCase() === 'content-length')) {
+        headers['content-length'] = String(body.byteLength);
+      }
+      const send = url.protocol === 'https:' ? httpsRequest : httpRequest;
+      const req = send(
+        {
+          protocol: url.protocol,
+          hostname,
+          port,
+          path: `${url.pathname}${url.search}`,
+          method: init.method,
+          headers,
+          signal: init.signal,
+          lookup: pinnedLookup(policy, bypass, resolve),
+          // A fresh socket every time. The global agent keeps sockets alive
+          // and hands one back by host and port alone, with no lookup — a
+          // connection opened under another verdict would skip this one.
+          agent: false,
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          res.on('error', reject);
+          res.on('aborted', () => reject(new Error('the response was cut off')));
+          res.on('end', () => {
+            const status = res.statusCode ?? 0;
+            const all = Buffer.concat(chunks);
+            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8') });
+          });
+        },
+      );
+      req.on('error', reject);
+      req.end(body);
+    });
 }

@@ -15,8 +15,14 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
 - **Hash-chained** — each event's SHA-256 `hash` covers its own content **and
   the previous event's hash**. The log is a chain: altering or deleting any
   past event breaks every hash after it.
-- **Integrity verification** — `GET /api/verify` recomputes the whole chain
-  and reports the first broken link, if any.
+- **Integrity verification** — `GET /api/verify` reports the first broken
+  link, if any. Routinely it walks only what was appended since the last pass
+  that held (a stored checkpoint, whose own hash is re-checked), so the cost
+  grows with new events, not with the log's age. An edit *before* that
+  checkpoint is caught only by `GET /api/verify?full=1`, which re-walks the
+  whole live log and runs at most once a minute (429 otherwise) — schedule
+  one. A failed pass drops the checkpoint, so no routine pass skips past a
+  break.
 - **Filtered reads** — list by `actor`, `resource`, `action`, `org` or
   `since`, newest first, behind the admin/identity gate.
 
@@ -63,7 +69,7 @@ curl -s localhost:4007/api/verify -H "Authorization: Bearer $TOKEN"
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
 | `POST /api/events` | service token | Append an audit event to the chain. |
 | `GET /api/events` | admin | List events, newest first (`?actor=&resource=&action=&org=&since=`), paged — `?limit=` (default 50, max 200), `?offset=` — answering `{ events, total, limit, offset }`; `total` counts every event the filters match. |
-| `GET /api/verify` | admin | Recompute the chain → `{valid, count, broken_at?}`. |
+| `GET /api/verify` | admin | Verify the chain from the last checkpoint (`?full=1`: from the start, once a minute) → `{valid, count, broken_at?, broken_kind?, checked_from_id, full}`. |
 | `GET /api/export` | admin | `?subject=` → every event the person caused (`actor`) or is mentioned in (resource, before/after), for subject access / portability. Never deletes. |
 | `POST /api/rotate` | admin | Retention: delete the prefix of the chain older than `RETENTION_DAYS`, re-anchor so `/api/verify` still holds, and append an `audit.pruned` event under the caller (the admin user, or `ps-01:user:<id>` through the seam) with count, window, cutoff, previous and new anchor → `{pruned, anchor}`. `{retention_days}` may only **lengthen** the window (whole days ≥ `RETENTION_DAYS`, else 422); with `RETENTION_DAYS=0` (keep forever) nothing is pruned and any override is refused. |
 

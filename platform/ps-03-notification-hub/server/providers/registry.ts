@@ -5,7 +5,8 @@ import { slackProvider } from './slack.js';
 import { teamsProvider } from './teams.js';
 import { discordProvider } from './discord.js';
 import { twilioSmsProvider, type TwilioConfig } from './twilio-sms.js';
-import { defaultFetch, type FetchLike, type ProviderResolver } from './index.js';
+import { providerFetch, type FetchLike, type ProviderResolver } from './index.js';
+import type { EgressPolicy, ResolveHost } from '../egress.js';
 import { withRetry } from '../retry-fetch.js';
 
 /**
@@ -19,8 +20,11 @@ export function buildResolver(opts: {
   resendApiKey?: string | null;
   twilio?: TwilioConfig | null;
   fetchImpl?: FetchLike;
+  /** The policy every send's connection is pinned under (see `egressFetch`). */
+  egress?: EgressPolicy;
+  resolveHost?: ResolveHost;
 }): ProviderResolver {
-  const fetchImpl = opts.fetchImpl ?? withRetry(defaultFetch);
+  const fetchImpl = opts.fetchImpl ?? withRetry(providerFetch(opts.egress, opts.resolveHost));
   const hasUrl = (config: Record<string, unknown>): boolean =>
     typeof config.url === 'string' && config.url.length > 0;
 

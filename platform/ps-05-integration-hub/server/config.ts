@@ -14,6 +14,12 @@ export interface ServerConfig {
   /** 32-byte AES key for credential encryption (validated at load). */
   encryptionKey: Buffer;
   webhookSecret: string;
+  /**
+   * A provider's own webhook secret, from `WEBHOOK_SECRET_<PROVIDER>` — what
+   * Stripe and Shopify issue. A provider without one verifies with a key
+   * derived from `webhookSecret` under its name (`webhooks.ts`).
+   */
+  webhookSecrets: Record<string, string>;
   oauth: OAuthConfig;
   /** Public base URL used to build OAuth redirect URIs. */
   selfBaseUrl: string;
@@ -73,6 +79,12 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     // Fail fast if the key is malformed.
     encryptionKey: loadKey(env.INTEGRATION_ENCRYPTION_KEY ?? '0'.repeat(64)),
     webhookSecret: env.WEBHOOK_SECRET ?? 'dev-webhook-secret',
+    webhookSecrets: Object.fromEntries(
+      REGISTRY.flatMap((p) => {
+        const value = env[`WEBHOOK_SECRET_${p.key.toUpperCase()}`];
+        return value !== undefined && value.trim() !== '' ? [[p.key, value]] : [];
+      }),
+    ),
     oauth: oauthConfigFromEnv(env, REGISTRY.map((p) => p.key)),
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),

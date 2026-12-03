@@ -36,13 +36,15 @@ import {
 import { mockProvider } from './providers/mock.js';
 import { stripeProvider } from './providers/stripe.js';
 import { defaultFetch, type FetchLike, type PaymentProvider } from './providers/index.js';
-import { storeWebhookEvent, verifySignature, verifyStripeSignature } from './webhooks.js';
+import { claimDelivery, storeWebhookEvent, verifyDelivery, webhookSecretFor, WEBHOOK_PROVIDERS } from './webhooks.js';
 import { withRetry } from './retry-fetch.js';
 
 export interface AppOptions {
   db: Database.Database;
   auth: AuthConfig;
   webhookSecret: string;
+  /** Per-provider webhook secrets (`WEBHOOK_SECRET_<PROVIDER>`); see webhooks.ts. */
+  webhookSecrets?: Record<string, string>;
   stripeSecretKey?: string | null;
   now?: () => number;
   fetchImpl?: FetchLike;
@@ -121,7 +123,15 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
+  // Refused deliveries are counted, not stored: keeping each one let anyone
+  // who could reach the URL write to this database.
+  let webhooksRejected = 0;
   const gauges: Gauge[] = [
+    {
+      name: 'payments_webhooks_rejected',
+      help: 'Inbound webhook deliveries refused since start (bad, stale or replayed signature); none are stored.',
+      value: () => webhooksRejected,
+    },
     {
       name: 'payments_processing_intents',
       help: 'Intents whose latest event is processing (stuck if persistently high).',
@@ -170,26 +180,32 @@ export function createApp(opts: AppOptions): express.Express {
   // Inbound PSP webhook — HMAC-verified, reconciled to the intent.
   app.post('/api/webhooks/:provider', (req, res) => {
     const provider = req.params.provider as string;
+    if (!(WEBHOOK_PROVIDERS as readonly string[]).includes(provider)) fail(404, 'Unknown provider');
     const raw = rawBodyOf(req);
-    // Stripe uses its real `Stripe-Signature: t=…,v1=…` scheme (signed over
-    // `${t}.${body}`, with a timestamp tolerance); other/mock providers use
-    // the generic `X-Signature` HMAC of the raw body.
-    const valid =
-      provider === 'stripe'
-        ? verifyStripeSignature(webhookSecret, raw, req.headers['stripe-signature'] as string | undefined, now())
-        : typeof req.headers['x-signature'] === 'string' && verifySignature(webhookSecret, raw, req.headers['x-signature']);
+    // Both sign `${t}.${body}` as `t=…,v1=…`: Stripe in its own header, the
+    // mock in X-Signature. Each with its own key (webhooks.ts).
+    const header = req.headers[provider === 'stripe' ? 'stripe-signature' : 'x-signature'];
+    const t = now();
+    const verdict = verifyDelivery(
+      webhookSecretFor(webhookSecret, provider, opts.webhookSecrets),
+      raw,
+      typeof header === 'string' ? header : undefined,
+      t,
+    );
+    if (!verdict.ok) {
+      webhooksRejected++;
+      fail(403, verdict.reason === 'stale' ? 'Webhook timestamp is outside the tolerance window' : 'Invalid webhook signature');
+    }
+    if (!claimDelivery(db, provider, verdict, t)) {
+      webhooksRejected++;
+      fail(409, 'This webhook delivery was already received');
+    }
     const b = body(req);
     const eventType = typeof b.type === 'string' ? b.type : null;
     const intentPublicId = typeof b.intent === 'string' ? b.intent : null;
-    const id = storeWebhookEvent(db, { provider, eventType, intentPublicId, signatureValid: valid, payload: raw, now: now() });
-    if (!valid) {
-      res.status(403).json({ error: 'Invalid webhook signature', id, signature_valid: false });
-      return;
-    }
-    // A provider may only settle its OWN intents. Without this, a Stripe intent
-    // could be marked paid through /webhooks/mock, whose untimestamped
-    // X-Signature replays forever — bypassing the tolerance window that is the
-    // point of verifying Stripe's own scheme.
+    const id = storeWebhookEvent(db, { provider, eventType, intentPublicId, payload: raw, now: t });
+    // A provider may only settle its OWN intents: the mock's key is not
+    // Stripe's, and a delivery to one path must not move the other's money.
     const target = intentPublicId ? getByPublicId(db, intentPublicId) : undefined;
     if (target && target.provider !== provider) {
       res.status(409).json({ error: `Intent belongs to provider "${target.provider}", not "${provider}"`, id });

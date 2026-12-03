@@ -928,7 +928,7 @@ describe('the bank’s answer', () => {
 // ── Folding ───────────────────────────────────────────────────────────
 
 describe('folding an order’s events into a status', () => {
-  const ev = (type: string) => ({ type, ebics_code: null, meta: {}, created_at: '2026-08-20T10:00:00Z' });
+  const ev = (type: string) => ({ type, ebics_code: null, meta: {}, actor: null, created_at: '2026-08-20T10:00:00Z' });
 
   it('starts at `queued` and follows the stream', () => {
     expect(foldStatus([])).toBe('queued');
