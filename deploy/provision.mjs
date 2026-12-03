@@ -372,14 +372,12 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   });
 
   // Services refuse outbound calls into private address space, which is where
-  // this whole stack lives. The hosts of the stack itself are therefore listed
-  // as the exception, so a workflow may ring back into a module of the same
-  // deployment while everything else internal stays out of reach. No service id
-  // appears here: every service gets the list, and the ones without an outbound
-  // path simply ignore it.
-  const stackHosts = [...plannedModules.map((m) => m.subdomain), ...stack.services.map(composeNameOf)]
-    .sort()
-    .join(',');
+  // this whole stack lives. Only a service that legitimately rings back into a
+  // module (registry `callsModules`: workflow and notification webhooks) gets
+  // the module hosts as the exception. No service host is ever on the list: a
+  // webhook pointed at PS-01 or PS-12 would otherwise reach their internal
+  // routes from inside the network.
+  const moduleHosts = plannedModules.map((m) => m.subdomain).sort().join(',');
 
   const plannedServices = stack.services.map((service) => {
     const name = composeNameOf(service);
@@ -390,8 +388,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       PORT: String(service.defaultPort),
       // As for the modules: one reverse proxy (Caddy) in front of the service.
       TRUST_PROXY: '1',
-      EGRESS_ALLOW_HOSTS: stackHosts,
     };
+    if (service.callsModules && moduleHosts) env.EGRESS_ALLOW_HOSTS = moduleHosts;
     for (const secretName of service.secrets) env[secretName] = `\${${prefix}${secretName}}`;
     // Set even when empty: unset means "dev token, every scope" outside
     // production, and an empty list is the explicit "no machine may call".
@@ -1353,14 +1351,20 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   if (existsSync(abs) && readdirSync(abs).length > 0 && !force) {
     fail(`${abs} is not empty — pass --force to overwrite it`);
   }
-  mkdirSync(abs, { recursive: true });
+  // The directory holds every secret of the customer: private from the start,
+  // so no other account on the host can list or open it, not even in the
+  // moment between a file being written and its mode being narrowed.
+  mkdirSync(abs, { recursive: true, mode: 0o700 });
   const files = renderAll(plan, buildContextFor(abs));
   for (const [name, contents] of Object.entries(files)) {
     const target = join(abs, name);
     if (name.includes('/')) mkdirSync(dirname(target), { recursive: true });
-    writeFileSync(target, contents);
+    // .env is created 0600 rather than narrowed after the fact: a umask-022
+    // write leaves it world-readable until the chmod below runs.
+    writeFileSync(target, contents, name === '.env' ? { mode: 0o600 } : undefined);
   }
-  // Secrets: readable by the operator only.
+  // Secrets: readable by the operator only — also when --force rewrote a
+  // .env that already existed, whose mode writeFileSync leaves as it was.
   chmodSync(join(abs, '.env'), 0o600);
   const written = Object.keys(files);
 

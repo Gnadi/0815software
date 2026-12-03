@@ -111,6 +111,10 @@ What it decides for you:
   their own; PS-01 has its own towards PS-03. Modules that bridge to each other
   share `PEER_TOKEN` for summaries, transfers and the shell handoff, and only
   they get it. Rotate a token by replacing it in `.env` and restarting.
+- **Narrow egress.** Services refuse outbound calls into private address space.
+  Only a `callsModules` service (PS-02, PS-03) is given `EGRESS_ALLOW_HOSTS`,
+  and it lists the stack's module hosts — never a service, so a webhook cannot
+  be aimed at PS-01 or PS-12 from inside the network.
 - **Routing.** One subdomain per module from its registry label
   (`invoicing.`, `offers.`), plus the platform subpath routes for the included
   services on the bare domain.
@@ -150,7 +154,7 @@ Two cases need attention:
 | File | What it is |
 | ---- | ---------- |
 | `docker-compose.yml` | The stack. Generated — re-run the generator, do not hand-edit. |
-| `.env` | Every secret and setting. **This is key material.** |
+| `.env` | Every secret and setting. **This is key material**: created `0600`, in a directory created `0700`. |
 | `Caddyfile` | TLS + routing for the domain and each module subdomain. |
 | `README.md` | Bring-up, credentials, backup/restore, upgrade path. |
 | `manifest.json` | The resolved selection. What an upgrade or an audit reads later. |

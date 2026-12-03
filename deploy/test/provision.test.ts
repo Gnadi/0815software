@@ -331,6 +331,23 @@ describe('service callers', () => {
       expect(s.env.SERVICE_CALLERS, s.service.id).toContain('ticker:${STACK_TICKER_TOKEN}:tick');
     }
   });
+
+  it('lets only module-calling services reach back into the stack, and never another service', () => {
+    const plan = planStack(args('--modules', 'mod-04-invoice-billing,mod-13-offers', '--all-services'));
+    for (const s of plan.services) {
+      const allow = s.env.EGRESS_ALLOW_HOSTS;
+      if (!s.service.callsModules) {
+        expect(allow, s.service.id).toBeUndefined();
+        continue;
+      }
+      expect(allow.split(',').sort(), s.service.id).toEqual(plan.modules.map((m: any) => m.subdomain).sort());
+      for (const host of ['ps01', 'ps12']) expect(allow.split(','), s.service.id).not.toContain(host);
+    }
+    expect(plan.services.filter((s: any) => s.env.EGRESS_ALLOW_HOSTS).map((s: any) => s.service.id)).toEqual([
+      'ps-02-workflow-engine',
+      'ps-03-notification-hub',
+    ]);
+  });
 });
 
 describe('mod-08 source database', () => {
@@ -615,6 +632,13 @@ describe('writeStack', () => {
     expect(readFileSync(join(dir, 'manifest.json'), 'utf8')).toContain('mod-13-offers');
     // The nested directory has to be created, not assumed.
     expect(readFileSync(join(dir, 'monitoring', 'prometheus.yml'), 'utf8')).toContain('job_name: platform-services');
+  });
+
+  it('creates the output directory private to the operator', () => {
+    const dir = join(scratch(), 'customer');
+    writeStack(planStack(twoModules()), dir);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(statSync(join(dir, '.env')).mode & 0o777).toBe(0o600);
   });
 
   it('writes backup.env with a fresh passphrase, readable by the operator only — and never overwrites it', () => {
