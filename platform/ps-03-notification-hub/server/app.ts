@@ -84,7 +84,13 @@ export function createApp(opts: AppOptions): express.Express {
   const { db, auth, now = Date.now } = opts;
   const resolve =
     opts.resolve ??
-    buildResolver({ resendApiKey: opts.resendApiKey ?? null, twilio: opts.twilio ?? null, fetchImpl: opts.fetchImpl });
+    buildResolver({
+      resendApiKey: opts.resendApiKey ?? null,
+      twilio: opts.twilio ?? null,
+      fetchImpl: opts.fetchImpl,
+      egress: opts.egress,
+      resolveHost: opts.resolveHost,
+    });
 
   const app = express();
   if (opts.hardening) {

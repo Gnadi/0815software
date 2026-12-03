@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { Delivery, DeliveryStatus, Webhook } from '../shared/types.js';
 import { hmacSign, nowIso } from './auth.js';
 import { nextBackoffMs } from './retry.js';
-import { checkEgressTarget, enforceEgress, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
+import { checkEgressTarget, egressFetch, enforceEgress, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 
 export interface WebhookRow {
   id: number;
@@ -62,14 +62,21 @@ export type FetchLike = (
  * 302 points next, so following one would let any receiver bounce a delivery
  * into the private network. A 3xx is simply a failed delivery. The timeout
  * keeps one receiver that never answers from holding the dispatch run — and
- * every delivery queued behind it — open indefinitely.
+ * every delivery queued behind it — open indefinitely. The connection is
+ * pinned to an address the policy approved (`egressFetch`), so a receiver's
+ * DNS cannot answer public for the check and private for the connect.
  */
 const WEBHOOK_TIMEOUT_MS = 10_000;
 
-export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
-  return { ok: res.ok, status: res.status };
-};
+export function webhookFetch(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: ResolveHost): FetchLike {
+  const send = egressFetch(egress, resolveHost);
+  return async (url, init) => {
+    const res = await send(url, { ...init, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
+    return { ok: res.ok, status: res.status };
+  };
+}
+
+export const defaultFetch: FetchLike = webhookFetch();
 
 /** Enqueue one delivery per active webhook subscribed to `eventType`. */
 export function enqueueDeliveries(
@@ -128,9 +135,10 @@ export interface DispatchOptions {
   batchSize?: number;
 }
 
+/** Without a `fetchImpl`, deliveries go out through `webhookFetch` under `options.egress`. */
 export async function dispatch(
   db: Database.Database,
-  fetchImpl: FetchLike = defaultFetch,
+  fetchImpl: FetchLike | undefined,
   now = Date.now(),
   options: DispatchOptions = {},
 ): Promise<DispatchResult> {
@@ -146,11 +154,12 @@ export async function dispatch(
 /** Attempt up to one batch of due deliveries, applying backoff / dead-lettering. */
 async function dispatchDue(
   db: Database.Database,
-  fetchImpl: FetchLike,
+  fetchImpl: FetchLike | undefined,
   now: number,
   options: DispatchOptions = {},
 ): Promise<DispatchResult> {
   const egress = options.egress ?? OPEN_EGRESS;
+  const send = fetchImpl ?? webhookFetch(egress, options.resolveHost);
   const at = nowIso(now);
   const due = db
     .prepare(
@@ -188,7 +197,7 @@ async function dispatchDue(
     let responseStatus: number | null = null;
     let error: string | null = null;
     try {
-      const res = await fetchImpl(hook.url, {
+      const res = await send(hook.url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

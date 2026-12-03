@@ -21,7 +21,7 @@ import { providerEntry, publicRegistry, REGISTRY } from './provider-registry.js'
 import { connectionEvent, createConnection, credentialsOf, mapConnection, type ConnectionRow } from './connections.js';
 import { encrypt } from './crypto.js';
 import { storeWebhookEvent, verifySignature } from './webhooks.js';
-import { defaultFetch, guardedFetch, proxyGraphql, proxyRest, type FetchLike } from './proxy.js';
+import { guardedFetch, proxyGraphql, proxyRest, upstreamFetch, type FetchLike } from './proxy.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import { withRetry } from './retry-fetch.js';
 import { DEFAULT_IMAP_LIMITS, defaultMailTransport, type ImapLimits, type MailTransport } from './imap.js';
@@ -79,7 +79,7 @@ export function createApp(opts: AppOptions): express.Express {
   // test double may still be pointed at an internal URL by the same route an
   // attacker would use.
   const fetchImpl = guardedFetch(
-    opts.fetchImpl ?? withRetry(defaultFetch),
+    opts.fetchImpl ?? withRetry(upstreamFetch(opts.egress ?? OPEN_EGRESS, opts.resolveHost)),
     opts.egress ?? OPEN_EGRESS,
     opts.resolveHost,
   );

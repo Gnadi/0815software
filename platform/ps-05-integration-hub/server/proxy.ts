@@ -1,6 +1,6 @@
 import type { ProviderEntry } from './provider-registry.js';
 import { DomainError } from './errors.js';
-import { checkEgressTarget, enforceEgress, type EgressPolicy, type ResolveHost } from './egress.js';
+import { checkEgressTarget, egressFetch, enforceEgress, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 
 /** Injectable HTTP client (returns status + body text) so tests stay offline. */
 export type FetchLike = (
@@ -16,10 +16,21 @@ export type FetchLike = (
  */
 const UPSTREAM_TIMEOUT_MS = 30_000;
 
-export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-  return { ok: res.ok, status: res.status, text: () => res.text() };
-};
+/**
+ * The real client, its connection pinned to an address the policy approved:
+ * `guardedFetch` judges the name first, and this judges the addresses the
+ * socket actually uses, so an upstream's DNS cannot answer public for the
+ * one and private for the other.
+ */
+export function upstreamFetch(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: ResolveHost): FetchLike {
+  const send = egressFetch(egress, resolveHost);
+  return async (url, init) => {
+    const res = await send(url, { ...init, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+    return { ok: res.ok, status: res.status, text: res.text };
+  };
+}
+
+export const defaultFetch: FetchLike = upstreamFetch();
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : '';

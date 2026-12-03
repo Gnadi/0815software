@@ -1,3 +1,4 @@
+import { egressFetch, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from '../egress.js';
 import type { ChannelType } from '../../shared/types.js';
 
 /** What a provider is handed to actually deliver. */
@@ -30,11 +31,18 @@ export type FetchLike = (
  * Redirects are not followed: the egress check vetted `url`, not wherever a
  * 302 points next. A 3xx counts as a failed send. The timeout matches web push
  * (`webpush.ts`): a provider that never answers must not hold the send open.
+ * The connection is pinned to an address the policy approved, so a chat
+ * webhook's DNS cannot answer public for the check and private for the send.
  */
-export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
-  return { ok: res.ok, status: res.status };
-};
+export function providerFetch(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: ResolveHost): FetchLike {
+  const send = egressFetch(egress, resolveHost);
+  return async (url, init) => {
+    const res = await send(url, { ...init, signal: AbortSignal.timeout(10_000) });
+    return { ok: res.ok, status: res.status };
+  };
+}
+
+export const defaultFetch: FetchLike = providerFetch();
 
 /** Resolves the concrete provider for a channel. */
 export type ProviderResolver = (channel: { provider: string; config: Record<string, unknown> }) => Provider;

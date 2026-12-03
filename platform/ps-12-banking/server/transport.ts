@@ -1,4 +1,4 @@
-import { checkEgressTarget, type EgressPolicy } from './egress.js';
+import { checkEgressTarget, egressFetch, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import { DomainError } from './errors.js';
 import type { ExchangeScope, ExchangeRecorder } from './exchanges.js';
 
@@ -50,18 +50,25 @@ export interface TransportOptions {
  * The real thing: an HTTPS POST of an EBICS envelope. Redirects are not
  * followed — the egress check vetted this URL, not wherever a 302 points, and
  * signed payment files must not be bounced on to a host nobody checked. A 3xx
- * is a non-2xx answer like any other, which `send` refuses.
+ * is a non-2xx answer like any other, which `send` refuses. The connection is
+ * pinned to an address the policy approved: a bank URL whose DNS answers
+ * public for the check and private for the connect would otherwise hand a
+ * signed payment file to whatever sits at that private address.
  */
-export const httpPost: PostLike = async (url, body, signal) => {
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 'content-type': 'text/xml; charset=UTF-8' },
-    body,
-    redirect: 'manual',
-    signal,
-  });
-  return { status: response.status, body: await response.text() };
-};
+export function httpPostVia(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: ResolveHost): PostLike {
+  const send = egressFetch(egress, resolveHost);
+  return async (url, body, signal) => {
+    const response = await send(url, {
+      method: 'POST',
+      headers: { 'content-type': 'text/xml; charset=UTF-8' },
+      body,
+      signal,
+    });
+    return { status: response.status, body: await response.text() };
+  };
+}
+
+export const httpPost: PostLike = httpPostVia();
 
 export class Transport {
   private readonly post: PostLike;
@@ -71,7 +78,7 @@ export class Transport {
   private readonly now: () => string;
 
   constructor(options: TransportOptions = {}) {
-    this.post = options.post ?? httpPost;
+    this.post = options.post ?? httpPostVia(options.egress ?? OPEN_EGRESS);
     this.egress = options.egress;
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.record = options.record;
