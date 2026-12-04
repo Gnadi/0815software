@@ -179,12 +179,12 @@ export function createApp({
     // module would otherwise share one login bucket. See forwarded-login.ts.
     const forwarded = hardeningMiddleware({ ...hardening, loginRateLimitRpm: 0 });
     app.use((req, res, next) =>
-      (isLoginRequest(req) && forwardedClientIp(req, serviceToken) !== null ? forwarded : direct)(req, res, next),
+      (isLoginRequest(req) && forwardedClientIp(req, callers) !== null ? forwarded : direct)(req, res, next),
     );
   }
   app.use(requestTelemetry({ service: 'ps-01', log: logRequests === true }));
   app.use(express.json({ limit: '256kb' }));
-  if (hardening) app.use(forwardedLoginLimiter(hardening.loginRateLimitRpm, serviceToken));
+  if (hardening) app.use(forwardedLoginLimiter(hardening.loginRateLimitRpm, callers));
 
   const attempts = new AttemptGuard(secondFactorLimits);
 

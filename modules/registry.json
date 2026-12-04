@@ -235,6 +235,9 @@
         ]
       },
       "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
         "ps-07-audit-log": [
           "events"
         ]
@@ -278,7 +281,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events"
@@ -332,7 +336,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events",
@@ -444,6 +449,9 @@
         ]
       },
       "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
         "ps-07-audit-log": [
           "events"
         ]
@@ -489,7 +497,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events",
@@ -597,7 +606,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events"
@@ -699,7 +709,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events"
@@ -752,7 +763,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events",
@@ -814,7 +826,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events",
@@ -877,7 +890,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events",
@@ -946,7 +960,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events",
@@ -996,6 +1011,9 @@
         ]
       },
       "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
         "ps-03-notification-hub": [
           "people",
           "settings"
@@ -1124,6 +1142,9 @@
         ]
       },
       "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
         "ps-03-notification-hub": [
           "people",
           "settings"
@@ -1257,7 +1278,8 @@
       },
       "grants": {
         "ps-01-identity": [
-          "directory"
+          "directory",
+          "login"
         ],
         "ps-03-notification-hub": [
           "events"

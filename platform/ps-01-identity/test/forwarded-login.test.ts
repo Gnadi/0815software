@@ -7,16 +7,19 @@ import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import type { SessionConfig } from '../server/auth.js';
 import type { HardeningConfig } from '../server/hardening.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Every SSO module signs its users in from one container address. Twenty bad
  * logins typed into one module must not lock every other person out of it
- * (server/forwarded-login.ts) — and a caller without the machine token must
- * not be able to choose its own bucket by inventing addresses.
+ * (server/forwarded-login.ts) — and a caller without a token granted `login`
+ * must not be able to choose its own bucket by inventing addresses.
  */
 
 const session: SessionConfig = { secret: 'test-secret', ttlHours: 12, secureCookie: false };
 const SERVICE_TOKEN = 's'.repeat(64);
+/** A module granted only the directory: a real caller, but not one trusted to forward sign-ins. */
+const DIRECTORY_ONLY = 'd'.repeat(64);
 const RPM = 5;
 const hardening: HardeningConfig = {
   rateLimitRpm: 1_000,
@@ -34,7 +37,16 @@ let app: Express;
 beforeEach(async () => {
   db = openDb(':memory:');
   await seed(db);
-  app = createApp({ db, session, hardening, serviceToken: SERVICE_TOKEN, sleep: async () => {} });
+  app = createApp({
+    db,
+    session,
+    hardening,
+    callers: [
+      serviceCaller('mod-03-inventory-management', SERVICE_TOKEN, ['directory', 'login']),
+      serviceCaller('mod-08-reporting-suite', DIRECTORY_ONLY, ['directory']),
+    ],
+    sleep: async () => {},
+  });
 });
 
 const login = (headers: Record<string, string>, email: string, password: string) =>
@@ -69,6 +81,12 @@ describe('a login forwarded by a module', () => {
     const forged = (ip: string) => ({ 'X-Service-Token': 'x'.repeat(64), 'X-Client-IP': ip });
     for (let i = 0; i < RPM; i++) await login(forged(`203.0.113.${i}`), 'member@acme.test', 'wrong');
     expect((await login(forged('198.51.100.99'), 'admin@acme.test', 'demo-admin')).status).toBe(429);
+  });
+
+  it('ignores it from a module whose token is known but not granted login', async () => {
+    const scoped = (ip: string) => ({ 'X-Service-Token': DIRECTORY_ONLY, 'X-Client-IP': ip });
+    for (let i = 0; i < RPM; i++) await login(scoped(`203.0.113.${i}`), 'member@acme.test', 'wrong');
+    expect((await login(scoped('198.51.100.99'), 'admin@acme.test', 'demo-admin')).status).toBe(429);
   });
 
   it('falls back to the socket address when the module sends no usable client address', async () => {

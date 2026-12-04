@@ -1,5 +1,5 @@
-import { timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { admit, type ServiceCaller } from './callers.js';
 
 /**
  * Login rate limiting for sign-ins a module forwards on its users' behalf.
@@ -10,8 +10,9 @@ import type { NextFunction, Request, Response } from 'express';
  * typed into that module in a minute — one careless user, or anyone on the
  * internet — and every real sign-in through it answered 429.
  *
- * A caller that proves it is a service of this stack (the stack's machine
- * token in `X-Service-Token`) may therefore say whose sign-in this is, in
+ * A caller that proves it is a module of this stack granted the `login`
+ * scope (its own token in `X-Service-Token`, checked against SERVICE_CALLERS
+ * like every machine call) may therefore say whose sign-in this is, in
  * `X-Client-IP`: the address its own request came from. For such a request
  * the login bucket is keyed on that address AND the account being signed in
  * to, so one person's typos lock out only their own next attempts at their
@@ -19,9 +20,10 @@ import type { NextFunction, Request, Response } from 'express';
  * one address can try across accounts, and the per-account backoff
  * (`throttle.ts`) still bounds guessing at one account from many addresses.
  *
- * Without a valid token the header is ignored — otherwise anyone could pick a
- * fresh bucket per request by inventing addresses — and the request is
- * limited per socket address exactly as before.
+ * Without a token granted `login` the header is ignored — otherwise anyone,
+ * or a module holding only `directory`, could pick a fresh bucket per request
+ * by inventing addresses — and the request is limited per socket address
+ * exactly as before.
  */
 
 /** The header a module sets to the end user's address, next to `X-Service-Token`. */
@@ -38,16 +40,16 @@ function plausibleIp(raw: unknown): raw is string {
   return typeof raw === 'string' && raw.length > 0 && raw.length <= 64 && /^[0-9a-fA-F:.]+$/.test(raw);
 }
 
+/** The scope a caller needs before its `X-Client-IP` is believed. */
+export const LOGIN_SCOPE = 'login';
+
 /**
- * The end user's address a trusted service forwarded, or null — no token, a
- * wrong token, or no usable header — when the request is not one.
+ * The end user's address a trusted module forwarded, or null — no token, an
+ * unknown one, one not granted `login`, or no usable header — when the
+ * request is not one.
  */
-export function forwardedClientIp(req: Request, serviceToken: string | undefined): string | null {
-  const provided = req.headers['x-service-token'];
-  if (!serviceToken || typeof provided !== 'string') return null;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(serviceToken);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+export function forwardedClientIp(req: Request, callers: readonly ServiceCaller[]): string | null {
+  if (!admit(callers, req.headers['x-service-token'], LOGIN_SCOPE).ok) return null;
   const ip = req.headers[CLIENT_IP_HEADER];
   return plausibleIp(ip) ? ip : null;
 }
@@ -62,12 +64,12 @@ interface Bucket {
  * organization, email), with the same continuous refill and one-minute burst
  * as the per-IP bucket it stands in for. Mount after the JSON body parser.
  */
-export function forwardedLoginLimiter(rpm: number, serviceToken: string | undefined, now: () => number = Date.now) {
+export function forwardedLoginLimiter(rpm: number, callers: readonly ServiceCaller[], now: () => number = Date.now) {
   const buckets = new Map<string, Bucket>();
   let prunedAt = -Infinity;
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!(rpm > 0) || !isLoginRequest(req)) return next();
-    const ip = forwardedClientIp(req, serviceToken);
+    const ip = forwardedClientIp(req, callers);
     if (ip === null) return next();
     const b = (req.body ?? {}) as Record<string, unknown>;
     const field = (v: unknown): string => (typeof v === 'string' ? v.trim().toLowerCase() : '');

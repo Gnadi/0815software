@@ -378,10 +378,11 @@ export function registryEntry(options) {
     defaultPort: options.port,
     scope: options.scope,
     services: { required: [], optional: ['ps-01-identity', 'ps-03-notification-hub', 'ps-07-audit-log'] },
-    // What the example domain calls: people lookup, its events, its audit trail.
+    // What the example domain calls: sign-in and people lookup, its events, its
+    // audit trail.
     // Narrow or widen it with the domain; provision hands out nothing else.
     grants: {
-      'ps-01-identity': ['directory'],
+      'ps-01-identity': ['directory', 'login'],
       'ps-03-notification-hub': ['events'],
       'ps-07-audit-log': ['events'],
     },
