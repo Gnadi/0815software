@@ -41,7 +41,7 @@ export const platform: PlatformService[] = [
       'scrypt password hashing with constant-time unknown-account handling',
       'Stateless HMAC session tokens, revoked on password change',
       'Machine-to-machine API keys (scrypt-hashed, shown once)',
-      'OAuth endpoints stubbed as the documented seam; multi-tenant isolation',
+      'Sign-in with Google, Microsoft and GitHub — verified addresses only — and two-factor sign-in; multi-tenant isolation',
     ],
     api: [
       'POST /api/login · POST /api/logout',
@@ -201,7 +201,7 @@ export const platform: PlatformService[] = [
     port: 4007,
     source: `${REPO}/ps-07-audit-log`,
     overview:
-      'Every module records its activity here instead of scattering audit rows through its own database. Events are append-only, and each one’s SHA-256 hash covers both its own content and the previous event’s hash, so the log is a chain: rewriting, removing or reordering any past event breaks every hash after it. The chain head is recorded with each append, which also catches events deleted from the end — the edit a hash chain alone cannot see. GET /api/verify recomputes the whole chain and reports how it broke. Retention pruning re-anchors the chain rather than severing it.',
+      'Every module records its activity here instead of scattering audit rows through its own database. Events are append-only, and each one’s SHA-256 hash covers both its own content and the previous event’s hash, so the log is a chain: rewriting, removing or reordering any past event breaks every hash after it. The chain head is recorded with each append, which also catches events deleted from the end — the edit a hash chain alone cannot see. GET /api/verify checks the chain from the last verified checkpoint onwards, re-confirming that the checkpoint itself still holds, and reports how it broke; ?full=1 recomputes it from the first event. Retention pruning re-anchors the chain rather than severing it.',
     responsibilities: [
       'Append-only events: actor, org, action, resource, before/after, metadata',
       'SHA-256 hash chain over content and predecessor',
