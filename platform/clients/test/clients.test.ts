@@ -78,6 +78,24 @@ describe('BaseClient transport', () => {
   });
 });
 
+describe('IdentityClient.login', () => {
+  it('says whose sign-in this is: the end user\'s address as X-Client-IP, beside the service token', async () => {
+    const { fetch, calls } = recorder({ token: 't', user: { id: 1, email: 'a@b.c' } });
+    const client = new IdentityClient({ baseUrl: 'http://id', serviceToken: 'svc', fetch });
+    await client.login('acme', 'a@b.c', 'pw', undefined, { user_agent: 'UA', ip: '203.0.113.7' });
+    expect(calls[0]!.headers!['X-Client-IP']).toBe('203.0.113.7');
+    expect(calls[0]!.headers!['X-Service-Token']).toBe('svc');
+    expect(JSON.parse(calls[0]!.body!).device).toEqual({ user_agent: 'UA', ip: '203.0.113.7' });
+  });
+
+  it('sends no X-Client-IP when it knows no address', async () => {
+    const { fetch, calls } = recorder({ token: 't', user: { id: 1, email: 'a@b.c' } });
+    await new IdentityClient({ baseUrl: 'http://id', fetch }).login('acme', 'a@b.c', 'pw');
+    expect(calls[0]!.headers!['X-Client-IP']).toBeUndefined();
+    expect(calls[0]!.headers!['X-Service-Token']).toBeUndefined();
+  });
+});
+
 describe('per-service client shapes', () => {
   it('AiClient.runAgent posts to /api/agents/run', async () => {
     const { fetch, calls } = recorder({ id: 'a1', output: 'done', steps: 2 });
