@@ -60,7 +60,7 @@ describe('list', () => {
 
   it('supports search, column filters, sorting and paging', async () => {
     const res = await request(app)
-      .get('/api/customers?f_status=active&sort=name&dir=desc&page=1&pageSize=3')
+      .get('/api/customers?f_status=active&sort=name&dir=desc&limit=3')
       .set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.rows).toHaveLength(3);

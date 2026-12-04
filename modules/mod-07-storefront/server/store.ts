@@ -321,7 +321,8 @@ export function checkout(
       insertLine.run(orderId, i + 1, row.product_id, row.sku, row.name, row.quantity, row.unit_price_cents, row.vat_rate);
     });
 
-    appendEvent(db, orderId, 'placed', placedAt, null);
+    // The guest placed it; the shop keeps no account to name them by.
+    appendEvent(db, orderId, 'placed', placedAt, null, 'customer');
     db.prepare('DELETE FROM carts WHERE id = ?').run(cartId);
     return { orderId, ref };
   })();
@@ -337,6 +338,8 @@ interface OrderStoredRow {
   email: string;
   address: string;
   paid_at: string | null;
+  paid_by: string | null;
+  payment_ref: string | null;
   cancelled_at: string | null;
   created_at: string;
 }
@@ -346,10 +349,6 @@ function getOrder(db: Database.Database, id: number): OrderStoredRow {
     db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as OrderStoredRow | undefined,
     'Order',
   );
-}
-
-export function getOrderByRef(db: Database.Database, ref: string): OrderStoredRow | undefined {
-  return db.prepare('SELECT * FROM orders WHERE ref = ?').get(ref) as OrderStoredRow | undefined;
 }
 
 function orderLines(db: Database.Database, orderId: number): OrderLine[] {
@@ -371,12 +370,14 @@ function appendEvent(
   status: OrderStatus,
   at: string,
   note: string | null,
+  actor: string,
 ): void {
-  db.prepare('INSERT INTO order_events (order_id, status, at, note) VALUES (?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO order_events (order_id, status, at, note, actor) VALUES (?, ?, ?, ?, ?)').run(
     orderId,
     status,
     at,
     note,
+    actor,
   );
 }
 
@@ -386,22 +387,23 @@ function paymentStatusOf(order: OrderStoredRow): PaymentStatus {
 
 function toRow(db: Database.Database, order: OrderStoredRow): { row: OrderRow; lines: OrderLine[] } {
   const lines = orderLines(db, order.id);
+  return { lines, row: rowOf(order, lines) };
+}
+
+function rowOf(order: OrderStoredRow, lines: OrderLine[]): OrderRow {
   const totals = computeTotals(lines);
   return {
-    lines,
-    row: {
-      id: order.id,
-      ref: order.ref,
-      status: order.status,
-      payment_status: paymentStatusOf(order),
-      customer_name: order.customer_name,
-      email: order.email,
-      item_count: lines.reduce((sum, l) => sum + l.quantity, 0),
-      net_cents: totals.net_cents,
-      vat_cents: totals.vat_cents,
-      gross_cents: totals.gross_cents,
-      created_at: order.created_at,
-    },
+    id: order.id,
+    ref: order.ref,
+    status: order.status,
+    payment_status: paymentStatusOf(order),
+    customer_name: order.customer_name,
+    email: order.email,
+    item_count: lines.reduce((sum, l) => sum + l.quantity, 0),
+    net_cents: totals.net_cents,
+    vat_cents: totals.vat_cents,
+    gross_cents: totals.gross_cents,
+    created_at: order.created_at,
   };
 }
 
@@ -411,7 +413,28 @@ export interface OrderListOptions {
   search?: string;
 }
 
-export function listOrders(db: Database.Database, opts: OrderListOptions = {}): OrderRow[] {
+/**
+ * Order rows with their derived totals. The lines of all of them are loaded
+ * in grouped batches — one query per 500 orders, not one per order — and the
+ * batch stays far below SQLite's limit on bound parameters.
+ */
+function rowsOf(db: Database.Database, orders: OrderStoredRow[]): OrderRow[] {
+  const linesBy = new Map<number, OrderLine[]>();
+  for (let i = 0; i < orders.length; i += 500) {
+    const ids = orders.slice(i, i + 500).map((o) => o.id);
+    const rows = db
+      .prepare(`SELECT * FROM order_lines WHERE order_id IN (${ids.map(() => '?').join(',')}) ORDER BY order_id, position, id`)
+      .all(...ids) as Omit<OrderLine, 'line_gross_cents'>[];
+    for (const row of rows) {
+      const list = linesBy.get(row.order_id) ?? [];
+      list.push({ ...row, line_gross_cents: lineGrossCents(row) });
+      linesBy.set(row.order_id, list);
+    }
+  }
+  return orders.map((order) => rowOf(order, linesBy.get(order.id) ?? []));
+}
+
+function orderWhere(opts: OrderListOptions): { where: string; params: (string | number)[] } {
   const clauses: string[] = [];
   const params: (string | number)[] = [];
   if (opts.status) {
@@ -427,13 +450,28 @@ export function listOrders(db: Database.Database, opts: OrderListOptions = {}): 
     const like = likeTerm(search);
     params.push(like, like, like);
   }
+  return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Every matching order — for the CSV export and the shell summary. */
+export function listOrders(db: Database.Database, opts: OrderListOptions = {}): OrderRow[] {
+  const { where, params } = orderWhere(opts);
+  const orders = db.prepare(`SELECT * FROM orders ${where} ORDER BY ref DESC, id DESC`).all(...params) as OrderStoredRow[];
+  return rowsOf(db, orders);
+}
+
+/** One page of the admin order list, newest reference first. */
+export function listOrdersPage(
+  db: Database.Database,
+  opts: OrderListOptions,
+  page: { limit: number; offset: number },
+): { orders: OrderRow[]; total: number } {
+  const { where, params } = orderWhere(opts);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM orders ${where}`).get(...params) as { total: number };
   const orders = db
-    .prepare(
-      `SELECT * FROM orders ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
-       ORDER BY ref DESC`,
-    )
-    .all(...params) as OrderStoredRow[];
-  return orders.map((order) => toRow(db, order).row);
+    .prepare(`SELECT * FROM orders ${where} ORDER BY ref DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as OrderStoredRow[];
+  return { orders: rowsOf(db, orders), total };
 }
 
 export function orderDetail(db: Database.Database, id: number): OrderDetail {
@@ -443,6 +481,7 @@ export function orderDetail(db: Database.Database, id: number): OrderDetail {
     ...row,
     address: order.address,
     paid_at: order.paid_at,
+    paid_by: order.paid_by,
     cancelled_at: order.cancelled_at,
     lines,
     vat_breakdown: computeTotals(lines).by_rate,
@@ -482,6 +521,7 @@ export function transitionOrder(
   db: Database.Database,
   id: number,
   target: OrderStatus,
+  actor: string,
   at?: string,
 ): void {
   const order = getOrder(db, id);
@@ -499,7 +539,7 @@ export function transitionOrder(
   }
   db.transaction(() => {
     db.prepare('UPDATE orders SET status = ? WHERE id = ?').run(target, id);
-    appendEvent(db, id, target, at ?? nowIso(), null);
+    appendEvent(db, id, target, at ?? nowIso(), null, actor);
   })();
 }
 
@@ -507,9 +547,10 @@ export function transitionOrder(
  * Cancel an unshipped order and RESTORE its stock — decrement and
  * restore are exact mirrors, so cancel + re-place is stock-neutral.
  * Shipped/delivered orders cannot be cancelled (409): the goods left
- * the building, returns are out of scope.
+ * the building, returns are out of scope. Paid orders cannot either (409):
+ * there is no refund path here.
  */
-export function cancelOrder(db: Database.Database, id: number, at?: string): void {
+export function cancelOrder(db: Database.Database, id: number, actor: string, at?: string): void {
   const order = getOrder(db, id);
   if (order.status === 'cancelled') {
     throw new DomainError(409, `Order ${order.ref} is already cancelled`);
@@ -517,17 +558,29 @@ export function cancelOrder(db: Database.Database, id: number, at?: string): voi
   if (order.status === 'shipped' || order.status === 'delivered') {
     throw new DomainError(409, `Order ${order.ref} is ${order.status} and can no longer be cancelled`);
   }
+  // Cancelling restores the stock and ends the order — and would leave the
+  // customer's money with us and nothing to show for it. The shop has no
+  // refund path, so a paid order is refunded outside it first, not cancelled
+  // here as if nobody had paid.
+  if (order.paid_at) {
+    throw new DomainError(409, `Order ${order.ref} is paid — refund the payment before cancelling it`);
+  }
   const when = at ?? nowIso();
   db.transaction(() => {
     const restore = db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?');
     for (const line of orderLines(db, id)) restore.run(line.quantity, line.product_id);
     db.prepare("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?").run(when, id);
-    appendEvent(db, id, 'cancelled', when, 'stock restored');
+    appendEvent(db, id, 'cancelled', when, 'stock restored', actor);
   })();
 }
 
 /** Record that payment arrived (manually, or from a future PSP webhook). */
-export function markPaid(db: Database.Database, id: number, at?: string): void {
+export function markPaid(
+  db: Database.Database,
+  id: number,
+  by: string,
+  opts: { at?: string; paymentRef?: string } = {},
+): void {
   const order = getOrder(db, id);
   if (order.status === 'cancelled') {
     throw new DomainError(409, `Order ${order.ref} is cancelled and cannot be marked paid`);
@@ -535,5 +588,10 @@ export function markPaid(db: Database.Database, id: number, at?: string): void {
   if (order.paid_at) {
     throw new DomainError(409, `Order ${order.ref} is already marked paid (${order.paid_at})`);
   }
-  db.prepare('UPDATE orders SET paid_at = ? WHERE id = ?').run(at ?? nowIso(), id);
+  db.prepare('UPDATE orders SET paid_at = ?, paid_by = ?, payment_ref = ? WHERE id = ?').run(
+    opts.at ?? nowIso(),
+    by,
+    opts.paymentRef ?? null,
+    id,
+  );
 }

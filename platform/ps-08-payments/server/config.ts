@@ -1,4 +1,5 @@
 import type { AuthConfig } from './auth.js';
+import { parseServiceCallers } from './callers.js';
 
 export interface ServerConfig {
   port: number;
@@ -6,8 +7,10 @@ export interface ServerConfig {
   auth: AuthConfig;
   /** When set, intents may be confirmed against the real Stripe adapter. */
   stripeSecretKey: string | null;
-  /** Shared secret used to verify inbound PSP webhook signatures. */
+  /** Master secret inbound webhook keys are derived from, per provider. */
   webhookSecret: string;
+  /** A provider's own webhook secret (`WEBHOOK_SECRET_STRIPE` — Stripe's `whsec_…`). */
+  webhookSecrets: Record<string, string>;
   /** When > 0, settle mock processing intents on an internal timer (ms). */
   tickIntervalMs: number;
 }
@@ -54,11 +57,19 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
-      serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token',
+      // Who may call with a machine token, and for what. Unset = the dev token
+      // with every scope, which parseServiceCallers refuses in production.
+      callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
     },
     stripeSecretKey: env.STRIPE_SECRET_KEY ?? null,
     webhookSecret: env.WEBHOOK_SECRET ?? 'dev-webhook-secret',
+    webhookSecrets: Object.fromEntries(
+      [
+        ['stripe', env.WEBHOOK_SECRET_STRIPE],
+        ['mock', env.WEBHOOK_SECRET_MOCK],
+      ].filter((entry): entry is [string, string] => typeof entry[1] === 'string' && entry[1].trim() !== ''),
+    ),
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
   };
 }

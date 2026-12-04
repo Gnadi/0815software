@@ -70,10 +70,6 @@ export interface MatterMember {
   created_at: string;
 }
 
-export interface DocumentTag {
-  tag: string;
-}
-
 export interface DocumentSummary {
   id: number;
   matter_id: number;

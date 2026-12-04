@@ -40,6 +40,13 @@ export interface ServerConfig {
   auth: AuthConfig;
   peers: PeerMap;
   platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
   sso: SsoConfig;
 }
 
@@ -165,6 +172,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       password: env.ADMIN_PASSWORD ?? 'admin',
       secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
+      // With SSO: how often a session is asked about again at PS-01, and how
+      // long it outlives a PS-01 that does not answer (auth.ts: openSessions).
+      revalidateSeconds: numberFromEnv('SESSION_REVALIDATE_SECONDS', env.SESSION_REVALIDATE_SECONDS, 60, 5, 3600),
+      revalidateGraceSeconds: numberFromEnv('SESSION_REVALIDATE_GRACE_SECONDS', env.SESSION_REVALIDATE_GRACE_SECONDS, 900, 0, 86400),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     },
     peers: peersFromEnv(env),
@@ -173,6 +184,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityOrg: env.IDENTITY_ORG || undefined,
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
+    peerToken: env.PEER_TOKEN || undefined,
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       notificationUrl: env.NOTIFICATION_URL || undefined,

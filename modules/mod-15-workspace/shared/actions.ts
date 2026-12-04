@@ -123,11 +123,6 @@ export const ACTIONS: readonly ActionDescriptor[] = [
   },
 ];
 
-/** Actions attached to a given summary list, in declaration order. */
-export function actionsFor(moduleId: string, listKey: string): ActionDescriptor[] {
-  return ACTIONS.filter((a) => a.sourceModule === moduleId && a.sourceList === listKey);
-}
-
 export function actionById(id: string): ActionDescriptor | undefined {
   return ACTIONS.find((a) => a.id === id);
 }

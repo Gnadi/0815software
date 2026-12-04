@@ -7,7 +7,7 @@ import { refreshSellerSource, startSellerSourceRefresh } from './seller.js';
 import { SellerSource } from './seller-settings.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -16,11 +16,14 @@ import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
 import { watchInvoicing } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
+import { startOnlinePaymentPolling } from './online-payments.js';
 
 const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 // Before the database: the report views count overdue days in this zone.
 setBusinessTimeZone(config.businessTimeZone);
@@ -56,9 +59,9 @@ const app = createApp({
   staticDir,
   platform,
   bankingConfigured: config.platform.bankingUrl !== undefined,
-  verifyLogin: buildLoginVerifier(config.sso),
+  verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   shellOrigins: config.shellOrigins,
   austrianRemittance: config.austrianRemittance,
 });
@@ -80,6 +83,10 @@ const people = buildPeople({
   serviceToken: config.platform.serviceToken,
 });
 startWatch(db, people, watchInvoicing);
+
+// PS-08 payments that settle after the request that started them are
+// followed up here — only with PAYMENTS_URL set; otherwise nothing runs.
+if (config.platform.paymentsUrl !== undefined) startOnlinePaymentPolling(db, platform);
 
 app.listen(config.port, () => {
   console.log(`[mod-04] invoice & billing API on http://localhost:${config.port}`);

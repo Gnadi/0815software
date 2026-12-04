@@ -7,6 +7,7 @@ import { openDb } from '../server/db.js';
 import { Transport } from '../server/transport.js';
 import type { AuthConfig } from '../server/auth.js';
 import { MockBank } from './mock-bank.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * The HTTP surface, and above all the line drawn through it.
@@ -28,7 +29,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 const KEY_SECRET = '55'.repeat(32);
@@ -42,10 +43,15 @@ let app: Express;
 let session: string;
 
 function pain001(msgId: string, total = '100.00', count = 1): string {
-  const each = (Number(total) / count).toFixed(2);
+  // The transactions must add up to the stated CtrlSum to the cent — the
+  // service checks — so the first one carries the remainder of an uneven split.
+  const totalMinor = Math.round(Number(total) * 100);
+  const share = Math.floor(totalMinor / count);
+  const amountOf = (i: number): string =>
+    ((i === 0 ? totalMinor - share * (count - 1) : share) / 100).toFixed(2);
   const tx = Array.from(
     { length: count },
-    () => `<CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">${each}</InstdAmt></Amt></CdtTrfTxInf>`,
+    (_unused, i) => `<CdtTrfTxInf><Amt><InstdAmt Ccy="EUR">${amountOf(i)}</InstdAmt></Amt></CdtTrfTxInf>`,
   ).join('');
   return Buffer.from(
     `<?xml version="1.0" encoding="UTF-8"?>` +
@@ -298,6 +304,26 @@ describe('verification of payee', () => {
       })
       .expect(422);
     expect(res.body.details[0].field).toBe('vop');
+  });
+
+  it('refuses a ceiling that is not a number, rather than reading `true` as 1', async () => {
+    // `Number(true)` is 1: a client bug sending a boolean used to set a
+    // one-transfer ceiling nobody asked for, with a 201.
+    const res = await request(app)
+      .post('/api/connections')
+      .set('Authorization', `Bearer ${session}`)
+      .send({
+        key: 'boolcap',
+        display_name: 'Test Bank',
+        bank_key: 'at-sepa',
+        url: 'https://bank.example/ebics',
+        host_id: bank.hostId,
+        partner_id: 'PARTNER1',
+        user_id: 'USER1',
+        max_transfers: true,
+      })
+      .expect(422);
+    expect(res.body.details[0].field).toBe('max_transfers');
   });
 });
 
@@ -571,6 +597,43 @@ describe('POST /api/orders', () => {
 
     expect(second.body.public_id).toBe(first.body.public_id);
     expect(bank.received).toHaveLength(1);
+  });
+
+  it('files a module-submitted order under the person the module names, or the module’s own principal without one', async () => {
+    const named = await request(app)
+      .post('/api/orders')
+      .set(SERVICE)
+      .send({ connection: 'main', btf: BTF, payload_base64: pain001('A1'), actor: 'jane@example.com' })
+      .expect(201);
+    expect(named.body.created_by).toBe('jane@example.com');
+    expect(named.body.events.every((e: { actor: string }) => e.actor === 'jane@example.com')).toBe(true);
+
+    const anonymous = await request(app)
+      .post('/api/orders')
+      .set(SERVICE)
+      .send({ connection: 'main', btf: BTF, payload_base64: pain001('A2') })
+      .expect(201);
+    expect(anonymous.body.created_by).toBe('stack:test');
+
+    // A session is its own person; a body field cannot re-attribute it.
+    const operator = await request(app)
+      .post('/api/orders')
+      .set('Authorization', `Bearer ${session}`)
+      .send({ connection: 'main', btf: BTF, payload_base64: pain001('A3'), actor: 'someone-else' })
+      .expect(201);
+    expect(operator.body.created_by).not.toBe('someone-else');
+  });
+
+  it('refuses an `actor` that is not a plain name', async () => {
+    for (const actor of [42, '', 'x'.repeat(201), 'jane\nforged-line']) {
+      const res = await request(app)
+        .post('/api/orders')
+        .set(SERVICE)
+        .send({ connection: 'main', btf: BTF, payload_base64: pain001('B1'), actor })
+        .expect(422);
+      expect(res.body.details[0].field).toBe('actor');
+    }
+    expect(bank.received).toHaveLength(0);
   });
 
   it('?validate=1 signs nothing and stores nothing', async () => {

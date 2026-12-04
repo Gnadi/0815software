@@ -1,7 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isAccessLevel, type AccessLevel } from '@0815software/platform-clients';
-import { createToken, sessionCookie, COOKIE_NAME } from './auth.js';
-import type { AuthConfig } from './auth.js';
+import { sessionCookie, COOKIE_NAME, type SessionLink, type Sessions } from './auth.js';
 
 /**
  * SHELL HANDOFF (copy-in, standalone). How MOD-15 Workspace gets a signed-in
@@ -46,11 +45,12 @@ import type { AuthConfig } from './auth.js';
  *    `SESSION_SECRET`, so a ticket minted by one module in the stack is not
  *    redeemable at another even though both trust the same shell.
  *
- * The shell may also say how much the person may do (`access`, see
+ * The shell must also say how much the person may do (`access`, see
  * `access.ts`); it is signed into the ticket like the destination. A shell
- * that says nothing gets `manage`, which is what every shell session was
- * before access levels existed — so a shell must say less, never more, than
- * it knows: it passes the level its own session carries.
+ * that says nothing is refused rather than given a default: the default used
+ * to be `manage`, so a shell that forgot the field — or predated it — handed
+ * out the highest level to everyone it framed. The shell passes the level
+ * PS-01 grants the person here, never more than it knows.
  */
 
 /** How long a ticket may be redeemed for. Deliberately short — it is a baton. */
@@ -144,16 +144,24 @@ export type RedeemResult =
 
 export interface Handoff {
   /** Mint a single-use ticket for `actor`, landing on `path` once redeemed. */
-  issue(actor: string, path: string, now?: number, access?: AccessLevel): IssuedTicket;
+  issue(actor: string, path: string, now: number, access: AccessLevel): IssuedTicket;
   /** Mint a session token for `actor` for a machine caller to replay. */
-  issueSession(actor: string, now?: number, access?: AccessLevel): IssuedSession;
+  issueSession(actor: string, now: number, access: AccessLevel): IssuedSession;
   /** Redeem a ticket. Never throws — a bad ticket is a verdict, not an error. */
   redeem(ticket: unknown, now?: number): RedeemResult;
   /** Live ticket count. Exposed for tests and for the prune assertions. */
   liveTickets(): number;
 }
 
-export function createHandoff(auth: AuthConfig): Handoff {
+export function createHandoff(sessions: Sessions): Handoff {
+  const auth = sessions.config;
+  /**
+   * A shell's sessions are tied to PS-01 by the person's email: this module
+   * never sees a PS-01 token for them, so it asks PS-01's directory whether
+   * the person still holds a level here (`auth.ts: SessionLink`). Standalone
+   * — no PS-01 check — the link is not kept.
+   */
+  const linkFor = (actor: string): SessionLink => ({ kind: 'directory', email: actor });
   /** nonce -> expiry. Presence is what makes a ticket redeemable exactly once. */
   const issued = new Map<string, number>();
   let prunedAt = -Infinity;
@@ -165,7 +173,7 @@ export function createHandoff(auth: AuthConfig): Handoff {
   };
 
   return {
-    issue(actor: string, path: string, now = Date.now(), access: AccessLevel = 'manage'): IssuedTicket {
+    issue(actor: string, path: string, now: number, access: AccessLevel): IssuedTicket {
       if (actor === '') throw new Error('handoff actor must not be empty');
       if (!isRedeemPath(path)) throw new Error(`handoff path must be module-relative — got ${JSON.stringify(path)}`);
 
@@ -195,11 +203,11 @@ export function createHandoff(auth: AuthConfig): Handoff {
       };
     },
 
-    issueSession(actor: string, now = Date.now(), access: AccessLevel = 'manage'): IssuedSession {
+    issueSession(actor: string, now: number, access: AccessLevel): IssuedSession {
       if (actor === '') throw new Error('handoff actor must not be empty');
       return {
         cookie_name: COOKIE_NAME,
-        token: createToken(auth, actor, now, access),
+        token: sessions.create(actor, access, linkFor(actor), now),
         expires_at: new Date(now + auth.ttlHours * 3600_000).toISOString(),
       };
     },
@@ -227,7 +235,7 @@ export function createHandoff(auth: AuthConfig): Handoff {
       if (actor === '' || !isRedeemPath(path) || !isAccessLevel(access)) return { ok: false, reason: 'malformed' };
 
       prune(now);
-      return { ok: true, cookie: sessionCookie(auth, createToken(auth, actor, now, access)), location: path };
+      return { ok: true, cookie: sessionCookie(auth, sessions.create(actor, access, linkFor(actor), now)), location: path };
     },
 
     liveTickets(): number {
@@ -237,13 +245,12 @@ export function createHandoff(auth: AuthConfig): Handoff {
 }
 
 /**
- * The level a shell asked for: `manage` when it named none (every shell before
- * access levels existed), the level itself when valid, null — a 422 — for
- * anything else. Refusing an unknown value rather than defaulting it matters:
- * a typo must not quietly hand over the highest level.
+ * The level a shell asked for: the level itself when valid, null — a 422 —
+ * for anything else, a missing one included. Refusing rather than defaulting
+ * is the point: a typo, or a shell that never sent the field, must not
+ * quietly hand over a level nobody granted.
  */
 export function requestedAccess(value: unknown): AccessLevel | null {
-  if (value === undefined) return 'manage';
   return isAccessLevel(value) ? value : null;
 }
 
@@ -261,8 +268,8 @@ export function requestedAccess(value: unknown): AccessLevel | null {
  *   one). A cross-site page cannot sign people out of here, nor wipe what is
  *   waiting on their device; an older browser that sends no such header gets
  *   nothing done either — the session then ends at its own expiry.
- * - **The session, and what the module kept in this browser.** The cookie is
- *   cleared, and `Clear-Site-Data: "storage"` removes this origin's local
+ * - **The session, and what the module kept in this browser.** The session
+ *   is revoked and its cookie cleared, and `Clear-Site-Data: "storage"` removes this origin's local
  *   storage, IndexedDB and service worker caches — what an offline app keeps
  *   of the last person on a shared phone. Deliberately not `"cookies"`, which
  *   the specification extends to the whole registrable domain: that would
@@ -279,11 +286,14 @@ export interface SignOutResponse {
 const SIGNED_OUT_PAGE =
   '<!doctype html><meta charset="utf-8"><title>Signed out</title><p style="font:14px system-ui;color:#888">Signed out.</p>';
 
-export function signOutResponse(fetchSite: unknown, clearedSessionCookie: string): SignOutResponse {
+export function signOutResponse(fetchSite: unknown, clearedSessionCookie: string, endSession: () => void = () => {}): SignOutResponse {
   const fromStack = fetchSite === 'same-origin' || fetchSite === 'same-site';
   if (!fromStack) {
     return { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body: 'Signing out is asked by the shell of this stack' };
   }
+  // The session row is revoked, not only the cookie cleared: a copy of the
+  // cookie made before is worth nothing afterwards (auth.ts: revokeCookie).
+  endSession();
   return {
     status: 200,
     headers: {

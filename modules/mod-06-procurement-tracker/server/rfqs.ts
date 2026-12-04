@@ -11,6 +11,7 @@ import type {
 } from '../shared/types.js';
 import { createPo, DomainError, getSupplier, nowIso, requireRow } from './purchase-orders.js';
 import { likeTerm } from './purchase-orders.js';
+import type { Page, PageResult } from './paging.js';
 
 interface RfqStoredRow {
   id: number;
@@ -69,14 +70,55 @@ function toRow(db: Database.Database, rfq: RfqStoredRow): RfqRow {
   };
 }
 
-export function listRfqs(db: Database.Database, opts: { status?: RfqStatus; search?: string } = {}): RfqRow[] {
+export interface RfqListOptions {
+  status?: RfqStatus;
+  search?: string;
+}
+
+/**
+ * The list row in one statement: the counts as subqueries and `derivedStatus`
+ * as a CASE, so the status filter runs before LIMIT and no RFQ costs a query
+ * of its own.
+ */
+function rfqQuery(opts: RfqListOptions): { sql: string; params: unknown[] } {
   const search = opts.search?.trim();
-  const rfqs = db
-    .prepare(`SELECT * FROM rfqs ${search ? 'WHERE title LIKE ? ESCAPE \'\\\'' : ''} ORDER BY id DESC`)
-    .all(...(search ? [likeTerm(search)] : [])) as RfqStoredRow[];
-  let rows = rfqs.map((rfq) => toRow(db, rfq));
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  return rows;
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (search) {
+    clauses.push("title LIKE ? ESCAPE '\\'");
+    params.push(likeTerm(search));
+  }
+  if (opts.status) {
+    clauses.push('status = ?');
+    params.push(opts.status);
+  }
+  const sql = `SELECT * FROM (
+      SELECT r.id, r.title,
+             CASE WHEN r.status = 'open' AND EXISTS (SELECT 1 FROM quotes WHERE rfq_id = r.id)
+                  THEN 'quoted' ELSE r.status END AS status,
+             r.due_date, r.note,
+             (SELECT COUNT(*) FROM rfq_lines WHERE rfq_id = r.id) AS line_count,
+             (SELECT COUNT(*) FROM rfq_invitations WHERE rfq_id = r.id) AS invited_count,
+             (SELECT COUNT(*) FROM quotes WHERE rfq_id = r.id) AS quote_count,
+             r.awarded_supplier_id, s.name AS awarded_supplier_name, r.awarded_po_id, r.created_at
+      FROM rfqs r
+      LEFT JOIN suppliers s ON s.id = r.awarded_supplier_id
+    ) ${clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''}`;
+  return { sql, params };
+}
+
+/** Every matching RFQ — for the summary, which needs them all. */
+export function listRfqs(db: Database.Database, opts: RfqListOptions = {}): RfqRow[] {
+  const { sql, params } = rfqQuery(opts);
+  return db.prepare(`${sql} ORDER BY id DESC`).all(...params) as RfqRow[];
+}
+
+/** One page of the RFQ list, and how many match in all. */
+export function listRfqsPage(db: Database.Database, opts: RfqListOptions, page: Page): PageResult<RfqRow> {
+  const { sql, params } = rfqQuery(opts);
+  const rows = db.prepare(`${sql} ORDER BY id DESC LIMIT ? OFFSET ?`).all(...params, page.limit, page.offset) as RfqRow[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number };
+  return { rows, total };
 }
 
 function quotesOf(db: Database.Database, rfqId: number): Quote[] {

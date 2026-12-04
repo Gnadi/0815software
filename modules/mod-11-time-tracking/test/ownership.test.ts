@@ -6,7 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * "Only my own time" (server/ownership.ts): below `manage`, a person records,
@@ -22,7 +22,7 @@ let anna: number;
 let bob: number;
 let project: number;
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 // A week the seed never touches: it writes the three weeks before the day it
 // runs, so a fixed recent week turned into a seeded (submitted) one as the
 // calendar caught up with it.
@@ -66,6 +66,17 @@ describe('an editor records only their own time', () => {
     await request(app).post('/api/entries').set('Cookie', annaEdits()).send(entry(anna)).expect(201);
     await request(app).post('/api/timesheets/submit').set('Cookie', annaEdits()).send({ employee_id: bob, week_start: WEEK }).expect(403);
     await request(app).post('/api/timesheets/submit').set('Cookie', annaEdits()).send({ employee_id: anna, week_start: WEEK }).expect(200);
+  });
+
+  it('a manager does not decide their own week — someone else does', async () => {
+    const annaManages = as('manage', 'anna@0815software.example');
+    await request(app).post('/api/entries').set('Cookie', annaManages).send(entry(anna)).expect(201);
+    await request(app).post('/api/timesheets/submit').set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(200);
+    for (const path of ['/api/timesheets/approve', '/api/timesheets/reject']) {
+      const own = await request(app).post(path).set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(403);
+      expect(own.body.error).toBe('Nobody decides their own timesheet');
+    }
+    await request(app).post('/api/timesheets/approve').set('Cookie', as('manage', 'bob@0815software.example')).send({ employee_id: anna, week_start: WEEK }).expect(200);
   });
 
   it('is told, not guessed, when no employee carries their email', async () => {

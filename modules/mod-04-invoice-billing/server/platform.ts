@@ -19,6 +19,7 @@ import {
   NotificationClient,
   NumberClient,
   PaymentsClient,
+  type PaymentIntent,
 } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
 import { bookingKey, type BankBooking } from '../shared/matching.js';
@@ -93,6 +94,8 @@ export interface PlatformConfig {
   /** Base URL of MOD-11 Time Tracking, whose approved expense claims are paid here. */
   timeTrackingUrl?: string;
   serviceToken?: string;
+  /** PEER_TOKEN, for the calls to other modules below — never sent to a service. */
+  peerToken?: string;
   /** PS-03 channel name to send invoice emails through. */
   invoiceChannel?: string;
   /** PS-10 scope for invoice numbers (default "invoice"). */
@@ -138,14 +141,33 @@ export interface CreditNoteInfo {
   actor: string;
 }
 
+export interface InvoiceCancelledInfo {
+  number: string;
+  reason: string;
+  actor: string;
+}
+
+export interface PaymentRecordedInfo {
+  invoiceNumber: string;
+  date: string;
+  totalFormatted: string;
+  actor: string;
+}
+
 export interface PayInvoiceInfo {
   number: string;
   amountMinor: number;
   currency: string;
+  /**
+   * Stable for one attempt at one open amount (server/online-payments.ts): a
+   * double-click converges on one intent, while a different amount after a
+   * partial payment is a new intent rather than PS-08's 409 forever.
+   */
+  idempotencyKey: string;
 }
 
-/** Result of a payment attempt, or null when Payments is not configured. */
-export type PaymentResult = { status: string; public_id: string } | null;
+/** A PS-08 intent as this module needs it, or null when Payments is not configured. */
+export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number } | null;
 
 /** A customer as PS-11 needs to see it. */
 export interface PartyInfo {
@@ -191,14 +213,33 @@ export interface PaymentRunSubmission {
   messageId: string;
   /** The file itself, byte-identical to what the download hands over. */
   xml: string;
+  /** Who pressed "send": PS-12 sees only this module's service token otherwise. */
+  actor: string;
 }
 
 /** What PS-12 said, or null when it is not configured. */
 export type BankOrderResult = { orderId: string; status: string; message: string | null } | null;
 
+/** What `creditorChanged` records: the change, never the account number. */
+export interface CreditorChangedInfo {
+  actor: string;
+  creditorId: number;
+  action: 'created' | 'changed' | 'deleted' | 'bank_account_changed' | 'bank_account_confirmed';
+  fields: string[];
+}
+
 export interface PlatformHooks {
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
-  payInvoice(info: PayInvoiceInfo): Promise<PaymentResult>;
+  /**
+   * Create a PS-08 intent for an invoice WITHOUT charging it, so the route can
+   * re-check the open amount before anything moves. Null when PAYMENTS_URL is
+   * unset. Not best-effort: collecting money IS the operation.
+   */
+  createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult>;
+  /** Charge an intent created above. Null when Payments is not configured. */
+  confirmPaymentIntent(intentId: number): Promise<PaymentResult>;
+  /** Re-read an intent's status — how a payment that settles later is followed up. */
+  paymentIntentStatus(intentId: number): Promise<PaymentResult>;
   /** The next invoice number from PS-10, or null to use the local counter. */
   nextInvoiceNumber(): Promise<string | null>;
   /**
@@ -292,8 +333,19 @@ export interface PlatformHooks {
   dunningNoticeIssued?(info: DunningNoticeInfo): Promise<void>;
   /** A partial credit note was issued — recorded on the audit trail (PS-07). */
   creditNoteIssued?(info: CreditNoteInfo): Promise<void>;
+  /** An issued invoice was cancelled — recorded on the audit trail (PS-07). */
+  invoiceCancelled?(info: InvoiceCancelledInfo): Promise<void>;
+  /** A payment was entered by hand — recorded on the audit trail (PS-07). */
+  paymentRecorded?(info: PaymentRecordedInfo): Promise<void>;
   /** A manager paid a held bill anyway — recorded on the audit trail (PS-07). */
   matchReleased?(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void>;
+  /**
+   * A creditor was created, edited, deleted, or its bank account changed or
+   * confirmed — recorded on the audit trail (PS-07): which fields and who,
+   * never the account itself. The values are in the module's own
+   * `creditor_history`. Best-effort.
+   */
+  creditorChanged?(info: CreditorChangedInfo): Promise<void>;
   /**
    * What arrived on the bank account, for matching against open invoices.
    *
@@ -330,7 +382,13 @@ export const noopPlatform: PlatformHooks = {
   async invoiceIssued() {
     /* standalone: nothing to do */
   },
-  async payInvoice() {
+  async createPaymentIntent() {
+    return null;
+  },
+  async confirmPaymentIntent() {
+    return null;
+  },
+  async paymentIntentStatus() {
     return null;
   },
   async nextInvoiceNumber() {
@@ -425,6 +483,10 @@ async function postToPeer(url: string, payload: unknown, source: string, service
   return parsed;
 }
 
+function intentResult(intent: PaymentIntent): PaymentResult {
+  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor };
+}
+
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const notify = cfg.notificationUrl
     ? new NotificationClient({ baseUrl: cfg.notificationUrl, serviceToken: cfg.serviceToken })
@@ -503,17 +565,25 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       return n.formatted;
     },
 
-    async payInvoice(info: PayInvoiceInfo): Promise<PaymentResult> {
+    async createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult> {
       if (!payments) return null;
-      // Idempotent on the invoice number, so retries never double-charge.
       const intent = await payments.createIntent({
         reference: `invoice:${info.number}`,
         amount_minor: info.amountMinor,
         currency: info.currency,
-        confirm: true,
-        idempotency_key: `invoice:${info.number}`,
+        idempotency_key: info.idempotencyKey,
       });
-      return { status: intent.status, public_id: intent.public_id };
+      return intentResult(intent);
+    },
+
+    async confirmPaymentIntent(intentId: number): Promise<PaymentResult> {
+      if (!payments) return null;
+      return intentResult(await payments.confirm(intentId));
+    },
+
+    async paymentIntentStatus(intentId: number): Promise<PaymentResult> {
+      if (!payments) return null;
+      return intentResult(await payments.getIntent(intentId));
     },
 
     async resolveParty(info: PartyInfo): Promise<number | null> {
@@ -545,12 +615,12 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async fetchOffer(offerNumber: string): Promise<unknown | null> {
       if (!offersUrl) return null;
-      return fetchTransfer(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, `offer ${offerNumber}`, 'offer source', cfg.serviceToken);
+      return fetchTransfer(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, `offer ${offerNumber}`, 'offer source', cfg.peerToken);
     },
 
     async fetchDeliveryNote(number: string): Promise<unknown | null> {
       if (!ordersUrl) return null;
-      return fetchTransfer(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/transfer`, `delivery note ${number}`, 'order source', cfg.serviceToken);
+      return fetchTransfer(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/transfer`, `delivery note ${number}`, 'order source', cfg.peerToken);
     },
 
     async deliveryNoteBilled(info: { number: string; invoiceId: number; actor: string }): Promise<void> {
@@ -558,7 +628,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       try {
         const res = await fetch(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(info.number)}/invoiced`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) },
           body: JSON.stringify({ reference: `mod-04-invoice-billing:draft ${info.invoiceId}`, actor: info.actor }),
           signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
         });
@@ -574,22 +644,22 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async listExpenseClaims(): Promise<unknown> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims`, 'the expense claims', 'time tracking module', cfg.serviceToken);
+      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims`, 'the expense claims', 'time tracking module', cfg.peerToken);
     },
 
     async fetchExpenseClaim(number: string): Promise<unknown> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(number)}`, `expense claim ${number}`, 'time tracking module', cfg.serviceToken);
+      return fetchTransfer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(number)}`, `expense claim ${number}`, 'time tracking module', cfg.peerToken);
     },
 
     async expenseClaimHandedOver(info: { number: string; reference: string; actor: string }): Promise<void> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/handed-over`, { reference: info.reference, actor: info.actor }, 'time tracking module', cfg.serviceToken);
+      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/handed-over`, { reference: info.reference, actor: info.actor }, 'time tracking module', cfg.peerToken);
     },
 
     async expenseClaimPaid(info: { number: string; bill: string; reference: string; actor: string }): Promise<void> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
-      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/paid`, { bill: info.bill, reference: info.reference, actor: info.actor }, 'time tracking module', cfg.serviceToken);
+      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/paid`, { bill: info.bill, reference: info.reference, actor: info.actor }, 'time tracking module', cfg.peerToken);
     },
 
     async matchInvoice(poNumber: string, invoicedNetCents: number, lines?: InvoicedLine[]): Promise<MatchVerdict> {
@@ -598,7 +668,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       try {
         res = await fetch(`${procurementUrl}/api/match`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {}) },
+          headers: { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) },
           body: JSON.stringify({ po_number: poNumber, invoiced_net_cents: invoicedNetCents, ...(lines && lines.length > 0 ? { lines } : {}) }),
           signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
         });
@@ -695,10 +765,52 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
     },
 
+    async invoiceCancelled(info: InvoiceCancelledInfo): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: 'invoice.cancelled',
+          resource: `invoice:${info.number}`,
+          metadata: { reason: info.reason },
+        });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
+    async paymentRecorded(info: PaymentRecordedInfo): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: 'invoice.payment_recorded',
+          resource: `invoice:${info.invoiceNumber}`,
+          metadata: { date: info.date, total: info.totalFormatted },
+        });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
     async matchReleased(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void> {
       if (!audit) return;
       try {
         await audit.record({ actor: info.actor, action: 'bill.match_released', resource: `bill:${info.billId}`, metadata: { po_number: info.poNumber, reason: info.reason } });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
+    async creditorChanged(info: CreditorChangedInfo): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: `creditor.${info.action}`,
+          resource: `creditor:${info.creditorId}`,
+          metadata: { fields: info.fields },
+        });
       } catch (err) {
         console.warn('[mod-04] audit failed:', err);
       }
@@ -751,6 +863,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         // resubmission all converge on one bank order — and PS-12 checks the
         // file's own MsgId as well, so even a lost key cannot pay twice.
         idempotencyKey: `payment-run:${run.messageId}`,
+        actor: run.actor,
       });
       return { orderId: order.public_id, status: order.status, message: order.message };
     },
@@ -763,17 +876,29 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async fetchBankBookings(range: BookingRange): Promise<BankBooking[] | null> {
       if (!banking) return null;
-      const { entries } = await banking.findEntries({
-        connection: bankConnection,
-        // Money IN only. A debit is a payment WE made, and the payment-run
-        // machinery already knows about those.
-        credit: true,
-        // Reversals are asked for and filtered by the matcher rather than
-        // hidden here, so an operator can see that one arrived.
-        from: range.from,
-        to: range.to,
-        limit: range.limit ?? 200,
-      });
+      // PS-12 answers one page per call. The matcher needs every booking in
+      // the range — one it never sees is an invoice left open although paid —
+      // so walk the pages until `total`, stopping early only at the caller's
+      // own `limit`.
+      const entries: Awaited<ReturnType<typeof banking.findEntries>>['entries'] = [];
+      const cap = range.limit ?? Number.POSITIVE_INFINITY;
+      for (let offset = 0; entries.length < cap; ) {
+        const page = await banking.findEntries({
+          connection: bankConnection,
+          // Money IN only. A debit is a payment WE made, and the payment-run
+          // machinery already knows about those.
+          credit: true,
+          // Reversals are asked for and filtered by the matcher rather than
+          // hidden here, so an operator can see that one arrived.
+          from: range.from,
+          to: range.to,
+          limit: Math.min(200, cap - entries.length),
+          offset,
+        });
+        entries.push(...page.entries);
+        offset += page.entries.length;
+        if (page.entries.length === 0 || offset >= page.total) break;
+      }
       // Mapped into THIS module's own shape. The matcher must not depend on
       // the platform's types — see shared/matching.ts.
       return entries.map((entry) => ({

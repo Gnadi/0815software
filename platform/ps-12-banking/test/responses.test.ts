@@ -1,7 +1,8 @@
+import { createPublicKey } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { document, el, parse, type XmlElement } from '../server/ebics/xml.js';
 import { buildAuthSignature } from '../server/ebics/dsig.js';
-import { EBICS_NS, HEV_NS, NS } from '../server/ebics/envelopes.js';
+import { HEV_NS, NS } from '../server/ebics/envelopes.js';
 import { allReturnCodes, parseHev, parseHpbOrderData, parseResponse, ResponseError, spkiPemFromParts } from '../server/ebics/parse.js';
 import { codeInfo, EBICS_OK, verdictOf } from '../server/ebics/codes.js';
 import { publicKeyDigest, publicKeyParts } from '../server/ebics/crypto.js';
@@ -256,5 +257,15 @@ describe('HPB — the bank’s keys, and the digests a human must confirm', () =
     const { modulus, exponent } = publicKeyParts(BANK_AUTH.publicPem);
     expect(modulus[0]).toBeGreaterThanOrEqual(0x80);
     expect(spkiPemFromParts(modulus, exponent).replace(/\s/g, '')).toBe(BANK_AUTH.publicPem.replace(/\s/g, ''));
+  });
+
+  it('rebuilds the same key when the bank already sent the modulus zero-padded', () => {
+    // Some banks send the signed two's-complement form, 0x00 in front. Kept as
+    // is, that is a non-minimal DER INTEGER, which OpenSSL refuses outright.
+    const { modulus, exponent } = publicKeyParts(BANK_AUTH.publicPem);
+    const padded = Buffer.concat([Buffer.from([0x00, 0x00]), modulus]);
+    const rebuilt = spkiPemFromParts(padded, Buffer.concat([Buffer.from([0x00]), exponent]));
+    expect(rebuilt.replace(/\s/g, '')).toBe(BANK_AUTH.publicPem.replace(/\s/g, ''));
+    expect(() => createPublicKey(rebuilt)).not.toThrow();
   });
 });

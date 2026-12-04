@@ -5,11 +5,13 @@ import {
   accessOf,
   actorOf,
   checkCredentials,
-  clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import {
   addPane,
@@ -50,6 +52,12 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
    * Which credentials this deployment accepts, served as-is from
    * GET /api/auth-mode. Defaults to this module's own — the standalone case.
    *
@@ -87,7 +95,7 @@ export function createApp({
   peers,
   staticDir,
   platform = noopPlatform,
-  verifyLogin = nullVerifier,
+  verifyLogin = nullVerifier, checkSession = null,
   loginMode = LOCAL_LOGIN,
   grants = createGrants({ sso: loginMode.sso, ttlMs: auth.ttlHours * 3600_000 }),
   identityUrl = null,
@@ -95,6 +103,8 @@ export function createApp({
   vault = createIdentityVault(),
 }: AppOptions): express.Express {
   const app = express();
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
 
   if (hardening) {
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
@@ -161,7 +171,7 @@ export function createApp({
     // their authority rather than a borrowed admin account. Standalone there is
     // no such token and the feed is simply empty.
 
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = verdict !== null && verdict.ok ? verdict.access : 'manage';
     // And what they may do everywhere else, for the panes and actions that sign
@@ -169,12 +179,16 @@ export function createApp({
     if (verdict?.ok) grants.remember(actor, verdict.permissions);
     // For the account page: changes there are made with the person's own token.
     if (verdict?.ok && verdict.identityToken) vault.remember(actor, verdict.identityToken);
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, verdict?.ok ? { kind: 'token', token: verdict.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(verdict?.ok && verdict.recoveryCodes ? { recovery_codes: verdict.recoveryCodes } : {}) });
   });
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the operator's CORS allow-list names the exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: hardening?.corsOrigins ?? [] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   // The person's account, notifications and what waits for them (server/account.ts).
   app.use(
@@ -201,7 +215,7 @@ export function createApp({
     // each module (grants.ts), and that goes with them.
     grants.forget(actorOf(res, auth));
     vault.forget(actorOf(res, auth));
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 

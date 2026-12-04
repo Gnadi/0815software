@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { pruneForRetention, verifyChain } from '../server/audit.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -13,7 +14,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const svc = { 'X-Service-Token': 'test-service' };
 const as = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -51,11 +52,11 @@ describe('retention with chain integrity', () => {
     expect(result.pruned).toBe(1);
     expect(result.anchor).not.toBeNull();
 
-    // b and c remain, and the surviving chain still verifies from the anchor
-    // even though its predecessor ('a') was deleted.
+    // b and c remain, plus the record of the prune itself, and the surviving
+    // chain still verifies from the anchor even though 'a' was deleted.
     const verdict = verifyChain(db);
     expect(verdict.valid).toBe(true);
-    expect(verdict.count).toBe(2);
+    expect(verdict.count).toBe(3);
   });
 
   it('exposes rotation over HTTP and keeps /api/verify valid afterwards', async () => {
@@ -64,6 +65,7 @@ describe('retention with chain integrity', () => {
     await record('y');
     clock += 30 * DAY;
 
+    app = createApp({ db, auth, now: () => clock, retentionDays: 1 });
     const t = await token();
     const rot = await request(app).post('/api/rotate').set(as(t)).send({ retention_days: 1 });
     expect(rot.status).toBe(200);
@@ -71,6 +73,98 @@ describe('retention with chain integrity', () => {
 
     const verify = await request(app).get('/api/verify').set(as(t));
     expect(verify.body.valid).toBe(true);
+  });
+
+  it('never prunes below the configured window, whatever the body asks', async () => {
+    await record('x');
+    clock += 10 * DAY;
+    await record('y');
+    clock += 10 * DAY;
+    app = createApp({ db, auth, now: () => clock, retentionDays: 15 });
+    const t = await token();
+
+    // A fraction of a day used to delete the whole log with verify still green.
+    for (const retention_days of [0.00001, 1, 14, 0, -3, '30', 2.5]) {
+      const res = await request(app).post('/api/rotate').set(as(t)).send({ retention_days });
+      expect(res.status, JSON.stringify(retention_days)).toBe(422);
+    }
+    expect((db.prepare('SELECT COUNT(*) AS n FROM audit_events').get() as { n: number }).n).toBe(2);
+
+    // A LONGER window is fine, and so is the configured one.
+    expect((await request(app).post('/api/rotate').set(as(t)).send({ retention_days: 30 })).body.pruned).toBe(0);
+    expect((await request(app).post('/api/rotate').set(as(t)).send({})).body.pruned).toBe(1);
+  });
+
+  it('refuses any override when retention is off, and prunes nothing', async () => {
+    await record('x');
+    clock += 30 * DAY;
+    const t = await token(); // default app: RETENTION_DAYS=0, keep forever
+    expect((await request(app).post('/api/rotate').set(as(t)).send({ retention_days: 1 })).status).toBe(422);
+    expect((await request(app).post('/api/rotate').set(as(t)).send({})).body.pruned).toBe(0);
+    expect((db.prepare('SELECT COUNT(*) AS n FROM audit_events').get() as { n: number }).n).toBe(1);
+  });
+
+  it('records the prune in the chain itself', async () => {
+    await record('a');
+    clock += 10 * DAY;
+    await record('b');
+    clock += 10 * DAY;
+    const result = pruneForRetention(db, 15, clock, 'user:42');
+
+    const tail = db.prepare('SELECT * FROM audit_events ORDER BY id DESC LIMIT 1').get() as {
+      actor: string;
+      action: string;
+      metadata: string;
+    };
+    expect(tail).toMatchObject({ actor: 'user:42', action: 'audit.pruned' });
+    expect(JSON.parse(tail.metadata)).toMatchObject({ count: 1, retention_days: 15, previous_anchor: null, anchor: result.anchor });
+    expect(verifyChain(db).valid).toBe(true);
+  });
+
+  describe('the prune names the person who asked for it', () => {
+    const pruneEvent = (): { actor: string } =>
+      db.prepare("SELECT actor FROM audit_events WHERE action = 'audit.pruned' ORDER BY id DESC LIMIT 1").get() as {
+        actor: string;
+      };
+    const aged = async (): Promise<void> => {
+      await record('a');
+      clock += 30 * DAY;
+    };
+
+    it('under the admin session’s user', async () => {
+      await aged();
+      app = createApp({ db, auth, now: () => clock, retentionDays: 1 });
+      expect((await request(app).post('/api/rotate').set(as(await token())).send({})).body.pruned).toBe(1);
+      expect(pruneEvent().actor).toBe('admin');
+    });
+
+    it('under the PS-01 user behind a seam token, or the key when it names no one', async () => {
+      await aged();
+      const identityFetch = async (_url: string, init?: { body?: string }) => {
+        const tok = JSON.parse(init!.body!).token as string;
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            tok === 'psk_machine'
+              ? { valid: true, permissions: ['platform:admin'] }
+              : { valid: true, claims: { userId: 7, orgId: 1, tokenVersion: 0 }, permissions: ['platform:admin'] },
+        };
+      };
+      app = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test' }, now: () => clock, retentionDays: 1, identityFetch });
+      expect((await request(app).post('/api/rotate').set(as('ps01-person')).send({})).body.pruned).toBe(1);
+      expect(pruneEvent().actor).toBe('ps-01:user:7');
+
+      await record('b');
+      clock += 30 * DAY;
+      expect((await request(app).post('/api/rotate').set(as('psk_machine')).send({})).body.pruned).toBeGreaterThan(0);
+      expect(pruneEvent().actor).toBe('ps-01:api-key');
+    });
+
+    it('stays out of reach of a bare service token, which names no one', async () => {
+      app = createApp({ db, auth, now: () => clock, retentionDays: 1 });
+      expect((await request(app).post('/api/rotate').set(svc).send({})).status).toBe(401);
+    });
   });
 
   it('detects tampering in the surviving segment after a prune', async () => {
@@ -108,7 +202,7 @@ describe('retention when the clock is not monotonic', () => {
 
     const verdict = verifyChain(db);
     expect(verdict.valid).toBe(true);
-    expect(verdict.count).toBe(1);
+    expect(verdict.count).toBe(2); // c + the prune record
   });
 
   it('never leaves a hole when the old event sits after a newer one', async () => {

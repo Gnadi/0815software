@@ -32,6 +32,7 @@ import { normalizeBic } from './sepa.js';
 import { DEFAULT_UNIT } from './units.js';
 import {
   amount,
+  deDate,
   EXEMPTION_DEFAULT_REASON,
   isCalendarDate,
   missing,
@@ -154,10 +155,6 @@ export function ebInterfaceProblems(model: EInvoiceModel): EInvoiceProblem[] {
 
 function vatId(id: string | null): string {
   return missing(id) ? NO_VAT_ID : id!.replace(/\s/g, '').toUpperCase();
-}
-
-function deDate(iso: string): string {
-  return `${iso.slice(8, 10)}.${iso.slice(5, 7)}.${iso.slice(0, 4)}`;
 }
 
 /** The register number as an ebInterface FurtherIdentification, by its prefix. */

@@ -550,12 +550,12 @@ paths:
         - name: connection
           in: query
           schema: { type: string }
-        - name: limit
-          in: query
-          schema: { type: integer, minimum: 1, maximum: 1000 }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {orders, total, limit, offset} — total counts every match before the page is cut" }
         '401': { description: Authentication required }
+        '422': { description: limit or offset out of range }
     post:
       summary: Submit a file to the bank
       description: >-
@@ -568,6 +568,18 @@ paths:
         The response carries the order either way, accepted or rejected or
         failed, because a caller needs the id to record the outcome against its
         own record.
+
+
+        A module calling with its service token may name the person it acts
+        for in an optional `actor` string (at most 200 characters); the order
+        and its events are filed under that name instead of `service`. An admin
+        session is always filed under its own user.
+
+
+        Ceilings are held against the transactions the file holds, counted and
+        added up; a `NbOfTxs` or `CtrlSum` that disagrees with them is a `422`.
+        A `pain.008` (direct debits) is read the same way and held to the same
+        two ceilings as a `pain.001`.
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       parameters:
@@ -610,20 +622,31 @@ paths:
           cheaper — the full pass re-hashes every stored envelope — but it
           cannot see a record edited or deleted in place. The response's
           `content_checked` says which pass answered.
+      - name: full
+        in: query
+        required: false
+        schema: { type: string, enum: ['1', 'true'] }
+        description: >-
+          Walk from the first link instead of from the last verified
+          checkpoint — the only pass that catches an edit made before it. At
+          most once a minute (429 with Retry-After otherwise). The response's
+          `checked_from_seq` says where the walk started.
     get:
       summary: Does this service's own history still hold?
       description: >-
         Walks the hash chain over `connection_events`, `order_events`,
         `bank_exchanges` and `downloads` and reports the first break — an
         edited record, a deleted one, one written past the log, a rewritten
-        link, or a truncated end. Full by default, and slow in proportion to
-        the bytes kept. The `head` in the response is worth copying somewhere
+        link, or a truncated end. Records are re-derived by default, from the
+        last verified checkpoint on; `?full=1` re-walks everything and is
+        slow in proportion to the bytes kept. The `head` in the response is worth copying somewhere
         outside this container: a chain cannot prove the whole database was
         not rewritten, and an external head hash can.
       tags: [ps-12-banking]
       security: [{adminSession: []}]
       responses:
         '200': { description: The verdict, valid or not }
+        '429': { description: A full verification ran less than a minute ago }
   /api/audit/head:
     get:
       summary: The chain head
@@ -658,8 +681,12 @@ paths:
         spoken to.
       tags: [ps-12-banking]
       security: [{adminSession: []}]
+      parameters:
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {exchanges, total, limit, offset} — total counts every match before the page is cut" }
+        '422': { description: limit or offset out of range }
   /api/exchanges/{id}:
     parameters:
       - name: id
@@ -708,12 +735,12 @@ paths:
         - name: kind
           in: query
           schema: { type: string, enum: [statement, status, other] }
-        - name: limit
-          in: query
-          schema: { type: integer, minimum: 1, maximum: 1000 }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: Success }
+        '200': { description: "One page: {downloads, total, limit, offset} — total counts every match before the page is cut" }
         '401': { description: Authentication required }
+        '422': { description: limit or offset out of range }
   /api/downloads/{public_id}:
     parameters:
       - name: public_id
@@ -772,11 +799,11 @@ paths:
             statement (camt.053), report (camt.052) or notification (camt.054). Unlike /api/entries this does
             NOT default — a list of what arrived is not a sum, so every message is the useful answer.
           schema: { type: string, enum: [statement, report, notification, any] }
-        - name: limit
-          in: query
-          schema: { type: integer }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: The statements }
+        '200': { description: "One page: {statements, total, limit, offset} — total counts every match before the page is cut" }
+        '422': { description: limit or offset out of range }
   /api/statements/{public_id}:
     parameters:
       - name: public_id
@@ -864,11 +891,10 @@ paths:
         - name: exclude_reversals
           in: query
           schema: { type: string }
-        - name: limit
-          in: query
-          schema: { type: integer }
+        - $ref: '#/components/parameters/limit'
+        - $ref: '#/components/parameters/offset'
       responses:
-        '200': { description: The bookings }
+        '200': { description: "One page: {entries, total, limit, offset} — total counts every match before the page is cut" }
         '422': { description: A numeric parameter was not an integer in range }
   /api/tick:
     post:
@@ -885,6 +911,17 @@ paths:
         '200': { description: '{downloads_fetched, orders_updated, problems}' }
         '401': { description: Authentication required }
 components:
+  parameters:
+    limit:
+      name: limit
+      in: query
+      description: Rows per page — 422 outside 1..200.
+      schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+    offset:
+      name: offset
+      in: query
+      description: Rows to skip — 422 below 0. The order is stable, so pages never repeat a row.
+      schema: { type: integer, minimum: 0, default: 0 }
   securitySchemes:
     serviceToken:
       type: apiKey

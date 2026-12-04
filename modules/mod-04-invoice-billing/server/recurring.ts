@@ -67,9 +67,8 @@ function generatedPeriods(db: Database.Database, templateId: number): Set<string
 }
 
 /** The periods that have begun by `today` and have no draft yet, oldest first. */
-function duePeriods(db: Database.Database, row: TemplateRow, today: string): { start: string; end: string }[] {
+function duePeriods(row: TemplateRow, today: string, done: Set<string>): { start: string; end: string }[] {
   if (!row.active) return [];
-  const done = generatedPeriods(db, row.id);
   const due: { start: string; end: string }[] = [];
   for (let n = 0; ; n++) {
     const period = periodOf(row.start_date, row.interval, n);
@@ -80,9 +79,8 @@ function duePeriods(db: Database.Database, row: TemplateRow, today: string): { s
   return due;
 }
 
-function nextPeriodStart(db: Database.Database, row: TemplateRow, today: string): string | null {
+function nextPeriodStart(row: TemplateRow, today: string, done: Set<string>): string | null {
   if (!row.active) return null;
-  const done = generatedPeriods(db, row.id);
   for (let n = 0; ; n++) {
     const { start } = periodOf(row.start_date, row.interval, n);
     if (row.end_date !== null && start > row.end_date) return null;
@@ -90,20 +88,56 @@ function nextPeriodStart(db: Database.Database, row: TemplateRow, today: string)
   }
 }
 
-function toTemplate(db: Database.Database, row: TemplateRow, today: string): RecurringTemplate {
-  const draft = JSON.parse(row.draft) as TemplateDraft;
-  const runs = db
+interface TemplateFacts {
+  customerName: string;
+  done: Set<string>;
+  recent: RecurringTemplate['recent'];
+}
+
+/**
+ * What a template shows beyond its own columns — the customer, the periods
+ * already drafted, the latest twelve runs — for many templates in three
+ * queries rather than four per template.
+ */
+function templateFacts(db: Database.Database, rows: TemplateRow[]): Map<number, TemplateFacts> {
+  const facts = new Map<number, TemplateFacts>();
+  if (rows.length === 0) return facts;
+  const ids = rows.map((r) => r.id);
+  const marks = ids.map(() => '?').join(', ');
+  const customers = db
+    .prepare(`SELECT id, name FROM customers WHERE id IN (${marks})`)
+    .all(...rows.map((r) => r.customer_id)) as { id: number; name: string }[];
+  const nameOf = new Map(customers.map((c) => [c.id, c.name]));
+  for (const row of rows) {
+    const name = nameOf.get(row.customer_id);
+    if (name === undefined) throw new DomainError(404, 'Customer not found');
+    facts.set(row.id, { customerName: name, done: new Set(), recent: [] });
+  }
+  const periods = db
+    .prepare(`SELECT template_id, period_start FROM recurring_runs WHERE template_id IN (${marks})`)
+    .all(...ids) as { template_id: number; period_start: string }[];
+  for (const p of periods) facts.get(p.template_id)!.done.add(p.period_start);
+  const recent = db
     .prepare(
-      `SELECT r.period_start, r.period_end, r.invoice_id, i.number, i.status
-         FROM recurring_runs r LEFT JOIN invoices i ON i.id = r.invoice_id
-        WHERE r.template_id = ? ORDER BY r.period_start DESC LIMIT 12`,
+      `SELECT template_id, period_start, period_end, invoice_id, number, status FROM (
+         SELECT r.template_id, r.period_start, r.period_end, r.invoice_id, i.number, i.status,
+                ROW_NUMBER() OVER (PARTITION BY r.template_id ORDER BY r.period_start DESC) AS n
+           FROM recurring_runs r LEFT JOIN invoices i ON i.id = r.invoice_id
+          WHERE r.template_id IN (${marks})
+       ) WHERE n <= 12 ORDER BY template_id, period_start DESC`,
     )
-    .all(row.id) as RecurringTemplate['recent'];
+    .all(...ids) as (RecurringTemplate['recent'][number] & { template_id: number })[];
+  for (const { template_id, ...run } of recent) facts.get(template_id)!.recent.push(run);
+  return facts;
+}
+
+function toTemplate(row: TemplateRow, today: string, facts: TemplateFacts): RecurringTemplate {
+  const draft = JSON.parse(row.draft) as TemplateDraft;
   return {
     id: row.id,
     name: row.name,
     customer_id: row.customer_id,
-    customer_name: getCustomer(db, row.customer_id).name,
+    customer_name: facts.customerName,
     interval: row.interval,
     start_date: row.start_date,
     end_date: row.end_date,
@@ -115,9 +149,9 @@ function toTemplate(db: Database.Database, row: TemplateRow, today: string): Rec
     buyer_reference: draft.buyerReference ?? null,
     tax_exemption_category: draft.taxExemptionCategory ?? null,
     tax_exemption_reason: draft.taxExemptionReason ?? null,
-    due_periods: duePeriods(db, row, today).length,
-    next_period_start: nextPeriodStart(db, row, today),
-    recent: runs,
+    due_periods: duePeriods(row, today, facts.done).length,
+    next_period_start: nextPeriodStart(row, today, facts.done),
+    recent: facts.recent,
     created_by: row.created_by,
   };
 }
@@ -129,12 +163,15 @@ function templateRow(db: Database.Database, id: number): TemplateRow {
 }
 
 export function listTemplates(db: Database.Database, today = todayIso()): RecurringTemplate[] {
-  const rows = db.prepare('SELECT * FROM recurring_invoices ORDER BY active DESC, name').all() as TemplateRow[];
-  return rows.map((r) => toTemplate(db, r, today));
+  // Unpaged: one template per standing contract, so dozens, not thousands.
+  const rows = db.prepare('SELECT * FROM recurring_invoices ORDER BY active DESC, name, id').all() as TemplateRow[];
+  const facts = templateFacts(db, rows);
+  return rows.map((r) => toTemplate(r, today, facts.get(r.id)!));
 }
 
 export function getTemplate(db: Database.Database, id: number, today = todayIso()): RecurringTemplate {
-  return toTemplate(db, templateRow(db, id), today);
+  const row = templateRow(db, id);
+  return toTemplate(row, today, templateFacts(db, [row]).get(id)!);
 }
 
 export interface TemplateInput {
@@ -159,15 +196,20 @@ export function createTemplate(db: Database.Database, input: TemplateInput, acto
 }
 
 /**
- * Change a template. The start date is fixed once a period has been generated:
- * moving it would re-cut every period, and the history would no longer line up
- * with the drafts it produced.
+ * Change a template. The start date and the interval are fixed once a period
+ * has been generated: changing either would re-cut every period, so the next
+ * run would draft periods overlapping those already invoiced, and the history
+ * would no longer line up with the drafts it produced.
  */
 export function updateTemplate(db: Database.Database, id: number, input: TemplateInput): void {
   const row = templateRow(db, id);
   getCustomer(db, input.customerId);
-  if (input.startDate !== row.start_date && generatedPeriods(db, id).size > 0) {
+  const invoiced = generatedPeriods(db, id).size > 0;
+  if (input.startDate !== row.start_date && invoiced) {
     throw new DomainError(409, 'The start date cannot move once periods have been invoiced — end this one and start a new template');
+  }
+  if (input.interval !== row.interval && invoiced) {
+    throw new DomainError(409, 'The interval cannot change once periods have been invoiced — end this one and start a new template');
   }
   db.prepare(
     `UPDATE recurring_invoices SET name = ?, customer_id = ?, interval = ?, start_date = ?, end_date = ?, active = ?, draft = ? WHERE id = ?`,
@@ -198,7 +240,7 @@ export function generateDrafts(db: Database.Database, id: number, actor: string,
   const row = templateRow(db, id);
   const draft = JSON.parse(row.draft) as TemplateDraft;
   const created: GeneratedDraft[] = [];
-  for (const period of duePeriods(db, row, today).slice(0, MAX_CATCH_UP)) {
+  for (const period of duePeriods(row, today, generatedPeriods(db, id)).slice(0, MAX_CATCH_UP)) {
     db.transaction(() => {
       // Claim the period first: if someone else already has, the UNIQUE
       // constraint stops us before a second draft exists.

@@ -1,4 +1,5 @@
 import type { AuthConfig } from './auth.js';
+import { parseServiceCallers } from './callers.js';
 import { egressPolicyFromEnv, type EgressPolicy } from './egress.js';
 import { loadKey } from './crypto.js';
 import { oauthConfigFromEnv, type OAuthConfig } from './oauth.js';
@@ -14,6 +15,12 @@ export interface ServerConfig {
   /** 32-byte AES key for credential encryption (validated at load). */
   encryptionKey: Buffer;
   webhookSecret: string;
+  /**
+   * A provider's own webhook secret, from `WEBHOOK_SECRET_<PROVIDER>` — what
+   * Stripe and Shopify issue. A provider without one verifies with a key
+   * derived from `webhookSecret` under its name (`webhooks.ts`).
+   */
+  webhookSecrets: Record<string, string>;
   oauth: OAuthConfig;
   /** Public base URL used to build OAuth redirect URIs. */
   selfBaseUrl: string;
@@ -67,12 +74,20 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
-      serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token',
+      // Who may call with a machine token, and for what. Unset = the dev token
+      // with every scope, which parseServiceCallers refuses in production.
+      callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
     },
     // Fail fast if the key is malformed.
     encryptionKey: loadKey(env.INTEGRATION_ENCRYPTION_KEY ?? '0'.repeat(64)),
     webhookSecret: env.WEBHOOK_SECRET ?? 'dev-webhook-secret',
+    webhookSecrets: Object.fromEntries(
+      REGISTRY.flatMap((p) => {
+        const value = env[`WEBHOOK_SECRET_${p.key.toUpperCase()}`];
+        return value !== undefined && value.trim() !== '' ? [[p.key, value]] : [];
+      }),
+    ),
     oauth: oauthConfigFromEnv(env, REGISTRY.map((p) => p.key)),
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),

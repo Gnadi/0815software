@@ -8,7 +8,7 @@ import Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { BoardTask } from '../shared/types.js';
 
 /**
@@ -28,11 +28,11 @@ let anna: number;
 let bob: number;
 let project: number;
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@example.com');
-const BOB = as('edit', 'bob@example.com');
-const VIEWER = as('view', 'eve@example.com');
-const ADMIN = as('manage', 'admin');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let BOB = '';
+let VIEWER = '';
+let ADMIN = '';
 
 const post = (path: string, values: Record<string, unknown>, cookie = ADMIN) => request(app).post(path).set('Cookie', cookie).send(values);
 const put = (path: string, values: Record<string, unknown>, cookie = ADMIN) => request(app).put(path).set('Cookie', cookie).send(values);
@@ -52,6 +52,10 @@ const taskOn = async (id: number, cookie = ADMIN): Promise<BoardTask> => (await 
 beforeEach(async () => {
   db = openDb(':memory:');
   app = createApp({ db, auth });
+  ANNA = as('edit', 'anna@example.com');
+  BOB = as('edit', 'bob@example.com');
+  VIEWER = as('view', 'eve@example.com');
+  ADMIN = as('manage', 'admin');
   anna = (await post('/api/employees', { name: 'Anna', email: 'anna@example.com' }).expect(201)).body.id;
   bob = (await post('/api/employees', { name: 'Bob', email: 'bob@example.com' }).expect(201)).body.id;
   project = (await post('/api/projects', { name: 'Relaunch', client: 'Acme', rate_cents: 9000 }).expect(201)).body.id;

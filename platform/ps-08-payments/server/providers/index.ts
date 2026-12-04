@@ -4,8 +4,11 @@ export type FetchLike = (
   init: { method: string; headers: Record<string, string>; body: string },
 ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
+/** A provider that never answers must not hold a payment request open forever. */
+const PROVIDER_TIMEOUT_MS = 30_000;
+
 export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, init);
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
   return { ok: res.ok, status: res.status, json: () => res.json() };
 };
 

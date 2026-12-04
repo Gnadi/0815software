@@ -21,7 +21,7 @@ beforeEach(async () => {
   await seed(db);
   clock = Date.parse('2026-11-07T09:00:00Z');
   slept = [];
-  app = createApp({ db, session, now: () => clock, sleep: async (ms) => void slept.push(ms) });
+  app = createApp({ db, session, allowMockIdp: true, now: () => clock, sleep: async (ms) => void slept.push(ms) });
 });
 
 /** The code an authenticator app shows right now — `offset` steps away. */
@@ -308,12 +308,15 @@ describe('concurrent use of one code', () => {
     const { secret } = await enrol();
     const code = codeFor(secret);
     const [a, b] = await Promise.all([signIn({ otp: code }), signIn({ otp: code })]);
-    expect([a.status, b.status].sort()).toEqual([200, 401]);
+    // The loser is refused either as a replay (401) or, overlapping, by the one-attempt slot (429).
+    expect([a.status, b.status].filter((s) => s === 200)).toHaveLength(1);
+    expect([401, 429]).toContain([a.status, b.status].find((s) => s !== 200));
   });
 
   it('spends a recovery code once, however many logins race with it', async () => {
     const { codes } = await enrol();
     const [a, b] = await Promise.all([signIn({ otp: codes[0] }), signIn({ otp: codes[0] })]);
-    expect([a.status, b.status].sort()).toEqual([200, 401]);
+    expect([a.status, b.status].filter((s) => s === 200)).toHaveLength(1);
+    expect([401, 429]).toContain([a.status, b.status].find((s) => s !== 200));
   });
 });

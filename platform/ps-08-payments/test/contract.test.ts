@@ -8,6 +8,7 @@ import type { AuthConfig } from '../server/auth.js';
 // Drive the *real* client source against the *real* service over HTTP — the
 // one test that catches client↔service drift (see ps-02 contract test).
 import { PaymentsClient } from '../../clients/src/index.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -15,7 +16,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let server: Server;

@@ -177,19 +177,28 @@ one the API returns **401**.
 | `POST /api/logout`                | Clear the session.                                  |
 | `GET /api/me`                     | Current admin username.                             |
 | `GET /api/config`                 | Pipeline stages + activity types (the UI's source). |
-| `GET/POST /api/companies`         | List / create companies.                            |
+| `GET/POST /api/companies`         | List (`?search=`, paged) / create companies.        |
+| `GET /api/companies/options`      | Every company's `{id, name}`, whole — the form pickers. |
 | `GET/PUT/DELETE /api/companies/:id` | Detail (with contacts + deals) / update / delete. Delete → **409** if it has contacts or deals. |
-| `GET/POST /api/contacts`          | List (filter `?search=`, `?company_id=`) / create.  |
+| `GET/POST /api/contacts`          | List (filter `?search=`, `?company_id=`, paged) / create. |
 | `GET/PUT/DELETE /api/contacts/:id`  | Detail (with deals + activity timeline) / update / delete. |
-| `GET/POST /api/deals`             | List (filter `?stage=`, `?search=`) / create.       |
+| `GET/POST /api/deals`             | List (filter `?stage=`, `?search=`, paged) / create. |
 | `GET/PUT/DELETE /api/deals/:id`   | Detail (stage history + activities) / update / delete. |
 | `POST /api/deals/:id/stage`       | Move to `{ stage, note? }`.                         |
 | `POST /api/deals/:id/reopen`      | Reopen a terminal deal to `{ stage?, note? }`.      |
-| `GET/POST /api/activities`        | Full log / append an activity.                      |
+| `GET/POST /api/activities`        | The log, newest first (paged) / append an activity. |
 | `POST /api/activities/:id/done`   | Toggle a follow-up `{ done }`.                       |
-| `GET /api/followups`              | Open (or `?include_done=true`) follow-ups, overdue flagged. |
+| `GET /api/followups`              | Open (or `?include_done=true`) follow-ups, overdue flagged (paged; `overdue` counts all of them). |
 | `GET /api/metrics`                | Derived pipeline metrics (`?from=&to=` for win rate). |
 | `GET /api/deals.csv`              | CSV export of every deal.                           |
+
+Paged lists take `?limit=&offset=` and answer their rows under the usual
+key plus `total`, `limit` and `offset`: 50 rows by default, at most 200
+(**422** beyond, or for a negative or fractional value). `total` counts
+every row the filters match, and ties sort by id
+(`test/pagination.test.ts`). The board pages each stage's column; its
+counts and sums come from `/api/metrics`, over every deal. A company's
+detail carries its contacts and deals whole, and the CSV export every deal.
 
 Validation errors are **422** with a `details: [{ field, message }]`
 array; missing rows are **404**; lifecycle violations are **409**.
@@ -207,6 +216,7 @@ Copy `.env.example` to `.env` (every value has a local-dev default):
 | `SESSION_SECRET`   | `dev-secret-change-me`| HMAC secret for the session cookie.       |
 | `SESSION_TTL_HOURS`| `12`                  | Session lifetime.                         |
 | `COOKIE_SECURE`    | `false`               | Set `true` behind HTTPS.                  |
+| `BUSINESS_TIMEZONE`| `Europe/Berlin`       | Zone "today" is read in (follow-ups due / overdue); an unknown zone stops the start. |
 
 Auth is a single admin, exactly as in MOD-03/04/06: credentials from env
 vars, a stateless HMAC-signed session token in an `HttpOnly` cookie. No
@@ -304,7 +314,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a
@@ -323,7 +333,7 @@ outright. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
 
 ## Handing a deal to whatever quotes it
 
-`GET /api/deals/:id/transfer`, also behind `PLATFORM_SERVICE_TOKEN`, hands a
+`GET /api/deals/:id/transfer`, also behind `PEER_TOKEN`, hands a
 deal **still in play** to another module as a neutral document transfer
 (`shared/transfer.ts`, byte-identical in every module that speaks it). MOD-13
 Offers consumes it at `POST /api/offers/import-deal` and produces a draft quote;
@@ -342,6 +352,6 @@ Three things this module deliberately does *not* do on the way out:
 - **It changes nothing.** Exporting is a read. Where a deal sits in the pipeline
   is the salesperson's call, made in this module's own UI.
 
-With `PLATFORM_SERVICE_TOKEN` unset — the standalone default — the endpoint is
+With `PEER_TOKEN` unset — the standalone default — the endpoint is
 closed and a deal never leaves. See
 [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).

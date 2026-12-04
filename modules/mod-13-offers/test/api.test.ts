@@ -352,13 +352,28 @@ describe('revisions form an append-only supersession chain', () => {
     expect(twice.status).toBe(409);
   });
 
-  it('an accepted offer can be revised too (per the workflow)', async () => {
-    const draft = await createDraft();
-    const sent = await send(draft.id);
-    await request(app).post(`/api/offers/${sent.id}/accept`).set('Cookie', cookie).send({});
-    const res = await request(app).post(`/api/offers/${sent.id}/revise`).set('Cookie', cookie).send({});
-    expect(res.status).toBe(201);
-    expect((await detail(sent.id)).status).toBe('superseded');
+  it('a decided offer cannot be revised — its revision could be accepted and invoiced a second time', async () => {
+    for (const decision of ['accept', 'reject'] as const) {
+      const sent = await send((await createDraft()).id);
+      await request(app).post(`/api/offers/${sent.id}/${decision}`).set('Cookie', cookie).send({}).expect(200);
+      const res = await request(app).post(`/api/offers/${sent.id}/revise`).set('Cookie', cookie).send({});
+      expect(res.status).toBe(409);
+      expect((await detail(sent.id)).status).toBe(decision === 'accept' ? 'accepted' : 'rejected');
+    }
+  });
+
+  it('an expired offer can be revised, to send it again at a new date', async () => {
+    const saved = CLOCK;
+    try {
+      const sent = await send((await createDraft(undefined, { valid_until: '2026-07-25' })).id);
+      CLOCK = '2026-08-01';
+      expect((await detail(sent.id)).status).toBe('expired');
+      const res = await request(app).post(`/api/offers/${sent.id}/revise`).set('Cookie', cookie).send({});
+      expect(res.status).toBe(201);
+      expect((await detail(sent.id)).status).toBe('superseded');
+    } finally {
+      CLOCK = saved;
+    }
   });
 
   it('the seed contains a superseded → accepted revision chain', async () => {

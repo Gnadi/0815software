@@ -6,7 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { moduleSummary } from '../server/summary.js';
 import { noopPlatform, OfferFetchError, type AuditInfo } from '../server/platform.js';
 import { validateSummary } from '../shared/summary.js';
@@ -30,7 +30,7 @@ let app: Express;
 let offers: Record<string, unknown>;
 let audits: AuditInfo[];
 
-const as = (access: AccessLevel, actor = 'ada@example') => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor = 'ada@example') => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 
 beforeEach(() => {
   db = openDb(':memory:');

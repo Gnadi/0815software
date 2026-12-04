@@ -1,18 +1,19 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
+  principalOf,
   requireAuth,
   SERVICE_HEADER,
   sessionCookie,
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -36,6 +37,10 @@ export interface AppOptions {
 
 function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 export function createApp(opts: AppOptions): express.Express {
@@ -99,11 +104,10 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
-  // Record an event — service-token gated, so any module can emit.
+  // Record an event — a caller granted `events`.
   app.post('/api/events', (req, res) => {
-    const verdict = checkServiceToken(auth, req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
+    const admission = admitService(auth, req.headers[SERVICE_HEADER], 'events');
+    if (!admission.ok) fail(admission.status, admission.error);
     const b = body(req);
     const actor = reqText(b, 'actor', 200);
     const action = reqText(b, 'action', 200);
@@ -124,7 +128,11 @@ export function createApp(opts: AppOptions): express.Express {
         org: typeof b.org === 'string' ? b.org : null,
         before: b.before,
         after: b.after,
-        metadata: (b.metadata ?? {}) as Record<string, unknown>,
+        // `actor` is the person the module says it acted for — its word.
+        // Which module said so is ours: the token's principal, written over
+        // anything the body put under the same key, and sealed into the chain
+        // with the rest. A module can no longer file an event as another.
+        metadata: { ...(isPlainObject(b.metadata) ? b.metadata : {}), caller: admission.caller.principal },
         idempotency_key: idempotencyKey,
       },
       now(),
@@ -147,27 +155,57 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.get('/api/events', (req, res) => {
     const q = req.query;
-    const events = listEvents(db, {
+    const page = pageParams(q as Record<string, unknown>);
+    const result = listEvents(db, {
       actor: typeof q.actor === 'string' ? q.actor : undefined,
       resource: typeof q.resource === 'string' ? q.resource : undefined,
       action: typeof q.action === 'string' ? q.action : undefined,
       org: typeof q.org === 'string' ? q.org : undefined,
       since: typeof q.since === 'string' ? q.since : undefined,
-      limit: optionalInt(q as Record<string, unknown>, 'limit', 1, 1_000),
+      ...page,
     });
-    res.json({ events });
+    res.json(result);
   });
 
-  app.get('/api/verify', (_req, res) => {
-    res.json(verifyChain(db));
+  // Routine passes walk only what was appended since the last one that held.
+  // `?full=1` re-walks the whole live log — the only pass that catches an edit
+  // before that checkpoint — and is held to one a minute: it blocks the event
+  // loop for as long as the log is long.
+  let lastFullVerify = -Infinity;
+  app.get('/api/verify', (req, res) => {
+    const flag = (req.query as Record<string, unknown>).full;
+    const full = flag === '1' || flag === 'true';
+    if (full) {
+      const t = now();
+      if (t - lastFullVerify < 60_000) {
+        res.setHeader('Retry-After', String(Math.ceil((lastFullVerify + 60_000 - t) / 1000)));
+        res.status(429).json({ error: 'A full verification ran less than a minute ago' });
+        return;
+      }
+      lastFullVerify = t;
+    }
+    res.json(verifyChain(db, { full }));
   });
 
-  // Retention: prune events older than the configured window (body may
-  // override), advancing the chain anchor so verification still holds.
+  // Retention: prune events older than the configured window, advancing the
+  // chain anchor so verification still holds. The body may only LENGTHEN the
+  // window: RETENTION_DAYS is the operator's promise of how long the trail is
+  // kept, and an override below it (`0.00001` used to be accepted) deleted the
+  // whole log while /api/verify stayed green. RETENTION_DAYS=0 keeps every
+  // event, so then nothing may be pruned at all.
   app.post('/api/rotate', (req, res) => {
-    const override = Number(body(req).retention_days);
-    const days = Number.isFinite(override) && override > 0 ? override : retentionDays;
-    res.json(pruneForRetention(db, days, now()));
+    const raw = body(req).retention_days;
+    let days = retentionDays;
+    if (raw !== undefined && raw !== null) {
+      const refuse = (message: string): never =>
+        fail(422, 'Validation failed', [{ field: 'retention_days', message }]);
+      if (typeof raw !== 'number' || !Number.isInteger(raw) || raw < 1) refuse('must be a whole number of days, at least 1');
+      if (retentionDays === 0) refuse('retention is off (RETENTION_DAYS=0 keeps every event)');
+      if ((raw as number) < retentionDays) refuse(`must be at least the configured ${retentionDays}`);
+      days = raw as number;
+    }
+    // Filed under whoever asked: a shortened trail has to say who shortened it.
+    res.json(pruneForRetention(db, days, now(), principalOf(res)));
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

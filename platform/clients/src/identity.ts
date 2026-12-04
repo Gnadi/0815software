@@ -1,5 +1,5 @@
 import { BaseClient, ServiceError } from './http.js';
-import type { LoginResult, TokenVerdict } from './types.js';
+import type { LoginResult, PageInfo, PageQuery, TokenVerdict } from './types.js';
 
 /** Client for PS-01 Identity (default port 4001). */
 export class IdentityClient extends BaseClient {
@@ -9,6 +9,12 @@ export class IdentityClient extends BaseClient {
    * has one or must set one up; see `secondFactorRefusal`. `device` is what
    * the browser said about itself, so PS-01 can tell the person about a
    * sign-in from a device it has not seen before.
+   *
+   * The device's address also travels as `X-Client-IP`. PS-01 reads it only
+   * next to a valid `X-Service-Token` (sent when this client was built with
+   * one), and then limits failed logins per person instead of per module:
+   * every sign-in a module forwards comes from the module's one address, so
+   * without it one person's typos locked everyone out of that module.
    */
   login(
     orgSlug: string,
@@ -17,13 +23,18 @@ export class IdentityClient extends BaseClient {
     otp?: string,
     device?: { user_agent?: string; ip?: string },
   ): Promise<LoginResult> {
-    return this.apiPost<LoginResult>('/api/login', {
-      org_slug: orgSlug,
-      email,
-      password,
-      ...(otp ? { otp } : {}),
-      ...(device ? { device } : {}),
-    });
+    return this.request<LoginResult>(
+      'POST',
+      '/api/login',
+      {
+        org_slug: orgSlug,
+        email,
+        password,
+        ...(otp ? { otp } : {}),
+        ...(device ? { device } : {}),
+      },
+      device?.ip ? { 'X-Client-IP': device.ip } : undefined,
+    );
   }
 
   /** The cross-service contract: validate a session token and return its claims. */
@@ -36,8 +47,9 @@ export class IdentityClient extends BaseClient {
     return this.apiGet('/api/me');
   }
 
-  listUsers(): Promise<unknown[]> {
-    return this.apiGet('/api/users');
+  /** One page of the organization's people, oldest first. */
+  listUsers(page: PageQuery = {}): Promise<{ users: IdentityUser[] } & PageInfo> {
+    return this.users(page);
   }
 
   // ── The person's own account (identity token) ──────────────────────
@@ -79,8 +91,12 @@ export class IdentityClient extends BaseClient {
 
   // ── Administration (the caller's PS-01 permissions decide) ────────
 
-  users(): Promise<{ users: IdentityUser[] }> {
-    return this.apiGet('/api/users');
+  /** One page of the organization's people; `total` says how many there are. */
+  users(page: PageQuery = {}): Promise<{ users: IdentityUser[] } & PageInfo> {
+    const qs = new URLSearchParams();
+    if (page.limit !== undefined) qs.set('limit', String(page.limit));
+    if (page.offset !== undefined) qs.set('offset', String(page.offset));
+    return this.apiGet(`/api/users${qs.toString() ? `?${qs.toString()}` : ''}`);
   }
 
   resetUserMfa(userId: number): Promise<{ user: IdentityUser }> {

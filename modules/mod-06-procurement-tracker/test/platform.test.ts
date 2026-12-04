@@ -29,6 +29,21 @@ describe('PS-07 audit integration', () => {
     await new Promise((r) => setImmediate(r));
     expect(events.map((e) => e.action)).toContain('po.submitted');
   });
+  it('records approve and reject under the signed-in person, not a typed name', async () => {
+    const events: AuditInfo[] = [];
+    const app = appWith({ ...noopPlatform, async audit(info) { events.push(info); } });
+    const c = await cookie(app);
+    for (const kind of ['approvals', 'reject']) {
+      const po = await request(app).post('/api/pos').set('Cookie', c).send({ supplier_id: 1, lines: line });
+      await request(app).post(`/api/pos/${po.body.id}/submit`).set('Cookie', c).send({}).expect(200);
+      await request(app).post(`/api/pos/${po.body.id}/${kind}`).set('Cookie', c).send({ tier: 1, approver: 'Mallory' }).expect(kind === 'reject' ? 200 : 201);
+    }
+    await new Promise((r) => setImmediate(r));
+    expect(events.filter((e) => e.action !== 'po.submitted').map((e) => [e.action, e.actor, e.metadata])).toEqual([
+      ['po.approved', 'admin', { tier: 1 }],
+      ['po.rejected', 'admin', { tier: 1 }],
+    ]);
+  });
   it('is a no-op when unconfigured (standalone)', async () => {
     expect(buildPlatform({})).toBe(noopPlatform);
     const app = createApp({ db, auth });
@@ -113,7 +128,7 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test' }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 

@@ -2,8 +2,9 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { BoardTask, Milestone, ProjectProgress, TaskEvent, TaskStatus } from '../shared/types.js';
 import { TASK_STATUSES } from '../shared/types.js';
-import { mayMoveTask } from './ownership.js';
-import { DomainError, getProject, nowIso, TASK_SELECT, todayIso, toTask, type TaskStored } from './tracking.js';
+import { employeeOf, mayMoveTask, mayMoveTaskAs } from './ownership.js';
+import { DomainError, getProject, listProjects, nowIso, TASK_SELECT, todayIso, toTask, type TaskStored } from './tracking.js';
+import type { Project } from '../shared/types.js';
 
 /**
  * Planning — the projects and tasks time is booked against, as work to plan.
@@ -30,7 +31,10 @@ export interface Viewer {
   access: AccessLevel;
 }
 
-function toBoardTask(db: Database.Database, row: TaskStored & { project_name: string }, viewer: Viewer, today: string): BoardTask {
+/** The viewer's own employee id, looked up once for every card they see. */
+const viewerEmployee = (db: Database.Database, viewer: Viewer): number | null => employeeOf(db, viewer.actor);
+
+function toBoardTask(row: TaskStored & { project_name: string }, viewer: Viewer, me: number | null, today: string): BoardTask {
   const task = toTask(row);
   return {
     ...task,
@@ -38,7 +42,7 @@ function toBoardTask(db: Database.Database, row: TaskStored & { project_name: st
     overdue: task.due_date !== null && task.due_date < today && task.status !== 'done',
     over_estimate: task.estimate_minutes !== null && task.spent_minutes > task.estimate_minutes,
     remaining_minutes: task.estimate_minutes === null ? null : Math.max(0, task.estimate_minutes - task.spent_minutes),
-    can_move: task.active && mayMoveTask(db, viewer.actor, viewer.access, task.assignee_id),
+    can_move: task.active && mayMoveTaskAs(me, viewer.access, task.assignee_id),
   };
 }
 
@@ -56,17 +60,22 @@ function taskRow(db: Database.Database, id: number): TaskStored & { project_name
 }
 
 export function getBoardTask(db: Database.Database, id: number, viewer: Viewer, today = todayIso()): BoardTask {
-  return toBoardTask(db, taskRow(db, id), viewer, today);
+  return toBoardTask(taskRow(db, id), viewer, viewerEmployee(db, viewer), today);
 }
 
 export function listMilestones(db: Database.Database, projectId: number, today = todayIso()): Milestone[] {
+  return milestoneRows(db, projectId, today);
+}
+
+/** One project's milestones, or (null) every project's, in the same order. */
+function milestoneRows(db: Database.Database, projectId: number | null, today: string): Milestone[] {
   const rows = db
     .prepare(
       `SELECT m.*, COUNT(t.id) AS task_count, COALESCE(SUM(t.status = 'done'), 0) AS done_count
          FROM milestones m LEFT JOIN tasks t ON t.milestone_id = m.id AND t.active = 1
-        WHERE m.project_id = ? GROUP BY m.id ORDER BY m.due_date, m.id`,
+        ${projectId === null ? '' : 'WHERE m.project_id = ?'} GROUP BY m.id ORDER BY m.due_date, m.id`,
     )
-    .all(projectId) as (Omit<Milestone, 'reached' | 'late'> & { created_at: string })[];
+    .all(...(projectId === null ? [] : [projectId])) as (Omit<Milestone, 'reached' | 'late'> & { created_at: string })[];
   return rows.map(({ created_at: _created, ...m }) => {
     const reached = m.task_count > 0 && m.done_count === m.task_count;
     return { ...m, reached, late: !reached && m.due_date < today };
@@ -76,18 +85,22 @@ export function listMilestones(db: Database.Database, projectId: number, today =
 /** The board for one project: its tasks (active ones), milestones and progress. */
 export function board(db: Database.Database, projectId: number, viewer: Viewer, today = todayIso()) {
   getProject(db, projectId);
+  const me = viewerEmployee(db, viewer);
   const tasks = (db.prepare(`${BOARD_SELECT} WHERE t.project_id = ? AND t.active = 1 ${ORDER}`).all(projectId) as (TaskStored & {
     project_name: string;
-  })[]).map((r) => toBoardTask(db, r, viewer, today));
+  })[]).map((r) => toBoardTask(r, viewer, me, today));
   return { progress: progress(db, projectId, today), milestones: listMilestones(db, projectId, today), tasks };
 }
 
 export function progress(db: Database.Database, projectId: number, today = todayIso()): ProjectProgress {
   const project = getProject(db, projectId);
+  const spent = (db.prepare('SELECT COALESCE(SUM(minutes), 0) AS m FROM time_entries WHERE project_id = ?').get(projectId) as { m: number }).m;
+  return progressOf(project, spent, listMilestones(db, projectId, today), today);
+}
+
+function progressOf(project: Project, spent: number, milestones: Milestone[], today: string): ProjectProgress {
   const tasks = project.tasks.filter((t) => t.active);
   const counts = Object.fromEntries(TASK_STATUSES.map((s) => [s, tasks.filter((t) => t.status === s).length])) as Record<TaskStatus, number>;
-  const spent = (db.prepare('SELECT COALESCE(SUM(minutes), 0) AS m FROM time_entries WHERE project_id = ?').get(projectId) as { m: number }).m;
-  const milestones = listMilestones(db, projectId, today);
   const next = milestones.find((m) => !m.reached);
   return {
     project_id: project.id,
@@ -106,8 +119,15 @@ export function progress(db: Database.Database, projectId: number, today = today
 
 /** Every project with where it stands — the portfolio view. */
 export function portfolio(db: Database.Database, includeArchived: boolean, today = todayIso()): ProjectProgress[] {
-  const ids = db.prepare(`SELECT id FROM projects ${includeArchived ? '' : 'WHERE active = 1'} ORDER BY active DESC, name`).all() as { id: number }[];
-  return ids.map(({ id }) => progress(db, id, today));
+  // Bulk: the projects with their tasks, the hours and the milestones of all
+  // of them in one grouped query each — `progress` per project took five.
+  const projects = listProjects(db, includeArchived);
+  const spent = new Map(
+    (db.prepare('SELECT project_id, SUM(minutes) AS m FROM time_entries GROUP BY project_id').all() as { project_id: number; m: number }[]).map((r) => [r.project_id, r.m]),
+  );
+  const milestones = new Map<number, Milestone[]>();
+  for (const m of milestoneRows(db, null, today)) milestones.set(m.project_id, [...(milestones.get(m.project_id) ?? []), m]);
+  return projects.map((p) => progressOf(p, spent.get(p.id) ?? 0, milestones.get(p.id) ?? [], today));
 }
 
 /** The tasks assigned to one person, open ones first by due date. */
@@ -118,7 +138,8 @@ export function tasksOf(db: Database.Database, employeeId: number, viewer: Viewe
        ORDER BY t.status = 'done', t.due_date IS NULL, t.due_date, t.id`,
     )
     .all(employeeId) as (TaskStored & { project_name: string })[];
-  return rows.map((r) => toBoardTask(db, r, viewer, today));
+  const me = viewerEmployee(db, viewer);
+  return rows.map((r) => toBoardTask(r, viewer, me, today));
 }
 
 export interface PlanInput {

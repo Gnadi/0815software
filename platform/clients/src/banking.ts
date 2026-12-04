@@ -1,4 +1,5 @@
 import { BaseClient } from './http.js';
+import type { PageInfo, PageQuery } from './types.js';
 
 /**
  * Client for PS-12 Banking (default port 4012).
@@ -28,6 +29,9 @@ export class BankingClient extends BaseClient {
       btf: input.btf,
       payload_base64: input.payload.toString('base64'),
       idempotency_key: input.idempotencyKey,
+      // Omitted rather than sent empty: PS-12 then falls back to its own
+      // caller identity, which for a service token is no person at all.
+      ...(input.actor === undefined ? {} : { actor: input.actor }),
     });
   }
 
@@ -50,9 +54,9 @@ export class BankingClient extends BaseClient {
     return this.apiGet(`/api/orders/${encodeURIComponent(publicId)}`);
   }
 
-  listOrders(connection?: string): Promise<{ orders: BankOrder[] }> {
-    const query = connection === undefined ? '' : `?connection=${encodeURIComponent(connection)}`;
-    return this.apiGet(`/api/orders${query}`);
+  /** One page of orders, newest first; `total` counts every match. */
+  listOrders(opts: { connection?: string } & PageQuery = {}): Promise<{ orders: BankOrder[] } & PageInfo> {
+    return this.apiGet(`/api/orders${queryString(opts as Record<string, unknown>)}`);
   }
 
   /** The bank profiles the service knows — BTF conventions, no URLs. */
@@ -67,22 +71,20 @@ export class BankingClient extends BaseClient {
    * never drags megabytes of XML through a module that only wanted to know
    * whether anything arrived.
    */
-  listDownloads(opts: { connection?: string; kind?: DownloadKind } = {}): Promise<{ downloads: BankDownload[] }> {
-    const query = new URLSearchParams();
-    if (opts.connection !== undefined) query.set('connection', opts.connection);
-    if (opts.kind !== undefined) query.set('kind', opts.kind);
-    const suffix = query.toString();
-    return this.apiGet(`/api/downloads${suffix === '' ? '' : `?${suffix}`}`);
+  listDownloads(
+    opts: { connection?: string; kind?: DownloadKind } & PageQuery = {},
+  ): Promise<{ downloads: BankDownload[] } & PageInfo> {
+    return this.apiGet(`/api/downloads${queryString(opts as Record<string, unknown>)}`);
   }
 
   getDownload(publicId: string): Promise<BankDownloadDetail> {
     return this.apiGet(`/api/downloads/${encodeURIComponent(publicId)}`);
   }
 
-  /** The account statements the service has read into bookings. */
+  /** One page of the account statements the service has read into bookings. */
   listStatements(
-    opts: { connection?: string; account?: string; source?: BankStatement['source'] | 'any'; limit?: number } = {},
-  ): Promise<{ statements: BankStatement[] }> {
+    opts: { connection?: string; account?: string; source?: BankStatement['source'] | 'any' } & PageQuery = {},
+  ): Promise<{ statements: BankStatement[] } & PageInfo> {
     return this.apiGet(`/api/statements${queryString(opts as Record<string, unknown>)}`);
   }
 
@@ -113,7 +115,7 @@ export class BankingClient extends BaseClient {
    *   `source: 'report'` to see money arriving before end of day, or
    *   `source: 'any'` if you mean it.
    */
-  findEntries(query: EntryQuery = {}): Promise<{ entries: BankEntry[] }> {
+  findEntries(query: EntryQuery = {}): Promise<{ entries: BankEntry[] } & PageInfo> {
     return this.apiGet(
       `/api/entries${queryString({
         connection: query.connection,
@@ -129,6 +131,7 @@ export class BankingClient extends BaseClient {
         search: query.search,
         exclude_reversals: query.excludeReversals,
         limit: query.limit,
+        offset: query.offset,
       })}`,
     );
   }
@@ -222,6 +225,12 @@ export interface SubmitOrderInput {
   payload: Buffer;
   /** Stable per file — MOD-04 uses `payment-run:<MsgId>`. */
   idempotencyKey?: string;
+  /**
+   * The person who sent the file, for the order's event trail (at most 200
+   * characters, no control characters). A module calls with a service token,
+   * so without this PS-12 can only record "service" as having moved the money.
+   */
+  actor?: string;
 }
 
 /**
@@ -409,5 +418,7 @@ export interface EntryQuery {
   /** Substring of the remittance text or the counterparty name. */
   search?: string;
   excludeReversals?: boolean;
+  /** One page: 50 by default, 200 at most. Walk `offset` up to `total` for all. */
   limit?: number;
+  offset?: number;
 }

@@ -2,10 +2,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
-import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, parseCookies, readToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, parseCookies, readToken, type AuthConfig } from '../server/auth.js';
 import { createHandoff, isRedeemPath, TICKET_TTL_MS } from '../server/handoff.js';
+import { buildApp } from './fixture.js';
 
 /**
  * The shell handoff: how MOD-15 Workspace gets a signed-in view of this module
@@ -16,8 +16,8 @@ import { createHandoff, isRedeemPath, TICKET_TTL_MS } from '../server/handoff.js
  * what every standalone install runs and what the embed design promises.
  *
  * `server/handoff.ts` is byte-identical in every module that supports the
- * shell, and so is this suite apart from the module-relative paths it hands
- * off into — those necessarily differ, because they are each module's own.
+ * shell, and so is this suite; what building this module's app takes beyond
+ * the handoff options is in `test/fixture.ts`.
  */
 
 const auth: AuthConfig = {
@@ -36,7 +36,7 @@ let db: Database.Database;
  * ONE app per test, deliberately.
  *
  * Unredeemed tickets live in the process that minted them, so a second
- * `createApp` is a second module as far as a ticket is concerned. That is the
+ * `buildApp` is a second module as far as a ticket is concerned. That is the
  * right behaviour — a ticket is a baton, not a credential, and nothing should
  * persist it — but it means a helper that built a fresh app per request would
  * be testing two modules instead of one.
@@ -44,7 +44,7 @@ let db: Database.Database;
 let shell: Express;
 
 function build(overrides: { serviceToken?: string; shellOrigins?: string[] } = {}): Express {
-  return createApp({
+  return buildApp({
     db,
     auth,
     serviceToken: SERVICE_TOKEN,
@@ -82,8 +82,8 @@ describe('the standalone default', () => {
 
   it('closes the routes when the stack has no machine token', async () => {
     const untokened = build({ serviceToken: undefined });
-    await request(untokened).post('/api/session/handoff').send({ actor: 'ada@example' }).expect(401);
-    await request(untokened).post('/api/session/issue').send({ actor: 'ada@example' }).expect(401);
+    await request(untokened).post('/api/session/handoff').send({ actor: 'ada@example', access: 'edit' }).expect(401);
+    await request(untokened).post('/api/session/issue').send({ actor: 'ada@example', access: 'edit' }).expect(401);
   });
 });
 
@@ -92,12 +92,12 @@ describe('POST /api/session/handoff', () => {
     const login = await request(shell).post('/api/login').send({ username: 'admin', password: 'test-password' });
     const cookie = login.headers['set-cookie']![0]!.split(';')[0]!;
 
-    await request(shell).post('/api/session/handoff').send({ actor: 'ada@example' }).expect(401);
-    await request(shell).post('/api/session/handoff').set('Cookie', cookie).send({ actor: 'ada@example' }).expect(401);
+    await request(shell).post('/api/session/handoff').send({ actor: 'ada@example', access: 'edit' }).expect(401);
+    await request(shell).post('/api/session/handoff').set('Cookie', cookie).send({ actor: 'ada@example', access: 'edit' }).expect(401);
     await request(shell)
       .post('/api/session/handoff')
       .set('X-Service-Token', 'wrong')
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'edit' })
       .expect(401);
   });
 
@@ -105,7 +105,7 @@ describe('POST /api/session/handoff', () => {
     const res = await request(shell)
       .post('/api/session/handoff')
       .set('X-Service-Token', SERVICE_TOKEN)
-      .send({ actor: 'ada@example', path: '/?view=x' })
+      .send({ actor: 'ada@example', path: '/?view=x', access: 'edit' })
       .expect(200);
 
     expect(res.body.redeem_path).toMatch(/^\/session\/handoff\?ticket=/);
@@ -117,13 +117,25 @@ describe('POST /api/session/handoff', () => {
       request(shell).post('/api/session/handoff').set('X-Service-Token', SERVICE_TOKEN).send(payload);
 
     await post({}).expect(422);
-    await post({ actor: '   ' }).expect(422);
+    await post({ actor: '   ', access: 'edit' }).expect(422);
     // Each of these would be an open redirect if the destination were merely
     // passed through to res.redirect. It is signed INTO the ticket instead, so
     // this check is the only place it can be rejected — and it must be.
-    await post({ actor: 'ada@example', path: 'https://evil.example' }).expect(422);
-    await post({ actor: 'ada@example', path: '//evil.example' }).expect(422);
-    await post({ actor: 'ada@example', path: 'offers' }).expect(422);
+    await post({ actor: 'ada@example', path: 'https://evil.example', access: 'edit' }).expect(422);
+    await post({ actor: 'ada@example', path: '//evil.example', access: 'edit' }).expect(422);
+    await post({ actor: 'ada@example', path: 'offers', access: 'edit' }).expect(422);
+  });
+
+  it('refuses a ticket that names no level, or one that is not a level', async () => {
+    // A missing level used to mean `manage`: a shell that forgot the field
+    // handed out the highest level to everyone it framed.
+    const post = (payload: unknown) =>
+      request(shell).post('/api/session/handoff').set('X-Service-Token', SERVICE_TOKEN).send(payload);
+    for (const access of [undefined, null, '', 'admin', 'MANAGE']) {
+      const res = await post({ actor: 'ada@example', access }).expect(422);
+      expect(res.body.error).toMatch(/access/);
+    }
+    await request(shell).post('/api/session/issue').set('X-Service-Token', SERVICE_TOKEN).send({ actor: 'ada@example' }).expect(422);
   });
 });
 
@@ -132,7 +144,7 @@ describe('GET /session/handoff', () => {
     const res = await request(shell)
       .post('/api/session/handoff')
       .set('X-Service-Token', SERVICE_TOKEN)
-      .send({ actor, path })
+      .send({ actor, path, access: 'edit' })
       .expect(200);
     return res.body.redeem_path as string;
   }
@@ -145,7 +157,7 @@ describe('GET /session/handoff', () => {
     const token = parseCookies(res.headers['set-cookie']![0]!.replace(/;/g, ';'))[COOKIE_NAME];
     // The session is a NORMAL session of this module, carrying the identity
     // the shell asserted — which is what makes the audit trail name a person.
-    expect(readToken(auth, decodeURIComponent(token!))).toEqual({ actor: 'ada@example', access: 'manage' });
+    expect(await openSessions(db, auth).read(decodeURIComponent(token!))).toMatchObject({ actor: 'ada@example', access: 'edit' });
   });
 
   it('is single use — a replayed ticket buys nothing', async () => {
@@ -184,11 +196,11 @@ describe('POST /api/session/issue', () => {
     const res = await request(shell)
       .post('/api/session/issue')
       .set('X-Service-Token', SERVICE_TOKEN)
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'edit' })
       .expect(200);
 
     expect(res.body.cookie_name).toBe(COOKIE_NAME);
-    expect(readToken(auth, res.body.token)).toEqual({ actor: 'ada@example', access: 'manage' });
+    expect(await openSessions(db, auth).read(res.body.token)).toMatchObject({ actor: 'ada@example', access: 'edit' });
 
     // The point of the endpoint: the shell replays it as a Cookie header and
     // this module's ordinary session-guarded API answers.
@@ -197,68 +209,84 @@ describe('POST /api/session/issue', () => {
     // "authenticated / not authenticated" rather than by reading a field out
     // of the body: this file is byte-identical across every module that
     // supports the shell, and /api/logout is the one guarded route all of them
-    // have. WHO the session belongs to is pinned by `readToken` just above.
+    // have. WHO the session belongs to is pinned by reading the session just above.
     await request(shell).post('/api/logout').expect(401);
     await request(shell)
       .post('/api/logout')
       .set('Cookie', `${res.body.cookie_name}=${res.body.token}`)
       .expect(200);
+    // Signing out ended the session itself, not just the cookie: replayed, it is refused.
+    await request(shell)
+      .post('/api/logout')
+      .set('Cookie', `${res.body.cookie_name}=${res.body.token}`)
+      .expect(401);
+  });
+
+  it('is ended by the shell’s sign-out, not only cleared from the browser', async () => {
+    const res = await request(shell)
+      .post('/api/session/issue')
+      .set('X-Service-Token', SERVICE_TOKEN)
+      .send({ actor: 'ada@example', access: 'view' })
+      .expect(200);
+    const cookie = `${res.body.cookie_name}=${res.body.token}`;
+    await request(shell).get('/session/logout').set('Sec-Fetch-Site', 'same-site').set('Cookie', cookie).expect(200);
+    await request(shell).post('/api/logout').set('Cookie', cookie).expect(401);
   });
 
   it('requires the machine token', async () => {
-    await request(shell).post('/api/session/issue').send({ actor: 'ada@example' }).expect(401);
+    await request(shell).post('/api/session/issue').send({ actor: 'ada@example', access: 'edit' }).expect(401);
     await request(shell)
       .post('/api/session/issue')
       .set('X-Service-Token', 'wrong')
-      .send({ actor: 'ada@example' })
+      .send({ actor: 'ada@example', access: 'edit' })
       .expect(401);
   });
 });
 
 describe('the ticket itself', () => {
   it('expires, and an expired ticket is refused even before it is spent', () => {
-    const handoff = createHandoff(auth);
+    const handoff = createHandoff(openSessions(db, auth));
     const at = 1_000_000;
-    const { redeem_path } = handoff.issue('ada@example', '/', at);
+    const { redeem_path } = handoff.issue('ada@example', '/', at, 'edit');
     const ticket = ticketOf(redeem_path);
 
     expect(handoff.redeem(ticket, at + TICKET_TTL_MS - 1).ok).toBe(true);
 
-    const second = createHandoff(auth);
-    const later = second.issue('ada@example', '/', at);
+    const second = createHandoff(openSessions(db, auth));
+    const later = second.issue('ada@example', '/', at, 'edit');
     expect(second.redeem(ticketOf(later.redeem_path), at + TICKET_TTL_MS)).toEqual({ ok: false, reason: 'expired' });
   });
 
   it('is bound to the issuing module’s secret, so a peer’s ticket is not redeemable here', () => {
-    const mine = createHandoff(auth);
-    const peer = createHandoff({ ...auth, secret: 'a-different-modules-secret' });
-    const { redeem_path } = peer.issue('ada@example', '/');
+    const mine = createHandoff(openSessions(db, auth));
+    const peer = createHandoff(openSessions(db, { ...auth, secret: 'a-different-modules-secret' }));
+    const { redeem_path } = peer.issue('ada@example', '/', Date.now(), 'edit');
     expect(mine.redeem(ticketOf(redeem_path))).toEqual({ ok: false, reason: 'malformed' });
   });
 
   it('is not a session token, and a session token is not a ticket', () => {
-    const handoff = createHandoff(auth);
-    const { token } = handoff.issueSession('ada@example');
+    const handoff = createHandoff(openSessions(db, auth));
+    const { token } = handoff.issueSession('ada@example', Date.now(), 'edit');
     // Domain separation: the two are signed over different prefixes, so
     // neither verifier accepts the other's output.
     expect(handoff.redeem(token).ok).toBe(false);
 
-    const { redeem_path } = handoff.issue('ada@example', '/');
+    const { redeem_path } = handoff.issue('ada@example', '/', Date.now(), 'edit');
     expect(readToken(auth, ticketOf(redeem_path))).toBeNull();
   });
 
   it('forgets a ticket once it is redeemed, so live tickets stay bounded', () => {
-    const handoff = createHandoff(auth);
-    const paths = Array.from({ length: 5 }, () => handoff.issue('ada@example', '/').redeem_path);
+    const handoff = createHandoff(openSessions(db, auth));
+    const paths = Array.from({ length: 5 }, () => handoff.issue('ada@example', '/', Date.now(), 'edit').redeem_path);
     expect(handoff.liveTickets()).toBe(5);
     for (const path of paths) expect(handoff.redeem(ticketOf(path)).ok).toBe(true);
     expect(handoff.liveTickets()).toBe(0);
   });
 
   it('refuses to mint one for an empty actor or a destination it cannot sign', () => {
-    const handoff = createHandoff(auth);
-    expect(() => handoff.issue('', '/')).toThrow(/actor/);
-    expect(() => handoff.issue('ada@example', 'https://evil.example')).toThrow(/module-relative/);
+    const handoff = createHandoff(openSessions(db, auth));
+    expect(() => handoff.issue('', '/', Date.now(), 'edit')).toThrow(/actor/);
+    expect(() => handoff.issue('ada@example', 'https://evil.example', Date.now(), 'edit')).toThrow(/module-relative/);
   });
 });
 
@@ -305,8 +333,8 @@ describe('isRedeemPath', () => {
   });
 
   it('refuses to mint a ticket for one, so it can never reach a Location header', () => {
-    const handoff = createHandoff(auth);
-    expect(() => handoff.issue('ada@example', '/\\evil.example')).toThrow(/module-relative/);
-    expect(() => handoff.issue('ada@example', '/\t/evil.example')).toThrow(/module-relative/);
+    const handoff = createHandoff(openSessions(db, auth));
+    expect(() => handoff.issue('ada@example', '/\\evil.example', Date.now(), 'edit')).toThrow(/module-relative/);
+    expect(() => handoff.issue('ada@example', '/\t/evil.example', Date.now(), 'edit')).toThrow(/module-relative/);
   });
 });

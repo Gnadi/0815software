@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { DomainError, fail, failValidation } from './errors.js';
+import { DomainError, fail, failValidation, PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT } from './errors.js';
 import type {
   FieldError,
   MatchedOn,
@@ -127,7 +127,11 @@ export function cleanInput(body: Record<string, unknown>, { requireName = true }
   }
 
   const email = normalizeEmail(body.email);
-  if (email !== null && !EMAIL_RE.test(email)) errors.push({ field: 'email', message: 'must be a valid email' });
+  // Length first: EMAIL_RE backtracks quadratically on a long run of dots, and
+  // the body limit lets a single request carry hundreds of kilobytes of them.
+  // 320 is the most an address can be (64 local part + @ + 255 domain).
+  if (email !== null && email.length > 320) errors.push({ field: 'email', message: 'must be at most 320 characters' });
+  else if (email !== null && !EMAIL_RE.test(email)) errors.push({ field: 'email', message: 'must be a valid email' });
 
   const result: CleanInput = {
     name,
@@ -203,9 +207,14 @@ export interface ListFilter {
   kind?: PartyKind;
   includeArchived?: boolean;
   limit?: number;
+  offset?: number;
 }
 
-export function listParties(db: Database.Database, filter: ListFilter = {}): Party[] {
+/** One page of parties by name, and how many match the filter in all. */
+export function listParties(
+  db: Database.Database,
+  filter: ListFilter = {},
+): { parties: Party[]; total: number; limit: number; offset: number } {
   const where: string[] = ['merged_into IS NULL'];
   const params: unknown[] = [];
   if (!filter.includeArchived) where.push('archived_at IS NULL');
@@ -225,9 +234,14 @@ export function listParties(db: Database.Database, filter: ListFilter = {}): Par
   // Clamp defensively: a caller inside the process may pass a limit the route
   // validator never saw, and NaN slips through `Math.min`/`Math.max` unchanged
   // to reach SQLite as an unbindable parameter.
-  const limit = Number.isInteger(filter.limit) ? Math.min(Math.max(filter.limit as number, 1), 500) : 100;
-  const sql = `SELECT * FROM parties ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY name COLLATE NOCASE, id LIMIT ?`;
-  return (db.prepare(sql).all(...params, limit) as PartyRow[]).map(toParty);
+  const limit = Number.isInteger(filter.limit) ? Math.min(Math.max(filter.limit as number, 1), PAGE_MAX_LIMIT) : PAGE_DEFAULT_LIMIT;
+  const offset = Number.isInteger(filter.offset) ? Math.max(0, filter.offset as number) : 0;
+  const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const rows = db
+    .prepare(`SELECT * FROM parties ${clause} ORDER BY name COLLATE NOCASE, id LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset) as PartyRow[];
+  const { n } = db.prepare(`SELECT COUNT(*) AS n FROM parties ${clause}`).get(...params) as { n: number };
+  return { parties: rows.map(toParty), total: n, limit, offset };
 }
 
 export function createParty(db: Database.Database, input: CleanInput, at = nowIso()): Party {

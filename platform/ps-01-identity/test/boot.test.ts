@@ -130,12 +130,39 @@ describe('the production boot guard refuses an unusable secret', () => {
     const res = await boot({ NODE_ENV: 'production', SESSION_SECRET: 'change-me', PORT }, false);
     expect(res.stderr).toMatch(/openssl rand -hex 32/);
   }, 40_000);
+
+  it('refuses the mock IdP, even with every secret real', async () => {
+    const res = await boot(
+      {
+        NODE_ENV: 'production',
+        SESSION_SECRET: 'a'.repeat(64),
+        SERVICE_CALLERS: `mod-04-invoice-billing:${'c'.repeat(64)}:directory`,
+        OAUTH_MOCK: 'true',
+        PORT: String(await freePort()),
+      },
+      false,
+    );
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toMatch(/refusing to start in production with OAUTH_MOCK=true/);
+  }, 40_000);
 });
 
 describe('a correctly configured boot', () => {
-  it('refuses to start in production with the shipped service token', async () => {
-    const res = await boot({ NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), PORT: String(await freePort()) }, false);
-    expect(res.stderr).toMatch(/still set to a shipped default: SERVICE_TOKEN/);
+  it('refuses to start in production accepting the shipped dev service token', async () => {
+    const res = await boot(
+      { NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), SERVICE_CALLERS: 'mod-04-invoice-billing:dev-service-token:directory', PORT: String(await freePort()) },
+      false,
+    );
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toMatch(/uses the shipped dev token in production/);
+  });
+
+  it('refuses to start in production presenting the shipped dev token to PS-03', async () => {
+    const res = await boot(
+      { NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), NOTIFICATION_URL: 'http://ps03:4003', PORT: String(await freePort()) },
+      false,
+    );
+    expect(res.stderr).toMatch(/still set to a shipped default: PLATFORM_SERVICE_TOKEN/);
   });
 
   it('starts, serves, and refuses an anonymous request', async () => {
@@ -144,8 +171,7 @@ describe('a correctly configured boot', () => {
       {
         NODE_ENV: 'production',
         SESSION_SECRET: 'a'.repeat(64),
-        SERVICE_TOKEN: 'c'.repeat(64),
-        OAUTH_ALLOW_MOCK: 'false',
+        SERVICE_CALLERS: `mod-04-invoice-billing:${'c'.repeat(64)}:directory`,
         PORT: String(port),
       },
       true,
@@ -165,8 +191,8 @@ describe('a correctly configured boot', () => {
   }, 40_000);
 
   it('warns out loud when the offline mock IdP is left enabled', async () => {
-    // Development posture: no NODE_ENV, so the mock is on and the guard is off.
-    const res = await boot({ SESSION_SECRET: 'b'.repeat(64), PORT: String(await freePort()) }, true);
+    // Development posture: asked for by name, and no NODE_ENV, so the guard is off.
+    const res = await boot({ SESSION_SECRET: 'b'.repeat(64), OAUTH_MOCK: 'true', PORT: String(await freePort()) }, true);
     expect(res.stderr).toMatch(/mock IdP is enabled/);
     expect(res.stderr).toMatch(/without any credential/);
   }, 40_000);

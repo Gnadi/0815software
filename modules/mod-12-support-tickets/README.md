@@ -268,9 +268,12 @@ Body:    { "from": "...", "subject": "...", "body": "...",
 ```
 
 - Missing secret header → **401**. Wrong secret → **403**.
-- `in_reply_to` matches a ticket that is **not closed** → the body is
-  appended as a **public** comment (reopening it if resolved), returns
-  `{ ref, action: "appended" }`.
+- `in_reply_to` matches a ticket that is **not closed** → from the
+  requester's address, the body is appended as a **public** comment
+  (reopening it if resolved), returns `{ ref, action: "appended" }`. From
+  anyone else — a reference is easy to guess — it is kept as an
+  **internal** note that neither reaches the status page nor reopens,
+  returns `{ ref, action: "noted" }`: the mailbox poller's rule.
 - Otherwise (no match, unknown ref, or a closed ticket) → a **new** ticket
   is opened at `normal` priority, returns `{ ref, action: "created" }`.
 - `attachments` (optional) — files, as on the web form.
@@ -407,7 +410,7 @@ Agent (require `mod12_session` cookie — else **401**):
 | `GET`  | `/api/config` | workflow + SLA policy (session probe) |
 | `GET`  | `/api/agents` | seeded roster |
 | `GET`  | `/api/dashboard` | derived SLA counts |
-| `GET`  | `/api/tickets?status=&priority=&assignee=&search=` | queue |
+| `GET`  | `/api/tickets?status=&priority=&assignee=&search=&limit=&offset=` | queue, one page: `{ tickets, total, limit, offset }` |
 | `GET`  | `/api/tickets/:ref` | detail + full timeline + `allowed_transitions` |
 | `POST` | `/api/tickets/:ref/status` | `{ to }` — illegal → 422 |
 | `POST` | `/api/tickets/:ref/priority` | `{ priority }` |
@@ -424,6 +427,14 @@ Agent (require `mod12_session` cookie — else **401**):
 
 Errors are `{ error, details? }`. Validation failures are **422** with a
 `details: [{ field, message }]` array.
+
+The queue is paged: `limit` defaults to 50, at most 200, `offset` from 0, and
+`total` counts every ticket the filters match. Out-of-range or non-integer
+values are a 422. Status, priority and assignee are folded from the timeline,
+so the filters derive them in SQL — the last event of each kind — before the
+page is cut; `test/paging.test.ts` holds that fold to `deriveState`. Agents,
+canned responses and SLA policy versions stay whole: short lists the office
+keeps.
 
 ---
 
@@ -568,7 +579,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

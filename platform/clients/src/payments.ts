@@ -1,5 +1,5 @@
 import { BaseClient } from './http.js';
-import type { CreateIntentInput, LedgerEntry, PaymentIntent } from './types.js';
+import type { CreateIntentInput, LedgerEntry, PageInfo, PageQuery, PaymentIntent } from './types.js';
 
 /** Client for PS-08 Payments (default port 4008). */
 export class PaymentsClient extends BaseClient {
@@ -29,7 +29,20 @@ export class PaymentsClient extends BaseClient {
     return this.apiPost<PaymentIntent>(`/api/intents/${encodeURIComponent(String(id))}/refund`, body);
   }
 
-  ledger(): Promise<{ ledger: LedgerEntry[] }> {
-    return this.apiGet('/api/ledger');
+  /** One page of intents, newest first, status folded. */
+  listIntents(page: PageQuery = {}): Promise<{ intents: PaymentIntent[] } & PageInfo> {
+    return this.apiGet(`/api/intents${pageSuffix(page)}`);
   }
+
+  /** One page of the reconciliation ledger, newest first. */
+  ledger(page: PageQuery = {}): Promise<{ ledger: LedgerEntry[] } & PageInfo> {
+    return this.apiGet(`/api/ledger${pageSuffix(page)}`);
+  }
+}
+
+function pageSuffix(page: PageQuery): string {
+  const qs = new URLSearchParams();
+  if (page.limit !== undefined) qs.set('limit', String(page.limit));
+  if (page.offset !== undefined) qs.set('offset', String(page.offset));
+  return qs.toString() ? `?${qs.toString()}` : '';
 }

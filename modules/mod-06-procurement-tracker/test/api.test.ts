@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import type { AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { requiredTiers } from '../server/approval-config.js';
 import { EXPORT_PROFILES } from '../server/export-profiles.js';
 import { computeTotalCents } from '../shared/money.js';
@@ -224,18 +224,61 @@ describe('approval order is strictly enforced', () => {
     expect((await approve(po.id, 1)).status).toBe(409);
   });
 
-  it('requires an approver name', async () => {
+  it('records the signed-in person as approver — a name in the body is ignored', async () => {
     const po = await submitted(50_000);
     const res = await request(app)
       .post(`/api/pos/${po.id}/approvals`)
       .set('Cookie', cookie)
-      .send({ tier: 1 });
-    expect(res.status).toBe(422);
+      .send({ tier: 1, approver: 'Somebody Else' });
+    expect(res.status).toBe(201);
+    expect((res.body as PoDetail).approvals.map((a) => a.approver)).toEqual(['admin']);
   });
 
   it('cannot approve a draft (409)', async () => {
     const po = await createPo(linesTotalling(50_000));
     expect((await approve(po.id, 1)).status).toBe(409);
+  });
+});
+
+describe('four eyes: approvals by PS-01 identities', () => {
+  const as = (actor: string, access: 'edit' | 'manage' = 'manage') =>
+    `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+
+  async function submittedBy(actor: string, totalCents: number): Promise<PoDetail> {
+    const po = await createPo(linesTotalling(totalCents));
+    const res = await request(app).post(`/api/pos/${po.id}/submit`).set('Cookie', as(actor, 'edit')).send({});
+    expect(res.status).toBe(200);
+    return res.body as PoDetail;
+  }
+  const decide = (poId: number, tier: number, actor: string, kind: 'approvals' | 'reject' = 'approvals') =>
+    request(app).post(`/api/pos/${poId}/${kind}`).set('Cookie', as(actor)).send({ tier, approver: 'Typed Name' });
+
+  it('refuses the submitter approving their own purchase order (409)', async () => {
+    const po = await submittedBy('ada@acme.test', 50_000);
+    const own = await decide(po.id, 1, 'ADA@acme.test');
+    expect(own.status).toBe(409);
+    expect(own.body.error).toMatch(/nobody approves their own/);
+    expect((await decide(po.id, 1, 'bob@acme.test')).status).toBe(201);
+  });
+
+  it('refuses one person approving a second tier of one submission (409)', async () => {
+    const po = await submittedBy('ada@acme.test', 500_000); // tiers 1+2
+    expect((await decide(po.id, 1, 'bob@acme.test')).status).toBe(201);
+    const second = await decide(po.id, 2, 'bob@acme.test');
+    expect(second.status).toBe(409);
+    expect(second.body.error).toMatch(/already approved tier 1/);
+    const ok = await decide(po.id, 2, 'cy@acme.test');
+    expect(ok.status).toBe(201);
+    const after = ok.body as PoDetail;
+    expect(after.status).toBe('approved');
+    expect(after.approvals.map((a) => a.approver)).toEqual(['bob@acme.test', 'cy@acme.test']);
+  });
+
+  it('lets the submitter stop their own PO by rejecting it, recorded under their name', async () => {
+    const po = await submittedBy('ada@acme.test', 50_000);
+    const res = await decide(po.id, 1, 'ada@acme.test', 'reject');
+    expect(res.status).toBe(200);
+    expect((res.body as PoDetail).approvals.map((a) => [a.decision, a.approver])).toEqual([['rejected', 'ada@acme.test']]);
   });
 });
 

@@ -5,7 +5,7 @@ import type {
   ApplicationStatus,
 } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { eurosToCents, fmtDate, fmtDateTime, fmtEur, centsToInput } from '../format';
+import { eurosToCents, fmtDate, fmtDateTime, fmtEur, centsToInput, localToday } from '../format';
 import { DeadlineBadge, StatusBadge } from './Badges';
 import { Can, useCan } from '../access';
 
@@ -32,7 +32,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
   const [showApprove, setShowApprove] = useState(false);
   // Whether an obligation is done stays visible; only an editor may tick it.
   const canEdit = useCan();
-  const [tranche, setTranche] = useState({ on: fmtDate(new Date().toISOString()), amount: '', reference: '', note: '' });
+  const [tranche, setTranche] = useState({ on: localToday(), amount: '', reference: '', note: '' });
   const [obligation, setObligation] = useState({ title: '', due: '' });
 
   const load = useCallback(async () => {
@@ -103,7 +103,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
           note: tranche.note || null,
         }),
       );
-      setTranche({ on: fmtDate(new Date().toISOString()), amount: '', reference: '', note: '' });
+      setTranche({ on: localToday(), amount: '', reference: '', note: '' });
     } catch {
       /* error already surfaced (e.g. over-disbursement 422) */
     }

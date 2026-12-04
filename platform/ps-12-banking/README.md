@@ -225,8 +225,25 @@ would file a refused payment under one that reads as success.
 
 The service is payload-agnostic — a caller hands over bytes, a BTF and a key.
 But "at most once" needs the file's identity and "ceilings hold" needs its
-amount, and both live inside it. So when the BTF says `pain.001`, exactly four
-things are read: `MsgId`, `NbOfTxs`, `CtrlSum`, currency. Everything else stays
+amount, and both live inside it. So when the BTF says `pain.001` or
+`pain.008`, exactly four things are read: `MsgId`, the transaction count, the
+total, currency. The count and the total are **counted and added from the
+transactions** — `CdtTrfTxInf/Amt/InstdAmt` in a credit transfer,
+`DrctDbtTxInf/InstdAmt` in a direct debit (digit by digit, no floats) — never
+taken from `NbOfTxs` or `CtrlSum`, which are the file's claims about itself. A
+file whose group header, or any payment block, states a count or sum its
+transactions do not add up to is refused with a 422, and the ceilings are held
+against the counted figures (`test/orders.test.ts`, "ceilings are held against
+the transactions" and "a direct debit file is read and held to the ceilings";
+the pain.008 fixture validates against the vendored Austrian schema).
+
+**A direct debit file shares the connection's ceilings with a transfer file** —
+`max_amount_minor` and `max_transfers` bound every signed file, whichever way
+the money flows. Collected money comes in, but the signature still authorises
+it, and a leaked module token drawing an unbounded sum from the creditor's
+customers costs returns, eight weeks of refund claims and the creditor
+identifier's standing. There is one limit per connection, not one per direction.
+Everything else stays
 opaque and falls back to the SHA-256 of the bytes, which is a perfectly good
 answer to "have I sent this before?". Nothing is ever rewritten: the bytes that
 get signed are the bytes the caller supplied.
@@ -258,13 +275,27 @@ POST /api/connections/:key/ini · /hia · /hpb
 GET  /api/connections/:key/ini-letter.pdf          digests to sign and post
 POST /api/connections/:key/verify-bank-keys        → ready
 POST /api/connections/:key/suspend · /resume · /clear-failure
-POST /api/orders            {connection, btf?, payload_base64, idempotency_key}
+POST /api/orders            {connection, btf?, payload_base64, idempotency_key, actor?}
                             ?validate=1 → a dry run that signs nothing
+                            actor: the person a SERVICE-TOKEN caller acts for;
+                            stored on the order and its events instead of
+                            `service` (a session is always its own user)
 GET  /api/orders[/:public_id]                      folded status + events
 POST /api/connections/:key/fetch                   fetch one BTF now
 GET  /api/downloads[/:public_id][/content]         what the bank sent
 POST /api/tick                                     fetch + reconcile
 ```
+
+**Lists page.** `GET /api/orders`, `/api/downloads`, `/api/statements`,
+`/api/entries` and `/api/exchanges` take `?limit=` (default 50, max 200 — 422
+above, or for a negative or fractional value) and `?offset=`, and answer the
+list beside `total`, `limit` and `offset`: `{ orders, total, limit, offset }`.
+Filters apply before the page is cut, so `total` counts every match — a
+matcher that must see every booking walks the pages until it has `total`.
+Orders and downloads come newest first, bookings by booking date then id, so
+pages never overlap. Connections stay whole: they are configuration, a
+handful per stack. So do one order's exchanges
+(`/api/orders/:public_id/exchanges`), bounded by that order's own life.
 
 `platform/clients` exports `BankingClient`, so a module that can produce an ISO
 20022 file reaches the bank in three lines: add `BANKING_URL`, construct the
@@ -713,12 +744,22 @@ the bytes kept — measured at 2.5 s for 20 000 conversations, which a
 tick-driven connection reaches in about two weeks. Walking the links alone
 takes 0.2 s on the same data.
 
-So `GET /api/audit/chain` runs the full pass, because asking is a deliberate
-act; `?quick=1` runs the cheap one. `banking_chain_valid` on `/api/metrics`
-and the line printed at boot run the **cheap** pass — a full check on a
-scrape timer would block the event loop for seconds, once a minute, forever.
-Every verdict carries `content_checked`, so a green answer never claims more
-than it looked at.
+So `GET /api/audit/chain` re-derives the records, because asking is a
+deliberate act; `?quick=1` walks the links only. `banking_chain_valid` on
+`/api/metrics` and the line printed at boot run the **cheap** pass — a full
+check on a scrape timer would block the event loop for seconds, once a
+minute, forever. Every verdict carries `content_checked`, so a green answer
+never claims more than it looked at.
+
+**Routine passes are incremental.** A content-checked pass that holds stores
+a checkpoint (the last link's seq and hash); the next one starts after it,
+after confirming that link still carries the same hash, so the work grows
+with what was appended rather than with the age of the log. An edit to a
+record *before* the checkpoint is therefore caught only by `?full=1`, which
+walks and re-hashes everything — at most once a minute (429 otherwise), since
+it blocks the event loop while it runs. Run it on a schedule you choose. Every
+verdict carries `checked_from_seq`; any failed pass drops the checkpoint, so
+no later routine pass skips past a break.
 
 | | links only | full |
 | --- | --- | --- |
@@ -832,12 +873,12 @@ Everything above is about **transport**, and there the answer is genuinely
 "all of them": any BTF, in both directions, with no list to fall out of date.
 
 What a file *means* is a separate matter, and there the coverage is small on
-purpose. Five message types are read; everything else is stored as bytes and
+purpose. Six message types are read; everything else is stored as bytes and
 handed over untouched:
 
 | | read as | why |
 | --- | --- | --- |
-| `pain.001` | MsgId, transaction count, control sum — on the way OUT | the ceilings and the once-only rule need them |
+| `pain.001` `pain.008` | MsgId, counted transactions, summed amounts (checked against `NbOfTxs`/`CtrlSum`) — on the way OUT | the ceilings and the once-only rule need them |
 | `pain.002` | payment statuses, folded into the order | the answer to "did that file go through?" |
 | `pain.002` with `OrgnlMsgId=EBICS` | the `HAC` protocol | a different message wearing the same name; see below |
 | `cimresp` / `BRCResp` | the Austrian customer information notices | a notice meant for a person to read |
@@ -1177,7 +1218,8 @@ days rather than minutes:
   reached through the admin session. Putting a "co-sign these bills" list into
   MOD-04 is a module feature that has not been built.
 - **SEPA direct debit collection** (`pain.008`), which needs mandates that no
-  module currently holds.
+  module currently holds. This service reads and limits a `pain.008` it is
+  handed; producing one is the missing part.
 - **Matching bookings to invoices.** A `camt.053` IS parsed here now, and the
   bookings are queryable (see above) — that changed, and
   [`docs/PLATFORM-SERVICE-OPPORTUNITIES.md`](../../docs/PLATFORM-SERVICE-OPPORTUNITIES.md)

@@ -4,6 +4,7 @@ import {
   AiClient,
   AuditClient,
   BankingClient,
+  CustomersClient,
   FilesClient,
   IdentityClient,
   IntegrationClient,
@@ -74,6 +75,24 @@ describe('BaseClient transport', () => {
       message: 'nope',
     });
     expect(new ServiceError(500, 'm', {})).toBeInstanceOf(Error);
+  });
+});
+
+describe('IdentityClient.login', () => {
+  it('says whose sign-in this is: the end user\'s address as X-Client-IP, beside the service token', async () => {
+    const { fetch, calls } = recorder({ token: 't', user: { id: 1, email: 'a@b.c' } });
+    const client = new IdentityClient({ baseUrl: 'http://id', serviceToken: 'svc', fetch });
+    await client.login('acme', 'a@b.c', 'pw', undefined, { user_agent: 'UA', ip: '203.0.113.7' });
+    expect(calls[0]!.headers!['X-Client-IP']).toBe('203.0.113.7');
+    expect(calls[0]!.headers!['X-Service-Token']).toBe('svc');
+    expect(JSON.parse(calls[0]!.body!).device).toEqual({ user_agent: 'UA', ip: '203.0.113.7' });
+  });
+
+  it('sends no X-Client-IP when it knows no address', async () => {
+    const { fetch, calls } = recorder({ token: 't', user: { id: 1, email: 'a@b.c' } });
+    await new IdentityClient({ baseUrl: 'http://id', fetch }).login('acme', 'a@b.c', 'pw');
+    expect(calls[0]!.headers!['X-Client-IP']).toBeUndefined();
+    expect(calls[0]!.headers!['X-Service-Token']).toBeUndefined();
   });
 });
 
@@ -149,6 +168,19 @@ describe('per-service client shapes', () => {
     expect(JSON.parse(calls[1]!.body!).idempotency_key).toBeUndefined();
   });
 
+  it('BankingClient.submitOrder names the person who sent the file, and only when given', async () => {
+    const { fetch, calls } = recorder({ public_id: 'ord_1', status: 'accepted' });
+    const client = new BankingClient({ baseUrl: 'http://bank', serviceToken: 's', fetch });
+    const payload = Buffer.from('<Document/>', 'utf8');
+    await client.submitOrder({ connection: 'main', payload, idempotencyKey: 'payment-run:M1', actor: 'jane' });
+    expect(JSON.parse(calls[0]!.body!).actor).toBe('jane');
+    await client.submitOrder({ connection: 'main', payload });
+    expect('actor' in JSON.parse(calls[1]!.body!)).toBe(false);
+    // A dry run moves no money, so it names nobody.
+    await client.previewOrder({ connection: 'main', payload, actor: 'jane' });
+    expect(JSON.parse(calls[2]!.body!).actor).toBeUndefined();
+  });
+
   it('BankingClient.listDownloads filters by connection and kind', async () => {
     const { fetch, calls } = recorder({ downloads: [] });
     const client = new BankingClient({ baseUrl: 'http://bank', serviceToken: 's', fetch });
@@ -156,6 +188,41 @@ describe('per-service client shapes', () => {
     expect(calls[0]!.url).toBe('http://bank/api/downloads?connection=main&kind=status');
     await client.listDownloads();
     expect(calls[1]!.url).toBe('http://bank/api/downloads');
+  });
+
+  it('every paged list method sends limit and offset, and omits them when unset', async () => {
+    const { fetch, calls } = recorder({ total: 0, limit: 50, offset: 0 });
+    const o = { baseUrl: 'http://x', serviceToken: 's', fetch };
+    const page = { limit: 20, offset: 40 };
+    await new AuditClient(o).list({ actor: 'u1', ...page });
+    await new PaymentsClient(o).listIntents(page);
+    await new PaymentsClient(o).ledger(page);
+    await new IdentityClient(o).users(page);
+    await new CustomersClient(o).list({ q: 'acme', ...page });
+    await new NotificationClient(o).notifications('ada@acme.test', page);
+    const bank = new BankingClient(o);
+    await bank.listOrders({ connection: 'main', ...page });
+    await bank.listDownloads({ kind: 'status', ...page });
+    await bank.listStatements(page);
+    await bank.findEntries({ credit: true, ...page });
+    await new SearchClient(o).search({ collection: 'c', q: 'q', ...page });
+    expect(calls.map((c) => c.url)).toEqual([
+      'http://x/api/events?actor=u1&limit=20&offset=40',
+      'http://x/api/intents?limit=20&offset=40',
+      'http://x/api/ledger?limit=20&offset=40',
+      'http://x/api/users?limit=20&offset=40',
+      'http://x/api/parties?q=acme&limit=20&offset=40',
+      'http://x/api/notifications?recipient=ada%40acme.test&limit=20&offset=40',
+      'http://x/api/orders?connection=main&limit=20&offset=40',
+      'http://x/api/downloads?kind=status&limit=20&offset=40',
+      'http://x/api/statements?limit=20&offset=40',
+      'http://x/api/entries?credit=1&limit=20&offset=40',
+      'http://x/api/search?collection=c&q=q&limit=20&offset=40',
+    ]);
+    await new PaymentsClient(o).ledger();
+    await bank.listOrders();
+    await new IdentityClient(o).users();
+    expect(calls.slice(-3).map((c) => c.url)).toEqual(['http://x/api/ledger', 'http://x/api/orders', 'http://x/api/users']);
   });
 
   it('SearchClient.search encodes facet filters as facet.<key> params', async () => {

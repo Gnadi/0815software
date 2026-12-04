@@ -21,6 +21,14 @@ describe('GET /session/logout, as the shell asks it', () => {
     }
   });
 
+  it('ends the session server-side only when the stack asks', () => {
+    let ended = 0;
+    signOutResponse('cross-site', clearedCookie(), () => (ended += 1));
+    expect(ended).toBe(0);
+    signOutResponse('same-site', clearedCookie(), () => (ended += 1));
+    expect(ended).toBe(1);
+  });
+
   it('never clears the cookies of the whole domain', () => {
     expect(signOutResponse('same-site', clearedCookie()).headers['Clear-Site-Data']).not.toContain('cookies');
   });

@@ -91,7 +91,8 @@ chain** — one trail for the whole business.
 **compiled** server (`node dist/server/server/index.js`), which serves the built
 React UI from `dist/client` and the API from the same origin. Wiring is by
 environment variable: every app points at the same `IDENTITY_URL` (PS-01),
-carries the same `PLATFORM_SERVICE_TOKEN`, and is told the URLs of the services
+carries the same `PLATFORM_SERVICE_TOKEN` (one `demo` caller in every service's
+`SERVICE_CALLERS`) and `PEER_TOKEN`, and is told the URLs of the services
 it uses (`NOTIFICATION_URL`, `PAYMENTS_URL`, `NUMBER_URL`, …). That env map — at
 the top of `serve.mjs` — is exactly how an app joins the platform.
 

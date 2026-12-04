@@ -52,7 +52,8 @@
         "routePrefix",
         "urlEnv",
         "tickDriven",
-        "secrets"
+        "secrets",
+        "callsModules"
       ],
       "properties": {
         "id": {
@@ -88,12 +89,19 @@
           "type": "boolean"
         },
         "secrets": {
-          "description": "Secrets that must be generated per stack for this service. Names match the service's own env vars.",
+          "description": "Secrets that must be generated per stack for this service. Names match the service's own env vars. Machine tokens are not among them: the generator composes SERVICE_CALLERS from every caller's grants.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/envName"
           },
           "uniqueItems": true
+        },
+        "callsModules": {
+          "description": "True when the service legitimately calls back INTO the stack's modules (workflow and notification webhooks). Only such a service gets the module hosts in EGRESS_ALLOW_HOSTS; every other one keeps private address space, the other services included, out of its reach.",
+          "type": "boolean"
+        },
+        "grants": {
+          "$ref": "#/$defs/grants"
         }
       }
     },
@@ -109,6 +117,7 @@
         "defaultPort",
         "scope",
         "services",
+        "grants",
         "env",
         "constraints"
       ],
@@ -172,6 +181,9 @@
               "uniqueItems": true
             }
           }
+        },
+        "grants": {
+          "$ref": "#/$defs/grants"
         },
         "peers": {
           "description": "Other MODULES this one integrates with when they are in the same stack. Present only where a module genuinely reads another module's URL; a generator wires it just like a service URL, and leaving it out is the standalone default. Cross-module coupling is the exception in this catalogue, so every entry here is a deliberate, reviewed decision (see docs/CUSTOMER-MASTER-DATA.md).",
@@ -281,6 +293,19 @@
               "type": "boolean"
             }
           }
+        }
+      }
+    },
+    "grants": {
+      "description": "What a caller may do on each Platform Service it calls: service id -> the scopes that service checks on its machine routes. deploy/provision.mjs turns these into each service's SERVICE_CALLERS, every entry with the caller's own generated token; a service listed without an entry here gets no entry there, so the caller holds no machine credential for it at all. Derived from what the caller actually calls; deploy/test/registry.test.ts checks every scope exists in the service's code.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "minItems": 1,
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9:._-]*$"
         }
       }
     }

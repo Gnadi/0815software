@@ -69,7 +69,7 @@ curl -s -X POST localhost:4006/api/objects/documents/hello.txt/sign \
 | `GET /api/objects/:bucket/:key/meta` | caller | Object metadata only. |
 | `POST /api/objects/:bucket/:key/sign` | caller | Mint a signed, time-limited download URL. |
 | `DELETE /api/objects/:bucket/:key` | caller | Delete an object. |
-| `GET /api/objects/:bucket` | caller | List objects in a bucket. |
+| `GET /api/objects/:bucket` | caller | List objects in a bucket by key, paged — `?limit=` (default 50, max 200), `?offset=` — answering `{ objects, total, limit, offset }`. Buckets stay whole: a handful of names, not a growing record. |
 
 A **caller** is the admin session or a module presenting `X-Service-Token`.
 

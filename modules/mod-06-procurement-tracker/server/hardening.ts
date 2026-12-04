@@ -52,17 +52,23 @@ export interface HardeningConfig {
 /**
  * Read TRUST_PROXY: a hop count, or "true"/"false". Defaults to 0 (off), so a
  * service exposed directly cannot be fooled by a forged X-Forwarded-For.
+ *
+ * Anything else stops the boot. `TRUST_PROXY=yes` behind Caddy used to read as
+ * 0, which put every caller in one rate-limit bucket and wrote the proxy's
+ * address into every audit trail — a mistake nobody would see until it hurt.
  */
 export function trustProxyHops(raw: string | undefined): number {
-  if (raw === undefined || raw === '' || raw === 'false') return 0;
+  if (raw === undefined || raw.trim() === '' || raw === 'false') return 0;
   if (raw === 'true') return 1;
-  const hops = Number(raw);
-  return Number.isInteger(hops) && hops > 0 ? hops : 0;
+  if (!/^\s*\d+\s*$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+    throw new Error(`TRUST_PROXY must be a hop count, "true" or "false" — got ${JSON.stringify(raw)}`);
+  }
+  return Number(raw);
 }
 
 /**
- * Read a non-negative numeric setting, falling back to the shipped default
- * when the value is not one.
+ * Read a non-negative numeric setting: unset or blank means the shipped
+ * default, anything else must be a number >= 0 or the boot stops.
  *
  * `Number()` used to be trusted here, and it answers two ways that both cost
  * you the control the setting exists to provide. `Number('off')` is NaN, and
@@ -71,16 +77,21 @@ export function trustProxyHops(raw: string | undefined): number {
  * it never refused a request — `RATE_LIMIT_RPM=off` silently shipped a service
  * with NO rate limiting at all, and nothing in the logs said so. `Number('')`
  * is 0, which disables the limiter outright, and an empty string is exactly
- * what an unset variable interpolated into a compose file yields — the same
- * accident `guard.ts` refuses to boot on for secrets.
+ * what an unset variable interpolated into a compose file yields — so blank
+ * reads as unset, the default.
  *
- * A typo must not quietly remove a defence, so both fall back to the default.
- * An explicit, deliberate `0` still disables the limiter, as documented.
+ * A typo used to fall back to the default too, which kept the defence but hid
+ * the mistake: whoever wrote `RATE_LIMIT_RPM=1200/min` believed in a limit
+ * they did not have. Like `guard.ts` on secrets, the boot refuses instead and
+ * names the variable. An explicit, deliberate `0` still disables, as documented.
  */
-function nonNegativeNumber(raw: string | undefined, fallback: number): number {
+function nonNegativeNumber(name: string, raw: string | undefined, fallback: number): number {
   if (raw === undefined || raw.trim() === '') return fallback;
   const value = Number(raw);
-  return Number.isFinite(value) && value >= 0 ? value : fallback;
+  if (!Number.isFinite(value) || value < 0) {
+    throw new Error(`${name} must be a number >= 0 (0 disables) — got ${JSON.stringify(raw)}`);
+  }
+  return value;
 }
 
 /**
@@ -124,15 +135,15 @@ export function shellOriginsFromEnv(raw: string | undefined): string[] {
 
 export function hardeningFromEnv(env: NodeJS.ProcessEnv = process.env): HardeningConfig {
   return {
-    rateLimitRpm: nonNegativeNumber(env.RATE_LIMIT_RPM, 600),
+    rateLimitRpm: nonNegativeNumber('RATE_LIMIT_RPM', env.RATE_LIMIT_RPM, 600),
     shellOrigins: shellOriginsFromEnv(env.SHELL_ORIGIN),
-    loginRateLimitRpm: nonNegativeNumber(env.LOGIN_RATE_LIMIT_RPM, 20),
+    loginRateLimitRpm: nonNegativeNumber('LOGIN_RATE_LIMIT_RPM', env.LOGIN_RATE_LIMIT_RPM, 20),
     corsOrigins: (env.CORS_ORIGINS ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
     hsts: env.HSTS === 'true' || env.NODE_ENV === 'production',
-    requestTimeoutMs: nonNegativeNumber(env.REQUEST_TIMEOUT_MS, 30_000),
+    requestTimeoutMs: nonNegativeNumber('REQUEST_TIMEOUT_MS', env.REQUEST_TIMEOUT_MS, 30_000),
     trustProxy: trustProxyHops(env.TRUST_PROXY),
   };
 }
@@ -155,7 +166,7 @@ function makeLimiter(rpm: number, now: () => number) {
     // Written as `!(rpm > 0)` rather than `rpm <= 0` so a non-finite rpm
     // disables the limiter visibly instead of slipping past this line and
     // then permitting everything anyway through NaN bucket arithmetic.
-    // `hardeningFromEnv` already rejects such values; this is the backstop
+    // `hardeningFromEnv` already refuses such values; this is the backstop
     // for a config assembled in code.
     if (!(rpm > 0)) return true;
     const at = now();
@@ -221,7 +232,11 @@ export function hardeningMiddleware(config: HardeningConfig, now: () => number =
 
     // ── Rate limiting ──────────────────────────────────────────────────
     const ip = req.ip ?? req.socket.remoteAddress ?? 'unknown';
-    const isLogin = req.method === 'POST' && req.path === '/api/login';
+    // Normalised because Express routes `/api/LOGIN` and `/api/login/` to the
+    // login handler too; an exact match would let those guesses ride the far
+    // larger general bucket. Sub-paths (PS-01's `/api/login/mfa`) count as login.
+    const loginPath = req.path.toLowerCase().replace(/\/+$/, '');
+    const isLogin = req.method === 'POST' && (loginPath === '/api/login' || loginPath.startsWith('/api/login/'));
     if (!(isLogin ? login(ip) : general(ip))) {
       res.setHeader('Retry-After', '60');
       res.status(429).json({ error: 'Too many requests' });

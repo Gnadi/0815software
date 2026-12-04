@@ -168,7 +168,7 @@ export function verifyMfaTicket(
   session: SessionConfig,
   ticket: unknown,
   nowMs: number,
-): { userId: number; tokenVersion: number } | null {
+): { userId: number; tokenVersion: number; expiresAt: number } | null {
   if (typeof ticket !== 'string') return null;
   const parts = ticket.split('.');
   if (parts.length !== 5 || parts[0] !== 'mfa') return null;
@@ -178,5 +178,5 @@ export function verifyMfaTicket(
   const expected = Buffer.from(signTicket(session.secret, `${userId}.${version}.${expiry}`));
   const given = Buffer.from(mac);
   if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-  return { userId: Number(userId), tokenVersion: Number(version) };
+  return { userId: Number(userId), tokenVersion: Number(version), expiresAt: Number(expiry) };
 }

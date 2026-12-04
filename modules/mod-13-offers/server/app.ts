@@ -14,16 +14,21 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import type { SellerConfig } from './config.js';
 import { offersCsv } from './csv.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { DealFetchError, noopPlatform, type PlatformHooks } from './platform.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { offerTransfer } from './transfer-export.js';
 import { importTransfer } from './transfer-import.js';
@@ -37,6 +42,7 @@ import {
   finalizeOffer,
   getCustomer,
   listOffers,
+  listOffersPage,
   nowIso,
   offerDetail,
   reviseOffer,
@@ -164,7 +170,7 @@ export interface AppOptions {
   auth: AuthConfig;
   seller: SellerConfig;
   publicBaseUrl?: string;
-  /** Injectable clock returning today's date "YYYY-MM-DD". Defaults to the real UTC date. */
+  /** Injectable clock returning today's date "YYYY-MM-DD". Defaults to today in the business time zone. */
   clock?: () => string;
   /** Absolute path to the built client (dist/client). Omit to serve API only. */
   staticDir?: string;
@@ -172,12 +178,18 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
    * Which credentials the login form should name, served as-is from
    * GET /api/auth-mode. Defaults to this module's own — the standalone case.
    */
   loginMode?: LoginMode;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens GET /api/offers/:number/transfer — the
    * machine-to-machine hand-off to whatever bills an accepted offer, the
    * shell summary, and the two handoff routes. Unset means all of them are
@@ -201,9 +213,11 @@ function addressToLines(address: string | null): string[] {
     .filter((line) => line !== '');
 }
 
-export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -307,10 +321,10 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -449,16 +463,21 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -588,17 +607,18 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     if (rawStatus && !(STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${STATUSES.join(', ')}` }]);
     }
-    res.json({
-      offers: listOffers(
-        db,
-        {
-          search: typeof req.query.search === 'string' ? req.query.search : undefined,
-          status: rawStatus as OfferStatus | undefined,
-        },
-        today(),
-      ),
-      today: today(),
-    });
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listOffersPage(
+      db,
+      {
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        status: rawStatus as OfferStatus | undefined,
+      },
+      page,
+      today(),
+    );
+    res.json({ offers: rows, total, ...page, today: today() });
   });
 
   app.get('/api/offers/export.csv', (req, res) => {
@@ -619,7 +639,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.post('/api/offers', (req, res) => {
-    const offerId = createDraft(db, { ...validateOffer(body(req)), createdAt: stamp() });
+    const offerId = createDraft(db, { ...validateOffer(body(req)), createdAt: stamp() }, actorOf(res, auth));
     res.status(201).json(offerDetail(db, offerId, detailCtx()));
   });
 
@@ -657,7 +677,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     // way twice. Resolving here as well would need a local row that does not
     // exist yet — so the link is completed below, off the request path, exactly
     // as POST /api/customers does it.
-    const result = importTransfer(db, transfer, { today: today(), createdAt: stamp() });
+    const result = importTransfer(db, transfer, { today: today(), createdAt: stamp(), actor: actorOf(res, auth) });
     const customer = getCustomer(db, result.customerId);
     if (customer.party_id === null) {
       void platform
@@ -707,7 +727,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.post('/api/offers/:id/send', (req, res) => {
-    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp() });
+    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp(), actor: actorOf(res, auth) });
     const sent = offerDetail(db, Number(req.params.id), detailCtx());
     const cust = db.prepare('SELECT c.email AS email FROM offers o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?').get(Number(req.params.id)) as { email: string | null } | undefined;
     void platform.audit({ actor: actorOf(res, auth), action: 'offer.sent', resource: `offer:${req.params.id}` });
@@ -723,7 +743,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     const errors: FieldError[] = [];
     const reason = optText(body(req).reason, 'reason', errors, 300);
     if (errors.length > 0) fail(errors);
-    withdrawOffer(db, Number(req.params.id), reason, { today: today(), at: stamp() });
+    withdrawOffer(db, Number(req.params.id), reason, { today: today(), at: stamp(), actor: actorOf(res, auth) });
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
@@ -731,7 +751,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     const errors: FieldError[] = [];
     const note = optText(body(req).note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
-    decideOffer(db, Number(req.params.id), 'accepted', { actor: 'admin', note, today: today(), at: stamp() });
+    decideOffer(db, Number(req.params.id), 'accepted', { actor: actorOf(res, auth), note, today: today(), at: stamp() });
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
@@ -739,12 +759,12 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     const errors: FieldError[] = [];
     const note = optText(body(req).note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
-    decideOffer(db, Number(req.params.id), 'rejected', { actor: 'admin', note, today: today(), at: stamp() });
+    decideOffer(db, Number(req.params.id), 'rejected', { actor: actorOf(res, auth), note, today: today(), at: stamp() });
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 
   app.post('/api/offers/:id/revise', (req, res) => {
-    const newId = reviseOffer(db, Number(req.params.id), { at: stamp() });
+    const newId = reviseOffer(db, Number(req.params.id), { at: stamp(), actor: actorOf(res, auth) });
     res.status(201).json(offerDetail(db, newId, detailCtx()));
   });
 

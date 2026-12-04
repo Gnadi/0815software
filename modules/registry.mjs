@@ -42,6 +42,14 @@ export function peersOf(mod) {
   return mod.peers?.optional ?? [];
 }
 
+/**
+ * What a module (or a service) may do on each Platform Service it calls:
+ * service id -> scopes. Empty for a caller that holds no machine credential.
+ */
+export function grantsOf(caller) {
+  return caller.grants ?? {};
+}
+
 /** Every service a module integrates with (required first, then optional). */
 export function servicesOf(mod) {
   return [...mod.services.required, ...mod.services.optional].map(serviceById);

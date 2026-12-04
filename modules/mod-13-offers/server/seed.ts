@@ -22,6 +22,9 @@ import {
  * Idempotent: the dataset is relational, so seeding is all-or-nothing —
  * if any customers exist the seed is skipped entirely.
  */
+/** The demo's local admin, named on every staff event of the example data. */
+const SEED_ACTOR = 'admin';
+
 export function seed(db: Database.Database): void {
   const { count } = db.prepare('SELECT COUNT(*) AS count FROM customers').get() as { count: number };
   if (count > 0) {
@@ -111,7 +114,7 @@ export function seed(db: Database.Database): void {
         terms: spec.terms ?? null,
         lines: spec.lines,
         createdAt: spec.created,
-      });
+      }, SEED_ACTOR);
 
     const DEFAULT_TERMS =
       'Prices are net in EUR and exclude VAT where shown. Delivery within 4 weeks of acceptance. Payment 14 days net.';
@@ -131,7 +134,7 @@ export function seed(db: Database.Database): void {
         ['Travel flat rate Linz', 1, 120_00, 20],
       ]),
     });
-    finalizeOffer(db, one, { sentDate: '2025-03-03' });
+    finalizeOffer(db, one, { sentDate: '2025-03-03', actor: SEED_ACTOR });
     decideOffer(db, one, 'accepted', {
       actor: 'customer',
       note: 'Approved by procurement — please schedule.',
@@ -151,7 +154,7 @@ export function seed(db: Database.Database): void {
         ['Documentation package', 1, 380_00, 20, 15],
       ]),
     });
-    finalizeOffer(db, two, { sentDate: '2025-05-06' });
+    finalizeOffer(db, two, { sentDate: '2025-05-06', actor: SEED_ACTOR });
     decideOffer(db, two, 'rejected', {
       actor: 'customer',
       note: 'Budget deferred to next fiscal year.',
@@ -172,7 +175,7 @@ export function seed(db: Database.Database): void {
         ['Driver training session', 2, 340_00, 10],
       ]),
     });
-    finalizeOffer(db, three, { sentDate: '2025-09-12' });
+    finalizeOffer(db, three, { sentDate: '2025-09-12', actor: SEED_ACTOR });
     decideOffer(db, three, 'accepted', {
       actor: 'customer',
       at: '2025-09-30T11:00:00Z',
@@ -187,9 +190,9 @@ export function seed(db: Database.Database): void {
       validUntil: '2025-12-20',
       lines: L([['Brand film production — concept phase', 1, 2_500_00, 20]]),
     });
-    finalizeOffer(db, four, { sentDate: '2025-11-20' });
+    finalizeOffer(db, four, { sentDate: '2025-11-20', actor: SEED_ACTOR });
     withdrawOffer(db, four, 'Scope replaced by a direct contract.', {
-      actor: 'admin',
+      actor: SEED_ACTOR,
       at: '2025-11-28T10:00:00Z',
       today: '2025-11-28',
     });
@@ -208,7 +211,7 @@ export function seed(db: Database.Database): void {
         ['Operator handbook (printed)', 10, 24_90, 10],
       ]),
     });
-    finalizeOffer(db, f1, { sentDate: '2026-01-09' });
+    finalizeOffer(db, f1, { sentDate: '2026-01-09', actor: SEED_ACTOR });
     decideOffer(db, f1, 'accepted', {
       actor: 'customer',
       note: 'Go ahead.',
@@ -228,7 +231,7 @@ export function seed(db: Database.Database): void {
         ['Offsite storage per TB', 12, 9_50, 0, 10],
       ]),
     });
-    finalizeOffer(db, f2, { sentDate: '2026-07-01' });
+    finalizeOffer(db, f2, { sentDate: '2026-07-01', actor: SEED_ACTOR });
 
     // 0003 — expired (validity in the past, never decided)
     let f3 = draft({
@@ -242,7 +245,7 @@ export function seed(db: Database.Database): void {
         ['Expenses: rail travel', 1, 156_40, 10],
       ]),
     });
-    finalizeOffer(db, f3, { sentDate: '2026-04-11' });
+    finalizeOffer(db, f3, { sentDate: '2026-04-11', actor: SEED_ACTOR });
 
     // 0004 — rejected
     let f4 = draft({
@@ -256,7 +259,7 @@ export function seed(db: Database.Database): void {
         ['Rush delivery surcharge', 1, 90_00, 20],
       ]),
     });
-    finalizeOffer(db, f4, { sentDate: '2026-05-21' });
+    finalizeOffer(db, f4, { sentDate: '2026-05-21', actor: SEED_ACTOR });
     decideOffer(db, f4, 'rejected', {
       actor: 'customer',
       note: 'Chose an in-house option.',
@@ -272,10 +275,10 @@ export function seed(db: Database.Database): void {
       validUntil: '2026-07-05',
       lines: L([['GPS tracker hardware batch', 40, 62_00, 20]]),
     });
-    finalizeOffer(db, f5, { sentDate: '2026-06-06' });
+    finalizeOffer(db, f5, { sentDate: '2026-06-06', actor: SEED_ACTOR });
     // Revision: corrected quantity and a volume discount. reviseOffer marks
     // 0005 superseded and returns a fresh draft that we adjust and send.
-    const revision = reviseOffer(db, f5, { actor: 'admin', at: '2026-06-12T09:00:00Z' });
+    const revision = reviseOffer(db, f5, { actor: SEED_ACTOR, at: '2026-06-12T09:00:00Z' });
     updateDraft(db, revision, {
       customerId: DONAU,
       title: 'GPS tracker hardware batch (rev. 2)',
@@ -287,7 +290,7 @@ export function seed(db: Database.Database): void {
         ['Spare antenna kit', 6, 34_00, 20],
       ]),
     });
-    finalizeOffer(db, revision, { sentDate: '2026-06-12' }); // → OFF-2026-0006
+    finalizeOffer(db, revision, { sentDate: '2026-06-12', actor: SEED_ACTOR }); // → OFF-2026-0006
     decideOffer(db, revision, 'accepted', {
       actor: 'customer',
       note: 'Accepted the revised offer.',
@@ -337,7 +340,10 @@ const { pathToFileURL } = await import('node:url');
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { openDb } = await import('./db.js');
   const { configFromEnv } = await import('./config.js');
+  const { setBusinessTimeZone } = await import('./business-date.js');
   const config = configFromEnv();
+  // As the server does: the example data is dated from today in this zone.
+  setBusinessTimeZone(config.businessTimeZone);
   const db = openDb(config.databasePath);
   seed(db);
   db.close();

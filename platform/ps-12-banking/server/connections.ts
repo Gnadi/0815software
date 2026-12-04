@@ -198,7 +198,7 @@ function rowByKey(db: Database.Database, key: string): ConnectionRow {
   return row;
 }
 
-function toConnection(db: Database.Database, row: ConnectionRow): Connection {
+function toConnection(db: Database.Database, row: ConnectionRow, events = eventsOf(db, row.id)): Connection {
   return {
     key: row.key,
     display_name: row.display_name,
@@ -217,14 +217,28 @@ function toConnection(db: Database.Database, row: ConnectionRow): Connection {
     debtor_iban: row.debtor_iban,
     max_amount_minor: row.max_amount_minor,
     max_transfers: row.max_transfers,
-    state: foldState(eventsOf(db, row.id)),
+    state: foldState(events),
     created_at: row.created_at,
   };
 }
 
+/**
+ * Every connection, whole: they are configuration — a handful per stack, set
+ * up by hand — and the tick walks all of them. Their events are read in one
+ * query, though, not one per connection on every tick and listing.
+ */
 export function listConnections(db: Database.Database): Connection[] {
   const rows = db.prepare('SELECT * FROM bank_connections ORDER BY key').all() as ConnectionRow[];
-  return rows.map((row) => toConnection(db, row));
+  const events = db
+    .prepare('SELECT connection_id, type, actor, meta, created_at FROM connection_events ORDER BY id')
+    .all() as { connection_id: number; type: string; actor: string | null; meta: string; created_at: string }[];
+  const byConnection = new Map<number, ConnectionEvent[]>();
+  for (const e of events) {
+    const list = byConnection.get(e.connection_id) ?? [];
+    list.push({ type: e.type, actor: e.actor, meta: JSON.parse(e.meta) as Record<string, unknown>, created_at: e.created_at });
+    byConnection.set(e.connection_id, list);
+  }
+  return rows.map((row) => toConnection(db, row, byConnection.get(row.id) ?? []));
 }
 
 export function connectionDetail(db: Database.Database, key: string): ConnectionDetail {
@@ -253,7 +267,10 @@ function loaded(db: Database.Database, key: string): { row: ConnectionRow; state
   return { row, state: foldState(eventsOf(db, row.id)) };
 }
 
-function subscriberOf(row: ConnectionRow): Subscriber {
+/** Who we are to the bank. Shared with orders and downloads, which build the same envelopes. */
+export function subscriberOf(
+  row: Pick<ConnectionRow, 'host_id' | 'partner_id' | 'user_id' | 'product_name' | 'product_language' | 'product_institute_id'>,
+): Subscriber {
   return {
     hostId: row.host_id,
     partnerId: row.partner_id,
@@ -670,6 +687,34 @@ function bankPemsOf(
   const auth = rows.find((r) => r.purpose === 'AUTH');
   const enc = rows.find((r) => r.purpose === 'ENC');
   if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing — run HPB first');
+  return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
+}
+
+/**
+ * The bank's public keys as PEM, for an order or a download — and only once a
+ * human has confirmed them.
+ *
+ * `requireReady` already implies that, but this is the function that hands a
+ * key to the encryption step, so it checks again. Orders and downloads each
+ * carried a copy, and the download one had lost this check: the day a code
+ * path reached it without `requireReady`, statements would have been fetched
+ * under a key nobody had compared against the INI letter. `bankPemsOf` above
+ * deliberately skips it: SPR may have to lock a subscriber before anyone has
+ * confirmed the bank's keys.
+ */
+export function verifiedBankPemsOf(
+  db: Database.Database,
+  connectionId: number,
+): { authPublicPem: string; encPublicPem: string } {
+  const rows = db
+    .prepare('SELECT purpose, public_pem, verified_at FROM bank_keys WHERE connection_id = ?')
+    .all(connectionId) as { purpose: string; public_pem: string; verified_at: string | null }[];
+  const auth = rows.find((r) => r.purpose === 'AUTH');
+  const enc = rows.find((r) => r.purpose === 'ENC');
+  if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing');
+  if (auth.verified_at === null || enc.verified_at === null) {
+    throw new DomainError(409, 'the bank keys have not been confirmed by a human');
+  }
   return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
 }
 

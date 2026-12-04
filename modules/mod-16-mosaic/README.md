@@ -65,7 +65,7 @@ A pane needs **three** things, and all three are the operator's to set:
 | `SHELL_ORIGIN` | on **that module** | its `frame-ancestors` must name this origin, or the browser refuses the frame |
 
 ```sh
-PLATFORM_SERVICE_TOKEN=…
+PEER_TOKEN=…   # the stack's module-to-module token; each pane's module must hold it too
 OFFERS_URL=http://offers:3013
 OFFERS_PUBLIC_URL=https://offers.acme.example
 ```
@@ -162,6 +162,74 @@ browser, to open offline; signing out removes it.
 
 PS-11 is deliberately absent: there is no shared filter here to narrow, because
 each pane is the module's own UI with its own filters.
+
+## API
+
+All routes under `/api`, JSON in/out, session cookie required except where
+noted. Every board route is scoped to the signed-in person: another person's
+board answers 404. Routes that only change the person's own layout need `view`
+(`server/access.ts`).
+
+```
+GET    /api/health                     no session
+GET    /api/ready                      no session
+GET    /api/auth-mode                  no session — local or SSO, which credentials to name
+POST   /api/login                      {username, password, otp?} → session cookie
+POST   /api/logout
+GET    /api/me                         {username, access}
+GET    /api/catalogue                  {modules, identity_configured}
+GET    /api/boards                     → {boards, preferences}; creates a first board
+POST   /api/boards                     {name} → 201
+GET    /api/boards/:id                 the board and its panes
+PUT    /api/boards/:id                 {name}
+DELETE /api/boards/:id
+POST   /api/boards/:id/active          remember it as the board to open
+POST   /api/boards/:id/panes           {module_id, x?, y?, w?, h?} → 201; placed beside the others if no x/y
+DELETE /api/boards/:id/panes/:paneId
+PUT    /api/boards/:id/layout          {panes: [{id, x, y, w, h}]}
+GET    /api/embed/:moduleId            → {url} a single-use signed-in URL; 409 if no level there
+```
+
+The person's own corner (`server/account.ts`, the same file in MOD-15 and
+MOD-16). Account calls go to PS-01 with the person's own PS-01 token, so PS-01
+decides; with local sign-in they answer 409. Notification calls go to PS-03.
+
+```
+GET    /api/account                    the PS-01 account: second factor, admin?
+POST   /api/account/mfa/setup          {current_password} → the secret to enrol
+POST   /api/account/mfa/confirm        {otp} → recovery codes
+POST   /api/account/mfa/disable        {current_password, otp}
+POST   /api/account/mfa/recovery-codes {current_password, otp} → new codes
+POST   /api/account/password           {current_password, new_password}
+POST   /api/account/sessions/revoke    {keep_endpoint?} — sign out everywhere, drop other devices' push
+GET    /api/admin/users                PS-01 admin only: the people in the org
+POST   /api/admin/users/:id/mfa/reset
+POST   /api/admin/users/:id/sessions/revoke
+PUT    /api/admin/policy               the organization's sign-in policy
+GET    /api/admin/notify-settings      the stack's notification defaults
+PUT    /api/admin/notify-settings
+GET    /api/notify/config              {available, public_key} — whether push is offered
+GET    /api/notify/prefs               briefing and wrap-up times, quiet hours, lock screen
+PUT    /api/notify/prefs               {prefs}
+GET    /api/notify/devices
+POST   /api/notify/devices             register this device for push
+POST   /api/notify/devices/remove
+GET    /api/notifications              ?limit=&offset= — one PS-03 page
+GET    /api/inbox                      what waits for me, across every module
+GET    /api/inbox/count                the badge's number
+```
+
+## Out of scope
+
+- **Widgets, summaries or a context filter.** That is MOD-15 Workspace; a
+  pane here is always the whole module.
+- **Data of its own.** Mosaic stores which module sits where, and nothing a
+  module shows.
+- **Modules that cannot be framed.** A module that refuses this shell's
+  origin (`SHELL_ORIGIN`) cannot be tiled — see "What cannot be tiled".
+- **Deciding who may do what.** The level in each module is PS-01's; Mosaic
+  passes it on and the module enforces it.
+- **Shared boards.** Boards are per person.
 
 ## Tests
 

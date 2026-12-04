@@ -127,13 +127,15 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
-| `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log; the token also guards the transfer routes |
+| `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
+| `PEER_TOKEN` | — | the stack's module-to-module token: guards the transfer routes and the shell summary |
 | `OFFERS_URL` | — | MOD-13 Offers, to confirm an accepted offer as an order |
 | `CUSTOMERS_URL` | — | PS-11 Customers: its `self` party is the letterhead (below Settings) |
 | `SELLER_REFRESH_MS` | `300000` | how often that party is re-read |
 | `INVENTORY_URL` | — | MOD-03 Inventory, to book delivery notes as goods issues (switched on, and the warehouse chosen, in Settings) |
 | `SELLER_NAME` / `SELLER_ADDRESS` / `SELLER_VAT_ID` | placeholders | the default letterhead (`\|`-separated address), shared with MOD-04 and MOD-13 — the admin overrides it in Settings |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin` | IANA zone "today" is read in: order and delivery dates, the year a number counts in. An unknown zone stops the start |
 
 ## API
 
@@ -141,7 +143,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | --- | --- | --- |
 | `POST /api/login` · `GET /api/auth-mode` | public | sign in; which credentials apply |
 | `GET /api/me` | view | who is signed in, and their `access` |
-| `GET /api/orders` | view | list; `?status=`, `?search=` |
+| `GET /api/orders` | view | one page; `?status=`, `?search=`, `?limit=`, `?offset=` → `{orders, total, limit, offset}` |
 | `GET /api/orders/:id` · `GET /api/orders/:id/pdf` | view | detail with lines, deliveries, history; the order confirmation |
 | `POST /api/orders` | edit | confirm an order entered by hand |
 | `POST /api/orders/import-offer` | edit | `{offer_number}` — confirm an accepted MOD-13 offer (501 without `OFFERS_URL`) |
@@ -156,6 +158,14 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/delivery-notes/:number/transfer` | machine token | the delivery as a `delivery` document transfer |
 | `POST /api/delivery-notes/:number/invoiced` | machine token | `{reference, actor}` — MOD-04 took it over (idempotent) |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
+
+The order list is paged: `limit` defaults to 50, at most 200, `offset` from 0,
+and `total` counts every order the search and status match; out-of-range or
+non-integer values are a 422. The delivery status is derived in SQL from the
+delivery notes, in thousandths as `milli` compares, so the filter runs before
+the page is cut (`test/paging.test.ts`). The search is a case-insensitive
+`LIKE` on number and customer, as in the other modules — SQLite folds only
+ASCII letters, so `ö` does not find `Ö`.
 
 ## Scripts
 

@@ -6,7 +6,8 @@ import { hardeningFromEnv } from './hardening.js';
 import { applySeller, startSellerRefresh } from './seller.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
+import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { seed } from './seed.js';
@@ -19,7 +20,11 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+// Before anything reads today's date, the seed included.
+setBusinessTimeZone(config.businessTimeZone);
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the app is
@@ -51,9 +56,9 @@ const app = createApp({
   publicBaseUrl: config.publicBaseUrl,
   staticDir,
   platform,
-  verifyLogin: buildLoginVerifier(config.sso),
+  verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   shellOrigins: config.shellOrigins,
 });
 

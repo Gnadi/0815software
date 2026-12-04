@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import { ACTIVITY_TYPES, type ActivityType, type FieldError } from '../shared/types.js';
@@ -13,10 +14,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -30,6 +35,7 @@ import {
   deleteCompany,
   getCompany,
   listCompanies,
+  companyOptions,
   updateCompany,
   type CompanyInput,
 } from './companies.js';
@@ -41,12 +47,13 @@ import {
   updateContact,
   type ContactInput,
 } from './contacts.js';
-import { createDeal, dealDetail, dealRow, listDeals, moveStage, reopenDeal, updateDeal, type DealInput, assignDeal } from './deals.js';
+import { createDeal, dealDetail, dealRow, listDeals, listDealsPage, moveStage, reopenDeal, updateDeal, type DealInput, assignDeal } from './deals.js';
 import {
   activitiesForContact,
   createActivity,
   listActivities,
   listFollowUps,
+  followUpCounts,
   setFollowUpDone,
   type ActivityInput,
 } from './activities.js';
@@ -206,7 +213,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -226,9 +239,11 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -302,10 +317,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -400,16 +415,21 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -433,7 +453,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Companies ────────────────────────────────────────────────────────
   app.get('/api/companies', (req, res) => {
-    res.json({ companies: listCompanies(db, typeof req.query.search === 'string' ? req.query.search : undefined) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listCompanies(db, typeof req.query.search === 'string' ? req.query.search : undefined, page), ...page });
+  });
+
+  // The company pickers of the contact and deal forms, whole: a picker that
+  // offered only the first page would make every later company unselectable.
+  // Registered before /api/companies/:id so "options" is never read as an id.
+  app.get('/api/companies/options', (_req, res) => {
+    res.json({ companies: companyOptions(db) });
   });
 
   app.post('/api/companies', (req, res) => {
@@ -459,7 +488,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const company = getCompany(db, id);
     res.json({
       ...company,
-      contacts: listContacts(db, { companyId: id }),
+      contacts: listContacts(db, { companyId: id }).contacts,
       deals: listDeals(db, { companyId: id }),
     });
   });
@@ -467,11 +496,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.put('/api/companies/:id', (req, res) => {
     const id = Number(req.params.id);
     updateCompany(db, id, validateCompany(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'company.updated', resource: `company:${id}` });
     res.json(getCompany(db, id));
   });
 
   app.delete('/api/companies/:id', (req, res) => {
     deleteCompany(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'company.deleted', resource: `company:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -480,16 +511,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const companyId = optId(req.query.company_id, 'company_id', errors);
     if (errors.length > 0) fail(errors);
-    res.json({
-      contacts: listContacts(db, {
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-        companyId: companyId ?? undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    res.json({ ...listContacts(db, { search, companyId: companyId ?? undefined }, page), ...page });
   });
 
   app.post('/api/contacts', (req, res) => {
     const id = createContact(db, validateContact(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'contact.created', resource: `contact:${id}` });
     res.status(201).json(getContact(db, id));
   });
 
@@ -509,11 +539,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.put('/api/contacts/:id', (req, res) => {
     const id = Number(req.params.id);
     updateContact(db, id, validateContact(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'contact.updated', resource: `contact:${id}` });
     res.json(getContact(db, id));
   });
 
   app.delete('/api/contacts/:id', (req, res) => {
     deleteContact(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'contact.deleted', resource: `contact:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -523,16 +555,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (rawStage && !isStageKey(rawStage)) {
       fail([{ field: 'stage', message: `stage must be one of: ${STAGES.map((s) => s.key).join(', ')}` }]);
     }
-    res.json({
-      deals: listDeals(db, {
-        stage: rawStage,
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    res.json({ ...listDealsPage(db, { stage: rawStage, search }, page), ...page });
   });
 
   app.post('/api/deals', (req, res) => {
     const id = createDeal(db, validateDeal(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.created', resource: `deal:${id}` });
     // A new deal is looked after by whoever opened it, until it is handed on.
     const writer = actorOf(res, auth);
     if (writer.includes('@')) assignDeal(db, id, writer, writer);
@@ -545,6 +576,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const raw = body(req).owner;
     const owner = typeof raw === 'string' && raw.trim() !== '' ? raw.trim().toLowerCase() : null;
     assignDeal(db, id, owner, actorOf(res, auth));
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.owner_changed', resource: `deal:${id}`, after: { owner } });
     res.json(dealDetail(db, id));
   });
 
@@ -556,6 +588,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const id = Number(req.params.id);
     const input = validateDeal(body(req));
     updateDeal(db, id, input);
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.updated', resource: `deal:${id}` });
     res.json(dealDetail(db, id));
   });
 
@@ -563,6 +596,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const id = Number(req.params.id);
     dealRow(db, id); // 404 if missing
     db.prepare('DELETE FROM deals WHERE id = ?').run(id);
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.deleted', resource: `deal:${id}` });
     res.json({ ok: true });
   });
 
@@ -590,12 +624,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
     reopenDeal(db, id, stage, note);
+    void platform.audit({ actor: actorOf(res, auth), action: 'deal.reopened', resource: `deal:${id}`, after: { stage } });
     res.json(dealDetail(db, id));
   });
 
   // ── Activities & follow-ups ──────────────────────────────────────────
-  app.get('/api/activities', (_req, res) => {
-    res.json({ activities: listActivities(db) });
+  app.get('/api/activities', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listActivities(db, page), ...page });
   });
 
   app.post('/api/activities', (req, res) => {
@@ -613,7 +650,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/followups', (req, res) => {
-    res.json({ followups: listFollowUps(db, { includeDone: req.query.include_done === 'true' }) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const opts = { includeDone: req.query.include_done === 'true' };
+    res.json({ followups: listFollowUps(db, opts, page), ...followUpCounts(db, opts), ...page });
   });
 
   app.post('/api/activities/:id/done', (req, res) => {

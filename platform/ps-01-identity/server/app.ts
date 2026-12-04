@@ -1,4 +1,5 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
+import { admit, type ServiceCaller } from './callers.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import { holdsPermission, MODULE_ACCESS_LEVELS } from '../shared/module-access.js';
@@ -17,8 +18,9 @@ import {
   verifyToken,
   type SessionConfig,
 } from './auth.js';
-import { DomainError, fail, reqEmail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqEmail, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { forwardedClientIp, forwardedLoginLimiter, isLoginRequest } from './forwarded-login.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -57,7 +59,9 @@ import {
   pruneThrottle,
   realSleep,
   recordFailure,
+  AttemptGuard,
   DEFAULT_THROTTLE,
+  type SecondFactorLimits,
   type Sleep,
   type ThrottleConfig,
 } from './throttle.js';
@@ -68,7 +72,9 @@ import {
   isAllowedRedirect,
   isOAuthProvider,
   linkUser,
+  mintLoginCode,
   mockIdentity,
+  spendLoginCode,
   type FetchLike,
   type OAuthConfig,
 } from './oauth.js';
@@ -92,22 +98,31 @@ export interface AppOptions {
   /**
    * Whether an UNCONFIGURED provider may fall back to the offline mock IdP.
    * The mock resolves an identity with no credential at all, so it is a
-   * development affordance only: `index.ts` turns it off in production.
-   * Defaults to true so tests and `npm run dev:api` work out of the box.
+   * development affordance only, and off unless asked for (`OAUTH_MOCK=true`,
+   * which production refuses to boot with — `config.ts`).
    */
   allowMockIdp?: boolean;
   /**
    * Origins a post-login `redirect_uri` may point at, beyond this service's
-   * own. The callback appends the session token to that URL, so anything not
+   * own. The callback appends a login code to that URL, so anything not
    * listed here (and not a same-site path) is refused.
    */
   redirectAllowlist?: string[];
+  /**
+   * Org slugs where a real provider's unknown (verified) identity becomes a
+   * new `member`. Default none: the authorize step's `org_slug` is chosen by
+   * the caller. The mock IdP always provisions — it is credential-free and
+   * development-only already.
+   */
+  autoProvisionOrgs?: string[];
   /** Injectable clock; defaults to the wall clock. */
   now?: () => number;
   /** Per-account login backoff. */
   throttle?: ThrottleConfig;
   /** Injectable sleep so tests exercise the backoff without waiting for it. */
   sleep?: Sleep;
+  /** Caps on second-factor guessing (server/throttle.ts `AttemptGuard`). */
+  secondFactorLimits?: SecondFactorLimits;
   /** Injectable fetch for the OAuth token/userinfo exchange (tests). */
   fetch?: FetchLike;
   /** Rate limiting / security headers / CORS; omitted in tests, set on boot. */
@@ -116,8 +131,8 @@ export interface AppOptions {
   logRequests?: boolean;
   /** Security events to the person, through PS-03 (server/security-notify.ts). */
   securityNotify?: SecurityNotifier;
-  /** The stack's machine token, for `/api/directory/holders`. Unset = route closed. */
-  serviceToken?: string;
+  /** Machines that may call `/api/directory/holders` (scope `directory`). None = route closed. */
+  callers?: readonly ServiceCaller[];
 }
 
 function idParam(req: Request, name = 'id'): number | null {
@@ -134,16 +149,18 @@ export function createApp({
   session,
   oauth = {},
   selfBaseUrl = `http://localhost:4001`,
-  allowMockIdp = true,
+  allowMockIdp = false,
   redirectAllowlist = [],
+  autoProvisionOrgs = [],
   now = Date.now,
   throttle = DEFAULT_THROTTLE,
   sleep = realSleep,
+  secondFactorLimits,
   fetch: injectedFetch,
   hardening,
   logRequests,
   securityNotify = noopSecurityNotifier,
-  serviceToken,
+  callers = [],
 }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
   // so no request ever pays for generating it. Otherwise the first login
@@ -156,10 +173,37 @@ export function createApp({
     // Behind the stack's reverse proxy every socket peer is the proxy, so the
     // forwarded chain is what per-IP limiting and audit logging must read.
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
-    app.use(hardeningMiddleware(hardening));
+    const direct = hardeningMiddleware(hardening);
+    // A sign-in a module forwards for its user is limited per (user's
+    // address, account) below instead of per socket — every user of one
+    // module would otherwise share one login bucket. See forwarded-login.ts.
+    const forwarded = hardeningMiddleware({ ...hardening, loginRateLimitRpm: 0 });
+    app.use((req, res, next) =>
+      (isLoginRequest(req) && forwardedClientIp(req, callers) !== null ? forwarded : direct)(req, res, next),
+    );
   }
   app.use(requestTelemetry({ service: 'ps-01', log: logRequests === true }));
   app.use(express.json({ limit: '256kb' }));
+  if (hardening) app.use(forwardedLoginLimiter(hardening.loginRateLimitRpm, callers));
+
+  const attempts = new AttemptGuard(secondFactorLimits);
+
+  /** 429 with the wait, for the two refusals below that are about time, not credentials. */
+  const tooMany = (res: Response, message: string, retryMs: number): never => {
+    res.setHeader('Retry-After', String(Math.max(1, Math.ceil(retryMs / 1000))));
+    fail(429, message);
+  };
+
+  /** Run `attempt` holding the account's one slot; a concurrent second attempt is 429 at once. */
+  const oneAtATime = async (res: Response, orgSlug: string, email: string, attempt: () => Promise<void>): Promise<void> => {
+    const release = attempts.enter(orgSlug, email);
+    if (!release) return tooMany(res, 'Another sign-in for this account is in progress', 1_000);
+    try {
+      await attempt();
+    } finally {
+      release();
+    }
+  };
 
   const doFetch: FetchLike =
     injectedFetch ?? (globalThis.fetch as unknown as FetchLike);
@@ -282,10 +326,20 @@ export function createApp({
     otp: unknown,
     email: string,
     waited: number,
+    res: Response,
+    ticket: { value: string; expiresAt: number } | null,
   ): { recoveryCodes: string[] | null } => {
     const noCode = otp === undefined || otp === null || otp === '';
+    if (!noCode && (hasSecondFactor(user) || orgRequiresMfa(org))) {
+      const locked = attempts.lockedFor(org.slug, email, now());
+      if (locked > 0) {
+        logEvent('mfa_failed', user.org_id, user.id, req, { locked_ms: locked });
+        tooMany(res, 'Too many wrong codes for this account — try again later', locked);
+      }
+    }
     const wrongCode = (extra: Record<string, unknown> = {}): never => {
       recordFailure(db, org.slug, email, throttle, now());
+      attempts.recordSecondFactorFailure(org.slug, email, ticket, now());
       noteThrottle(user, org.slug, email);
       logEvent('mfa_failed', user.org_id, user.id, req, { delayed_ms: waited });
       throw new DomainError(401, 'Invalid code', [{ field: 'otp', message: 'is invalid' }], extra);
@@ -429,54 +483,56 @@ export function createApp({
       if (!orgSlug || !email || !password) {
         fail(422, 'org_slug, email and password are required');
       }
+      await oneAtATime(res, orgSlug, email, async () => {
+        // Guessing at ONE account has to get expensive, however many addresses
+        // the guesses come from — the per-IP limiter cannot see that. The wait
+        // is paid before the attempt is judged, so every guess costs it, and it
+        // is keyed on what was submitted, so the delay cannot be used to tell a
+        // real account from an invented one. See server/throttle.ts.
+        const waited = delayFor(failureCount(db, orgSlug, email, throttle, now()), throttle);
+        if (waited > 0) await sleep(waited);
 
-      // Guessing at ONE account has to get expensive, however many addresses
-      // the guesses come from — the per-IP limiter cannot see that. The wait
-      // is paid before the attempt is judged, so every guess costs it, and it
-      // is keyed on what was submitted, so the delay cannot be used to tell a
-      // real account from an invented one. See server/throttle.ts.
-      const waited = delayFor(failureCount(db, orgSlug, email, throttle, now()), throttle);
-      if (waited > 0) await sleep(waited);
+        const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
+        const user =
+          org && org.status === 'active'
+            ? (userByOrgEmail.get(org.id, email) as UserRow | undefined)
+            : undefined;
+        // Always run scrypt exactly once — against the real hash when there is a
+        // usable account, against the dummy otherwise — so response timing never
+        // reveals whether the organization, the email, or an ACTIVE account
+        // exists. (The previous form short-circuited on `status !== 'active'`,
+        // which skipped the hash and made a suspended account answer measurably
+        // faster than a live one.) The await puts that work on the threadpool
+        // instead of the event loop; see server/auth.ts.
+        const account = user && user.status === 'active' ? user : undefined;
+        const ok = await verifyPassword(password, account ? account.password_hash : await dummyPasswordHash());
 
-      const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
-      const user =
-        org && org.status === 'active'
-          ? (userByOrgEmail.get(org.id, email) as UserRow | undefined)
-          : undefined;
-      // Always run scrypt exactly once — against the real hash when there is a
-      // usable account, against the dummy otherwise — so response timing never
-      // reveals whether the organization, the email, or an ACTIVE account
-      // exists. (The previous form short-circuited on `status !== 'active'`,
-      // which skipped the hash and made a suspended account answer measurably
-      // faster than a live one.) The await puts that work on the threadpool
-      // instead of the event loop; see server/auth.ts.
-      const account = user && user.status === 'active' ? user : undefined;
-      const ok = await verifyPassword(password, account ? account.password_hash : await dummyPasswordHash());
+        if (!account || !ok) {
+          recordFailure(db, orgSlug, email, throttle, now());
+          noteThrottle(account, orgSlug, email);
+          logEvent('login_fail', org?.id ?? null, user?.id ?? null, req, { email, delayed_ms: waited });
+          fail(401, 'Invalid organization, email or password');
+        }
 
-      if (!account || !ok) {
-        recordFailure(db, orgSlug, email, throttle, now());
-        noteThrottle(account, orgSlug, email);
-        logEvent('login_fail', org?.id ?? null, user?.id ?? null, req, { email, delayed_ms: waited });
-        fail(401, 'Invalid organization, email or password');
-      }
+        // With a second factor on the account, the password alone is half a
+        // login. Only after the code also holds does the backoff end — clearing
+        // it on the password would hand anyone who has the password a fresh
+        // budget of cheap guesses at the six digits.
+        const { recoveryCodes } = secondFactorGate(req, account as UserMfaRow, org!, b.otp, email, waited, res, null);
+        attempts.clearSecondFactor(orgSlug, email);
 
-      // With a second factor on the account, the password alone is half a
-      // login. Only after the code also holds does the backoff end — clearing
-      // it on the password would hand anyone who has the password a fresh
-      // budget of cheap guesses at the six digits.
-      const { recoveryCodes } = secondFactorGate(req, account as UserMfaRow, org!, b.otp, email, waited);
-
-      // A correct password ends the backoff: the legitimate owner pays the
-      // wait once, not for as long as someone else keeps guessing.
-      clearFailures(db, orgSlug, email);
-      pruneThrottle(db, throttle, now());
-      // Re-read: enrolling during this sign-in bumped token_version.
-      const signedIn = userById.get(account.id) as UserRow;
-      const token = issueSession(res, signedIn);
-      logEvent('login_ok', signedIn.org_id, signedIn.id, req, hasSecondFactor(signedIn) ? { mfa: true } : {});
-      logEvent('token_issued', signedIn.org_id, signedIn.id, req);
-      noteDevice(req, signedIn, b.device);
-      res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+        // A correct password ends the backoff: the legitimate owner pays the
+        // wait once, not for as long as someone else keeps guessing.
+        clearFailures(db, orgSlug, email);
+        pruneThrottle(db, throttle, now());
+        // Re-read: enrolling during this sign-in bumped token_version.
+        const signedIn = userById.get(account.id) as UserRow;
+        const token = issueSession(res, signedIn);
+        logEvent('login_ok', signedIn.org_id, signedIn.id, req, hasSecondFactor(signedIn) ? { mfa: true } : {});
+        logEvent('token_issued', signedIn.org_id, signedIn.id, req);
+        noteDevice(req, signedIn, b.device);
+        res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+      });
     })().catch(next);
   });
 
@@ -491,7 +547,8 @@ export function createApp({
     void (async () => {
       const b = body(req);
       const ticket = verifyMfaTicket(session, b.mfa_ticket, now());
-      if (!ticket) fail(401, 'Invalid or expired sign-in ticket');
+      // A ticket that has used up its wrong codes is as dead as an expired one.
+      if (!ticket || attempts.ticketSpent(b.mfa_ticket)) fail(401, 'Invalid or expired sign-in ticket');
       const user = userById.get(ticket.userId) as UserMfaRow | undefined;
       const org = user ? (orgById.get(user.org_id) as OrgRow | undefined) : undefined;
       if (
@@ -504,16 +561,20 @@ export function createApp({
       ) {
         fail(401, 'Invalid or expired sign-in ticket');
       }
-      const waited = delayFor(failureCount(db, org.slug, user.email, throttle, now()), throttle);
-      if (waited > 0) await sleep(waited);
-      const { recoveryCodes } = secondFactorGate(req, user, org, b.otp, user.email, waited);
-      clearFailures(db, org.slug, user.email);
-      const signedIn = userById.get(user.id) as UserRow;
-      const token = issueSession(res, signedIn);
-      logEvent('login_ok', signedIn.org_id, signedIn.id, req, { via: 'mfa_ticket', mfa: true });
-      logEvent('token_issued', signedIn.org_id, signedIn.id, req);
-      noteDevice(req, signedIn, b.device);
-      res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+      await oneAtATime(res, org.slug, user.email, async () => {
+        const waited = delayFor(failureCount(db, org.slug, user.email, throttle, now()), throttle);
+        if (waited > 0) await sleep(waited);
+        const ticketRef = { value: b.mfa_ticket as string, expiresAt: ticket.expiresAt };
+        const { recoveryCodes } = secondFactorGate(req, user, org, b.otp, user.email, waited, res, ticketRef);
+        attempts.clearSecondFactor(org.slug, user.email);
+        clearFailures(db, org.slug, user.email);
+        const signedIn = userById.get(user.id) as UserRow;
+        const token = issueSession(res, signedIn);
+        logEvent('login_ok', signedIn.org_id, signedIn.id, req, { via: 'mfa_ticket', mfa: true });
+        logEvent('token_issued', signedIn.org_id, signedIn.id, req);
+        noteDevice(req, signedIn, b.device);
+        res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
+      });
     })().catch(next);
   });
 
@@ -540,7 +601,7 @@ export function createApp({
     const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
     if (!org || org.status !== 'active') fail(404, 'Unknown organization');
     const redirect = typeof req.query.redirect_uri === 'string' ? req.query.redirect_uri : null;
-    // The callback hands the session token to this URL — only ever to an
+    // The callback hands a login code to this URL — only ever to an
     // origin the operator vouched for.
     if (redirect !== null && !isAllowedRedirect(redirect, redirectAllowlist, selfBaseUrl)) {
       fail(422, 'redirect_uri is not an allowed redirect target');
@@ -576,10 +637,10 @@ export function createApp({
       // that must never be one stale row away from issuing a session.
       if (!cfg && !allowMockIdp) fail(501, `OAuth provider "${provider}" is not configured`);
       const identity = cfg
-        ? await fetchIdentity(cfg, code, `${selfBaseUrl}/api/oauth/${provider}/callback`, doFetch)
+        ? await fetchIdentity(provider, cfg, code, `${selfBaseUrl}/api/oauth/${provider}/callback`, doFetch)
         : mockIdentity(provider, org.slug);
 
-      const user = await linkUser(db, org.id, identity, now());
+      const user = await linkUser(db, org.id, identity, now(), !cfg || autoProvisionOrgs.includes(org.slug));
       // An account that may not log in with a password may not log in with a
       // provider either. `linkUser` returns the EXISTING row when the address
       // is already known, and that row may since have been disabled — by an
@@ -594,44 +655,67 @@ export function createApp({
       // The provider proved the first factor only. See `mintMfaTicket`. An
       // organization that requires a factor gets the ticket too, and the
       // person sets the factor up on the way in (`secondFactorGate`).
-      if (hasSecondFactor(user) || orgRequiresMfa(org)) {
-        const mfaTicket = mintMfaTicket(session, user, now());
-        if (stateRow.redirect_uri && isAllowedRedirect(stateRow.redirect_uri, redirectAllowlist, selfBaseUrl)) {
-          const sep = stateRow.redirect_uri.includes('?') ? '&' : '?';
-          res.redirect(302, `${stateRow.redirect_uri}${sep}mfa_ticket=${encodeURIComponent(mfaTicket)}`);
-        } else {
-          res.json({ mfa_required: true, mfa_ticket: mfaTicket });
-        }
+      const needsFactor = hasSecondFactor(user) || orgRequiresMfa(org);
+      // A redirect carries a one-minute, single-use code, never the token or
+      // the ticket themselves — see `mintLoginCode`. The target trades it in
+      // at `POST /api/oauth/exchange`.
+      if (stateRow.redirect_uri && isAllowedRedirect(stateRow.redirect_uri, redirectAllowlist, selfBaseUrl)) {
+        const loginCode = mintLoginCode(db, user, needsFactor ? 'mfa' : 'session', now());
+        const sep = stateRow.redirect_uri.includes('?') ? '&' : '?';
+        res.redirect(302, `${stateRow.redirect_uri}${sep}login_code=${encodeURIComponent(loginCode)}`);
+        return;
+      }
+      if (needsFactor) {
+        res.json({ mfa_required: true, mfa_ticket: mintMfaTicket(session, user, now()) });
         return;
       }
       const token = issueSession(res, user);
       logEvent('login_ok', user.org_id, user.id, req, { via: `oauth:${provider}` });
       logEvent('token_issued', user.org_id, user.id, req);
       noteDevice(req, user, null);
+      res.json({ token, user: mapUser(user) });
+    })().catch(next);
+  });
 
-      if (stateRow.redirect_uri && isAllowedRedirect(stateRow.redirect_uri, redirectAllowlist, selfBaseUrl)) {
-        const sep = stateRow.redirect_uri.includes('?') ? '&' : '?';
-        res.redirect(302, `${stateRow.redirect_uri}${sep}token=${encodeURIComponent(token)}`);
-      } else {
-        res.json({ token, user: mapUser(user) });
+  /**
+   * The other half of a redirected provider sign-in: `{login_code}` →
+   * `{token, user}`, or `{mfa_required, mfa_ticket}` when the account still
+   * owes a second factor. One exchange per code; the account must still be
+   * the one the code was minted for (status, organization, `token_version`),
+   * so a revocation in that minute kills the code too.
+   */
+  app.post('/api/oauth/exchange', (req, res, next) => {
+    void (async () => {
+      const spent = spendLoginCode(db, body(req).login_code, now());
+      if (!spent) fail(401, 'Invalid or expired login code');
+      const user = userById.get(spent.userId) as UserRow | undefined;
+      const org = user ? (orgById.get(user.org_id) as OrgRow | undefined) : undefined;
+      if (!user || !org || org.status !== 'active' || user.status !== 'active' || user.token_version !== spent.tokenVersion) {
+        fail(401, 'Invalid or expired login code');
       }
+      if (spent.kind === 'mfa' || hasSecondFactor(user) || orgRequiresMfa(org)) {
+        res.json({ mfa_required: true, mfa_ticket: mintMfaTicket(session, user, now()) });
+        return;
+      }
+      const token = issueSession(res, user);
+      logEvent('login_ok', user.org_id, user.id, req, { via: 'oauth:login_code' });
+      logEvent('token_issued', user.org_id, user.id, req);
+      noteDevice(req, user, null);
+      res.json({ token, user: mapUser(user) });
     })().catch(next);
   });
 
   /**
    * Who holds a permission — "the people who may approve in Procurement" —
    * for a module that has to tell them something waits (docs/NOTIFICATIONS-PLAN.md).
-   * The machine token only: no person asks this, a module does, and PS-01
+   * A machine token granted `directory` only: no person asks this, a module does, and PS-01
    * stays the one place that knows who may do what. Emails of ACTIVE accounts
    * only, with the same implication `tokens/verify` applies (`manage` ⊃ `edit`
    * ⊃ `view`, `module:*`, `platform:admin`). Nothing else about anyone.
    */
   app.get('/api/directory/holders', (req, res) => {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string') fail(401, 'Service token required');
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken);
-    if (a.length !== b.length || !timingSafeEqual(a, b)) fail(403, 'Invalid service token');
+    const admission = admit(callers, req.headers['x-service-token'], 'directory');
+    if (!admission.ok) fail(admission.status, admission.error);
     const orgSlug = typeof req.query.org_slug === 'string' ? req.query.org_slug : '';
     const permission = typeof req.query.permission === 'string' ? req.query.permission : '';
     if (!isPermission(permission)) fail(422, 'Validation failed', [{ field: 'permission', message: 'is not a permission' }]);
@@ -1011,12 +1095,17 @@ export function createApp({
     return user;
   };
 
-  app.get('/api/users', (_req, res) => {
+  // Paged: an organization's people grow with it, and a directory of
+  // thousands sent whole on every admin-page load is the slow path.
+  app.get('/api/users', (req, res) => {
     require(res, 'user:read');
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    const orgId = principalOf(res).orgId;
     const rows = db
-      .prepare('SELECT * FROM users WHERE org_id = ? ORDER BY created_at, id')
-      .all(principalOf(res).orgId) as UserRow[];
-    res.json({ users: rows.map(mapUser) });
+      .prepare('SELECT * FROM users WHERE org_id = ? ORDER BY created_at, id LIMIT ? OFFSET ?')
+      .all(orgId, limit, offset) as UserRow[];
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM users WHERE org_id = ?').get(orgId) as { n: number };
+    res.json({ users: rows.map(mapUser), total: n, limit, offset });
   });
 
   app.post('/api/users', (req, res, next) => {
@@ -1255,7 +1344,26 @@ export function createApp({
     const user = requireUserInOrg(res, idParam(req));
     const roleId = idParam(req, 'roleId');
     if (roleId === null) fail(404, 'Role not found');
-    db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?').run(user.id, roleId);
+    // Stripping the Owner role is the "remove the one account that could stop
+    // me" half of the escalation `requireNotAbove` exists for — same cap as
+    // disable and erase.
+    requireNotAbove(res, user);
+    const heldOrgWrite = userPermissions(db, user.id).includes('org:write');
+    db.transaction(() => {
+      db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?').run(user.id, roleId);
+      // Nobody left who can administer the organization means nobody can ever
+      // grant that again from inside it: refuse rather than orphan the tenant.
+      if (!heldOrgWrite) return;
+      const remaining = db
+        .prepare(
+          `SELECT COUNT(DISTINCT u.id) AS n FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           WHERE u.org_id = ? AND u.status = 'active' AND rp.permission = 'org:write'`,
+        )
+        .get(user.org_id) as { n: number };
+      if (remaining.n === 0) fail(409, 'Cannot remove the last holder of org:write');
+    })();
     res.json({ roles: userRoles(db, user.id) });
   });
 

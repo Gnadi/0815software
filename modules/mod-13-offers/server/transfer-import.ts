@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { createDraft, DomainError, getCustomer, nowIso } from './offers.js';
+import { addDays, createDraft, DomainError, getCustomer, nowIso, todayIso } from './offers.js';
 import { validateTransfer, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
 
 export const MODULE_ID = 'mod-13-offers';
@@ -24,6 +24,8 @@ export interface ImportContext {
   createdAt?: string;
   /** Today, for deriving the validity date. Injectable so tests are stable. */
   today?: string;
+  /** The person importing (rule 4) — named on the draft's "created" event. */
+  actor: string;
 }
 
 export interface ImportResult {
@@ -41,12 +43,6 @@ interface CustomerRow {
   vat_id: string | null;
   address: string | null;
   party_id: number | null;
-}
-
-function addDays(date: string, days: number): string {
-  const d = new Date(`${date}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
 }
 
 /**
@@ -149,7 +145,7 @@ export function resolveLocalCustomer(
 export function importTransfer(
   db: Database.Database,
   value: unknown,
-  ctx: ImportContext = {},
+  ctx: ImportContext,
 ): ImportResult {
   const problems = validateTransfer(value);
   if (problems.length > 0) {
@@ -181,7 +177,7 @@ export function importTransfer(
     return { offerId: existing.id, customerId: existing.customer_id, replayed: true };
   }
 
-  const today = ctx.today ?? new Date().toISOString().slice(0, 10);
+  const today = ctx.today ?? todayIso();
 
   return db.transaction((): ImportResult => {
     const customerId = resolveLocalCustomer(db, transfer, ctx.partyId ?? transfer.customer.party_id ?? null);
@@ -200,7 +196,7 @@ export function importTransfer(
       terms: null,
       lines: transfer.lines.map(toOfferLine),
       createdAt: ctx.createdAt,
-    });
+    }, ctx.actor);
     db.prepare('UPDATE offers SET origin_reference = ? WHERE id = ?').run(reference, offerId);
     // Re-read through the module's own accessor so a broken write fails loudly
     // here rather than when someone opens the draft.

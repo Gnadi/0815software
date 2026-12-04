@@ -53,6 +53,14 @@ Modules construct clients lazily and **degrade gracefully**: when a service
 URL is unset, the module keeps its standalone local behavior and never
 constructs the client.
 
+**Lists page.** Every method over a list that grows — `AuditClient.list`,
+`PaymentsClient.listIntents`/`ledger`, `IdentityClient.users`,
+`CustomersClient.list`, `NotificationClient.notifications`,
+`BankingClient.listOrders`/`listDownloads`/`listStatements`/`findEntries`,
+`SearchClient.search` — takes `{ limit, offset }` (50 by default, 200 at most)
+and answers the rows beside `{ total, limit, offset }`. One call is one page,
+never "everything": a caller that needs every row walks `offset` up to `total`.
+
 ## Install
 
 External consumers install the published package from npm:

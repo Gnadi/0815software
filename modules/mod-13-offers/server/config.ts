@@ -1,4 +1,5 @@
 import type { AuthConfig } from './auth.js';
+import { DEFAULT_BUSINESS_TIMEZONE, timeZoneProblem } from './business-date.js';
 import { shellOriginsFromEnv } from './hardening.js';
 import type { PlatformConfig } from './platform.js';
 import type { SsoConfig } from './sso.js';
@@ -28,9 +29,22 @@ export interface ServerConfig {
    * refuses a malformed value rather than dropping it.
    */
   shellOrigins: string[];
+  /**
+   * The IANA zone business dates are days in (server/business-date.ts):
+   * the default dates of an offer and the day it expires after.
+   * BUSINESS_TIMEZONE, Europe/Berlin when unset.
+   */
+  businessTimeZone: string;
   auth: AuthConfig;
   seller: SellerConfig;
   platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
   sso: SsoConfig;
 }
 
@@ -66,6 +80,18 @@ function numberFromEnv(
   return value;
 }
 
+/**
+ * Read the business time zone, refusing one Intl does not know: a typo such as
+ * "Europe/Berlinn" would otherwise date everything in UTC, and the day is off
+ * only around midnight, where nobody looks.
+ */
+function timeZoneFromEnv(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_BUSINESS_TIMEZONE;
+  const problem = timeZoneProblem(raw.trim());
+  if (problem !== null) throw new Error(`BUSINESS_TIMEZONE: ${problem}`);
+  return raw.trim();
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const port = numberFromEnv('PORT', env.PORT, 3013, 1, 65535);
@@ -75,11 +101,16 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     sellerRefreshMs: numberFromEnv('SELLER_REFRESH_MS', env.SELLER_REFRESH_MS, 300_000, 0, 86400000),
     publicBaseUrl: env.PUBLIC_BASE_URL ?? `http://localhost:${port}`,
     shellOrigins: shellOriginsFromEnv(env.SHELL_ORIGIN),
+    businessTimeZone: timeZoneFromEnv(env.BUSINESS_TIMEZONE),
     auth: {
       username: env.ADMIN_USERNAME ?? 'admin',
       password: env.ADMIN_PASSWORD ?? 'admin',
       secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
+      // With SSO: how often a session is asked about again at PS-01, and how
+      // long it outlives a PS-01 that does not answer (auth.ts: openSessions).
+      revalidateSeconds: numberFromEnv('SESSION_REVALIDATE_SECONDS', env.SESSION_REVALIDATE_SECONDS, 60, 5, 3600),
+      revalidateGraceSeconds: numberFromEnv('SESSION_REVALIDATE_GRACE_SECONDS', env.SESSION_REVALIDATE_GRACE_SECONDS, 900, 0, 86400),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     },
     seller: {
@@ -93,6 +124,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityOrg: env.IDENTITY_ORG || undefined,
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
+    peerToken: env.PEER_TOKEN || undefined,
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       notificationUrl: env.NOTIFICATION_URL || undefined,
@@ -104,6 +136,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // import route says so rather than failing obscurely.
       crmUrl: env.CRM_URL || undefined,
       serviceToken: env.PLATFORM_SERVICE_TOKEN || undefined,
+      peerToken: env.PEER_TOKEN || undefined,
     },
   };
 }

@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import {
@@ -17,10 +18,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -33,7 +38,7 @@ import {
   createApplication,
   dashboard,
   deleteApplication,
-  listApplications,
+  listApplicationsPage,
   recordTranche,
   toggleObligation,
   transitionApplication,
@@ -46,6 +51,7 @@ import {
   createProgram,
   deleteProgram,
   listPrograms,
+  listProgramsPage,
   programDetail,
   updateProgram,
   type ProgramInput,
@@ -177,7 +183,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -197,9 +209,11 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, now = Date.now, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, now = Date.now, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -275,10 +289,10 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, admin: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -361,16 +375,21 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -405,18 +424,27 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     if (rawCategory && !isCategory(rawCategory)) {
       fail([{ field: 'category', message: `category must be one of: ${CATEGORIES.map((c) => c.value).join(', ')}` }]);
     }
-    res.json({
-      programs: listPrograms(db, {
-        status: rawStatus as ProgramStatus | undefined,
-        category: rawCategory,
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const opts = {
+      status: rawStatus as ProgramStatus | undefined,
+      category: rawCategory,
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    };
+    res.json({ ...listProgramsPage(db, opts, page), ...page });
+  });
+
+  // The programme picker of the application form, whole: every open
+  // programme must be choosable, not those on a first page. Registered before
+  // /api/programs/:id so "options" is never read as an id.
+  app.get('/api/programs/options', (_req, res) => {
+    res.json({ programs: listPrograms(db, { status: 'open' }).map((p) => ({ id: p.id, name: p.name, funding_rate: p.funding_rate, max_grant_cents: p.max_grant_cents })) });
   });
 
   app.post('/api/programs', (req, res) => {
     const values = validateProgram(body(req));
     const programId = createProgram(db, { ...values, createdAt: stamp() });
+    void platform.audit({ actor: actorOf(res, auth), action: 'program.created', resource: `program:${programId}` });
     res.status(201).json(programDetail(db, programId));
   });
 
@@ -426,11 +454,13 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   app.put('/api/programs/:id', (req, res) => {
     updateProgram(db, Number(req.params.id), validateProgram(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'program.updated', resource: `program:${req.params.id}` });
     res.json(programDetail(db, Number(req.params.id)));
   });
 
   app.delete('/api/programs/:id', (req, res) => {
     deleteProgram(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'program.deleted', resource: `program:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -441,17 +471,19 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       fail([{ field: 'status', message: `status must be one of: ${APPLICATION_STATUSES.join(', ')}` }]);
     }
     const rawProgram = typeof req.query.program_id === 'string' ? Number(req.query.program_id) : undefined;
-    res.json({
-      applications: listApplications(db, {
-        status: rawStatus as ApplicationStatus | undefined,
-        programId: rawProgram && Number.isInteger(rawProgram) ? rawProgram : undefined,
-        search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const opts = {
+      status: rawStatus as ApplicationStatus | undefined,
+      programId: rawProgram && Number.isInteger(rawProgram) ? rawProgram : undefined,
+      search: typeof req.query.search === 'string' ? req.query.search : undefined,
+    };
+    res.json({ ...listApplicationsPage(db, opts, page), ...page });
   });
 
   app.post('/api/applications', (req, res) => {
     const appId = createApplication(db, { ...validateApplication(body(req)), createdAt: stamp() });
+    void platform.audit({ actor: actorOf(res, auth), action: 'application.created', resource: `application:${appId}` });
     res.status(201).json(applicationDetail(db, appId, now()));
   });
 
@@ -461,11 +493,13 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   app.put('/api/applications/:id', (req, res) => {
     updateApplication(db, Number(req.params.id), validateApplication(body(req)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'application.updated', resource: `application:${req.params.id}` });
     res.json(applicationDetail(db, Number(req.params.id), now()));
   });
 
   app.delete('/api/applications/:id', (req, res) => {
     deleteApplication(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'application.deleted', resource: `application:${req.params.id}` });
     res.json({ ok: true });
   });
 
@@ -504,6 +538,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
     recordTranche(db, Number(req.params.id), { disbursedOn, amountCents, reference, note, at: stamp() });
+    void platform.audit({ actor: actorOf(res, auth), action: 'tranche.recorded', resource: `application:${req.params.id}`, metadata: { disbursed_on: disbursedOn, amount_cents: amountCents } });
     res.json(applicationDetail(db, Number(req.params.id), now()));
   });
 
@@ -514,11 +549,13 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     const dueDate = reqDate(input.due_date, 'due_date', errors);
     if (errors.length > 0) fail(errors);
     addObligation(db, Number(req.params.id), { title, dueDate, at: stamp() });
+    void platform.audit({ actor: actorOf(res, auth), action: 'obligation.added', resource: `application:${req.params.id}`, metadata: { due_date: dueDate } });
     res.json(applicationDetail(db, Number(req.params.id), now()));
   });
 
   app.post('/api/obligations/:id/toggle', (req, res) => {
     const appId = toggleObligation(db, Number(req.params.id), stamp());
+    void platform.audit({ actor: actorOf(res, auth), action: 'obligation.toggled', resource: `obligation:${req.params.id}`, metadata: { application_id: appId } });
     res.json(applicationDetail(db, appId, now()));
   });
 

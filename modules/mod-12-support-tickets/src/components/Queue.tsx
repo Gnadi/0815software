@@ -3,6 +3,9 @@ import type { Agent, SlaLeg, TicketRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtRelative } from '../format';
 import { PriorityBadge, SlaBadge, StatusBadge } from './Badges';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 interface Props {
   agents: Agent[];
@@ -33,25 +36,40 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
   const [assignee, setAssignee] = useState('');
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (search.trim()) params.set('search', search.trim());
       if (status) params.set('status', status);
       if (priority) params.set('priority', priority);
       if (assignee) params.set('assignee', assignee);
-      const { tickets } = await api.tickets(params);
-      setRows(tickets);
+      const page = await api.tickets(params, signal);
+      if (signal.aborted) return;
+      setRows(page.tickets);
+      setTotal(page.total);
       setError('');
     } catch (err) {
+      if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load the queue');
     }
-  }, [search, status, priority, assignee, onAuthLost]);
+  }, [search, status, priority, assignee, onAuthLost, offset]);
+
+  // A new search or filter starts again at the first page.
+  useEffect(() => setOffset(0), [search, status, priority, assignee]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    // Debounced, and the previous request aborted, so a fast typist neither
+    // fires a query per keystroke nor sees an older answer land last.
+    const controller = new AbortController();
+    const t = setTimeout(() => void load(controller.signal), 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [load]);
 
   return (
@@ -99,7 +117,7 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} TICKETS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${total} TICKETS` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -151,6 +169,7 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />
     </div>
   );
 }

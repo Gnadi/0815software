@@ -4,7 +4,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import {
   code128Modules,
   code128Values,
@@ -90,13 +90,15 @@ describe('choosing the label barcode', () => {
 
 describe('products carry a GTIN, and a scan finds them', () => {
   const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 's', ttlHours: 1, secureCookie: false };
-  const edit = `${COOKIE_NAME}=${createToken(auth, 'e@example', Date.now(), 'edit')}`;
-  const view = `${COOKIE_NAME}=${createToken(auth, 'v@example', Date.now(), 'view')}`;
+  let edit = '';
+  let view = '';
   let app: Express;
   beforeEach(() => {
     const db = openDb(':memory:');
     seed(db);
     app = createApp({ db, auth });
+    edit = `${COOKIE_NAME}=${openSessions(db, auth).create('e@example', 'edit')}`;
+    view = `${COOKIE_NAME}=${openSessions(db, auth).create('v@example', 'view')}`;
   });
 
   it('accepts a GTIN with a valid check digit (spaces as printed are dropped) and refuses a typo', async () => {

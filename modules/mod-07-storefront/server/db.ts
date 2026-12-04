@@ -71,9 +71,16 @@ export function openDb(path: string): Database.Database {
       email         TEXT NOT NULL,
       address       TEXT NOT NULL,
       paid_at       TEXT,
+      -- Who said the money arrived: the admin marking it, or 'customer' when
+      -- PS-08 captured the guest's own checkout payment.
+      paid_by       TEXT,
+      -- The PS-08 intent that paid it. UNIQUE: one intent pays one order once,
+      -- however many polls see it succeed (server/online-payments.ts).
+      payment_ref   TEXT UNIQUE,
       cancelled_at  TEXT,
       created_at    TEXT NOT NULL,
-      CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL))
+      CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+      CHECK ((paid_at IS NULL) = (paid_by IS NULL))
     );
 
     CREATE TABLE IF NOT EXISTS order_lines (
@@ -96,9 +103,29 @@ export function openDb(path: string): Database.Database {
       status   TEXT NOT NULL
                  CHECK (status IN ('placed', 'confirmed', 'shipped', 'delivered', 'cancelled')),
       at       TEXT NOT NULL,
-      note     TEXT
+      note     TEXT,
+      -- Who moved it: the admin's username, or 'customer' for the checkout.
+      actor    TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events (order_id);
+
+    -- One row per PS-08 intent a checkout started. Most providers settle
+    -- after the checkout request, so the intent is remembered to be followed
+    -- up; status is PS-08's last word, its fact rather than ours. problem is
+    -- why captured money could not mark the order paid (it was cancelled
+    -- meanwhile): a person has to look, polling again cannot help.
+    CREATE TABLE IF NOT EXISTS order_payments (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      order_id     INTEGER NOT NULL REFERENCES orders(id),
+      intent_id    INTEGER NOT NULL,
+      public_id    TEXT    NOT NULL UNIQUE,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      status       TEXT    NOT NULL,
+      started_at   TEXT    NOT NULL,
+      checked_at   TEXT    NOT NULL,
+      problem      TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_order_payments_order ON order_payments (order_id);
 
     CREATE TABLE IF NOT EXISTS order_counters (
       year     INTEGER PRIMARY KEY,

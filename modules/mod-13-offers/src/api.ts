@@ -80,8 +80,8 @@ export const api = {
   archiveCustomer: (id: number) => request<Customer>(`/api/customers/${id}/archive`, post()),
   unarchiveCustomer: (id: number) => request<Customer>(`/api/customers/${id}/unarchive`, post()),
 
-  offers: (params: URLSearchParams) =>
-    request<{ offers: OfferRow[]; today: string }>(`/api/offers?${params}`),
+  offers: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<{ offers: OfferRow[]; total: number; limit: number; offset: number; today: string }>(`/api/offers?${params}`, { signal }),
   offerDetail: (id: number) => request<OfferDetail>(`/api/offers/${id}`),
   createDraft: (values: Record<string, unknown>) =>
     request<OfferDetail>('/api/offers', post(values)),

@@ -1,10 +1,10 @@
 import type Database from 'better-sqlite3';
-import { DomainError } from './errors.js';
+import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
 import { chainAppend } from './chain.js';
-import { nowIso, productOf, publicId, requireReady } from './connections.js';
+import { nowIso, publicId, requireReady, subscriberOf, verifiedBankPemsOf } from './connections.js';
 import { privatePemFor } from './keystore.js';
 import { Transport } from './transport.js';
-import { buildTransfer, buildUploadInit, type Btf, type Subscriber, type SubscriberKeys } from './ebics/envelopes.js';
+import { buildTransfer, buildUploadInit, type Btf, type SubscriberKeys } from './ebics/envelopes.js';
 import { newTransactionKey, packOrderData, type EsVersion } from './ebics/crypto.js';
 import { parseResponse } from './ebics/parse.js';
 import type { Verdict } from './ebics/codes.js';
@@ -202,23 +202,48 @@ export function recordOrderEvent(
   })();
 }
 
-function eventsOf(db: Database.Database, orderId: number): OrderEvent[] {
-  const rows = db
-    .prepare('SELECT type, ebics_code, meta, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id')
-    .all(orderId) as {
-    type: string;
-    ebics_code: string | null;
-    meta: string;
-    actor: string | null;
-    created_at: string;
-  }[];
-  return rows.map((row) => ({
+interface OrderEventDbRow {
+  order_id: number;
+  type: string;
+  ebics_code: string | null;
+  meta: string;
+  actor: string | null;
+  created_at: string;
+}
+
+function toEvent(row: OrderEventDbRow): OrderEvent {
+  return {
     type: row.type,
     ebics_code: row.ebics_code,
     meta: JSON.parse(row.meta) as Record<string, unknown>,
     actor: row.actor,
     created_at: row.created_at,
-  }));
+  };
+}
+
+function eventsOf(db: Database.Database, orderId: number): OrderEvent[] {
+  const rows = db
+    .prepare('SELECT order_id, type, ebics_code, meta, actor, created_at FROM order_events WHERE order_id = ? ORDER BY id')
+    .all(orderId) as OrderEventDbRow[];
+  return rows.map(toEvent);
+}
+
+/** Every listed order's events in one query, grouped — not one query per row. */
+function eventsOfMany(db: Database.Database, orderIds: number[]): Map<number, OrderEvent[]> {
+  const byOrder = new Map<number, OrderEvent[]>();
+  if (orderIds.length === 0) return byOrder;
+  const rows = db
+    .prepare(
+      `SELECT order_id, type, ebics_code, meta, actor, created_at FROM order_events
+        WHERE order_id IN (SELECT value FROM json_each(?)) ORDER BY id`,
+    )
+    .all(JSON.stringify(orderIds)) as OrderEventDbRow[];
+  for (const row of rows) {
+    const list = byOrder.get(row.order_id) ?? [];
+    list.push(toEvent(row));
+    byOrder.set(row.order_id, list);
+  }
+  return byOrder;
 }
 
 /**
@@ -280,8 +305,7 @@ export function foldStatus(events: OrderEvent[]): OrderStatus {
   return status;
 }
 
-function toOrder(db: Database.Database, row: OrderRow, connectionKey: string): Order {
-  const events = eventsOf(db, row.id);
+function toOrder(db: Database.Database, row: OrderRow, connectionKey: string, events = eventsOf(db, row.id)): Order {
   const last = [...events].reverse().find((e) => e.ebics_code !== null || typeof e.meta.message === 'string');
   return {
     public_id: row.public_id,
@@ -309,15 +333,38 @@ function connectionKeyOf(db: Database.Database, connectionId: number): string {
 
 // ── Reading ───────────────────────────────────────────────────────────
 
-export function listOrders(db: Database.Database, opts: { connection?: string; limit?: number } = {}): Order[] {
+/**
+ * One page of orders, newest first. Status is folded from events, so the
+ * page's events come in one query and the connection key is joined in —
+ * before, each listed order cost two more queries.
+ */
+export function listOrders(
+  db: Database.Database,
+  opts: { connection?: string; limit?: number; offset?: number } = {},
+): Order[] {
   const rows = db
     .prepare(
-      `SELECT o.* FROM orders o JOIN bank_connections c ON c.id = o.connection_id
+      `SELECT o.*, c.key AS connection_key FROM orders o JOIN bank_connections c ON c.id = o.connection_id
        ${opts.connection ? 'WHERE c.key = ?' : ''}
-       ORDER BY o.id DESC LIMIT ?`,
+       ORDER BY o.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...(opts.connection ? [opts.connection] : []), opts.limit ?? 100) as OrderRow[];
-  return rows.map((row) => toOrder(db, row, connectionKeyOf(db, row.connection_id)));
+    .all(...(opts.connection ? [opts.connection] : []), opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as (OrderRow & {
+    connection_key: string;
+  })[];
+  const events = eventsOfMany(db, rows.map((r) => r.id));
+  return rows.map((row) => toOrder(db, row, row.connection_key, events.get(row.id) ?? []));
+}
+
+/** How many orders the same filter matches in all — the page's `total`. */
+export function countOrders(db: Database.Database, opts: { connection?: string } = {}): number {
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM orders o JOIN bank_connections c ON c.id = o.connection_id
+         ${opts.connection ? 'WHERE c.key = ?' : ''}`,
+      )
+      .get(...(opts.connection ? [opts.connection] : [])) as { n: number }
+  ).n;
 }
 
 export function orderDetail(db: Database.Database, publicIdValue: string): OrderDetail {
@@ -512,12 +559,7 @@ async function transmit(
   // happened rather than when the conversation began.
   const clock = ctx.now ?? nowIso;
   const at = clock();
-  const subscriber: Subscriber = {
-    hostId: connection.host_id,
-    partnerId: connection.partner_id,
-    userId: connection.user_id,
-    ...productOf(connection),
-  };
+  const subscriber = subscriberOf(connection);
 
   /**
    * Everything between recording the order and reaching the network.
@@ -544,7 +586,7 @@ async function transmit(
         .pem,
     };
 
-    bank = bankKeysOf(ctx.db, connection.id);
+    bank = verifiedBankPemsOf(ctx.db, connection.id);
     transactionKey = (ctx.transactionKey ?? newTransactionKey)();
 
     // Pack once: the segments are slices of THIS string, so the digest the bank
@@ -706,21 +748,6 @@ function reject(ctx: OrderContext, order: OrderRow, at: string, verdict: Verdict
 
 function fail(ctx: OrderContext, order: OrderRow, at: string, message: string): void {
   recordOrderEvent(ctx.db, { orderId: order.id, type: 'failed', at, actor: ctx.actor ?? null, meta: { message } });
-}
-
-function bankKeysOf(db: Database.Database, connectionId: number): { authPublicPem: string; encPublicPem: string } {
-  const rows = db
-    .prepare('SELECT purpose, public_pem, verified_at FROM bank_keys WHERE connection_id = ?')
-    .all(connectionId) as { purpose: string; public_pem: string; verified_at: string | null }[];
-  const auth = rows.find((r) => r.purpose === 'AUTH');
-  const enc = rows.find((r) => r.purpose === 'ENC');
-  if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing');
-  if (auth.verified_at === null || enc.verified_at === null) {
-    // requireReady already covers this; the second check is here because this
-    // function is what actually hands a key to the encryption step.
-    throw new DomainError(409, 'the bank keys have not been confirmed by a human');
-  }
-  return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
 }
 
 /**

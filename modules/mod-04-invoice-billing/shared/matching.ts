@@ -109,15 +109,6 @@ export type MatchReason =
   /** Exactly one open invoice anywhere has exactly that amount. */
   | 'amount_only';
 
-/** Strongest first — the order proposals are offered in. */
-export const MATCH_REASONS: readonly MatchReason[] = [
-  'creditor_reference',
-  'end_to_end_id',
-  'remittance_number',
-  'customer_and_amount',
-  'amount_only',
-];
-
 export interface MatchProposal {
   booking: BankBooking;
   invoice: OpenInvoice;

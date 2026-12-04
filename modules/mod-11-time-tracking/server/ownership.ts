@@ -51,7 +51,12 @@ export function assertMayRecordFor(
  * cannot take over a colleague's task by moving it.
  */
 export function mayMoveTask(db: Database.Database, actor: string, access: AccessLevel, assigneeId: number | null): boolean {
+  return mayMoveTaskAs(access === 'edit' && assigneeId !== null ? employeeOf(db, actor) : null, access, assigneeId);
+}
+
+/** `mayMoveTask` with the actor's employee id already looked up — once for a whole board, not per card. */
+export function mayMoveTaskAs(actorEmployeeId: number | null, access: AccessLevel, assigneeId: number | null): boolean {
   if (access === 'manage') return true;
   if (access !== 'edit' || assigneeId === null) return false;
-  return employeeOf(db, actor) === assigneeId;
+  return actorEmployeeId === assigneeId;
 }

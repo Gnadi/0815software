@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ORDER_STATUSES, PAYMENT_STATUSES, type OrderRow } from '../../shared/types';
 import { admin, ApiError, ordersCsvUrl } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 
 export function OrdersAdmin({
   onOpen,
@@ -11,35 +12,37 @@ export function OrdersAdmin({
   onOpen: (id: number) => void;
   onAuthLost: () => void;
 }) {
-  const [orders, setOrders] = useState<OrderRow[]>([]);
   const [status, setStatus] = useState('');
   const [payment, setPayment] = useState('');
   const [search, setSearch] = useState('');
   const [error, setError] = useState('');
+  const query = useDebounced(search.trim());
 
   const params = useMemo(() => {
     const p = new URLSearchParams();
     if (status) p.set('status', status);
     if (payment) p.set('payment', payment);
-    if (search.trim()) p.set('search', search.trim());
+    if (query) p.set('search', query);
     return p;
-  }, [status, payment, search]);
+  }, [status, payment, query]);
 
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      admin
-        .orders(params)
-        .then((res) => {
-          setOrders(res.orders);
-          setError('');
-        })
-        .catch((err) => {
-          if (err instanceof ApiError && err.status === 401) onAuthLost();
-          else setError('Could not load orders');
-        });
-    }, 150);
-    return () => clearTimeout(timer);
-  }, [params, onAuthLost]);
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const res = await admin.orders(params, page, signal);
+      setError('');
+      return { items: res.orders, total: res.total };
+    },
+    [params],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
+      if (err instanceof ApiError && err.status === 401) onAuthLost();
+      else setError('Could not load orders');
+    },
+    [onAuthLost],
+  );
+  const page = usePagedList<OrderRow>(fetchPage, params.toString(), onError);
+  const orders = page.items ?? [];
 
   return (
     <section>
@@ -101,7 +104,7 @@ export function OrdersAdmin({
             CLEAR
           </button>
         )}
-        <span className="toolbar__count mono">{orders.length} ORDERS</span>
+        <span className="toolbar__count mono">{page.total} ORDERS</span>
       </div>
 
       <div className="table-wrap">
@@ -139,6 +142,7 @@ export function OrdersAdmin({
           </tbody>
         </table>
       </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
     </section>
   );
 }

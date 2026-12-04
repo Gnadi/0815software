@@ -1,6 +1,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
 import { VAT_RATES } from '../shared/money.js';
 import {
@@ -14,6 +15,7 @@ import {
   checkCredentials,
   clearedCookie,
   createToken,
+  openLedger,
   requireAuth,
   sessionCookie,
   type AuthConfig,
@@ -40,6 +42,7 @@ import {
   getProduct,
   guestOrder,
   listOrders,
+  listOrdersPage,
   markPaid,
   nowIso,
   orderDetail,
@@ -52,6 +55,7 @@ import {
 import { ordersCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { likeTerm } from './store.js';
+import { orderPaymentsOf, recordCheckoutPayment, reconcileOrder } from './online-payments.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
@@ -153,7 +157,7 @@ export interface AppOptions {
   /** Optional PS-08 Payments integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
@@ -166,6 +170,8 @@ export interface AppOptions {
 
 export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, serviceToken, orderNotifyRecipients = [] }: AppOptions): express.Express {
   const app = express();
+  // Every admin session is a row too, so signing out can end it (auth.ts).
+  const ledger = openLedger(db);
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -297,12 +303,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     // Collect payment via PS-08 when configured. Best-effort: a payments outage
     // leaves the order placed-but-unpaid (an admin can mark it paid later), it
     // never fails the checkout. A synchronous success marks the order paid now;
-    // an async/mock intent settles later via PS-08's webhook/tick.
+    // anything else is followed up by server/online-payments.ts.
     let payment: { status: string; public_id: string } | null = null;
     try {
       const total = guestOrder(db, orderId).totals.gross_cents;
-      payment = await platform.payOrder({ ref, amountMinor: total, currency: 'EUR' });
-      if (payment && payment.status === 'succeeded') markPaid(db, orderId);
+      const intent = await platform.payOrder({ ref, amountMinor: total, currency: 'EUR' });
+      if (intent) {
+        recordCheckoutPayment(db, orderId, intent);
+        payment = { status: intent.status, public_id: intent.public_id };
+      }
     } catch (err) {
       console.warn('[mod-07] platform.payOrder failed:', err);
     }
@@ -316,7 +325,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Public: guest order lookup (signed token, no account) ────────────
-  app.get('/api/shop/orders/:ref', (req, res) => {
+  app.get('/api/shop/orders/:ref', async (req, res) => {
     const ref = req.params.ref;
     // Wrong/missing token → the same 404 as an unknown ref, so the
     // endpoint leaks nothing about which refs exist.
@@ -327,6 +336,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       | { id: number }
       | undefined;
     if (!order) throw new DomainError(404, 'Order not found');
+    // A guest checking whether their payment went through sees PS-08's
+    // latest answer, not the one from a minute ago.
+    await reconcileOrder(db, platform, order.id);
     res.json(guestOrder(db, order.id));
   });
 
@@ -337,7 +349,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, ledger)));
     res.json({ ok: true, username: auth.username });
   });
 
@@ -387,11 +399,30 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
-  app.use('/api/admin', requireAuth(auth));
+  app.use('/api/admin', requireAuth(auth, ledger, hardening?.corsOrigins ?? []));
+
+  // Who an admin write names (rule 4). The shop has one staff login, so the
+  // person is its username — the session proves nothing more specific.
+  const actorOf = (): string => auth.username;
+  // Fire-and-forget on purpose: the hook never throws, and the write it
+  // describes is already committed whatever PS-07 answers.
+  const audit = (action: string, resource: string, detail: { before?: unknown; after?: unknown; metadata?: Record<string, unknown> } = {}): void => {
+    void platform.audit({ actor: actorOf(), action, resource, ...detail });
+  };
 
   app.post('/api/admin/logout', (_req, res) => {
+    // Revoked, not only cleared: a copy of this cookie is worth nothing afterwards.
+    ledger.revoke(res.locals.sessionId as string);
     res.setHeader('Set-Cookie', clearedCookie());
     res.json({ ok: true });
+  });
+
+  // Sign the shop's admin out on every device — a phone left behind.
+  app.post('/api/admin/sessions/sign-out-everywhere', (_req, res) => {
+    const revoked = ledger.revokeSubject(auth.username);
+    audit('sessions.revoked', `admin:${auth.username}`);
+    res.setHeader('Set-Cookie', clearedCookie());
+    res.json({ revoked });
   });
 
   app.get('/api/admin/me', (_req, res) => {
@@ -424,7 +455,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const info = db
       .prepare('INSERT INTO categories (name, position, created_at) VALUES (?, ?, ?)')
       .run(values.name, values.position, nowIso());
-    res.status(201).json(db.prepare('SELECT * FROM categories WHERE id = ?').get(info.lastInsertRowid));
+    const created = db.prepare('SELECT * FROM categories WHERE id = ?').get(info.lastInsertRowid);
+    audit('category.created', `category:${info.lastInsertRowid}`, { after: created });
+    res.status(201).json(created);
   });
 
   app.put('/api/admin/categories/:id', (req, res) => {
@@ -439,7 +472,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       values.position,
       category.id,
     );
-    res.json(db.prepare('SELECT * FROM categories WHERE id = ?').get(category.id));
+    const updated = db.prepare('SELECT * FROM categories WHERE id = ?').get(category.id);
+    audit('category.updated', `category:${category.id}`, { before: category, after: updated });
+    res.json(updated);
   });
 
   app.delete('/api/admin/categories/:id', (req, res) => {
@@ -451,11 +486,14 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(409, `Category has ${used.n} product(s) and cannot be deleted`);
     }
     db.prepare('DELETE FROM categories WHERE id = ?').run(category.id);
+    audit('category.deleted', `category:${category.id}`, { before: category });
     res.json({ ok: true });
   });
 
   // ── Admin: products ──────────────────────────────────────────────────
   app.get('/api/admin/products', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
     const clauses: string[] = [];
     const params: (string | number)[] = [];
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
@@ -467,16 +505,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       clauses.push('p.category_id = ?');
       params.push(Number(req.query.category));
     }
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM products p ${where}`).get(...params) as { total: number };
     const products = db
       .prepare(
         `SELECT p.*, c.name AS category_name,
                 (SELECT COUNT(*) FROM order_lines l WHERE l.product_id = p.id) AS order_line_count
          FROM products p JOIN categories c ON c.id = p.category_id
-         ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''}
-         ORDER BY p.sku`,
+         ${where}
+         ORDER BY p.sku, p.id LIMIT ? OFFSET ?`,
       )
-      .all(...params);
-    res.json({ products });
+      .all(...params, page.limit, page.offset);
+    res.json({ products, total, ...page });
   });
 
   app.post('/api/admin/products', (req, res) => {
@@ -501,7 +541,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
         values.archived,
         nowIso(),
       );
-    res.status(201).json(db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid));
+    const created = db.prepare('SELECT * FROM products WHERE id = ?').get(info.lastInsertRowid);
+    audit('product.created', `product:${info.lastInsertRowid}`, { after: created });
+    res.status(201).json(created);
   });
 
   app.get('/api/admin/products/:id', (req, res) => {
@@ -531,7 +573,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       values.archived,
       product.id,
     );
-    res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(product.id));
+    const updated = db.prepare('SELECT * FROM products WHERE id = ?').get(product.id);
+    audit('product.updated', `product:${product.id}`, { before: product, after: updated });
+    res.json(updated);
   });
 
   /** Relative stock adjustment: {delta: +5 / -3}. Never below zero (422). */
@@ -549,6 +593,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       ]);
     }
     db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?').run(delta, product.id);
+    audit('product.stock_adjusted', `product:${product.id}`, { metadata: { delta, before: product.stock, after: product.stock + delta } });
     res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(product.id));
   });
 
@@ -564,6 +609,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       );
     }
     db.prepare('DELETE FROM products WHERE id = ?').run(product.id);
+    audit('product.deleted', `product:${product.id}`, { before: product });
     res.json({ ok: true });
   });
 
@@ -585,7 +631,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   };
 
   app.get('/api/admin/orders', (req, res) => {
-    res.json({ orders: listOrders(db, orderListOptions(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listOrdersPage(db, orderListOptions(req), page), ...page });
   });
 
   app.get('/api/admin/orders/export.csv', (req, res) => {
@@ -595,8 +643,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.send(csv);
   });
 
-  app.get('/api/admin/orders/:id', (req, res) => {
-    res.json(orderDetail(db, Number(req.params.id)));
+  app.get('/api/admin/orders/:id', async (req, res) => {
+    const order = orderDetail(db, Number(req.params.id)); // 404 first
+    await reconcileOrder(db, platform, order.id);
+    res.json(orderDetail(db, order.id));
+  });
+
+  app.get('/api/admin/orders/:id/payments', async (req, res) => {
+    const order = orderDetail(db, Number(req.params.id));
+    await reconcileOrder(db, platform, order.id);
+    res.json({ payments: orderPaymentsOf(db, order.id) });
   });
 
   app.post('/api/admin/orders/:id/status', (req, res) => {
@@ -607,18 +663,24 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (raw === 'cancelled') {
       fail([{ field: 'status', message: 'Use POST …/cancel to cancel an order' }]);
     }
-    transitionOrder(db, Number(req.params.id), raw as OrderStatus);
-    res.json(orderDetail(db, Number(req.params.id)));
+    transitionOrder(db, Number(req.params.id), raw as OrderStatus, actorOf());
+    const order = orderDetail(db, Number(req.params.id));
+    audit(`order.${raw}`, `order:${order.ref}`, { metadata: { status: raw } });
+    res.json(order);
   });
 
   app.post('/api/admin/orders/:id/cancel', (req, res) => {
-    cancelOrder(db, Number(req.params.id));
-    res.json(orderDetail(db, Number(req.params.id)));
+    cancelOrder(db, Number(req.params.id), actorOf());
+    const order = orderDetail(db, Number(req.params.id));
+    audit('order.cancelled', `order:${order.ref}`, { metadata: { stock_restored: true } });
+    res.json(order);
   });
 
   app.post('/api/admin/orders/:id/mark-paid', (req, res) => {
-    markPaid(db, Number(req.params.id));
-    res.json(orderDetail(db, Number(req.params.id)));
+    markPaid(db, Number(req.params.id), actorOf());
+    const order = orderDetail(db, Number(req.params.id));
+    audit('order.marked_paid', `order:${order.ref}`, { metadata: { gross_cents: order.gross_cents } });
+    res.json(order);
   });
 
   // ── Static client (production build) ─────────────────────────────────

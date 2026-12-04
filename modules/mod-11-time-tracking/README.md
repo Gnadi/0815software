@@ -28,7 +28,8 @@ suite proves each of them:
    a week is approved, any insert/edit/delete touching it is a 409;
    rejecting a submitted week returns it to draft and records the reason.
    Every transition writes an append-only status event (who / when /
-   note).
+   note). Nobody approves or rejects their own week (403, as for leave
+   and claims; `test/ownership.test.ts`).
 4. **Leave days and balances are derived, never stored.** What a request
    costs is counted from its dates, the person's work days and the
    holiday calendar; the vacation balance is the entitlement ledger minus
@@ -290,8 +291,10 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                    |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
 | `NOTIFICATION_URL`  | —                      | PS-03 Notification Hub: the reminders switched on in Settings, and the expense mails (decisions, payout account changes, new claims) |
-| `PLATFORM_SERVICE_TOKEN` | —                 | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
+| `PLATFORM_SERVICE_TOKEN` | This module's own token towards the Platform Services; each service grants it only the scopes this module calls (its `SERVICE_CALLERS`). — |
+| `PEER_TOKEN` | The stack-wide token modules present to each other (summary, inbox, transfers, shell handoff); never sent to a service. Unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
 | `REMINDER_TICK_SECONDS` | `300`              | How often the reminder tick looks for what is due (30–86400) |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in until a time zone is saved in Settings; an unknown zone stops the start |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -356,7 +359,8 @@ GET    /api/summary                       ?from=&to= → per-project & per-emplo
 GET    /api/export/profiles               the declared CSV profiles
 GET    /api/export/timesheets.csv         ?profile=&from=&to= → CSV download
 
-GET    /api/leave/requests                ?employee_id=&year=&status=&to_decide=1
+GET    /api/leave/requests                ?employee_id=&year=&status=&to_decide=1&limit=&offset=
+                                          → {requests, total, limit, offset}, newest start first
 POST   /api/leave/requests                {employee_id?, type, start_date, end_date?,
                                            half_day?, note?}  without employee_id: your own
 GET    /api/leave/requests/:id            request + its history
@@ -395,7 +399,8 @@ PUT    /api/expenses/settings             {payout_mode: payroll|invoicing, per_d
 GET    /api/expenses/rates                ?kind=&country= → every rate row, newest first (the history)
 GET    /api/expenses/rates/in-force       ?date= → domestic rates and every country's day and night rate on that day
 POST   /api/expenses/rates                {kind, country?, valid_from, amount_cents, basis?}  a new row, never an edit  (manage)
-GET    /api/expenses/trips                ?employee_id=&open=1  (own, or anyone's with manage)
+GET    /api/expenses/trips                ?employee_id=&open=1&limit=&offset=  (own, or anyone's with manage)
+                                          → {trips, total, limit, offset}
 POST   /api/expenses/trips                {purpose, destination, country?, start_local, end_local, border_out?, border_in?,
                                            meals: [0..2 per period], nights_flat, project_id?, note?, client_id?, employee_id?}
                                            → 201, or 200 with the first row for a known client_id
@@ -414,7 +419,8 @@ GET    /api/expenses/receipts/:id/file    to its person and manage
 DELETE /api/expenses/receipts/:id/file
 GET    /api/expenses/bank-account         ?employee_id= → the account and its history
 PUT    /api/expenses/bank-account         {holder, iban, bic?, employee_id?}  own, or anyone's with manage; mailed to the person
-GET    /api/expenses/claims               ?employee_id=&status=&to_decide=1
+GET    /api/expenses/claims               ?employee_id=&status=&to_decide=1&limit=&offset=
+                                          → {claims, total, limit, offset}, newest first
 POST   /api/expenses/claims               {trip_ids, mileage_ids, receipt_ids, title?, client_id?, employee_id?} → SP-YYYY-NNNN
 GET    /api/expenses/claims/:id           claim, its items priced as submitted, events, the payout account (masked)
 POST   /api/expenses/claims/:id/approve   {note?}  (manage; never one's own)
@@ -430,6 +436,17 @@ GET    /api/transfer/expense-claims/:number             the claim as an expense 
 POST   /api/transfer/expense-claims/:number/handed-over {reference, actor}  idempotent; then no "paid" by hand
 POST   /api/transfer/expense-claims/:number/paid        {bill, reference, actor}  idempotent
 ```
+
+Leave requests, trips, drives, receipts and claims page with
+`?limit=&offset=`: 50 rows by default, at most 200 (`422` beyond, or for a
+negative or fractional value). `total` counts every row the filters match —
+"open" (no claim holds the item) and "to decide" are worked out in SQL
+before the page is cut — and ties sort by id. A page is priced in bulk: the
+names, holding claims, files and rates of all its items are read once, not
+per item (`test/pagination.test.ts`). The project and employee lists stay
+whole — they are the pickers of every screen, master data rather than a
+record that grows with use — and are read in three queries each, not two
+per row; so is the portfolio.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (editing an approved week, submitting a
@@ -655,7 +672,11 @@ A start/stop clock that writes ordinary time entries (`server/timer.ts`):
   entry keeps `timer: {started_at, stopped_at, capped}`; the daily grid
   marks it ⏱.
 - **Local days.** The entry is dated the day the timer started where the
-  people work — the time zone in Settings (`Europe/Vienna` by default).
+  people work — the time zone in Settings (`BUSINESS_TIMEZONE`, Europe/Berlin,
+  until one is saved). It is the module's one zone: "today" on the server
+  (the day sheet, the current month and year, "last week") is read in it
+  too, never in UTC, and the screens default to the viewer's own date
+  (`test/business-date.test.ts`).
 - **A forgotten timer is capped, and says so**: at local midnight of the day
   it started and at the daily maximum (`daily_max_minutes`, the ten hours of
   AZG / ArbZG, from the calendar settings). A person who forgot may also
@@ -718,7 +739,7 @@ the part-time case in `test/leave.test.ts`.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

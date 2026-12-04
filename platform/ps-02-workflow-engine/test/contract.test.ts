@@ -11,6 +11,7 @@ import type { AuthConfig } from '../server/auth.js';
 // path, wrong field name, wrong response envelope); this test can. It stays
 // offline and deterministic — everything runs in-process on an ephemeral port.
 import { WorkflowClient } from '../../clients/src/index.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -18,7 +19,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let server: Server;
@@ -44,7 +45,7 @@ async function adminToken(): Promise<string> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username: 'admin', password: 'test-pass' }),
   });
-  return (await res.json()).token as string;
+  return ((await res.json()) as { token: string }).token;
 }
 
 describe('WorkflowClient ↔ PS-02 contract', () => {

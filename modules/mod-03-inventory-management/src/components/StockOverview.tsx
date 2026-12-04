@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { StockRow, Warehouse } from '../../shared/types';
-import { api, ApiError, stockExportUrl } from '../api';
+import { api, ApiError, pageQuery, stockExportUrl } from '../api';
 import { fmtQty } from '../format';
 import { MovementModal, type MovementMode } from './MovementModal';
 import { Can } from '../access';
 import { ScanBox } from './ScanBox';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 
 interface Props {
   warehouses: Warehouse[];
@@ -13,35 +14,35 @@ interface Props {
 }
 
 export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) {
-  const [rows, setRows] = useState<StockRow[] | null>(null);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [lowOnly, setLowOnly] = useState(false);
   const [modal, setModal] = useState<MovementMode | null>(null);
   const [error, setError] = useState('');
 
   const params = useCallback(() => {
     const p = new URLSearchParams();
-    if (search.trim()) p.set('search', search.trim());
+    if (query) p.set('search', query);
     if (lowOnly) p.set('low', '1');
     return p;
-  }, [search, lowOnly]);
+  }, [query, lowOnly]);
 
-  const load = useCallback(async () => {
-    try {
-      const { rows: data } = await api.stock(params());
-      setRows(data);
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.stock(pageQuery(page, params()), signal);
       setError('');
-    } catch (err) {
+      return { items: data.rows, total: data.total };
+    },
+    [params],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load stock');
-    }
-  }, [params, onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const lowCount = rows?.filter((r) => r.low).length ?? 0;
+    },
+    [onAuthLost],
+  );
+  const { items: rows, total, offset, setOffset, reload: load } = usePagedList<StockRow>(fetchPage, params().toString(), onError);
 
   return (
     <div>
@@ -85,12 +86,12 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
         />
         <label className="toolbar__toggle mono">
           <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} />
-          LOW STOCK ONLY {lowCount > 0 && !lowOnly ? `(${lowCount})` : ''}
+          LOW STOCK ONLY
         </label>
         <a className="toolbar__clear mono" href={stockExportUrl(params())} download>
           EXPORT CSV ↓
         </a>
-        <span className="toolbar__count mono">{rows ? `${rows.length} PRODUCTS` : '…'}</span>
+        <span className="toolbar__count mono">{rows ? `${total} PRODUCTS` : '…'}</span>
       </div>
 
       <div className="table-wrap">
@@ -147,6 +148,7 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} total={total} onChange={setOffset} />
 
       {modal && (
         <MovementModal

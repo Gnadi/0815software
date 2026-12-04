@@ -118,7 +118,9 @@ export function validateExpenseSettings(input: Record<string, unknown>): Expense
   else {
     rawList.forEach((e: unknown, i) => {
       const v = typeof e === 'string' ? e.trim() : '';
-      if (!EMAIL_RE.test(v) || v.length > 200) errors.push({ field: `notify_on_submit[${i}]`, message: 'an email address' });
+      // Length first: EMAIL_RE backtracks quadratically on a long run of dots
+      // ending in a second @, and a 1 MB body would hold the request for minutes.
+      if (v.length > 200 || !EMAIL_RE.test(v)) errors.push({ field: `notify_on_submit[${i}]`, message: 'an email address' });
       else if (!list.includes(v.toLowerCase())) list.push(v.toLowerCase());
     });
   }
@@ -332,6 +334,105 @@ function itemClaim(db: Database.Database, type: ExpenseItemType, id: number): It
   return { locked: claim !== null, claim_number: claim?.number ?? null, pricing: claim ? pricingOf(claim) : null };
 }
 
+/**
+ * What pricing a list of items reads besides the items themselves — names,
+ * the claims holding them, the rates, the files, the settings — read once
+ * for the whole list instead of once per item. `prime` bulk-loads what a page
+ * of items needs; anything not primed is read on first use and kept, so an
+ * unprimed Lookups prices a single item exactly as before.
+ */
+export interface Lookups {
+  name(employeeId: number): string;
+  hold(type: ExpenseItemType, id: number): ItemClaim & { pricing: Pricing | null };
+  rate(kind: RateKind, country: string | null, date: string, known: number | null): number | null;
+  live(): Pricing;
+  file(receiptId: number): { content_type: string; size_bytes: number; sha256: string } | undefined;
+  threshold(): number | null;
+  /** The employee id behind a sign-in, looked up once per list. */
+  me(actor: string): number | null;
+  prime(type: ExpenseItemType, rows: readonly { id: number; employee_id: number }[]): void;
+}
+
+export function lookups(db: Database.Database): Lookups {
+  const names = new Map<number, string>();
+  const holds = new Map<string, ItemClaim & { pricing: Pricing | null }>();
+  const files = new Map<number, { content_type: string; size_bytes: number; sha256: string } | undefined>();
+  let rates: { id: number; kind: string; country: string | null; valid_from: string; amount_cents: number }[] | null = null;
+  let live: Pricing | null = null;
+  let threshold: { v: number | null } | null = null;
+  const mine = new Map<string, number | null>();
+  const marks = (n: number) => Array.from({ length: n }, () => '?').join(',');
+  return {
+    name(id) {
+      if (!names.has(id)) names.set(id, employeeRow(db, id).name);
+      return names.get(id)!;
+    },
+    hold(type, id) {
+      const key = `${type}:${id}`;
+      if (!holds.has(key)) holds.set(key, itemClaim(db, type, id));
+      return holds.get(key)!;
+    },
+    // rateOn's rule, over every rate row read once: the latest valid_from on
+    // or before the date, the newest row among equals, rows up to `known`.
+    rate(kind, country, date, known) {
+      rates ??= db.prepare('SELECT id, kind, country, valid_from, amount_cents FROM expense_rates ORDER BY valid_from DESC, id DESC').all() as NonNullable<typeof rates>;
+      const hit = rates.find((r) => r.kind === kind && r.country === country && r.valid_from <= date && (known === null || r.id <= known));
+      return hit?.amount_cents ?? null;
+    },
+    live() {
+      live ??= livePricing(db);
+      return live;
+    },
+    file(receiptId) {
+      if (!files.has(receiptId)) {
+        files.set(receiptId, db.prepare('SELECT content_type, size_bytes, sha256 FROM expense_files WHERE receipt_id = ?').get(receiptId) as ReturnType<Lookups['file']>);
+      }
+      return files.get(receiptId);
+    },
+    threshold() {
+      threshold ??= { v: readExpenseSettings(db).file_required_from_cents };
+      return threshold.v;
+    },
+    me(actor) {
+      if (!mine.has(actor)) mine.set(actor, employeeOf(db, actor));
+      return mine.get(actor)!;
+    },
+    prime(type, rows) {
+      for (let i = 0; i < rows.length; i += 500) {
+        const chunk = rows.slice(i, i + 500);
+        const ids = chunk.map((r) => r.id);
+        const people = [...new Set(chunk.map((r) => r.employee_id))].filter((e) => !names.has(e));
+        if (people.length > 0) {
+          for (const e of db.prepare(`SELECT id, name FROM employees WHERE id IN (${marks(people.length)})`).all(...people) as { id: number; name: string }[]) names.set(e.id, e.name);
+        }
+        const held = db
+          .prepare(
+            `SELECT i.item_id, c.* FROM expense_claim_items i JOIN expense_claims c ON c.id = i.claim_id
+              WHERE i.item_type = ? AND i.item_id IN (${marks(ids.length)}) AND c.status IN ${HOLDING} ORDER BY c.id`,
+          )
+          .all(type, ...ids) as (ClaimStored & { item_id: number })[];
+        for (const id of ids) holds.set(`${type}:${id}`, { locked: false, claim_number: null, pricing: null });
+        for (const c of held) {
+          const key = `${type}:${c.item_id}`;
+          if (holds.get(key)!.locked) continue;
+          holds.set(key, { locked: true, claim_number: c.number, pricing: pricingOf(c) });
+        }
+        if (type === 'receipt') {
+          for (const id of ids) files.set(id, undefined);
+          for (const f of db.prepare(`SELECT receipt_id, content_type, size_bytes, sha256 FROM expense_files WHERE receipt_id IN (${marks(ids.length)})`).all(...ids) as {
+            receipt_id: number;
+            content_type: string;
+            size_bytes: number;
+            sha256: string;
+          }[]) {
+            files.set(f.receipt_id, { content_type: f.content_type, size_bytes: f.size_bytes, sha256: f.sha256 });
+          }
+        }
+      }
+    },
+  };
+}
+
 function assertUnlocked(db: Database.Database, type: ExpenseItemType, id: number): void {
   const claim = holdingClaim(db, type, id);
   if (claim) throw new DomainError(409, `This is part of claim ${claim.number} (${claim.status}) and cannot change`);
@@ -429,13 +530,13 @@ interface TripStored {
 }
 
 /** Priced as the claim holding it fixed, or live. */
-function toTrip(db: Database.Database, row: TripStored, fixed?: Pricing): ExpenseTrip {
-  const hold = itemClaim(db, 'trip', row.id);
-  const pricing = fixed ?? hold.pricing ?? livePricing(db);
+function toTrip(db: Database.Database, row: TripStored, fixed?: Pricing, lk: Lookups = lookups(db)): ExpenseTrip {
+  const hold = lk.hold('trip', row.id);
+  const pricing = fixed ?? hold.pricing ?? lk.live();
   const date = row.start_local.slice(0, 10);
   const problems: string[] = [];
   const need = (kind: RateKind, country: string | null): number => {
-    const rate = rateOn(db, kind, country, date, pricing.known);
+    const rate = lk.rate(kind, country, date, pricing.known);
     if (rate === null) problems.push(rateProblem(kind, country, date));
     return rate ?? 0;
   };
@@ -457,13 +558,13 @@ function toTrip(db: Database.Database, row: TripStored, fixed?: Pricing): Expens
     meals,
   );
   const nightKind: RateKind = row.country ? 'night_abroad' : 'night_domestic';
-  const nightRate = row.nights_flat > 0 ? need(nightKind, row.country) : (rateOn(db, nightKind, row.country, date, pricing.known) ?? 0);
+  const nightRate = row.nights_flat > 0 ? need(nightKind, row.country) : (lk.rate(nightKind, row.country, date, pricing.known) ?? 0);
   const perDiem = lines.reduce((a, l) => a + l.amount_cents, 0);
   const nights = row.nights_flat * nightRate;
   return {
     id: row.id,
     employee_id: row.employee_id,
-    employee_name: employeeRow(db, row.employee_id).name,
+    employee_name: lk.name(row.employee_id),
     client_id: row.client_id,
     purpose: row.purpose,
     destination: row.destination,
@@ -590,17 +691,51 @@ function visibleEmployees(db: Database.Database, viewer: Viewer, filter: ItemFil
   return [own];
 }
 
-function listRows<T extends { id: number; employee_id: number }>(db: Database.Database, table: string, order: string, viewer: Viewer, filter: ItemFilter): T[] {
-  const ids = visibleEmployees(db, viewer, filter);
-  if (ids !== null && ids.length === 0) return [];
-  return db
-    .prepare(`SELECT * FROM ${table} ${ids ? `WHERE employee_id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY ${order}`)
-    .all(...(ids ?? [])) as T[];
+export interface Page {
+  limit: number;
+  offset: number;
 }
 
-export function listTrips(db: Database.Database, viewer: Viewer, filter: ItemFilter = {}): ExpenseTrip[] {
-  const out = listRows<TripStored>(db, 'expense_trips', 'start_local DESC, id DESC', viewer, filter).map((r) => toTrip(db, r));
-  return filter.open ? out.filter((t) => !t.locked) : out;
+/**
+ * One page of a person's (or, for `manage`, everyone's) items. "Open" — no
+ * claim holds it — is the `holdingClaim` rule in SQL, so the page and its
+ * total are right; the page is then priced with one primed Lookups.
+ */
+function listRows<T extends { id: number; employee_id: number }>(
+  db: Database.Database,
+  type: ExpenseItemType,
+  table: string,
+  order: string,
+  viewer: Viewer,
+  filter: ItemFilter,
+  page: Page,
+): { rows: T[]; total: number; lk: Lookups } {
+  const lk = lookups(db);
+  const ids = visibleEmployees(db, viewer, filter);
+  if (ids !== null && ids.length === 0) return { rows: [], total: 0, lk };
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (ids) {
+    clauses.push(`x.employee_id IN (${ids.map(() => '?').join(',')})`);
+    params.push(...ids);
+  }
+  if (filter.open) {
+    clauses.push(
+      `NOT EXISTS (SELECT 1 FROM expense_claim_items i JOIN expense_claims c ON c.id = i.claim_id
+                    WHERE i.item_type = ? AND i.item_id = x.id AND c.status IN ${HOLDING})`,
+    );
+    params.push(type);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM ${table} x ${where}`).get(...params) as { total: number };
+  const rows = db.prepare(`SELECT x.* FROM ${table} x ${where} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params, page.limit, page.offset) as T[];
+  lk.prime(type, rows);
+  return { rows, total, lk };
+}
+
+export function listTrips(db: Database.Database, viewer: Viewer, filter: ItemFilter, page: Page): { trips: ExpenseTrip[]; total: number } {
+  const { rows, total, lk } = listRows<TripStored>(db, 'trip', 'expense_trips', 'x.start_local DESC, x.id DESC', viewer, filter, page);
+  return { trips: rows.map((r) => toTrip(db, r, undefined, lk)), total };
 }
 
 function assertMaySee(db: Database.Database, viewer: Viewer, employeeId: number, what: string): void {
@@ -684,16 +819,16 @@ interface MileageStored {
   updated_at: string;
 }
 
-function toMileage(db: Database.Database, row: MileageStored, fixed?: Pricing): ExpenseMileage {
-  const hold = itemClaim(db, 'mileage', row.id);
-  const pricing = fixed ?? hold.pricing ?? livePricing(db);
+function toMileage(db: Database.Database, row: MileageStored, fixed?: Pricing, lk: Lookups = lookups(db)): ExpenseMileage {
+  const hold = lk.hold('mileage', row.id);
+  const pricing = fixed ?? hold.pricing ?? lk.live();
   const kind = mileageKind(row.vehicle);
-  const rate = rateOn(db, kind, null, row.travel_date, pricing.known);
-  const passengerRate = row.vehicle === 'car' && row.passengers > 0 ? rateOn(db, 'mileage_passenger', null, row.travel_date, pricing.known) : 0;
+  const rate = lk.rate(kind, null, row.travel_date, pricing.known);
+  const passengerRate = row.vehicle === 'car' && row.passengers > 0 ? lk.rate('mileage_passenger', null, row.travel_date, pricing.known) : 0;
   const problem = rate === null ? rateProblem(kind, null, row.travel_date) : passengerRate === null ? rateProblem('mileage_passenger', null, row.travel_date) : null;
   return {
     ...row,
-    employee_name: employeeRow(db, row.employee_id).name,
+    employee_name: lk.name(row.employee_id),
     rate_cents: rate ?? 0,
     passenger_rate_cents: passengerRate ?? 0,
     amount_cents: mileageCents(row.km_tenths, row.vehicle, row.passengers, { vehicle_cents: rate ?? 0, passenger_cents: passengerRate ?? 0 }),
@@ -729,9 +864,9 @@ function validateMileage(db: Database.Database, input: Record<string, unknown>, 
   return { travel_date: input.travel_date as string, from_place: from!, to_place: to!, purpose: purpose!, km_tenths: km as number, vehicle: vehicle as Vehicle, passengers: passengers as number, trip_id: tripId };
 }
 
-export function listMileage(db: Database.Database, viewer: Viewer, filter: ItemFilter = {}): ExpenseMileage[] {
-  const out = listRows<MileageStored>(db, 'expense_mileage', 'travel_date DESC, id DESC', viewer, filter).map((r) => toMileage(db, r));
-  return filter.open ? out.filter((m) => !m.locked) : out;
+export function listMileage(db: Database.Database, viewer: Viewer, filter: ItemFilter, page: Page): { mileage: ExpenseMileage[]; total: number } {
+  const { rows, total, lk } = listRows<MileageStored>(db, 'mileage', 'expense_mileage', 'x.travel_date DESC, x.id DESC', viewer, filter, page);
+  return { mileage: rows.map((r) => toMileage(db, r, undefined, lk)), total };
 }
 
 export function getMileage(db: Database.Database, id: number, viewer: Viewer): ExpenseMileage {
@@ -822,19 +957,17 @@ export function vatOf(lines: readonly VatLine[]): { net_cents: number; vat_cents
   return { net_cents: net, vat_cents: gross - net };
 }
 
-function toReceipt(db: Database.Database, row: ReceiptStored): ExpenseReceipt {
-  const hold = itemClaim(db, 'receipt', row.id);
-  const file = db.prepare('SELECT content_type, size_bytes, sha256 FROM expense_files WHERE receipt_id = ?').get(row.id) as
-    | { content_type: string; size_bytes: number; sha256: string }
-    | undefined;
+function toReceipt(db: Database.Database, row: ReceiptStored, lk: Lookups = lookups(db)): ExpenseReceipt {
+  const hold = lk.hold('receipt', row.id);
+  const file = lk.file(row.id);
   const lines = JSON.parse(row.vat_lines) as VatLine[];
   const vat = lines.length > 0 ? vatOf(lines) : null;
   const rksv = row.rksv_code ? parseRksv(row.rksv_code) : null;
-  const threshold = readExpenseSettings(db).file_required_from_cents;
+  const threshold = lk.threshold();
   return {
     id: row.id,
     employee_id: row.employee_id,
-    employee_name: employeeRow(db, row.employee_id).name,
+    employee_name: lk.name(row.employee_id),
     client_id: row.client_id,
     trip_id: row.trip_id,
     receipt_date: row.receipt_date,
@@ -969,9 +1102,9 @@ function assertNewTillReceipt(db: Database.Database, key: string | null, except:
   if (row) throw new DomainError(409, 'This till receipt is already recorded — the same receipt cannot be claimed twice');
 }
 
-export function listReceipts(db: Database.Database, viewer: Viewer, filter: ItemFilter = {}): ExpenseReceipt[] {
-  const out = listRows<ReceiptStored>(db, 'expense_receipts', 'receipt_date DESC, id DESC', viewer, filter).map((r) => toReceipt(db, r));
-  return filter.open ? out.filter((r) => !r.locked) : out;
+export function listReceipts(db: Database.Database, viewer: Viewer, filter: ItemFilter, page: Page): { receipts: ExpenseReceipt[]; total: number } {
+  const { rows, total, lk } = listRows<ReceiptStored>(db, 'receipt', 'expense_receipts', 'x.receipt_date DESC, x.id DESC', viewer, filter, page);
+  return { receipts: rows.map((r) => toReceipt(db, r, lk)), total };
 }
 
 export function getReceipt(db: Database.Database, id: number, viewer: Viewer): ExpenseReceipt {
@@ -1177,12 +1310,48 @@ function totalsOf(items: ClaimItems): ClaimTotals {
   return { per_diem_cents: perDiem, nights_cents: nights, mileage_cents: mileage, receipts_cents: receipts, total_cents: perDiem + nights + mileage + receipts };
 }
 
-function toClaim(db: Database.Database, row: ClaimStored, viewer: Viewer, items = itemsOf(db, row)): ExpenseClaim {
+/**
+ * The items of many claims: their item ids in one query, the rows of each
+ * kind in one more, priced with one primed Lookups — `itemsOf` per claim
+ * reads every item and its rates one by one.
+ */
+function itemsOfMany(db: Database.Database, claims: readonly ClaimStored[], lk: Lookups): Map<number, ClaimItems> {
+  const out = new Map<number, ClaimItems>(claims.map((c) => [c.id, { trips: [], mileage: [], receipts: [] }]));
+  if (claims.length === 0) return out;
+  const marks = (n: number) => Array.from({ length: n }, () => '?').join(',');
+  const links = db
+    .prepare(`SELECT claim_id, item_type, item_id FROM expense_claim_items WHERE claim_id IN (${marks(claims.length)}) ORDER BY item_id`)
+    .all(...claims.map((c) => c.id)) as { claim_id: number; item_type: ExpenseItemType; item_id: number }[];
+  const load = <T extends { id: number; employee_id: number }>(type: ExpenseItemType, table: string): Map<number, T> => {
+    const ids = [...new Set(links.filter((l) => l.item_type === type).map((l) => l.item_id))];
+    const rows: T[] = [];
+    for (let i = 0; i < ids.length; i += 500) {
+      const chunk = ids.slice(i, i + 500);
+      rows.push(...(db.prepare(`SELECT * FROM ${table} WHERE id IN (${marks(chunk.length)})`).all(...chunk) as T[]));
+    }
+    lk.prime(type, rows);
+    return new Map(rows.map((r) => [r.id, r]));
+  };
+  const trips = load<TripStored>('trip', 'expense_trips');
+  const mileage = load<MileageStored>('mileage', 'expense_mileage');
+  const receipts = load<ReceiptStored>('receipt', 'expense_receipts');
+  const byId = new Map(claims.map((c) => [c.id, c]));
+  for (const l of links) {
+    const items = out.get(l.claim_id)!;
+    const pricing = pricingOf(byId.get(l.claim_id)!);
+    if (l.item_type === 'trip') items.trips.push(toTrip(db, trips.get(l.item_id)!, pricing, lk));
+    else if (l.item_type === 'mileage') items.mileage.push(toMileage(db, mileage.get(l.item_id)!, pricing, lk));
+    else items.receipts.push(toReceipt(db, receipts.get(l.item_id)!, lk));
+  }
+  return out;
+}
+
+function toClaim(db: Database.Database, row: ClaimStored, viewer: Viewer, items = itemsOf(db, row), lk: Lookups = lookups(db)): ExpenseClaim {
   return {
     id: row.id,
     number: row.number,
     employee_id: row.employee_id,
-    employee_name: employeeRow(db, row.employee_id).name,
+    employee_name: lk.name(row.employee_id),
     title: row.title,
     status: row.status,
     submitted_by: row.submitted_by,
@@ -1197,8 +1366,9 @@ function toClaim(db: Database.Database, row: ClaimStored, viewer: Viewer, items 
     paid_ref: row.paid_ref,
     totals: totalsOf(items),
     counts: { trips: items.trips.length, mileage: items.mileage.length, receipts: items.receipts.length },
-    can_decide: row.status === 'submitted' && mayDecide(db, viewer.actor, viewer.access, row.employee_id),
-    can_withdraw: row.status === 'submitted' && mayActFor(db, viewer.actor, viewer.access, row.employee_id),
+    // mayDecide and mayActFor (leave.ts), with the viewer's employee id read once per list.
+    can_decide: row.status === 'submitted' && viewer.access === 'manage' && lk.me(viewer.actor) !== row.employee_id,
+    can_withdraw: row.status === 'submitted' && (viewer.access === 'manage' || lk.me(viewer.actor) === row.employee_id),
     can_mark_paid: row.status === 'approved' && viewer.access === 'manage' && row.handed_over_ref === null,
   };
 }
@@ -1214,9 +1384,9 @@ export interface ClaimFilter {
   toDecide?: boolean;
 }
 
-export function listClaims(db: Database.Database, viewer: Viewer, filter: ClaimFilter = {}): ExpenseClaim[] {
+export function listClaims(db: Database.Database, viewer: Viewer, filter: ClaimFilter, page: Page): { claims: ExpenseClaim[]; total: number } {
   const ids = visibleEmployees(db, viewer, { employeeId: filter.employeeId });
-  if (ids !== null && ids.length === 0) return [];
+  if (ids !== null && ids.length === 0) return { claims: [], total: 0 };
   const clauses: string[] = [];
   const params: unknown[] = [];
   if (ids) {
@@ -1227,9 +1397,20 @@ export function listClaims(db: Database.Database, viewer: Viewer, filter: ClaimF
     clauses.push('status = ?');
     params.push(filter.status);
   }
-  const rows = db.prepare(`SELECT * FROM expense_claims ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY submitted_at DESC, id DESC`).all(...params) as ClaimStored[];
-  const out = rows.map((r) => toClaim(db, r, viewer));
-  return filter.toDecide ? out.filter((c) => c.can_decide) : out;
+  if (filter.toDecide) {
+    // mayDecide on a submitted claim: `manage`, and never one's own.
+    if (viewer.access !== 'manage') clauses.push('0');
+    clauses.push("status = 'submitted' AND employee_id IS NOT ?");
+    params.push(employeeOf(db, viewer.actor));
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM expense_claims ${where}`).get(...params) as { total: number };
+  const rows = db
+    .prepare(`SELECT * FROM expense_claims ${where} ORDER BY submitted_at DESC, id DESC LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as ClaimStored[];
+  const lk = lookups(db);
+  const items = itemsOfMany(db, rows, lk);
+  return { claims: rows.map((r) => toClaim(db, r, viewer, items.get(r.id)!, lk)), total };
 }
 
 export function claimDetail(db: Database.Database, id: number, viewer: Viewer): ClaimDetail {

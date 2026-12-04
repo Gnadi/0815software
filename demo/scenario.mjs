@@ -48,7 +48,10 @@ const HUMAN = { email: 'owner@acme.test', password: 'demo-owner' };
 
 // A real (demo) session secret so the services don't print production warnings.
 const SESSION_SECRET = 'demo0815demo0815demo0815demo0815demo0815demo0815demo0815demo0815';
-const platformEnv = { SERVICE_TOKEN: SVC_TOKEN, ADMIN_PASSWORD: ADMIN_PW, SESSION_SECRET };
+// One demo caller with every scope: the local demo runs in development, where
+// `*` is allowed; production refuses it, and provision.mjs grants each module
+// only what the registry lists.
+const platformEnv = { SERVICE_CALLERS: `demo:${SVC_TOKEN}:*`, ADMIN_PASSWORD: ADMIN_PW, SESSION_SECRET };
 // Every service except PS-01 is pointed AT PS-01, so a request carrying a PS-01
 // token can be authorised by the person it names rather than only by the shared
 // admin password. That is what makes "one login" true of the services too:
@@ -81,6 +84,8 @@ const ssoEnv = {
   IDENTITY_URL: P.identity,
   IDENTITY_ORG: ORG,
   PLATFORM_SERVICE_TOKEN: SVC_TOKEN,
+  // Module to module (summaries, Offers -> Invoicing): its own token.
+  PEER_TOKEN: 'demo-peer-token',
   ADMIN_PASSWORD: ADMIN_PW,
   SESSION_SECRET,
   INTAKE_SECRET: 'demo-intake-secret',

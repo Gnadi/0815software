@@ -2,6 +2,9 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, OrderRow, OrderStatus } from '../../shared/types';
 import { Can } from '../access';
 import { api, ApiError, fmtEur, parseEurToCents } from '../api';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 /**
  * ORDERS — every order, and where its delivery stands.
@@ -47,16 +50,36 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
     [onAuthLost],
   );
 
-  const load = useCallback(async () => {
-    try {
-      setOrders((await api.orders({ status: status || undefined, search: search || undefined })).orders);
-    } catch (err) {
-      handle(err);
-    }
-  }, [handle, search, status]);
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+
+  const load = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const page = await api.orders({ status: status || undefined, search: search || undefined }, { limit: PAGE_SIZE, offset }, signal);
+        if (signal?.aborted) return;
+        setOrders(page.orders);
+        setTotal(page.total);
+      } catch (err) {
+        if (signal?.aborted) return;
+        handle(err);
+      }
+    },
+    [handle, search, status, offset],
+  );
+
+  // A new search or filter starts again at the first page.
+  useEffect(() => setOffset(0), [search, status]);
 
   useEffect(() => {
-    void load();
+    // Debounced, and the previous request aborted, so a fast typist neither
+    // fires a query per keystroke nor sees an older answer land last.
+    const controller = new AbortController();
+    const t = setTimeout(() => void load(controller.signal), 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [load]);
 
   async function importOffer(event: FormEvent) {
@@ -127,7 +150,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{orders?.length ?? '…'} ORDERS</span>
+        <span className="toolbar__count mono">{orders ? total : '…'} ORDERS</span>
       </div>
 
       <div className="table-wrap">
@@ -172,6 +195,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />
     </div>
   );
 }

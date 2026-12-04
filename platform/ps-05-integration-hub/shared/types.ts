@@ -10,10 +10,6 @@ export type ConnectionStatus = (typeof CONNECTION_STATUSES)[number];
 export const SYNC_STATUSES = ['pending', 'running', 'done', 'failed'] as const;
 export type SyncStatus = (typeof SYNC_STATUSES)[number];
 
-export function isConnectionStatus(v: string): v is ConnectionStatus {
-  return (CONNECTION_STATUSES as readonly string[]).includes(v);
-}
-
 export interface ProviderInfo {
   key: string;
   name: string;

@@ -326,7 +326,7 @@ function everyMessage(subscriber: Subscriber): { name: string; xml: string; sche
     },
     {
       name: 'BTD segment request',
-      xml: buildDownloadSegment({ subscriber, keys, transactionId: TX_ID, segmentNumber: 2 }),
+      xml: buildDownloadSegment({ subscriber, keys, transactionId: TX_ID, segmentNumber: 2, lastSegment: true }),
       schema: 'ebics_request_H005.xsd',
     },
     {

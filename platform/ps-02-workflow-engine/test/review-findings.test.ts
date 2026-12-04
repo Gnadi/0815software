@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
 import { ingestEvent } from '../server/events.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Defects found by the platform-wide review (docs/TEST-PLAN-PLATFORM.md).
@@ -66,7 +67,7 @@ describe('P2-2 · A delivered webhook is not re-delivered by the retry button', 
       secret: 'test-secret',
       ttlHours: 12,
       secureCookie: false,
-      serviceToken: 'test-service',
+      callers: [serviceCaller('test', 'test-service', ['*'])],
     };
     const app = createApp({ db, auth });
     const login = await request(app).post('/api/login').send({ username: 'admin', password: 'pw' });

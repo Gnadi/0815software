@@ -14,8 +14,6 @@ import { parseHeadersOnly, parseMessage } from './mime.js';
  * then acknowledges the UIDs; see server/imap.ts for why.
  */
 
-export const MAILBOX_PROVIDER = 'imap';
-
 /** Validate and normalise the credentials a mailbox connection is created with. */
 export function mailboxCredentials(raw: Record<string, unknown>): MailboxTarget {
   const errors: FieldError[] = [];

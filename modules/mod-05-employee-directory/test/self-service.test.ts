@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { createDepartment, createEmployee, offboardEmployee } from '../server/directory.js';
 import type { AuditInfo, PlatformHooks } from '../server/platform.js';
 import { noopPlatform } from '../server/platform.js';
@@ -19,11 +19,11 @@ import type { OwnProfile, ProfileRequest } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 // Anna is staff: she can read the directory (`view`) — and keep her own record.
-const ANNA = as('view', 'Anna@Example.com');
-const BOB = as('view', 'bob@example.com');
-const HR = as('edit', 'hr@example.com');
+let ANNA = '';
+let BOB = '';
+let HR = '';
 
 let db: Database.Database;
 let app: Express;
@@ -35,6 +35,9 @@ beforeEach(() => {
   audit = [];
   const platform: PlatformHooks = { ...noopPlatform, async audit(info) { audit.push(info); } };
   app = createApp({ db, auth, platform });
+  ANNA = as('view', 'Anna@Example.com');
+  BOB = as('view', 'bob@example.com');
+  HR = as('edit', 'hr@example.com');
   const dept = createDepartment(db, { name: 'Engineering', code: 'ENG', parentId: null });
   const base = { jobTitle: 'Engineer', departmentId: dept, managerId: null, location: 'Vienna', startDate: '2025-01-01' };
   anna = createEmployee(db, { ...base, name: 'Anna Huber', email: 'anna@example.com', phone: '+43 1 111' });

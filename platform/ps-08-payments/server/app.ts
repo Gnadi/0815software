@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -15,7 +15,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -23,6 +23,7 @@ import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import {
   confirmIntent,
   createIntent,
+  getByPublicId,
   getIntentRow,
   intentDetail,
   listIntents,
@@ -35,13 +36,15 @@ import {
 import { mockProvider } from './providers/mock.js';
 import { stripeProvider } from './providers/stripe.js';
 import { defaultFetch, type FetchLike, type PaymentProvider } from './providers/index.js';
-import { storeWebhookEvent, verifySignature, verifyStripeSignature } from './webhooks.js';
+import { claimDelivery, storeWebhookEvent, verifyDelivery, webhookSecretFor, WEBHOOK_PROVIDERS } from './webhooks.js';
 import { withRetry } from './retry-fetch.js';
 
 export interface AppOptions {
   db: Database.Database;
   auth: AuthConfig;
   webhookSecret: string;
+  /** Per-provider webhook secrets (`WEBHOOK_SECRET_<PROVIDER>`); see webhooks.ts. */
+  webhookSecrets?: Record<string, string>;
   stripeSecretKey?: string | null;
   now?: () => number;
   fetchImpl?: FetchLike;
@@ -93,34 +96,53 @@ export function createApp(opts: AppOptions): express.Express {
   );
 
   // A caller is the admin (session) or a module (service token), with the
-  // optional PS-01 identity seam on the session path.
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (callerOk(req)) {
-      next();
-      return;
-    }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
-  };
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
 
   // ── Public ─────────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
 
+  // Refused deliveries are counted, not stored: keeping each one let anyone
+  // who could reach the URL write to this database.
+  let webhooksRejected = 0;
   const gauges: Gauge[] = [
+    {
+      name: 'payments_webhooks_rejected',
+      help: 'Inbound webhook deliveries refused since start (bad, stale or replayed signature); none are stored.',
+      value: () => webhooksRejected,
+    },
     {
       name: 'payments_processing_intents',
       help: 'Intents whose latest event is processing (stuck if persistently high).',
@@ -169,20 +191,35 @@ export function createApp(opts: AppOptions): express.Express {
   // Inbound PSP webhook — HMAC-verified, reconciled to the intent.
   app.post('/api/webhooks/:provider', (req, res) => {
     const provider = req.params.provider as string;
+    if (!(WEBHOOK_PROVIDERS as readonly string[]).includes(provider)) fail(404, 'Unknown provider');
     const raw = rawBodyOf(req);
-    // Stripe uses its real `Stripe-Signature: t=…,v1=…` scheme (signed over
-    // `${t}.${body}`, with a timestamp tolerance); other/mock providers use
-    // the generic `X-Signature` HMAC of the raw body.
-    const valid =
-      provider === 'stripe'
-        ? verifyStripeSignature(webhookSecret, raw, req.headers['stripe-signature'] as string | undefined, now())
-        : typeof req.headers['x-signature'] === 'string' && verifySignature(webhookSecret, raw, req.headers['x-signature']);
+    // Both sign `${t}.${body}` as `t=…,v1=…`: Stripe in its own header, the
+    // mock in X-Signature. Each with its own key (webhooks.ts).
+    const header = req.headers[provider === 'stripe' ? 'stripe-signature' : 'x-signature'];
+    const t = now();
+    const verdict = verifyDelivery(
+      webhookSecretFor(webhookSecret, provider, opts.webhookSecrets),
+      raw,
+      typeof header === 'string' ? header : undefined,
+      t,
+    );
+    if (!verdict.ok) {
+      webhooksRejected++;
+      fail(403, verdict.reason === 'stale' ? 'Webhook timestamp is outside the tolerance window' : 'Invalid webhook signature');
+    }
+    if (!claimDelivery(db, provider, verdict, t)) {
+      webhooksRejected++;
+      fail(409, 'This webhook delivery was already received');
+    }
     const b = body(req);
     const eventType = typeof b.type === 'string' ? b.type : null;
     const intentPublicId = typeof b.intent === 'string' ? b.intent : null;
-    const id = storeWebhookEvent(db, { provider, eventType, intentPublicId, signatureValid: valid, payload: raw, now: now() });
-    if (!valid) {
-      res.status(403).json({ error: 'Invalid webhook signature', id, signature_valid: false });
+    const id = storeWebhookEvent(db, { provider, eventType, intentPublicId, payload: raw, now: t });
+    // A provider may only settle its OWN intents: the mock's key is not
+    // Stripe's, and a delivery to one path must not move the other's money.
+    const target = intentPublicId ? getByPublicId(db, intentPublicId) : undefined;
+    if (target && target.provider !== provider) {
+      res.status(409).json({ error: `Intent belongs to provider "${target.provider}", not "${provider}"`, id });
       return;
     }
     if (intentPublicId && eventType === 'payment.succeeded') reconcileSucceeded(db, intentPublicId, now());
@@ -191,7 +228,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Caller-gated ───────────────────────────────────────────────────
-  app.post('/api/intents', requireCaller, (req, res, next) => {
+  app.post('/api/intents', requireCaller('intents'), (req, res, next) => {
     void (async () => {
       const b = body(req);
       const reference = reqText(b, 'reference', 200);
@@ -206,15 +243,16 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/intents', requireCaller, (_req, res) => {
-    res.json({ intents: listIntents(db) });
+  app.get('/api/intents', requireCaller('intents'), (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    res.json({ ...listIntents(db, { limit, offset }), limit, offset });
   });
 
-  app.get('/api/intents/:id', requireCaller, (req, res) => {
+  app.get('/api/intents/:id', requireCaller('intents'), (req, res) => {
     res.json(intentDetail(db, getIntentRow(db, idParam(req) ?? -1)));
   });
 
-  app.post('/api/intents/:id/confirm', requireCaller, (req, res, next) => {
+  app.post('/api/intents/:id/confirm', requireCaller('intents:confirm'), (req, res, next) => {
     void (async () => {
       const row = getIntentRow(db, idParam(req) ?? -1);
       await confirmIntent(db, providerFor(row.provider), row, now());
@@ -222,7 +260,7 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.post('/api/intents/:id/refund', requireCaller, (req, res, next) => {
+  app.post('/api/intents/:id/refund', requireCaller('refunds'), (req, res, next) => {
     void (async () => {
       const row = getIntentRow(db, idParam(req) ?? -1);
       const b = body(req);
@@ -233,12 +271,13 @@ export function createApp(opts: AppOptions): express.Express {
     })().catch(next);
   });
 
-  app.get('/api/ledger', requireCaller, (_req, res) => {
-    res.json({ ledger: listLedger(db) });
+  app.get('/api/ledger', requireCaller('ledger'), (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    res.json({ ...listLedger(db, { limit, offset }), limit, offset });
   });
 
   // Settle processing mock intents (a real PSP settles via webhook instead).
-  app.post('/api/tick', requireCaller, (_req, res) => {
+  app.post('/api/tick', requireCaller('tick'), (_req, res) => {
     res.json({ settled: settleProcessing(db, now()) });
   });
 

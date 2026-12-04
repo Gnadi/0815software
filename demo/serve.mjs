@@ -94,7 +94,10 @@ function ensureBuilt() {
 }
 
 // ── Topology ─────────────────────────────────────────────────────────────────
-const platformEnv = { SERVICE_TOKEN: SVC_TOKEN, ADMIN_PASSWORD: ADMIN_PW, SESSION_SECRET };
+// One demo caller with every scope: the local demo runs in development, where
+// `*` is allowed; production refuses it, and provision.mjs grants each module
+// only what the registry lists.
+const platformEnv = { SERVICE_CALLERS: `demo:${SVC_TOKEN}:*`, ADMIN_PASSWORD: ADMIN_PW, SESSION_SECRET };
 
 /** Extra, module-specific demo configuration beyond the derived service URLs. */
 const MODULE_ENV = {
@@ -144,6 +147,8 @@ function bootStack() {
     const { mod, port } = app;
     const env = {
       PLATFORM_SERVICE_TOKEN: SVC_TOKEN,
+      // Module to module (summaries, Offers -> Invoicing): its own token.
+      PEER_TOKEN: 'demo-peer-token',
       ADMIN_PASSWORD: ADMIN_PW,
       SESSION_SECRET,
       ...MODULE_ENV[mod.id],

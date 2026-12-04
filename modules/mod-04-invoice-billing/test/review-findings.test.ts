@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type Database from 'better-sqlite3';
-import { ServiceError } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { buildLoginVerifier } from '../server/sso.js';
 import { openDb } from '../server/db.js';

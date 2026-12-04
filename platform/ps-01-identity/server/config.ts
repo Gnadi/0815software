@@ -1,4 +1,5 @@
 import type { SessionConfig } from './auth.js';
+import { parseServiceCallers, type ServiceCaller } from './callers.js';
 import { throttleConfigFromEnv, type ThrottleConfig } from './throttle.js';
 import { oauthConfigFromEnv, type OAuthConfig } from './oauth.js';
 
@@ -13,23 +14,30 @@ export interface ServerConfig {
   throttle: ThrottleConfig;
   /**
    * Whether an unconfigured provider may use the offline mock IdP, which
-   * resolves an identity WITHOUT any credential. Development only: off in
-   * production unless the operator sets OAUTH_ALLOW_MOCK=true deliberately.
+   * resolves an identity WITHOUT any credential. Off unless OAUTH_MOCK=true,
+   * and refused outright in production — see `mockIdpFromEnv`.
    */
   allowMockIdp: boolean;
   /** Extra origins a post-login `redirect_uri` may point at. */
   redirectAllowlist: string[];
+  /**
+   * Organizations (by slug) where a verified provider identity with no
+   * account yet is created as `member` on first sign-in. Empty by default:
+   * `org_slug` is caller-chosen, so anything else lets any provider account
+   * join any organization. See `linkUser`.
+   */
+  autoProvisionOrgs: string[];
   /**
    * PS-03, for security events to the person (server/security-notify.ts).
    * Null when NOTIFICATION_URL is unset: nothing leaves this service.
    */
   notify: { url: string; serviceToken: string } | null;
   /**
-   * The stack's machine token: presented to PS-03, and accepted on the one
-   * machine route here (`/api/directory/holders`). Default is dev-only; the
-   * boot guard refuses it in production.
+   * The machines that may call this service (SERVICE_CALLERS,
+   * server/callers.ts) — for the one machine route here,
+   * `/api/directory/holders`, scope `directory`.
    */
-  serviceToken: string;
+  callers: ServiceCaller[];
 }
 
 /**
@@ -64,6 +72,30 @@ function numberFromEnv(
   return value;
 }
 
+/**
+ * Read OAUTH_MOCK: the offline mock IdP, on only when asked for by name.
+ *
+ * It used to be on whenever NODE_ENV was not `production`, which made the
+ * difference between "anyone who can reach the authorize URL becomes a member
+ * of any organization" and a closed door one variable that compose files,
+ * staging boxes and hand-started containers routinely leave unset. A demo
+ * that wants the offline flow says so; nothing else gets it.
+ *
+ * In production it is not a choice at all: the process refuses to start, as it
+ * does on a default secret (`guard.ts`), rather than booting with a door that
+ * needs no key.
+ */
+export function mockIdpFromEnv(env: NodeJS.ProcessEnv): boolean {
+  const on = env.OAUTH_MOCK === 'true';
+  if (on && env.NODE_ENV === 'production') {
+    throw new Error(
+      'refusing to start in production with OAUTH_MOCK=true — the mock IdP signs anyone in without a credential. ' +
+        'Configure a real provider (OAUTH_<PROVIDER>_CLIENT_ID/_SECRET) instead.',
+    );
+  }
+  return on;
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const port = numberFromEnv('PORT', env.PORT, 4001, 1, 65535);
@@ -78,13 +110,18 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     oauth: oauthConfigFromEnv(env),
     throttle: throttleConfigFromEnv(env),
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
-    allowMockIdp:
-      env.OAUTH_ALLOW_MOCK !== undefined ? env.OAUTH_ALLOW_MOCK === 'true' : env.NODE_ENV !== 'production',
+    allowMockIdp: mockIdpFromEnv(env),
     notify: env.NOTIFICATION_URL
-      ? { url: env.NOTIFICATION_URL, serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token' }
+      ? // This service's own token towards PS-03 — not one it accepts. Dev default
+        // only; the boot guard refuses it in production.
+        { url: env.NOTIFICATION_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' }
       : null,
-    serviceToken: env.SERVICE_TOKEN ?? 'dev-service-token',
+    callers: parseServiceCallers(env.SERVICE_CALLERS, env),
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
+    autoProvisionOrgs: (env.OAUTH_AUTO_PROVISION_ORGS ?? '')
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DaySheet, Employee, Project } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { addDays, fmtEur, fmtHm } from '../format';
+import { addDays, fmtEur, fmtHm, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
 
@@ -24,10 +24,6 @@ interface RowDraft {
 }
 
 const EMPTY_ROW: RowDraft = { project_id: '', task_id: '', hours: '', billable: null, note: '' };
-
-function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 /**
  * Parse a duration into whole minutes. Accepts "90" or "90m" (minutes),

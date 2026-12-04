@@ -23,6 +23,11 @@ export const MODULE_SLUG = 'invoice-billing';
 export const ACCESS_RULES: readonly AccessRule[] = [
   // Signing out is never refused, whatever the level.
   { method: 'POST', path: '/api/logout', access: 'view' },
+  // Nor is signing yourself out everywhere (auth.ts: sessionRoutes). Seeing
+  // who is signed in, and ending someone else's sessions, is for managers.
+  { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
+  { method: 'GET', path: '/api/sessions', access: 'manage' },
+  { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
   // Freezes a SEPA payment file — money leaves the account.
   { method: 'POST', path: '/api/payment-runs', access: 'manage' },
   // Sends the run to the bank over EBICS.
@@ -47,6 +52,11 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Paying a bill the three-way match holds — more than was received, or
   // than was ordered — is a decision someone answers for, with a reason.
   { method: 'POST', path: '/api/bills/:id/release-match', access: 'manage' },
+  // Where a supplier's money goes. Repointing an IBAN is the payment fraud a
+  // payables module can do most to stop, so it is not day-to-day editing —
+  // and a second person confirms it before the creditor is paid (bills.ts).
+  { method: 'PUT', path: '/api/creditors/:id/bank-account', access: 'manage' },
+  { method: 'POST', path: '/api/creditors/:id/bank-account/confirm', access: 'manage' },
   // Whether supplier invoices may be sent to an outside model to be read is
   // a data-protection decision, not daily work.
   { method: 'PUT', path: '/api/settings/bill-reading', access: 'manage' },

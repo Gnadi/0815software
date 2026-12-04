@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { VAT_RATES } from '../../shared/money';
 import { admin, ApiError, type AdminCategory, type AdminProduct } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { ProductMark } from './ProductMark';
 
 interface EditorState {
@@ -31,9 +32,9 @@ const EMPTY: EditorState = {
 };
 
 export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
-  const [products, setProducts] = useState<AdminProduct[]>([]);
   const [categories, setCategories] = useState<AdminCategory[]>([]);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [error, setError] = useState('');
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [editorError, setEditorError] = useState('');
@@ -50,23 +51,21 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     [onAuthLost],
   );
 
-  const load = useCallback(async () => {
-    try {
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
       const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
-      const [prods, cats] = await Promise.all([admin.products(params), admin.categories()]);
-      setProducts(prods.products);
+      if (query) params.set('search', query);
+      const [prods, cats] = await Promise.all([admin.products(params, page, signal), admin.categories()]);
       setCategories(cats.categories);
       setError('');
-    } catch (err) {
-      setError(guard(err, 'Could not load products'));
-    }
-  }, [search, guard]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => void load(), 150);
-    return () => clearTimeout(timer);
-  }, [load]);
+      return { items: prods.products, total: prods.total };
+    },
+    [query],
+  );
+  const onError = useCallback((err: unknown) => setError(guard(err, 'Could not load products')), [guard]);
+  const page = usePagedList<AdminProduct>(fetchPage, query, onError);
+  const products = page.items ?? [];
+  const load = page.reload;
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -170,7 +169,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{products.length} PRODUCTS</span>
+        <span className="toolbar__count mono">{page.total} PRODUCTS</span>
       </div>
 
       <div className="table-wrap">
@@ -226,6 +225,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           </tbody>
         </table>
       </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
 
       {editor && (
         <div className="modal">

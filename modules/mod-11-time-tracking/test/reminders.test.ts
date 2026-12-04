@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { createEmployee, createProject, submitTimesheet } from '../server/tracking.js';
 import { addSchedule } from '../server/schedules.js';
 import { dueReminders, runReminders } from '../server/reminders.js';
@@ -20,7 +20,7 @@ import { noopPlatform, type PlatformHooks } from '../server/platform.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 const at = (iso: string) => Date.parse(iso);
 const WEDNESDAY = at('2026-10-21T08:00:00Z'); // 10:00 in Vienna
 
@@ -125,7 +125,7 @@ describe('the office\'s view', () => {
     expect(before.notification_configured).toBe(true);
     const run = (await request(app).post('/api/reminders/run').set('Cookie', OFFICE).send({}).expect(200)).body;
     expect(run.sent.length).toBeGreaterThanOrEqual(0);
-    const standalone = createApp({ db: openDb(':memory:'), auth });
+    const standalone = createApp({ db, auth });
     await request(standalone).post('/api/reminders/run').set('Cookie', OFFICE).send({}).expect(501);
   });
 });

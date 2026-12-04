@@ -35,4 +35,6 @@ export interface SearchResult {
   total: number;
   hits: SearchHit[];
   facets: FacetCount[];
+  limit: number;
+  offset: number;
 }

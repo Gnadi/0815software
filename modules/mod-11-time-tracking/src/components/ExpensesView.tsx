@@ -52,6 +52,8 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
   const [mileage, setMileage] = useState<ExpenseMileage[]>([]);
   const [receipts, setReceipts] = useState<ExpenseReceipt[]>([]);
   const [message, setMessage] = useState('');
+  // Open items beyond the first page of one kind: said, never silently dropped.
+  const [beyond, setBeyond] = useState(0);
   const [error, setError] = useState('');
 
   const handle = useCallback(
@@ -71,6 +73,7 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
       setTrips(t.trips);
       setMileage(m.mileage);
       setReceipts(r.receipts);
+      setBeyond(t.total - t.trips.length + (m.total - m.mileage.length) + (r.total - r.receipts.length));
       setError('');
     } catch (err) {
       handle(err);
@@ -159,6 +162,7 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
           ))}
       </div>
 
+      {beyond > 0 && <div className="resource__error mono">{beyond} more open item(s) not shown — claim these first.</div>}
       {message && (
         <div className="lockbar mono" onClick={() => setMessage('')}>
           {message}

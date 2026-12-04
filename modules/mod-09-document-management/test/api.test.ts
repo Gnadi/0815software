@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -9,7 +9,6 @@ import type { Database } from 'better-sqlite3';
 import type {
   DocumentDetail,
   DocumentSummary,
-  MatterMember,
   MatterSummary,
 } from '../shared/types.js';
 import { createApp } from '../server/app.js';
@@ -178,8 +177,11 @@ describe('role escalation blocked (403)', () => {
   it('a viewer cannot upload a new document', async () => {
     const iris = await login(IRIS); // viewer on MAT-2026-021
     const litigation = await matterByKey(await login(ADMIN), 'MAT-2026-021');
-    const res = await upload(iris, `/api/matters/${litigation.id}/documents`, Buffer.from('hi'), 'Nope', 'nope.txt');
+    const bytes = Buffer.from('a viewer upload that must never reach the store');
+    const res = await upload(iris, `/api/matters/${litigation.id}/documents`, bytes, 'Nope', 'nope.txt');
     expect(res.status).toBe(403);
+    // Refused before the bytes were written — no orphan blob on disk.
+    expect(existsSync(join(storageDir, createHash('sha256').update(bytes).digest('hex')))).toBe(false);
   });
 
   it('a viewer cannot add a version to an existing document', async () => {
@@ -187,8 +189,10 @@ describe('role escalation blocked (403)', () => {
     const admin = await login(ADMIN);
     const litigation = await matterByKey(admin, 'MAT-2026-021');
     const doc = (await docsIn(admin, litigation.id))[0]!;
-    const res = await upload(iris, `/api/documents/${doc.id}/versions`, Buffer.from('hi'), 't', 'f.txt');
+    const bytes = Buffer.from('a viewer version that must never reach the store');
+    const res = await upload(iris, `/api/documents/${doc.id}/versions`, bytes, 't', 'f.txt');
     expect(res.status).toBe(403);
+    expect(existsSync(join(storageDir, createHash('sha256').update(bytes).digest('hex')))).toBe(false);
   });
 
   it('an editor cannot manage members (owner only)', async () => {
@@ -379,5 +383,57 @@ describe('admin management', () => {
       .send({ key: 'MAT-2026-099', name: 'New Matter', description: 'created in test' });
     expect(created.status).toBe(201);
     expect((created.body.matter as MatterSummary).role).toBe('owner');
+  });
+});
+
+describe('a write from another site’s page', () => {
+  it('is refused with the person’s own cookie, and passes from this origin or a non-browser caller', async () => {
+    const cookie = await login(MARA);
+    const write = (headers: Record<string, string>) => {
+      const req = request(app).post('/api/logout').set('Cookie', cookie).set('Host', 'docs.example');
+      for (const [name, value] of Object.entries(headers)) req.set(name, value);
+      return req;
+    };
+    for (const origin of ['https://evil.example', 'null']) {
+      expect((await write({ Origin: origin }).expect(403)).body).toEqual({ error: 'Cross-site request refused' });
+    }
+    await write({ 'Sec-Fetch-Site': 'same-site' }).expect(403);
+    // Reads are never refused for their origin.
+    await request(app).get('/api/me').set('Cookie', cookie).set('Origin', 'https://evil.example').expect(200);
+    await write({ Origin: 'https://docs.example' }).expect(200);
+  });
+
+  it('passes a caller that sends neither header', async () => {
+    await request(app).post('/api/logout').set('Cookie', await login(MARA)).expect(200);
+  });
+});
+
+describe('ending sessions', () => {
+  it('signing out revokes the session: the same cookie, replayed, is a 401', async () => {
+    const cookie = await login(THEO);
+    await request(app).get('/api/me').set('Cookie', cookie).expect(200);
+    await request(app).post('/api/logout').set('Cookie', cookie).expect(200);
+    await request(app).get('/api/me').set('Cookie', cookie).expect(401);
+  });
+
+  it('signs out everywhere: every session of the person ends', async () => {
+    const phone = await login(THEO);
+    const laptop = await login(THEO);
+    const res = await request(app).post('/api/sessions/sign-out-everywhere').set('Cookie', phone).expect(200);
+    expect(res.body.revoked).toBeGreaterThanOrEqual(2);
+    await request(app).get('/api/me').set('Cookie', laptop).expect(401);
+    await request(app).get('/api/me').set('Cookie', phone).expect(401);
+  });
+});
+
+describe('an admin ends another person’s sessions', () => {
+  it('ends them, and nobody but an admin may', async () => {
+    const theo = await login(THEO);
+    const theoId = ((await request(app).get('/api/me').set('Cookie', theo).expect(200)).body as { user: { id: number } }).user.id;
+    await request(app).post(`/api/users/${theoId}/sessions/revoke`).set('Cookie', await login(MARA)).expect(403);
+    await request(app).get('/api/me').set('Cookie', theo).expect(200);
+    await request(app).post(`/api/users/${theoId}/sessions/revoke`).set('Cookie', await login(ADMIN)).expect(200);
+    await request(app).get('/api/me').set('Cookie', theo).expect(401);
+    await request(app).post('/api/users/99999/sessions/revoke').set('Cookie', await login(ADMIN)).expect(404);
   });
 });

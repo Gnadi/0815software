@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel, ExtractInvoiceInput, InvoiceExtraction } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from '../server/platform.js';
 import type { BillProposal, BillRow } from '../shared/types.js';
@@ -26,10 +26,10 @@ const seller: SellerConfig = {
   iban: 'AT61 1904 3002 3457 3201',
   bic: 'GIBAATWWXXX',
 };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ADMIN = as('manage', 'admin');
-const CLERK = as('edit', 'buchhaltung@example.com');
-const VIEWER = as('view', 'eve@example.com');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ADMIN = '';
+let CLERK = '';
+let VIEWER = '';
 
 const SHA = 'a'.repeat(64);
 function extraction(fields: Partial<InvoiceExtraction['fields']> = {}, extra: Partial<InvoiceExtraction> = {}): InvoiceExtraction {
@@ -86,6 +86,9 @@ beforeEach(() => {
   asked = [];
   answer = () => extraction();
   app = createApp({ db, auth, seller, platform: ai });
+  ADMIN = as('manage', 'admin');
+  CLERK = as('edit', 'buchhaltung@example.com');
+  VIEWER = as('view', 'eve@example.com');
 });
 
 describe('reading a supplier invoice into the bill form', () => {
@@ -161,6 +164,16 @@ describe('reading a supplier invoice into the bill form', () => {
     await request(app).post('/api/bills/read').set('Cookie', CLERK).send({}).expect(422);
   });
 
+  it('parses nothing of a large body before the session gate', async () => {
+    // Malformed on purpose: a parser that ran would answer 400 (or 413 past
+    // the limit); the gate must answer first.
+    const junk = '{"content_base64":"' + 'x'.repeat(2 * 1024 * 1024);
+    for (const path of ['/api/bills/read', '/api/Bills/read/']) {
+      await request(app).post(path).set('Content-Type', 'application/json').send(junk).expect(401);
+    }
+    await request(app).post('/api/bills/read').set('Content-Type', 'application/json').send('{' + 'x'.repeat(15 * 1024 * 1024)).expect(401);
+  });
+
   it('takes a scan-sized document on this route, and only here', async () => {
     const scan = Buffer.alloc(4 * 1024 * 1024, 0xff).toString('base64');
     await request(app).post('/api/bills/read').set('Cookie', CLERK).send({ content_base64: scan }).expect(200);
@@ -169,7 +182,7 @@ describe('reading a supplier invoice into the bill form', () => {
   });
 
   it('without PS-04 the route says what is missing, and the form stays as it was', async () => {
-    const standalone = createApp({ db: openDb(':memory:'), auth, seller });
+    const standalone = createApp({ db, auth, seller });
     expect((await request(standalone).get('/api/settings/bill-reading').set('Cookie', ADMIN).expect(200)).body).toMatchObject({ available: false, model: null });
     await request(standalone).post('/api/bills/read').set('Cookie', ADMIN).send({ content_base64: 'eA==' }).expect(501);
   });

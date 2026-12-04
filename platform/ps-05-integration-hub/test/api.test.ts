@@ -6,9 +6,10 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { loadKey } from '../server/crypto.js';
 import { providerEntry } from '../server/provider-registry.js';
-import { expectedSignature } from '../server/webhooks.js';
+import { expectedSignature, timestampedSignature, webhookSecretFor } from '../server/webhooks.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { FetchLike } from '../server/proxy.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -16,7 +17,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const encKey = loadKey('11'.repeat(32));
 const webhookSecret = 'whsec-test';
@@ -85,19 +86,18 @@ describe('connections: credentials encrypted at rest', () => {
 });
 
 describe('inbound webhooks', () => {
-  it('verifies signatures: 401 missing, 403 bad, 202 good (all recorded)', async () => {
+  it('verifies signatures: 401 missing, 403 bad, 202 good (only the good one recorded)', async () => {
     const t = await token();
     const payload = { action: 'opened', number: 7 };
     const raw = JSON.stringify(payload);
-    const good = expectedSignature(providerEntry('github')!, webhookSecret, raw);
+    const good = expectedSignature(providerEntry('github')!, webhookSecretFor(webhookSecret, 'github'), raw);
 
     // Missing signature.
     expect((await request(app).post('/api/webhooks/github').send(payload)).status).toBe(401);
 
-    // Bad signature → 403, recorded invalid.
+    // Bad signature → 403, and not stored.
     const bad = await request(app).post('/api/webhooks/github').set('X-Hub-Signature-256', 'sha256=deadbeef').send(payload);
     expect(bad.status).toBe(403);
-    expect(bad.body.signature_valid).toBe(false);
 
     // Good signature → 202, recorded valid.
     const ok = await request(app).post('/api/webhooks/github').set('X-Hub-Signature-256', good).send(payload);
@@ -105,8 +105,8 @@ describe('inbound webhooks', () => {
     expect(ok.body.signature_valid).toBe(true);
 
     const events = await request(app).get('/api/webhook-events').set(as(t));
-    expect(events.body.webhook_events.length).toBe(2);
-    expect(events.body.webhook_events.some((e: { signature_valid: boolean }) => e.signature_valid)).toBe(true);
+    expect(events.body.webhook_events.length).toBe(1);
+    expect(events.body.webhook_events[0].signature_valid).toBe(true);
 
     // Unknown provider → 404.
     expect((await request(app).post('/api/webhooks/nope').send(payload)).status).toBe(404);
@@ -214,10 +214,11 @@ describe('inbound webhook signature schemes', () => {
   it('accepts a valid stripe signature and rejects a bad one', async () => {
     const entry = providerEntry('stripe')!;
     const payload = JSON.stringify({ id: 'evt_1' });
-    const good = expectedSignature(entry, webhookSecret, payload);
+    // Stripe's own scheme: `t=…,v1=…` over `${t}.${body}`.
+    const good = timestampedSignature(webhookSecretFor(webhookSecret, 'stripe'), payload, Math.floor(Date.now() / 1000));
     const ok = await request(app)
       .post('/api/webhooks/stripe')
-      .set(entry.signature_header!, `${entry.signature_prefix}${good}`)
+      .set(entry.signature_header!, good)
       .set('content-type', 'application/json')
       .send(payload);
     expect(ok.status).toBe(202);

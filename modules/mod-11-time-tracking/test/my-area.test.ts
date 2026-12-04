@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { createEmployee, createProject, createTask } from '../server/tracking.js';
 import { addSchedule } from '../server/schedules.js';
 import { addEntitlement, createRequest } from '../server/leave.js';
@@ -20,7 +20,7 @@ import { startTimer } from '../server/timer.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 const NOW = Date.parse('2026-10-21T08:00:00Z');
 const viewer = { actor: 'anna@example.com', access: 'edit' as AccessLevel };
 

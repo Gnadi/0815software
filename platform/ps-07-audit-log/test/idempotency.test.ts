@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -12,7 +13,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const svc = { 'X-Service-Token': 'test-service' };
 const as = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -47,7 +48,7 @@ describe('event idempotency', () => {
 
     const t = await token();
     const verify = await request(app).get('/api/verify').set(as(t));
-    expect(verify.body).toEqual({ valid: true, count: 1 });
+    expect(verify.body).toMatchObject({ valid: true, count: 1 });
   });
 
   it('keeps events without a key non-idempotent', async () => {

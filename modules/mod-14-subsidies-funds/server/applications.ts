@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { fundingCapCents } from '../shared/money.js';
 import {
   APPLICATION_STATUSES,
@@ -121,8 +122,38 @@ function eventsOf(db: Database.Database, applicationId: number): ApplicationEven
 // ── Row / detail builders (all derived) ────────────────────────────────
 function buildRow(db: Database.Database, app: ApplicationStoredRow): ApplicationRow {
   const program = getProgramRow(db, app.program_id);
-  const cap = fundingCapCents(app.eligible_costs_cents, program.funding_rate);
-  const disbursed = disbursedCents(db, app.id);
+  return rowOf({
+    ...app,
+    program_name: program.name,
+    funding_body: program.funding_body,
+    funding_rate: program.funding_rate,
+    disbursed: disbursedCents(db, app.id),
+    latest: latestActivity(db, app),
+  });
+}
+
+/**
+ * An application with what `buildRow` looks up per row already joined in:
+ * its programme, the sum of its tranches and its latest event — so a list
+ * is one statement, not four queries per application.
+ */
+type JoinedRow = ApplicationStoredRow & {
+  program_name: string;
+  funding_body: string;
+  funding_rate: number;
+  disbursed: number;
+  latest: string;
+};
+
+const JOINED_SQL = `SELECT a.*, p.name AS program_name, p.funding_body, p.funding_rate,
+         (SELECT COALESCE(SUM(d.amount_cents), 0) FROM disbursements d WHERE d.application_id = a.id) AS disbursed,
+         COALESCE((SELECT MAX(e.created_at) FROM application_events e WHERE e.application_id = a.id), a.created_at) AS latest
+    FROM applications a JOIN programs p ON p.id = a.program_id`;
+
+function rowOf(app: JoinedRow): ApplicationRow {
+  const program = { name: app.program_name, funding_body: app.funding_body };
+  const cap = fundingCapCents(app.eligible_costs_cents, app.funding_rate);
+  const disbursed = app.disbursed;
   const approved = app.approved_amount_cents;
   return {
     id: app.id,
@@ -142,7 +173,7 @@ function buildRow(db: Database.Database, app: ApplicationStoredRow): Application
     submission_date: app.submission_date,
     reference: app.reference,
     created_at: app.created_at,
-    updated_at: latestActivity(db, app),
+    updated_at: app.latest,
   };
 }
 
@@ -168,26 +199,48 @@ export interface ListOpts {
   search?: string;
 }
 
-export function listApplications(db: Database.Database, opts: ListOpts = {}): ApplicationRow[] {
+/** The filters in SQL, so a page and its total are right. */
+function applicationWhere(opts: ListOpts): { where: string; params: Record<string, unknown> } {
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = {};
   const search = opts.search?.trim();
-  const apps = db
-    .prepare(
-      `SELECT * FROM applications
-       ${search ? 'WHERE ref LIKE @s ESCAPE \'\\\' OR title LIKE @s ESCAPE \'\\\' OR reference LIKE @s ESCAPE \'\\\'' : ''}
-       ORDER BY created_at DESC, id DESC`,
-    )
-    .all(search ? { s: likeTerm(search) } : {}) as ApplicationStoredRow[];
-  let rows = apps.map((a) => buildRow(db, a));
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  if (opts.programId) rows = rows.filter((r) => r.program_id === opts.programId);
-  return rows;
+  if (search) {
+    clauses.push('(a.ref LIKE @s ESCAPE \'\\\' OR a.title LIKE @s ESCAPE \'\\\' OR a.reference LIKE @s ESCAPE \'\\\')');
+    params.s = likeTerm(search);
+  }
+  if (opts.status) {
+    clauses.push('a.status = @status');
+    params.status = opts.status;
+  }
+  if (opts.programId) {
+    clauses.push('a.program_id = @programId');
+    params.programId = opts.programId;
+  }
+  return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Every matching application, newest first — for the shell summary and a programme's page. */
+export function listApplications(db: Database.Database, opts: ListOpts = {}): ApplicationRow[] {
+  const { where, params } = applicationWhere(opts);
+  return (db.prepare(`${JOINED_SQL} ${where} ORDER BY a.created_at DESC, a.id DESC`).all(params) as JoinedRow[]).map(rowOf);
+}
+
+/** One page of applications, newest first. */
+export function listApplicationsPage(
+  db: Database.Database,
+  opts: ListOpts,
+  page: { limit: number; offset: number },
+): { applications: ApplicationRow[]; total: number } {
+  const { where, params } = applicationWhere(opts);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM applications a ${where}`).get(params) as { total: number };
+  const rows = db
+    .prepare(`${JOINED_SQL} ${where} ORDER BY a.created_at DESC, a.id DESC LIMIT @limit OFFSET @offset`)
+    .all({ ...params, ...page }) as JoinedRow[];
+  return { applications: rows.map(rowOf), total };
 }
 
 export function applicationsForProgram(db: Database.Database, programId: number): ApplicationRow[] {
-  const apps = db
-    .prepare('SELECT * FROM applications WHERE program_id = ? ORDER BY created_at DESC, id DESC')
-    .all(programId) as ApplicationStoredRow[];
-  return apps.map((a) => buildRow(db, a));
+  return listApplications(db, { programId });
 }
 
 // ── Writes ─────────────────────────────────────────────────────────────
@@ -354,7 +407,8 @@ export function transitionApplication(db: Database.Database, id: number, input: 
   db.transaction(() => {
     // Draft → submitted stamps a submission_date if we didn't record one.
     if (input.to === 'submitted' && app.submission_date === null) {
-      db.prepare('UPDATE applications SET submission_date = ? WHERE id = ?').run(at.slice(0, 10), id);
+      // The business date of the instant: at 00:30 the UTC day is still yesterday.
+      db.prepare('UPDATE applications SET submission_date = ? WHERE id = ?').run(businessDate(new Date(at)), id);
     }
     if (approvedAmount !== null) {
       db.prepare('UPDATE applications SET status = ?, approved_amount_cents = ? WHERE id = ?').run(

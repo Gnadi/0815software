@@ -2,8 +2,8 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import type Database from 'better-sqlite3';
 import { isProvider, type ChatMessage, type ProviderName } from '../shared/types.js';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -17,7 +17,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -105,31 +105,38 @@ export function createApp(opts: AppOptions): express.Express {
   app.use('/api/extract', express.json({ limit: '14mb' }));
   app.use(express.json({ limit: '512kb' }));
 
-  // A caller is either the admin (session) or a module (service token).
-  const callerOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(auth, token)) return true;
-    return checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok';
-  };
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (callerOk(req)) {
-      next();
-      return;
-    }
-    // Identity seam: accept a PS-01-issued end-user session when configured.
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && auth.identityUrl) {
-      const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => {
-          if (ok) next();
-          else res.status(401).json({ error: 'Authentication required' });
-        })
-        .catch(() => res.status(401).json({ error: 'Authentication required' }));
-      return;
-    }
-    res.status(401).json({ error: 'Authentication required' });
-  };
+  // A caller is the admin (session), a PS-01 principal through the identity
+  // seam, or a machine whose own token was granted the route's scope. A
+  // presented service token decides the request on its own: a known caller
+  // asking outside its grant gets 403, an unknown token 401 — never a retry as
+  // somebody else. The admitted machine is `res.locals.caller`.
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      if (token && verifyToken(auth, token)) {
+        next();
+        return;
+      }
+      if (req.headers[SERVICE_HEADER] !== undefined) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      if (token && auth.identityUrl) {
+        const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
+        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+          .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+          .catch(() => res.status(401).json({ error: 'Authentication required' }));
+        return;
+      }
+      res.status(401).json({ error: 'Authentication required' });
+    };
   /**
    * Admin gate (prompt management). A local admin session, or — when the
    * identity seam is configured — a PS-01 principal holding `platform:admin`,
@@ -194,7 +201,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Chat & embeddings (caller) ─────────────────────────────────────
-  app.post('/api/chat/completions', requireCaller, async (req, res) => {
+  app.post('/api/chat/completions', requireCaller('chat'), async (req, res) => {
     const b = body(req);
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
     const messages = Array.isArray(b.messages) ? (b.messages as ChatMessage[]) : undefined;
@@ -210,7 +217,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(response);
   });
 
-  app.post('/api/embeddings', requireCaller, async (req, res) => {
+  app.post('/api/embeddings', requireCaller('embeddings'), async (req, res) => {
     const b = body(req);
     const input = Array.isArray(b.input) ? b.input : typeof b.input === 'string' ? [b.input] : null;
     if (!input || input.length === 0 || !input.every((s) => typeof s === 'string')) {
@@ -235,12 +242,12 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Prompt management ──────────────────────────────────────────────
-  app.get('/api/prompts', requireCaller, (_req, res) => {
+  app.get('/api/prompts', requireCaller('prompts'), (_req, res) => {
     const rows = db.prepare('SELECT * FROM prompts ORDER BY key').all() as PromptRow[];
     res.json({ prompts: rows.map((r) => mapPrompt(db, r)) });
   });
 
-  app.get('/api/prompts/:key', requireCaller, (req, res) => {
+  app.get('/api/prompts/:key', requireCaller('prompts'), (req, res) => {
     const row = promptByKey(db, req.params.key as string);
     if (!row) fail(404, 'Prompt not found');
     const versions = db
@@ -307,20 +314,27 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true, active_version: version });
   });
 
-  app.post('/api/prompts/:key/render', requireCaller, (req, res) => {
+  app.post('/api/prompts/:key/render', requireCaller('prompts'), (req, res) => {
     const messages = renderMessages(activeTemplate(db, req.params.key as string), (body(req).variables ?? {}) as Record<string, unknown>);
     res.json({ messages });
   });
 
   // ── Completions log ────────────────────────────────────────────────
-  app.get('/api/completions', requireCaller, (_req, res) => {
+  // Paged: one row per model call. It used to stop at the newest 100 with no
+  // way to reach older ones.
+  app.get('/api/completions', requireCaller('completions'), (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     const rows = db
-      .prepare('SELECT id, provider, model, prompt_key, prompt_tokens, completion_tokens, latency_ms, created_at FROM completions ORDER BY id DESC LIMIT 100')
-      .all();
-    res.json({ completions: rows });
+      .prepare(
+        `SELECT id, provider, model, prompt_key, prompt_tokens, completion_tokens, latency_ms, created_at
+           FROM completions ORDER BY id DESC LIMIT ? OFFSET ?`,
+      )
+      .all(limit, offset);
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM completions').get() as { n: number };
+    res.json({ completions: rows, total: n, limit, offset });
   });
 
-  app.get('/api/completions/:id', requireCaller, (req, res) => {
+  app.get('/api/completions/:id', requireCaller('completions'), (req, res) => {
     const id = idParam(req);
     const row = id ? db.prepare('SELECT * FROM completions WHERE id = ?').get(id) : undefined;
     if (!row) fail(404, 'Completion not found');
@@ -328,14 +342,14 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── RAG ────────────────────────────────────────────────────────────
-  app.post('/api/rag/documents', requireCaller, (req, res) => {
+  app.post('/api/rag/documents', requireCaller('rag'), (req, res) => {
     const b = body(req);
     const collection = reqText(b, 'collection', 120);
     const text = reqText(b, 'text', 20000);
     res.status(201).json({ id: ingestDocument(db, collection, text, now()) });
   });
 
-  app.post('/api/rag/search', requireCaller, (req, res) => {
+  app.post('/api/rag/search', requireCaller('rag'), (req, res) => {
     const b = body(req);
     const collection = reqText(b, 'collection', 120);
     const query = reqText(b, 'query', 20000);
@@ -346,7 +360,7 @@ export function createApp(opts: AppOptions): express.Express {
   // ── Agents · images · speech ───────────────────────────────────────
   const mediaFetch = opts.fetchImpl ?? defaultFetch;
 
-  app.post('/api/agents/run', requireCaller, async (req, res) => {
+  app.post('/api/agents/run', requireCaller('agents'), async (req, res) => {
     const b = body(req);
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
     const run = await runAgent(db, chatConfig, {
@@ -360,7 +374,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ id: run.id, output: run.output, steps: run.steps });
   });
 
-  app.post('/api/images/generate', requireCaller, async (req, res) => {
+  app.post('/api/images/generate', requireCaller('images'), async (req, res) => {
     const prompt = reqText(body(req), 'prompt', 2000);
     const result = await generateImage(prompt, {
       openaiApiKey: opts.openaiApiKey ?? null,
@@ -370,7 +384,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(result);
   });
 
-  app.post('/api/speech/transcribe', requireCaller, async (req, res) => {
+  app.post('/api/speech/transcribe', requireCaller('speech'), async (req, res) => {
     const b = body(req);
     // Accept a reference/URL or inline text stand-in for the audio.
     const ref = typeof b.audio_ref === 'string' ? b.audio_ref : typeof b.input === 'string' ? b.input : '';
@@ -384,7 +398,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Document extraction ────────────────────────────────────────────
-  app.post('/api/extract/invoice', requireCaller, async (req, res) => {
+  app.post('/api/extract/invoice', requireCaller('extract'), async (req, res) => {
     const b = body(req);
     const provider = typeof b.provider === 'string' && b.provider !== '' ? b.provider : undefined;
     if (provider !== undefined && !isProvider(provider)) fail(422, 'Validation failed', [{ field: 'provider', message: 'is not a known provider' }]);

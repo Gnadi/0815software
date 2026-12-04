@@ -113,7 +113,8 @@ export const api = {
   dashboard: () => request<Dashboard>('/api/dashboard'),
 
   // ── Tickets (agent) ────────────────────────────────────────────────
-  tickets: (params: URLSearchParams) => request<{ tickets: TicketRow[] }>(`/api/tickets?${params}`),
+  tickets: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<{ tickets: TicketRow[]; total: number; limit: number; offset: number }>(`/api/tickets?${params}`, { signal }),
   ticket: (ref: string) => request<TicketDetail>(`/api/tickets/${encodeURIComponent(ref)}`),
   setStatus: (ref: string, to: Status) =>
     request<TicketDetail>(`/api/tickets/${encodeURIComponent(ref)}/status`, post({ to })),

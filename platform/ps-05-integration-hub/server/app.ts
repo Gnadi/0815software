@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
@@ -12,7 +12,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, optionalInt, reqText } from './errors.js';
+import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -20,8 +20,8 @@ import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import { providerEntry, publicRegistry, REGISTRY } from './provider-registry.js';
 import { connectionEvent, createConnection, credentialsOf, mapConnection, type ConnectionRow } from './connections.js';
 import { encrypt } from './crypto.js';
-import { storeWebhookEvent, verifySignature } from './webhooks.js';
-import { defaultFetch, guardedFetch, proxyGraphql, proxyRest, type FetchLike } from './proxy.js';
+import { claimDelivery, MAX_WEBHOOK_PAYLOAD_BYTES, storeWebhookEvent, verifyDelivery, webhookSecretFor } from './webhooks.js';
+import { guardedFetch, proxyGraphql, proxyRest, upstreamFetch, type FetchLike } from './proxy.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import { withRetry } from './retry-fetch.js';
 import { DEFAULT_IMAP_LIMITS, defaultMailTransport, type ImapLimits, type MailTransport } from './imap.js';
@@ -42,6 +42,8 @@ export interface AppOptions {
   auth: AuthConfig;
   encryptionKey: Buffer;
   webhookSecret: string;
+  /** Per-provider webhook secrets (`WEBHOOK_SECRET_<PROVIDER>`); see webhooks.ts. */
+  webhookSecrets?: Record<string, string>;
   now?: () => number;
   fetchImpl?: FetchLike;
   /** Which outbound targets are allowed; index.ts passes the real policy. */
@@ -79,7 +81,7 @@ export function createApp(opts: AppOptions): express.Express {
   // test double may still be pointed at an internal URL by the same route an
   // attacker would use.
   const fetchImpl = guardedFetch(
-    opts.fetchImpl ?? withRetry(defaultFetch),
+    opts.fetchImpl ?? withRetry(upstreamFetch(opts.egress ?? OPEN_EGRESS, opts.resolveHost)),
     opts.egress ?? OPEN_EGRESS,
     opts.resolveHost,
   );
@@ -140,7 +142,15 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
+  // Refused deliveries are counted, not stored: keeping each one let anyone
+  // who could reach the URL write to this database.
+  let webhooksRejected = 0;
   const gauges: Gauge[] = [
+    {
+      name: 'integration_webhooks_rejected',
+      help: 'Inbound webhook deliveries refused since start (bad, stale or replayed signature); none are stored.',
+      value: () => webhooksRejected,
+    },
     {
       name: 'integration_pending_sync_jobs',
       help: 'Sync jobs waiting to run or currently running.',
@@ -190,16 +200,27 @@ export function createApp(opts: AppOptions): express.Express {
     if (!entry || entry.transport === 'imap') fail(404, 'Unknown provider');
     const b = body(req);
     const eventType = typeof b.type === 'string' ? b.type : (typeof req.headers['x-event-type'] === 'string' ? (req.headers['x-event-type'] as string) : null);
+    const raw = rawBodyOf(req);
+    if (Buffer.byteLength(raw) > MAX_WEBHOOK_PAYLOAD_BYTES) fail(413, 'Webhook payload too large');
 
     if (entry.signature_scheme !== 'none') {
       const provided = entry.signature_header ? req.headers[entry.signature_header] : undefined;
-      if (typeof provided !== 'string' || provided.length === 0) fail(401, 'Missing webhook signature');
-      const valid = verifySignature(entry, webhookSecret, rawBodyOf(req), provided);
-      const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: valid, payload: rawBodyOf(req), now: now() });
-      if (!valid) {
-        res.status(403).json({ error: 'Invalid webhook signature', id, signature_valid: false });
-        return;
+      if (typeof provided !== 'string' || provided.length === 0) {
+        webhooksRejected++;
+        fail(401, 'Missing webhook signature');
       }
+      const t = now();
+      const secret = webhookSecretFor(webhookSecret, entry.key, opts.webhookSecrets);
+      const verdict = verifyDelivery(entry, secret, raw, provided, t);
+      if (!verdict.ok) {
+        webhooksRejected++;
+        fail(403, verdict.reason === 'stale' ? 'Webhook timestamp is outside the tolerance window' : 'Invalid webhook signature');
+      }
+      if (!claimDelivery(db, entry.key, verdict, t)) {
+        webhooksRejected++;
+        fail(409, 'This webhook delivery was already received');
+      }
+      const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: true, payload: raw, now: t });
       res.status(202).json({ id, signature_valid: true });
       return;
     }
@@ -211,21 +232,29 @@ export function createApp(opts: AppOptions): express.Express {
     // operator reviewing the log would otherwise see the same
     // `signature_valid: true` on a payload anyone could have sent as on one
     // whose HMAC checked out.
-    const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: false, payload: rawBodyOf(req), now: now() });
+    const id = storeWebhookEvent(db, { provider: entry.key, eventType, signatureValid: false, payload: raw, now: now() });
     res.status(202).json({ id, signature_valid: false, signature_scheme: 'none' });
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  // One exception: a module reads its mailbox as a machine, with the platform
-  // service token — the mail routes, and the redacted list of MAILBOXES it
-  // picks one from (not the other connections). Creating, revoking and
-  // proxying stay an administrator's.
+  // Two exceptions. A module reads its mailbox as a machine, with a token
+  // granted `mail` — the mail routes, and the redacted list of MAILBOXES it
+  // picks one from (not the other connections) — and the stack's ticker drives
+  // `/api/tick` with one granted `tick`. Creating, revoking and proxying stay
+  // an administrator's. On a machine route, a presented token decides the
+  // request: a wrong one is refused, not retried as an admin.
   const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
-  const machineRoute = (req: Request): boolean =>
-    (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) ||
-    (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap');
+  const machineScope = (req: Request): string | null => {
+    if (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) return 'mail';
+    if (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap') return 'mail';
+    if (req.method === 'POST' && req.path === '/tick') return 'tick';
+    return null;
+  };
   app.use('/api', (req, res, next) => {
-    if (machineRoute(req) && checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok') {
+    const scope = machineScope(req);
+    if (scope !== null && req.headers[SERVICE_HEADER] !== undefined) {
+      const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+      if (!admission.ok) fail(admission.status, admission.error);
       next();
       return;
     }
@@ -417,9 +446,14 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Webhook event log ──────────────────────────────────────────────
-  app.get('/api/webhook-events', (_req, res) => {
-    const rows = db.prepare('SELECT * FROM webhook_events ORDER BY id DESC').all() as Parameters<typeof mapWebhookEvent>[0][];
-    res.json({ webhook_events: rows.map(mapWebhookEvent) });
+  // Paged: one row per inbound delivery from a provider.
+  app.get('/api/webhook-events', (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    const rows = db
+      .prepare('SELECT * FROM webhook_events ORDER BY id DESC LIMIT ? OFFSET ?')
+      .all(limit, offset) as Parameters<typeof mapWebhookEvent>[0][];
+    const { n } = db.prepare('SELECT COUNT(*) AS n FROM webhook_events').get() as { n: number };
+    res.json({ webhook_events: rows.map(mapWebhookEvent), total: n, limit, offset });
   });
   app.get('/api/webhook-events/:id', (req, res) => {
     const id = idParam(req);
@@ -434,8 +468,10 @@ export function createApp(opts: AppOptions): express.Express {
     const kind = reqText(body(req), 'kind', 120);
     res.status(201).json({ sync_job: mapSyncJob(createSyncJob(db, row.id, kind, now())) });
   });
-  app.get('/api/sync-jobs', (_req, res) => {
-    res.json({ sync_jobs: listSyncJobs(db).map(mapSyncJob) });
+  app.get('/api/sync-jobs', (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    const { rows, total } = listSyncJobs(db, { limit, offset });
+    res.json({ sync_jobs: rows.map(mapSyncJob), total, limit, offset });
   });
   // Drive the sync worker once: advance every pending job to done.
   app.post('/api/tick', (_req, res) => {

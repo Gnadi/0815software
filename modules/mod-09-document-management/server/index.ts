@@ -14,7 +14,11 @@ import { startWatch } from './watch.js';
 import { watchDocuments } from './inbox-rules.js';
 
 const config = configFromEnv();
-assertProductionConfig([{ name: 'SESSION_SECRET', value: config.session.secret }]);
+assertProductionConfig([
+  { name: 'SESSION_SECRET', value: config.session.secret },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
+]);
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the demo data set so the app is
@@ -44,7 +48,7 @@ const app = createApp({
   maxUploadBytes: config.maxUploadBytes,
   staticDir,
   platform: buildPlatform(config.platform),
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
 });
 
 

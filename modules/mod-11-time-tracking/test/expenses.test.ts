@@ -6,8 +6,9 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
+import { validateExpenseSettings } from '../server/expenses.js';
 
 /**
  * Expenses (server/expenses.ts): trips, drives and receipts recorded by the
@@ -26,11 +27,11 @@ let anna: number;
 let bob: number;
 let sent: { to: string; subject: string; body: string; idempotencyKey: string }[];
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@0815software.example');
-const BOB = as('edit', 'bob@0815software.example');
-const BOSS = as('manage', 'david@0815software.example');
-const VIEWER = as('view', 'auditor@0815software.example');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let BOB = '';
+let BOSS = '';
+let VIEWER = '';
 
 const post = (cookie: string, path: string, values: Record<string, unknown> = {}) => request(app).post(path).set('Cookie', cookie).send(values);
 const put = (cookie: string, path: string, values: Record<string, unknown>) => request(app).put(path).set('Cookie', cookie).send(values);
@@ -83,6 +84,10 @@ beforeEach(() => {
     },
   };
   app = createApp({ db, auth, platform, serviceToken: SERVICE });
+  ANNA = as('edit', 'anna@0815software.example');
+  BOB = as('edit', 'bob@0815software.example');
+  BOSS = as('manage', 'david@0815software.example');
+  VIEWER = as('view', 'auditor@0815software.example');
 });
 
 describe('the rates ship with the law, and are versioned', () => {
@@ -498,5 +503,17 @@ describe('the person stays with their expenses', () => {
     await post(ANNA, '/api/expenses/trips', TRIP).expect(201);
     db.exec(`DELETE FROM time_entries WHERE employee_id = ${anna}; DELETE FROM leave_events WHERE request_id IN (SELECT id FROM leave_requests WHERE employee_id = ${anna}); DELETE FROM leave_requests WHERE employee_id = ${anna}; DELETE FROM leave_entitlements WHERE employee_id = ${anna}; DELETE FROM work_schedules WHERE employee_id = ${anna}; DELETE FROM flex_entries WHERE employee_id = ${anna}; DELETE FROM timer_events WHERE employee_id = ${anna}; DELETE FROM timers WHERE employee_id = ${anna}; DELETE FROM reminders_sent WHERE employee_id = ${anna}; UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ${anna}; DELETE FROM timesheet_events WHERE employee_id = ${anna}; DELETE FROM timesheets WHERE employee_id = ${anna};`);
     expect((await request(app).delete(`/api/employees/${anna}`).set('Cookie', BOSS).expect(409)).body.error).toBe('Employee has expense records and cannot be deleted');
+  });
+});
+
+describe('the office addresses in the settings', () => {
+  it('refuses an overlong address at once, without running the pattern over it', () => {
+    // Many dots and a stray at sign at the end: the address pattern retries
+    // every dot to the end, quadratic — a 1 MB body held a request for minutes.
+    const long = `a@${'b.'.repeat(40_000)}@`;
+    const started = performance.now();
+    expect(() => validateExpenseSettings({ notify_on_submit: [long] })).toThrow('Validation failed');
+    expect(performance.now() - started).toBeLessThan(200);
+    expect(validateExpenseSettings({ notify_on_submit: [' Office@0815software.example '] }).notify_on_submit).toEqual(['office@0815software.example']);
   });
 });

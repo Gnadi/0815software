@@ -50,14 +50,19 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import type { SellerConfig } from './config.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import {
   cancelInvoice,
@@ -65,11 +70,12 @@ import {
   customerLedger,
   deleteDraft,
   DomainError,
+  assertFinalizable,
   finalizeInvoice,
   getCustomer,
   getInvoice,
   invoiceDetail,
-  listInvoices,
+  listInvoicesPage,
   nowIso,
   recordPayment,
   todayIso,
@@ -80,14 +86,17 @@ import {
 import {
   cancelBill,
   createBill,
+  changeCreditorBankAccount,
+  confirmCreditorBankAccount,
   createCreditor,
+  creditorDetail,
+  creditorHistory,
   createPaymentRun,
   deleteBill,
   deleteCreditor,
   discardRun,
   getBill,
-  getCreditor,
-  listBills,
+  listBillsPage,
   listCreditors,
   listPaymentRuns,
   markBillPaid,
@@ -142,6 +151,7 @@ import {
   type TemplateInput,
 } from './recurring.js';
 import { inboxHandler } from './inbox.js';
+import { onlinePaymentsOf, reconcileInvoice, startOnlinePayment } from './online-payments.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
 
@@ -282,14 +292,44 @@ function validateCreditor(input: Record<string, unknown>): CreditorInput {
   if (name === '' || name.length > 160) {
     errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   }
+  const { iban, bic } = bankAccountShape(input, errors);
+  const note = optText(input.note, 'note', errors, 300);
+  if (errors.length > 0) fail(errors);
+  return { name, iban, bic, note };
+}
+
+function bankAccountShape(input: Record<string, unknown>, errors: FieldError[]): { iban: string; bic: string | null } {
   const iban = typeof input.iban === 'string' ? input.iban.trim() : '';
   if (iban === '') errors.push({ field: 'iban', message: 'IBAN is required' });
   // Long enough to allow the spacing people paste ("GIBA ATWW XXX"); the real
   // 8-or-11 check happens after normalization, in bills.ts.
   const bic = optText(input.bic, 'bic', errors, 16);
+  return { iban, bic };
+}
+
+/**
+ * An edit of a creditor's name and note. `iban` and `bic` may come along —
+ * a form sends back what it showed — but leaving them out keeps the account;
+ * a different value is refused in bills.ts, since it needs its own route.
+ */
+function validateCreditorUpdate(input: Record<string, unknown>): { name: string; note: string | null; iban?: string; bic?: string | null } {
+  const errors: FieldError[] = [];
+  const name = typeof input.name === 'string' ? input.name.trim() : '';
+  if (name === '' || name.length > 160) {
+    errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
+  }
   const note = optText(input.note, 'note', errors, 300);
+  const iban = input.iban === undefined ? undefined : typeof input.iban === 'string' ? input.iban : '';
+  const bic = input.bic === undefined ? undefined : optText(input.bic, 'bic', errors, 16);
   if (errors.length > 0) fail(errors);
-  return { name, iban, bic, note };
+  return { name, note, ...(iban === undefined ? {} : { iban }), ...(bic === undefined ? {} : { bic }) };
+}
+
+function validateBankAccount(input: Record<string, unknown>): { iban: string; bic: string | null } {
+  const errors: FieldError[] = [];
+  const account = bankAccountShape(input, errors);
+  if (errors.length > 0) fail(errors);
+  return account;
 }
 
 /**
@@ -538,7 +578,13 @@ export interface AppOptions {
   austrianRemittance?: { TAXS: RegExp | null };
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -558,13 +604,18 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null } }: AppOptions): express.Express {
+/** The route that takes a 14 MB body — matched as Express routes match (any case, optional trailing slash). */
+const BILL_READ_PATH = /^\/api\/bills\/read\/?$/i;
+
+export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null } }: AppOptions): express.Express {
   const app = express();
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
   // What the admin set on the Settings screen overrides PS-11 and the env.
   // (A suite that never renders an invoice may build the app without a seller.)
   const sellerSources = sellerSource ?? new SellerSource(seller ?? ({} as SellerConfig));
   if (db) sellerSources.setSettings(readSellerSettings(db).overrides);
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -575,9 +626,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  // A supplier's PDF or scan, base64: only the route that reads one takes that much.
-  app.use('/api/bills/read', express.json({ limit: '14mb' }));
-  app.use(express.json({ limit: '1mb' }));
+  // A supplier's PDF or scan, base64: only the route that reads one takes that
+  // much, and only once the session gate has passed — mounted here, it let
+  // anyone without a session make the server parse 14 MB. So the 1 MB parser
+  // leaves that path alone and the route brings its own (`readsDocument`).
+  const json = express.json({ limit: '1mb' });
+  const readsDocument = express.json({ limit: '14mb' });
+  app.use((req, res, next) => (BILL_READ_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // ── Public routes ────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
@@ -640,10 +695,10 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -723,16 +778,21 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -801,14 +861,18 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (rawStatus && !(STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${STATUSES.join(', ')}` }]);
     }
-    res.json({
-      invoices: listInvoices(db, {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listInvoicesPage(
+      db,
+      {
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
         status: rawStatus as InvoiceStatus | undefined,
         overdueOnly: req.query.overdue === '1' || req.query.overdue === 'true',
-      }),
-      today: todayIso(),
-    });
+      },
+      page,
+    );
+    res.json({ invoices: rows, total, ...page, today: todayIso() });
   });
 
   // The rates the SELLER's country charges. validateDraft accepts every rate
@@ -937,11 +1001,25 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.status(result.replayed ? 200 : 201).json({ ...invoiceDetail(db, result.invoiceId), imported: !result.replayed });
   });
 
-  app.get('/api/invoices/:id', (req, res) => {
+  app.get('/api/invoices/:id', async (req, res) => {
+    // A PS-08 payment that settled since the last poll shows as paid here,
+    // not a minute later. Best-effort: an outage only means it is not yet.
+    await reconcileInvoice(db, platform, Number(req.params.id));
     res.json(invoiceDetail(db, Number(req.params.id)));
   });
 
+  // Drafts waiting for a PS-10 number. A second finalize of the same draft (a
+  // double-click) would draw a second number and then be refused — a gap — and
+  // an edit or delete meanwhile would make the first one refused after its
+  // draw. Both are turned away before they can cost a number. In-process is
+  // enough: one module instance owns its SQLite file.
+  const finalizing = new Set<number>();
+  const assertNotFinalizing = (id: number) => {
+    if (finalizing.has(id)) throw new DomainError(409, 'This draft is being sent — try again in a moment');
+  };
+
   app.put('/api/invoices/:id', (req, res) => {
+    assertNotFinalizing(Number(req.params.id));
     const draft = validateDraft(body(req));
     assertSellerRates(draft.lines.map((l) => l.vatRate), (i) => `lines[${i}].vat_rate`);
     updateDraft(db, Number(req.params.id), draft);
@@ -949,6 +1027,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   });
 
   app.delete('/api/invoices/:id', (req, res) => {
+    assertNotFinalizing(Number(req.params.id));
     deleteDraft(db, Number(req.params.id));
     res.json({ ok: true });
   });
@@ -959,17 +1038,27 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (errors.length > 0) fail(errors);
     // Every path to an issued invoice passes here — a draft from an imported
     // offer included — so the seller's rates are checked once more at issue.
-    const pending = invoiceDetail(db, Number(req.params.id));
-    if (pending.status === 'draft') {
-      assertSellerRates(pending.lines.map((l) => l.vat_rate), (i) => `lines[${i}].vat_rate`);
-      // The customer's e-invoice format must render from what is about to be
-      // frozen — checked before a number is drawn, so a refusal costs none.
-      assertIssuable(db, pending.id, seller, issueDate ?? undefined);
-    }
+    const id = Number(req.params.id);
+    assertNotFinalizing(id);
+    // Every refusal happens before a number is drawn, so a refusal costs none:
+    // status, lines and quantities first, then the seller's rates and the
+    // customer's e-invoice format against what is about to be frozen.
+    assertFinalizable(db, id);
+    const pending = invoiceDetail(db, id);
+    assertSellerRates(pending.lines.map((l) => l.vat_rate), (i) => `lines[${i}].vat_rate`);
+    assertIssuable(db, pending.id, seller, issueDate ?? undefined);
     // When PS-10 Number is configured, source the invoice number from it
     // (authoritative, gapless); otherwise the local per-year counter assigns it.
-    const numberOverride = await platform.nextInvoiceNumber();
-    finalizeInvoice(db, Number(req.params.id), issueDate ?? undefined, numberOverride ?? undefined, (invoiceId) =>
+    finalizing.add(id);
+    let numberOverride: string | null;
+    try {
+      numberOverride = await platform.nextInvoiceNumber();
+    } finally {
+      finalizing.delete(id);
+    }
+    // Checked again (inside finalizeInvoice) after the wait; nothing above can
+    // have changed the draft meanwhile, so this only fires on a real conflict.
+    finalizeInvoice(db, id, issueDate ?? undefined, numberOverride ?? undefined, (invoiceId) =>
       freezeParties(db, invoiceId, seller),
     );
     const detail = invoiceDetail(db, Number(req.params.id));
@@ -1010,13 +1099,21 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json(detail);
   });
 
-  app.post('/api/invoices/:id/cancel', (req, res) => {
+  app.post('/api/invoices/:id/cancel', async (req, res) => {
     const errors: FieldError[] = [];
     const reason = optText(body(req).reason, 'reason', errors, 300);
     if (!reason) errors.push({ field: 'reason', message: 'A cancellation reason is required' });
     if (errors.length > 0) fail(errors);
-    cancelInvoice(db, Number(req.params.id), reason!);
-    res.json(invoiceDetail(db, Number(req.params.id)));
+    const actor = actorOf(res, auth);
+    cancelInvoice(db, Number(req.params.id), reason!, undefined, actor);
+    const detail = invoiceDetail(db, Number(req.params.id));
+    try {
+      await platform.invoiceCancelled?.({ number: detail.number!, reason: reason!, actor });
+    } catch (err) {
+      // A platform side-effect must never fail the cancellation itself.
+      console.warn('[mod-04] platform.invoiceCancelled failed:', err);
+    }
+    res.json(detail);
   });
 
   // ── Partial credit notes (server/credit-notes.ts) ────────────────────
@@ -1056,7 +1153,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.send(renderCreditNotePdf(invoice, note, parties.customer, parties.seller));
   });
 
-  app.post('/api/invoices/:id/payments', (req, res) => {
+  app.post('/api/invoices/:id/payments', async (req, res) => {
     const input = body(req);
     const errors: FieldError[] = [];
     const date = optDate(input.date, 'date', errors) ?? todayIso();
@@ -1066,8 +1163,16 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     }
     const note = optText(input.note, 'note', errors, 200);
     if (errors.length > 0) fail(errors);
-    recordPayment(db, Number(req.params.id), { date, amountCents, note });
-    res.status(201).json(invoiceDetail(db, Number(req.params.id)));
+    const actor = actorOf(res, auth);
+    recordPayment(db, Number(req.params.id), { date, amountCents, note, actor });
+    const detail = invoiceDetail(db, Number(req.params.id));
+    try {
+      await platform.paymentRecorded?.({ invoiceNumber: detail.number!, date, totalFormatted: fmtEur(amountCents), actor });
+    } catch (err) {
+      // A platform side-effect must never fail the payment itself.
+      console.warn('[mod-04] platform.paymentRecorded failed:', err);
+    }
+    res.status(201).json(detail);
   });
 
   // ── Incoming payments from the bank ────────────────────────────────
@@ -1147,6 +1252,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
         amountCents,
         date: optDate(item.date, `applications[${index}].date`, errors) ?? todayIso(),
         note: optText(item.note, `applications[${index}].note`, errors, 200),
+        actor: actorOf(res, auth),
       };
     });
     if (errors.length > 0) fail(errors);
@@ -1154,24 +1260,24 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ outcomes: applyReceivables(db, applications) });
   });
 
-  // Collect payment for an invoice's open balance via PS-08 Payments. When the
-  // payment settles synchronously it is recorded here; otherwise the intent is
-  // pending (settled later by PS-08's webhook/tick). 501 when Payments is unset.
+  // Collect payment for an invoice's open balance via PS-08 Payments
+  // (server/online-payments.ts). Booked now when PS-08 settles synchronously,
+  // otherwise followed up by the poll and on the next read. 501 when Payments
+  // is unset.
   app.post('/api/invoices/:id/pay', async (req, res) => {
-    const id = Number(req.params.id);
-    const detail = invoiceDetail(db, id);
-    if (detail.status !== 'sent') fail([{ field: 'status', message: 'Only a sent, unpaid invoice can be paid' }]);
-    if (detail.open_cents <= 0) fail([{ field: 'status', message: 'Invoice has no open balance' }]);
-
-    const result = await platform.payInvoice({ number: detail.number!, amountMinor: detail.open_cents, currency: 'EUR' });
+    const result = await startOnlinePayment(db, platform, Number(req.params.id), actorOf(res, auth));
     if (result === null) {
       res.status(501).json({ error: 'Payments are not configured (set PAYMENTS_URL)' });
       return;
     }
-    if (result.status === 'succeeded') {
-      recordPayment(db, id, { date: todayIso(), amountCents: detail.open_cents, note: `PS-08 ${result.public_id}` });
-    }
-    res.json({ payment: result, invoice: invoiceDetail(db, id) });
+    res.json(result);
+  });
+
+  app.get('/api/invoices/:id/online-payments', async (req, res) => {
+    const id = Number(req.params.id);
+    invoiceDetail(db, id); // 404 for an unknown invoice
+    await reconcileInvoice(db, platform, id);
+    res.json({ online_payments: onlinePaymentsOf(db, id) });
   });
 
   app.get('/api/invoices/:id/pdf', (req, res) => {
@@ -1480,22 +1586,53 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ creditors: listCreditors(db, search || undefined) });
   });
 
-  app.post('/api/creditors', (req, res) => {
-    const creditorId = createCreditor(db, validateCreditor(body(req)));
-    res.status(201).json(getCreditor(db, creditorId));
+  app.post('/api/creditors', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = createCreditor(db, validateCreditor(body(req)), actor);
+    await platform.creditorChanged?.({ actor, creditorId, action: 'created', fields: ['name', 'iban', 'bic'] });
+    res.status(201).json(creditorDetail(db, creditorId));
   });
 
   app.get('/api/creditors/:id', (req, res) => {
-    res.json(getCreditor(db, Number(req.params.id)));
+    res.json(creditorDetail(db, Number(req.params.id)));
   });
 
-  app.put('/api/creditors/:id', (req, res) => {
-    updateCreditor(db, Number(req.params.id), validateCreditor(body(req)));
-    res.json(getCreditor(db, Number(req.params.id)));
+  app.get('/api/creditors/:id/history', (req, res) => {
+    res.json({ history: creditorHistory(db, Number(req.params.id)) });
   });
 
-  app.delete('/api/creditors/:id', (req, res) => {
-    deleteCreditor(db, Number(req.params.id));
+  // Name and note only — the account has its own route below.
+  app.put('/api/creditors/:id', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    const fields = updateCreditor(db, creditorId, validateCreditorUpdate(body(req)), actor);
+    if (fields.length > 0) await platform.creditorChanged?.({ actor, creditorId, action: 'changed', fields });
+    res.json(creditorDetail(db, creditorId));
+  });
+
+  // Where the money goes: `manage` only (server/access.ts), recorded, and
+  // held out of payment runs until a second person confirms it.
+  app.put('/api/creditors/:id/bank-account', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    const fields = changeCreditorBankAccount(db, creditorId, validateBankAccount(body(req)), actor);
+    if (fields.length > 0) await platform.creditorChanged?.({ actor, creditorId, action: 'bank_account_changed', fields });
+    res.json(creditorDetail(db, creditorId));
+  });
+
+  app.post('/api/creditors/:id/bank-account/confirm', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    confirmCreditorBankAccount(db, creditorId, actor);
+    await platform.creditorChanged?.({ actor, creditorId, action: 'bank_account_confirmed', fields: ['iban'] });
+    res.json(creditorDetail(db, creditorId));
+  });
+
+  app.delete('/api/creditors/:id', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const creditorId = Number(req.params.id);
+    deleteCreditor(db, creditorId, actor);
+    await platform.creditorChanged?.({ actor, creditorId, action: 'deleted', fields: ['name'] });
     res.json({ ok: true });
   });
 
@@ -1504,20 +1641,20 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (rawStatus && !(BILL_STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${BILL_STATUSES.join(', ')}` }]);
     }
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
     const today = todayIso();
-    res.json({
-      bills: listBills(
-        db,
-        {
-          search: typeof req.query.search === 'string' ? req.query.search : undefined,
-          status: rawStatus as BillStatus | undefined,
-          overdueOnly: req.query.overdue === '1' || req.query.overdue === 'true',
-        },
-        today,
-      ),
-      totals: payablesSummary(db, today),
+    const { rows, total } = listBillsPage(
+      db,
+      {
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+        status: rawStatus as BillStatus | undefined,
+        overdueOnly: req.query.overdue === '1' || req.query.overdue === 'true',
+      },
+      page,
       today,
-    });
+    );
+    res.json({ bills: rows, total, ...page, totals: payablesSummary(db, today), today });
   });
 
   app.post('/api/bills', async (req, res) => {
@@ -1529,7 +1666,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // Read a supplier invoice into a proposal for the bill form (PS-04 reads,
   // server/bill-reading.ts proposes). Saves nothing: the person checks and
   // saves, and the bill keeps where it was read from.
-  app.post('/api/bills/read', async (req, res) => {
+  app.post('/api/bills/read', readsDocument, async (req, res) => {
     if (!platform.aiConfigured || !platform.extractInvoice) {
       throw new DomainError(501, 'No AI platform is configured — set AI_URL to read bills from their documents');
     }
@@ -1730,6 +1867,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     const result = await platform.submitPaymentRun({
       messageId: detail.message_id,
       xml: paymentRunXml(db, runId),
+      actor: actorOf(res, auth),
     });
     if (result === null) {
       throw new DomainError(

@@ -1,4 +1,5 @@
 import type { AccessLevel } from './access';
+import type { PageRequest } from './paging';
 import type {
   FieldError,
   MovementRow,
@@ -46,6 +47,15 @@ function post(values: Record<string, unknown>): RequestInit & { method: string }
   return { method: 'POST', body: JSON.stringify(values) };
 }
 
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
+
 export interface PoListRow extends PurchaseOrder {
   line_count: number;
   qty_ordered: number;
@@ -69,15 +79,16 @@ export const api = {
   warehouses: () => request<{ warehouses: Warehouse[] }>('/api/warehouses'),
   suppliers: () => request<{ suppliers: Supplier[] }>('/api/suppliers'),
 
-  stock: (params: URLSearchParams) => request<{ rows: StockRow[] }>(`/api/stock?${params}`),
+  stock: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<Paged<{ rows: StockRow[] }>>(`/api/stock?${params}`, { signal }),
 
   products: () => request<{ products: Product[] }>('/api/products'),
   productDetail: (id: number) =>
     request<{ product: Product; stock: { warehouse_id: number; code: string; name: string; level: number }[] }>(
       `/api/products/${id}`,
     ),
-  productMovements: (id: number) =>
-    request<{ movements: MovementRow[] }>(`/api/products/${id}/movements`),
+  productMovements: (id: number, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ movements: MovementRow[] }>>(`/api/products/${id}/movements?${pageQuery(page)}`, { signal }),
   createProduct: (values: Record<string, unknown>) => request<Product>('/api/products', post(values)),
   updateProduct: (id: number, values: Record<string, unknown>) =>
     request<Product>(`/api/products/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
@@ -90,7 +101,8 @@ export const api = {
   createTransfer: (values: Record<string, unknown>) =>
     request<{ ok: true; reference: string }>('/api/transfers', post(values)),
 
-  purchaseOrders: () => request<{ purchase_orders: PoListRow[] }>('/api/purchase-orders'),
+  purchaseOrders: (page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ purchase_orders: PoListRow[] }>>(`/api/purchase-orders?${pageQuery(page)}`, { signal }),
   purchaseOrderDetail: (id: number) => request<PurchaseOrderDetail>(`/api/purchase-orders/${id}`),
   createPurchaseOrder: (values: Record<string, unknown>) =>
     request<PurchaseOrderDetail>('/api/purchase-orders', post(values)),

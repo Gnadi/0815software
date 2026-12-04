@@ -19,10 +19,24 @@ export interface PdfStream {
   data: Buffer;
 }
 
+/**
+ * What inflating may produce. The PDF is the caller's upload: a few kilobytes
+ * of deflate can claim gigabytes (a "decompression bomb"). Each stream is
+ * capped and so is the file's total; a stream past either is skipped like one
+ * that does not inflate, so the file yields what it has, or nothing to read.
+ */
+export interface InflateLimits {
+  perStreamBytes: number;
+  totalBytes: number;
+}
+
+export const DEFAULT_INFLATE_LIMITS: InflateLimits = { perStreamBytes: 32 * 1024 * 1024, totalBytes: 128 * 1024 * 1024 };
+
 /** Every stream in the file, inflated where it is Flate-encoded. */
-export function pdfStreams(pdf: Buffer): PdfStream[] {
+export function pdfStreams(pdf: Buffer, limits: InflateLimits = DEFAULT_INFLATE_LIMITS): PdfStream[] {
   const latin = pdf.toString('latin1');
   const out: PdfStream[] = [];
+  let inflateLeft = limits.totalBytes;
   const keyword = /stream\r?\n/g;
   let m: RegExpExecArray | null;
   while ((m = keyword.exec(latin))) {
@@ -41,7 +55,11 @@ export function pdfStreams(pdf: Buffer): PdfStream[] {
     let data: Buffer = raw;
     if (/\/FlateDecode/.test(dict)) {
       try {
-        data = inflateSync(raw, { finishFlush: constants.Z_SYNC_FLUSH });
+        // Over maxOutputLength zlib throws instead of allocating.
+        const maxOutputLength = Math.min(limits.perStreamBytes, inflateLeft);
+        if (maxOutputLength <= 0) throw new RangeError('inflate budget spent');
+        data = inflateSync(raw, { finishFlush: constants.Z_SYNC_FLUSH, maxOutputLength });
+        inflateLeft -= data.length;
       } catch {
         keyword.lastIndex = end;
         continue; // a stream we cannot inflate is one we cannot read

@@ -35,8 +35,9 @@ Optional:
   --out <file>        write the report here (default: stdout)
   --base <url>        reach the services at this base instead of the stack's
                       public domain — e.g. http://localhost when tunnelling
-  --token <value>     the stack's PLATFORM_SERVICE_TOKEN; read from the .env
-                      beside the manifest when omitted`;
+  --token <value>     the stack's STACK_OPERATOR_TOKEN (granted \`export\` on
+                      PS-11, nothing else); read from the .env beside the
+                      manifest when omitted`;
 
 /** Services that can answer for a subject, and what identifies them there. */
 const EXPORTERS = {
@@ -73,14 +74,18 @@ function parseArgs(argv) {
   return { help: false, ...raw };
 }
 
-/** The stack's machine token, from the .env next to the manifest. */
+/**
+ * The operator's machine token, from the .env next to the manifest. Its own
+ * caller (`operator`), so a subject export is attributed to the operator and
+ * no module's token can pull a whole party record out of PS-11.
+ */
 function tokenFrom(manifestPath) {
   const envPath = resolve(dirname(manifestPath), '.env');
   const line = readFileSync(envPath, 'utf8')
     .split('\n')
-    .find((l) => l.startsWith('PLATFORM_SERVICE_TOKEN='));
-  if (!line) throw new Error(`no PLATFORM_SERVICE_TOKEN in ${envPath} — pass --token`);
-  return line.slice('PLATFORM_SERVICE_TOKEN='.length).trim();
+    .find((l) => l.startsWith('STACK_OPERATOR_TOKEN='));
+  if (!line) throw new Error(`no STACK_OPERATOR_TOKEN in ${envPath} — pass --token`);
+  return line.slice('STACK_OPERATOR_TOKEN='.length).trim();
 }
 
 async function askService(url, subject, token) {

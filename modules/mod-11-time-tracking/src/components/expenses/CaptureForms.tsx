@@ -4,7 +4,7 @@ import { parseRksv, rksvVatLines, RksvError, type RksvReceipt } from '../../../s
 import type { ExpenseTrip } from '../../../shared/expense-types';
 import type { RatesInForce } from '../../api';
 import { ApiError } from '../../api';
-import { fmtEur } from '../../format';
+import { fmtEur, todayIso } from '../../format';
 import { qrFromPhoto, shrinkPhoto } from '../../pwa/image';
 import { capture } from '../../pwa/sync';
 import { QrScanner } from '../QrScanner';
@@ -67,7 +67,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
   const [preview, setPreview] = useState<string | null>(null);
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('meals');
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayIso);
   const [amount, setAmount] = useState('');
   const [vatRate, setVatRate] = useState('2000');
   const [paidBy, setPaidBy] = useState<'private' | 'company'>('private');
@@ -426,7 +426,7 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
 // ── Drive ───────────────────────────────────────────────────────────────
 
 export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: FormProps) {
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [date, setDate] = useState(todayIso);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [purpose, setPurpose] = useState('');

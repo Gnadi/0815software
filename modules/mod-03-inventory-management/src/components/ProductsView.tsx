@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { UNITS, type FieldError, type StockRow } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { api, ApiError, pageQuery } from '../api';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { fmtQty } from '../format';
 import { Can } from '../access';
 
@@ -21,30 +22,32 @@ interface FormState {
 const EMPTY: FormState = { sku: '', name: '', unit: 'pcs', reorder_point: '0', barcode: '' };
 
 export function ProductsView({ onOpen, onAuthLost }: Props) {
-  const [rows, setRows] = useState<StockRow[] | null>(null);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [form, setForm] = useState<FormState | null>(null);
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const load = useCallback(async () => {
-    try {
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
       const p = new URLSearchParams();
-      if (search.trim()) p.set('search', search.trim());
-      const { rows: data } = await api.stock(p);
-      setRows(data);
+      if (query) p.set('search', query);
+      const data = await api.stock(pageQuery(page, p), signal);
       setError('');
-    } catch (err) {
+      return { items: data.rows, total: data.total };
+    },
+    [query],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load products');
-    }
-  }, [search, onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  const { items: rows, total, offset, setOffset, reload: load } = usePagedList<StockRow>(fetchPage, query, onError);
 
   function fieldError(field: string): string | undefined {
     return fieldErrors.find((e) => e.field === field)?.message;
@@ -121,7 +124,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? `${rows.length} PRODUCTS` : '…'}</span>
+        <span className="toolbar__count mono">{rows ? `${total} PRODUCTS` : '…'}</span>
       </div>
 
       <div className="table-wrap">
@@ -192,6 +195,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} total={total} onChange={setOffset} />
 
       {form && (
         <div className="modal">

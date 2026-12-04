@@ -4,6 +4,9 @@ import { api, ApiError, type BillReadingState, type PayablesTotals } from '../ap
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
 import { Can } from '../access';
 import { ExpenseClaimsPanel } from './ExpenseClaimsPanel';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 /**
  * BILLS — what we owe, and the bank file that pays it.
@@ -100,7 +103,11 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   const [config, setConfig] = useState<PaymentConfig | null>(null);
   const [filter, setFilter] = useState('');
   const [search, setSearch] = useState('');
-  const [selected, setSelected] = useState<Set<number>>(new Set());
+  // Ticked bills by id, with their amount: a run may span pages, and the
+  // total under the table must count the ticks the page no longer shows.
+  const [selected, setSelected] = useState<Map<number, number>>(new Map());
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
   const [executionDate, setExecutionDate] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -119,37 +126,51 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     [onAuthLost],
   );
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (signal?: AbortSignal) => {
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (filter === 'overdue') params.set('overdue', '1');
       else if (filter) params.set('status', filter);
       if (search.trim()) params.set('search', search.trim());
       const [bills, creditorList, paymentConfig] = await Promise.all([
-        api.bills(params),
+        api.bills(params, signal),
         api.creditors(),
         api.paymentConfig(),
       ]);
+      if (signal?.aborted) return;
       setRows(bills.bills);
+      setTotal(bills.total);
       setTotals(bills.totals);
       setCreditors(creditorList.creditors);
       setConfig(paymentConfig);
       if (executionDate === '') setExecutionDate(bills.today);
-      // Drop anything that is no longer payable — a bill someone else settled
-      // must not stay ticked on this screen.
+      // Drop anything on this page that is no longer payable — a bill someone
+      // else settled must not stay ticked. Ticks on other pages are kept, so
+      // a run can be put together across pages; the server refuses any bill
+      // that stopped being open meanwhile.
       setSelected((current) => {
-        const payable = new Set(bills.bills.filter((b) => b.status === 'open').map((b) => b.id));
-        return new Set([...current].filter((id) => payable.has(id)));
+        const gone = new Set(bills.bills.filter((b) => b.status !== 'open').map((b) => b.id));
+        return new Map([...current].filter(([id]) => !gone.has(id)));
       });
       setError('');
     } catch (err) {
+      if (signal?.aborted) return;
       handle(err, 'Failed to load bills');
     }
-  }, [filter, search, executionDate, handle]);
+  }, [filter, search, offset, executionDate, handle]);
+
+  // A new search or filter starts again at the first page.
+  useEffect(() => setOffset(0), [filter, search]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    // Debounced, and the previous request aborted, so an older answer can
+    // never land after a newer one.
+    const controller = new AbortController();
+    const t = setTimeout(() => void load(controller.signal), 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [load]);
 
   useEffect(() => {
@@ -205,14 +226,13 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   }
 
   const selectable = (rows ?? []).filter((b) => b.status === 'open');
-  const chosen = (rows ?? []).filter((b) => selected.has(b.id));
-  const selectedCents = chosen.reduce((sum, b) => sum + b.amount_cents, 0);
+  const selectedCents = [...selected.values()].reduce((sum, cents) => sum + cents, 0);
 
-  function toggle(id: number): void {
+  function toggle(bill: BillRow): void {
     setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const next = new Map(current);
+      if (next.has(bill.id)) next.delete(bill.id);
+      else next.set(bill.id, bill.amount_cents);
       return next;
     });
   }
@@ -281,8 +301,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   async function pay(): Promise<void> {
     setBusy(true);
     try {
-      const run = await api.createPaymentRun([...selected], executionDate || null);
-      setSelected(new Set());
+      const run = await api.createPaymentRun([...selected.keys()], executionDate || null);
+      setSelected(new Map());
       await load();
       onOpenRun(run.id);
     } catch (err) {
@@ -389,7 +409,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} BILLS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${total} BILLS` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -400,11 +420,19 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 <input
                   type="checkbox"
                   aria-label="Select all payable bills"
-                  checked={selectable.length > 0 && selected.size === selectable.length}
+                  checked={selectable.length > 0 && selectable.every((b) => selected.has(b.id))}
                   disabled={selectable.length === 0}
-                  onChange={(e) =>
-                    setSelected(e.target.checked ? new Set(selectable.map((b) => b.id)) : new Set())
-                  }
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setSelected((current) => {
+                      const next = new Map(current);
+                      for (const b of selectable) {
+                        if (on) next.set(b.id, b.amount_cents);
+                        else next.delete(b.id);
+                      }
+                      return next;
+                    });
+                  }}
                 />
               </th>
               <th className="mono">CREDITOR</th>
@@ -424,7 +452,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                     aria-label={`Pay ${b.reference}`}
                     disabled={b.status !== 'open'}
                     checked={selected.has(b.id)}
-                    onChange={() => toggle(b.id)}
+                    onChange={() => toggle(b)}
                   />
                 </td>
                 <td>
@@ -559,6 +587,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />
 
       {/* The action the screen exists for. */}
       <div className="payrun">

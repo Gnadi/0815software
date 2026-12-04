@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { DomainError } from './errors.js';
 import type { FacetCount, IndexDocInput, SearchHit, SearchResult } from '../shared/types.js';
+import { PAGE_DEFAULT_LIMIT, PAGE_MAX_LIMIT } from './errors.js';
 
 const norm = (t: string | null | undefined): string => (t ?? '').trim();
 
@@ -8,7 +9,9 @@ const norm = (t: string | null | undefined): string => (t ?? '').trim();
 function ftsQuery(q: string): string | null {
   const terms = q.match(/[\p{L}\p{N}]+/gu);
   if (!terms || terms.length === 0) return null;
-  return terms.map((t) => `${t}*`).join(' ');
+  // Quoted: a bare AND, OR, NOT or NEAR is an FTS5 operator, and "Müller AND
+  // Sohn" or a lone "OR" was a syntax error (500) instead of a search.
+  return terms.map((t) => `"${t}"*`).join(' ');
 }
 
 /** Upsert a document into the index (delete-then-insert; FTS5 has no ON CONFLICT). */
@@ -59,8 +62,13 @@ export interface SearchOptions {
 }
 
 export function search(db: Database.Database, opts: SearchOptions): SearchResult {
+  // Clamp defensively: a caller inside the process may pass a value the route
+  // validator never saw, and NaN slips through `Math.min`/`Math.max` unchanged
+  // to reach SQLite as an unbindable parameter.
+  const limit = Number.isInteger(opts.limit) ? Math.min(Math.max(1, opts.limit as number), PAGE_MAX_LIMIT) : PAGE_DEFAULT_LIMIT;
+  const offset = Number.isInteger(opts.offset) ? Math.max(0, opts.offset as number) : 0;
   const match = ftsQuery(opts.q);
-  if (match === null) return { total: 0, hits: [], facets: [] };
+  if (match === null) return { total: 0, hits: [], facets: [], limit, offset };
 
   const params: Record<string, unknown> = {
     q: match,
@@ -77,18 +85,13 @@ export function search(db: Database.Database, opts: SearchOptions): SearchResult
 
   const total = (db.prepare(`SELECT COUNT(*) AS n FROM search WHERE ${where}`).get(params) as { n: number }).n;
 
-  // Clamp defensively: a caller inside the process may pass a value the route
-  // validator never saw, and NaN slips through `Math.min`/`Math.max` unchanged
-  // to reach SQLite as an unbindable parameter.
-  const limit = Number.isInteger(opts.limit) ? Math.min(Math.max(1, opts.limit as number), 100) : 20;
-  const offset = Number.isInteger(opts.offset) ? Math.max(0, opts.offset as number) : 0;
   const rows = db
     .prepare(
       `SELECT rowid, collection, doc_id, title,
               snippet(search, 4, '[', ']', '…', 12) AS snippet,
               bm25(search) AS score
        FROM search WHERE ${where}
-       ORDER BY score LIMIT @limit OFFSET @offset`,
+       ORDER BY score, rowid LIMIT @limit OFFSET @offset`,
     )
     .all({ ...params, limit, offset }) as {
     rowid: number;
@@ -99,13 +102,22 @@ export function search(db: Database.Database, opts: SearchOptions): SearchResult
     score: number;
   }[];
 
+  // Equal scores are common (same words, same length), so `rowid` breaks the
+  // tie — without it a hit can show on two pages or none. The page's facets
+  // are read in one query, not one per hit.
+  const facetsOf = new Map<number, Record<string, string>>();
+  if (rows.length > 0) {
+    const all = db
+      .prepare('SELECT rowid_ref, key, value FROM facets WHERE rowid_ref IN (SELECT value FROM json_each(?))')
+      .all(JSON.stringify(rows.map((r) => r.rowid))) as { rowid_ref: number; key: string; value: string }[];
+    for (const f of all) {
+      const facets = facetsOf.get(f.rowid_ref) ?? {};
+      facets[f.key] = f.value;
+      facetsOf.set(f.rowid_ref, facets);
+    }
+  }
   const hits: SearchHit[] = rows.map((r) => {
-    const facetRows = db.prepare('SELECT key, value FROM facets WHERE rowid_ref = ?').all(r.rowid) as {
-      key: string;
-      value: string;
-    }[];
-    const facets: Record<string, string> = {};
-    for (const f of facetRows) facets[f.key] = f.value;
+    const facets = facetsOf.get(r.rowid) ?? {};
     return {
       collection: r.collection,
       id: r.doc_id,
@@ -125,5 +137,5 @@ export function search(db: Database.Database, opts: SearchOptions): SearchResult
     )
     .all(params) as FacetCount[];
 
-  return { total, hits, facets: facetRows };
+  return { total, hits, facets: facetRows, limit, offset };
 }

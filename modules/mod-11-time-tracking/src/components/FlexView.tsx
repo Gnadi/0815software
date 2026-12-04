@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Employee, FlexAccount, FlexDay, FlexEntry, FlexKind, LeaveSettings } from '../../shared/types';
 import { api, ApiError, flexCsvUrl } from '../api';
 import { Can, useCan } from '../access';
-import { fmtHm, fmtSignedHm, parseHours } from '../format';
+import { fmtHm, fmtSignedHm, todayIso, parseHours } from '../format';
 import { LEAVE_LABEL } from './AbsencesView';
 
 /**
@@ -30,7 +30,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeId, setEmployeeId] = useState<number | null>(ownEmployeeId);
   const [account, setAccount] = useState<FlexAccount | null>(null);
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(() => todayIso().slice(0, 7));
   const [days, setDays] = useState<FlexDay[]>([]);
   const [entries, setEntries] = useState<FlexEntry[]>([]);
   const [overview, setOverview] = useState<Awaited<ReturnType<typeof api.flexOverview>>['rows']>([]);

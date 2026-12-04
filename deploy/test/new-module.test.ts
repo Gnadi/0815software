@@ -15,7 +15,17 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
-import { COPY_IN, overlapCandidates, readCatalogue, registryEntry, renumber, scaffold, tokensFor } from '../../scripts/new-module.mjs';
+import {
+  COPY_IN,
+  expectedCopy,
+  GUARDED,
+  overlapCandidates,
+  readCatalogue,
+  registryEntry,
+  scaffold,
+  tokensFor,
+  VARIANTS,
+} from '../../scripts/new-module.mjs';
 import { modules } from '../../modules/registry.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -67,11 +77,19 @@ describe('what the generator writes', () => {
 
   it('starts multi-user: sessions carry a level and the gate enforces the policy', () => {
     expect(read('server/auth.ts')).toContain("import { accessPolicy } from './access.js';");
-    expect(read('server/auth.ts')).toMatch(/requireAuth\(config: AuthConfig, policy/);
+    expect(read('server/auth.ts')).toMatch(/export function requireAuth\([^)]*policy = accessPolicy/);
     expect(read('server/sso.ts')).toContain('accessLevelFor(perms, MODULE_SLUG)');
     expect(read('server/app.ts')).toContain('access: accessOf(res)');
     expect(read('src/components/ItemsView.tsx')).toContain('canManage');
     expect(read('test/access.test.ts')).toBe(readFileSync(join(root, 'modules/mod-03-inventory-management/test/access.test.ts'), 'utf8'));
+  });
+
+  it('writes the canonical copy-ins, with what they need from the module beside them', () => {
+    for (const rel of GUARDED as string[]) expect(written, rel).toContain(rel);
+    expect(read('server/auth.ts')).toContain(".update(`session.${payload}`)");
+    expect(read('test/handoff.test.ts')).toContain("import { buildApp } from './fixture.js';");
+    expect(read('test/upgrade.test.ts')).toContain("import { seedForUpgrade } from './fixture.js';");
+    expect(read('test/fixture.ts')).toContain('export function buildApp(');
   });
 
   it('writes no single-admin wording into the new README', () => {
@@ -91,43 +109,90 @@ describe('the copy-in files are still shared', () => {
   // Every module that carries one of these must carry exactly what the
   // generator would write for it — the reference copy, renumbered — or
   // "copied from the reference" would quietly mean "copied from one variant".
-  // Files some modules legitimately vary (LICENSE years, a few module-specific
-  // test suites) are left out; these are the ones that must not.
-  const SHARED = [
-    '.npmrc',
-    'tsconfig.json',
-    'tsconfig.server.json',
-    'server/handoff.ts',
-    'server/hardening.ts',
-    'server/guard.ts',
-    'shared/summary.ts',
-    'test/access.test.ts',
-    'test/transport-hardening.test.ts',
-    'src/access.tsx',
-  ];
-  const reference = (rel: string) => readFileSync(join(root, 'modules/mod-03-inventory-management', rel), 'utf8');
+  // The list (GUARDED) and its few whole-file exceptions (VARIANTS) live in
+  // scripts/new-module.mjs, beside `--sync`, which rewrites the copies. What a
+  // module needs beyond a copy-in goes into a file of its own: server/tokens.ts,
+  // scripts/backup-files.mjs, test/fixture.ts.
+  type Entry = { id: string; n: string; slug: string; title: string; label: string; defaultPort: number };
+  const entries = modules as Entry[];
+  const variants = VARIANTS as Record<string, { modules: string[]; why: string }>;
+  const copyOf = (id: string, rel: string): string | null => {
+    try {
+      return readFileSync(join(root, 'modules', id, rel), 'utf8');
+    } catch {
+      return null;
+    }
+  };
+  const drifted = (rel: string, read: (id: string) => string | null): string[] =>
+    entries
+      .filter((mod) => !(variants[rel]?.modules ?? []).includes(mod.id))
+      .filter((mod) => {
+        const text = read(mod.id);
+        return text !== null && text !== expectedCopy(rel, mod);
+      })
+      .map((mod) => mod.id);
 
-  for (const rel of SHARED) {
+  for (const rel of GUARDED as string[]) {
     it(`${rel} is the reference copy in every module that has it`, () => {
       expect(COPY_IN).toContain(rel);
-      const drifted: string[] = [];
-      for (const mod of modules as { id: string; n: string; slug: string; title: string; label: string; defaultPort: number }[]) {
-        let text: string;
-        try {
-          text = readFileSync(join(root, 'modules', mod.id, rel), 'utf8');
-        } catch {
-          continue;
-        }
-        const tokens = tokensFor({ n: Number(mod.n.slice(4)), slug: mod.slug, title: mod.title, label: mod.label, description: '', port: mod.defaultPort });
-        if (renumber(reference(rel), { ...tokens, ID: mod.id }) !== text) drifted.push(mod.id);
-      }
-      expect(drifted, `${rel} has drifted`).toEqual([]);
+      expect(drifted(rel, (id) => copyOf(id, rel)), `${rel} has drifted — node scripts/new-module.mjs --sync`).toEqual([]);
     });
   }
+
+  it('checks enough modules to mean something', () => {
+    // A guard that silently found no copies would pass forever.
+    const carriers = (rel: string) => entries.filter((m) => copyOf(m.id, rel) !== null).length;
+    expect(carriers('server/auth.ts') - variants['server/auth.ts']!.modules.length).toBeGreaterThanOrEqual(14);
+    expect(carriers('server/sso.ts')).toBeGreaterThanOrEqual(14);
+    expect(carriers('scripts/backup.mjs')).toBe(entries.length);
+    expect(carriers('test/handoff.test.ts')).toBeGreaterThanOrEqual(12);
+    expect(carriers('test/upgrade.test.ts')).toBeGreaterThanOrEqual(15);
+  });
+
+  it('would notice one altered byte in one module', () => {
+    const victim = entries.find((m) => m.id === 'mod-04-invoice-billing')!;
+    for (const rel of ['server/auth.ts', 'scripts/backup.mjs', 'test/upgrade.test.ts']) {
+      const altered = (id: string) => (id === victim.id ? `${copyOf(id, rel)} ` : copyOf(id, rel));
+      expect(drifted(rel, altered)).toEqual([victim.id]);
+    }
+  });
+
+  it('keeps the variants few, named and real', () => {
+    for (const [rel, { modules: ids, why }] of Object.entries(variants)) {
+      expect(GUARDED).toContain(rel);
+      expect(why.length).toBeGreaterThan(20);
+      for (const id of ids) {
+        expect(copyOf(id, rel), `${id} is listed as a variant of ${rel} but has none`).not.toBeNull();
+        expect(copyOf(id, rel)).not.toBe(expectedCopy(rel, entries.find((m) => m.id === id)!));
+      }
+    }
+    // The auth variants authenticate their own users; were one to grow a staff
+    // SSO login or a shell handoff, it would need the shared auth.ts after all.
+    for (const id of variants['server/auth.ts']!.modules) {
+      expect(copyOf(id, 'server/sso.ts'), id).toBeNull();
+      expect(copyOf(id, 'server/handoff.ts'), id).toBeNull();
+    }
+  });
 
   it('lists only files the reference module has', () => {
     const files = walk(join(root, 'modules/mod-03-inventory-management')).filter((p) => !p.includes('node_modules'));
     for (const rel of COPY_IN) expect(files).toContain(join(root, 'modules/mod-03-inventory-management', rel));
+  });
+});
+
+describe('the business date is one file', () => {
+  // Not a copy-in — only modules that date things carry it — but where it is,
+  // it is MOD-04's file to the byte: "today" past midnight was fixed there
+  // first, and a fix to one copy must not leave the others on UTC. Each
+  // module also declares BUSINESS_TIMEZONE (registry.test.ts holds that).
+  it('server/business-date.ts is MOD-04\'s copy in every module that has it', () => {
+    const reference = readFileSync(join(root, 'modules/mod-04-invoice-billing/server/business-date.ts'), 'utf8');
+    const carriers = (modules as { id: string; env: { optional: string[] } }[]).filter((m) => existsSync(join(root, 'modules', m.id, 'server/business-date.ts')));
+    expect(carriers.length).toBeGreaterThan(1);
+    for (const mod of carriers) {
+      expect(readFileSync(join(root, 'modules', mod.id, 'server/business-date.ts'), 'utf8'), mod.id).toBe(reference);
+      expect(mod.env.optional, mod.id).toContain('BUSINESS_TIMEZONE');
+    }
   });
 });
 

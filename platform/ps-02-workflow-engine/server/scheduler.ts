@@ -29,11 +29,6 @@ export function isDue(lastRunAt: string | null, intervalSec: number, now: number
   return now - Date.parse(lastRunAt) >= intervalSec * 1000;
 }
 
-export function nextDueAt(lastRunAt: string | null, intervalSec: number, now: number): string {
-  const base = lastRunAt === null ? now : Date.parse(lastRunAt);
-  return nowIso(base + intervalSec * 1000);
-}
-
 /** Fire every due schedule trigger once and stamp its last_run_at. */
 export function runSchedules(db: Database.Database, now = Date.now()): number {
   const triggers = db

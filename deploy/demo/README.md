@@ -81,7 +81,8 @@ run it locally (`demo/`: `npm run setup && npm run demo`).
   is on its own subdomain so the SPA can call `/api/*` on its own origin.
 - **SSO and service calls stay internal:** an app's server talks to PS-01 and
   the other services over the private `demo` network (`IDENTITY_URL`,
-  `NOTIFICATION_URL`, `PAYMENTS_URL`, …) with a shared `PLATFORM_SERVICE_TOKEN`.
+  `NOTIFICATION_URL`, `PAYMENTS_URL`, …) with `PLATFORM_SERVICE_TOKEN`, which the services accept as one scoped
+  `demo` caller (`SERVICE_CALLERS`); the apps reach each other with `PEER_TOKEN`.
   The services are never exposed publicly.
 - `module.Dockerfile` builds an app (it first builds the shared
   `@0815software/platform-clients` package the module links to); the platform

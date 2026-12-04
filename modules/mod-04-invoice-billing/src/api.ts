@@ -4,6 +4,7 @@ import type {
   BillReadingSettings,
   BillRow,
   Creditor,
+  CreditorHistoryEntry,
   CreditorRow,
   Customer,
   FieldError,
@@ -128,8 +129,8 @@ export const api = {
   deleteCustomer: (id: number) => request<{ ok: true }>(`/api/customers/${id}`, { method: 'DELETE' }),
   customerLedger: (id: number) => request<Ledger>(`/api/customers/${id}/ledger`),
 
-  invoices: (params: URLSearchParams) =>
-    request<{ invoices: InvoiceRow[]; today: string }>(`/api/invoices?${params}`),
+  invoices: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<{ invoices: InvoiceRow[]; total: number; limit: number; offset: number; today: string }>(`/api/invoices?${params}`, { signal }),
   invoiceDetail: (id: number) => request<InvoiceDetail>(`/api/invoices/${id}`),
   createDraft: (values: Record<string, unknown>) =>
     request<InvoiceDetail>('/api/invoices', post(values)),
@@ -239,9 +240,15 @@ export const api = {
   updateCreditor: (id: number, values: Record<string, unknown>) =>
     request<Creditor>(`/api/creditors/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
   deleteCreditor: (id: number) => request<{ ok: true }>(`/api/creditors/${id}`, { method: 'DELETE' }),
+  creditorHistory: (id: number) => request<{ history: CreditorHistoryEntry[] }>(`/api/creditors/${id}/history`),
+  /** Repoint where the creditor is paid — `manage` only, and held until a second person confirms. */
+  changeCreditorBankAccount: (id: number, values: { iban: string; bic: string | null }) =>
+    request<CreditorRow>(`/api/creditors/${id}/bank-account`, { method: 'PUT', body: JSON.stringify(values) }),
+  confirmCreditorBankAccount: (id: number) =>
+    request<CreditorRow>(`/api/creditors/${id}/bank-account/confirm`, post({})),
 
-  bills: (params: URLSearchParams) =>
-    request<{ bills: BillRow[]; totals: PayablesTotals; today: string }>(`/api/bills?${params}`),
+  bills: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<{ bills: BillRow[]; total: number; limit: number; offset: number; totals: PayablesTotals; today: string }>(`/api/bills?${params}`, { signal }),
   createBill: (values: Record<string, unknown>) => request<BillRow>('/api/bills', post(values)),
   updateBill: (id: number, values: Record<string, unknown>) =>
     request<BillRow>(`/api/bills/${id}`, { method: 'PUT', body: JSON.stringify(values) }),

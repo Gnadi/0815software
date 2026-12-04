@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { computeTotals, lineNetCents } from '../shared/money.js';
 import type {
   Customer,
@@ -10,6 +11,7 @@ import type {
   StoredStatus,
 } from '../shared/types.js';
 import { offerToken } from './tokens.js';
+import type { Page, PageResult } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 export function likeTerm(term: string): string {
@@ -32,9 +34,13 @@ export function nowIso(): string {
   return new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
 }
 
-/** "YYYY-MM-DD" for today (UTC) — the default reference date for expiry. */
+/**
+ * "YYYY-MM-DD" for today in the business time zone — the default reference
+ * date for expiry. Not the UTC day: until 01:00/02:00 that is still
+ * yesterday, and an offer valid until yesterday could still be accepted.
+ */
 export function todayIso(): string {
-  return new Date().toISOString().slice(0, 10);
+  return businessDate();
 }
 
 /** date + n days, both as "YYYY-MM-DD". */
@@ -94,36 +100,44 @@ function derivedStatus(stored: StoredStatus, validUntil: string | null, today: s
   return isExpired(stored, validUntil, today) ? 'expired' : stored;
 }
 
-function supersededById(db: Database.Database, offerId: number): number | null {
-  const row = db
-    .prepare('SELECT id FROM offers WHERE supersedes_id = ?')
-    .get(offerId) as { id: number } | undefined;
-  return row?.id ?? null;
+type ListedOffer = OfferStoredRow & { customer_name: string; superseded_by_id: number | null };
+
+/** List rows with every page's lines loaded in one query, not one per offer. */
+function toRows(db: Database.Database, offers: ListedOffer[], today: string): OfferRow[] {
+  if (offers.length === 0) return [];
+  const lines = db
+    .prepare(`SELECT * FROM offer_lines WHERE offer_id IN (${offers.map(() => '?').join(', ')}) ORDER BY offer_id, position, id`)
+    .all(...offers.map((o) => o.id)) as (Omit<OfferLine, 'net_cents'> & { offer_id: number })[];
+  const linesOf = new Map<number, OfferLine[]>();
+  for (const row of lines) linesOf.set(row.offer_id, [...(linesOf.get(row.offer_id) ?? []), { ...row, net_cents: lineNetCents(row) }]);
+  return offers.map((offer) => {
+    const totals = computeTotals(linesOf.get(offer.id) ?? []);
+    return {
+      id: offer.id,
+      number: offer.number,
+      customer_id: offer.customer_id,
+      customer_name: offer.customer_name,
+      title: offer.title,
+      status: derivedStatus(offer.status, offer.valid_until, today),
+      valid_until: offer.valid_until,
+      expired: isExpired(offer.status, offer.valid_until, today),
+      sent_at: offer.sent_at,
+      net_cents: totals.net_cents,
+      vat_cents: totals.vat_cents,
+      gross_cents: totals.gross_cents,
+      supersedes_id: offer.supersedes_id,
+      superseded_by_id: offer.superseded_by_id,
+      created_at: offer.created_at,
+    };
+  });
 }
 
+const LISTED_SELECT = `SELECT o.*, c.name AS customer_name,
+    (SELECT x.id FROM offers x WHERE x.supersedes_id = o.id ORDER BY x.id LIMIT 1) AS superseded_by_id
+  FROM offers o JOIN customers c ON c.id = o.customer_id`;
+
 function toRow(db: Database.Database, offer: OfferStoredRow, today: string): OfferRow {
-  const lines = offerLines(db, offer.id);
-  const totals = computeTotals(lines);
-  const customer = db
-    .prepare('SELECT name FROM customers WHERE id = ?')
-    .get(offer.customer_id) as { name: string };
-  return {
-    id: offer.id,
-    number: offer.number,
-    customer_id: offer.customer_id,
-    customer_name: customer.name,
-    title: offer.title,
-    status: derivedStatus(offer.status, offer.valid_until, today),
-    valid_until: offer.valid_until,
-    expired: isExpired(offer.status, offer.valid_until, today),
-    sent_at: offer.sent_at,
-    net_cents: totals.net_cents,
-    vat_cents: totals.vat_cents,
-    gross_cents: totals.gross_cents,
-    supersedes_id: offer.supersedes_id,
-    superseded_by_id: supersededById(db, offer.id),
-    created_at: offer.created_at,
-  };
+  return toRows(db, [db.prepare(`${LISTED_SELECT} WHERE o.id = ?`).get(offer.id) as ListedOffer], today)[0]!;
 }
 
 export interface ListOptions {
@@ -131,19 +145,41 @@ export interface ListOptions {
   status?: OfferStatus;
 }
 
-export function listOffers(db: Database.Database, opts: ListOptions = {}, today = todayIso()): OfferRow[] {
-  const search = opts.search?.trim();
-  const offers = db
-    .prepare(
-      `SELECT o.* FROM offers o JOIN customers c ON c.id = o.customer_id
-       ${search ? 'WHERE o.number LIKE ? ESCAPE \'\\\' OR o.title LIKE ? ESCAPE \'\\\' OR c.name LIKE ? ESCAPE \'\\\'' : ''}
-       ORDER BY o.number IS NULL DESC, o.created_at DESC, o.id DESC`,
-    )
-    .all(...(search ? [likeTerm(search), likeTerm(search), likeTerm(search)] : [])) as OfferStoredRow[];
+// `derivedStatus` in SQL, so the status filter runs before LIMIT.
+const STATUS_SQL = "CASE WHEN o.status = 'sent' AND o.valid_until IS NOT NULL AND o.valid_until < @today THEN 'expired' ELSE o.status END";
+const LIST_ORDER = 'ORDER BY o.number IS NULL DESC, o.created_at DESC, o.id DESC';
 
-  let rows = offers.map((offer) => toRow(db, offer, today));
-  if (opts.status) rows = rows.filter((r) => r.status === opts.status);
-  return rows;
+function offerWhere(opts: ListOptions, today: string): { where: string; params: Record<string, unknown> } {
+  const search = opts.search?.trim();
+  const clauses: string[] = [];
+  const params: Record<string, unknown> = { today };
+  if (search) {
+    clauses.push("(o.number LIKE @s ESCAPE '\\' OR o.title LIKE @s ESCAPE '\\' OR c.name LIKE @s ESCAPE '\\')");
+    params.s = likeTerm(search);
+  }
+  if (opts.status) {
+    clauses.push(`${STATUS_SQL} = @status`);
+    params.status = opts.status;
+  }
+  return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Every matching offer — for the summary, the dashboard stats and the CSV export. */
+export function listOffers(db: Database.Database, opts: ListOptions = {}, today = todayIso()): OfferRow[] {
+  const { where, params } = offerWhere(opts, today);
+  return toRows(db, db.prepare(`${LISTED_SELECT} ${where} ${LIST_ORDER}`).all(params) as ListedOffer[], today);
+}
+
+/** One page of the offers screen, and how many match in all. */
+export function listOffersPage(db: Database.Database, opts: ListOptions, page: Page, today = todayIso()): PageResult<OfferRow> {
+  const { where, params } = offerWhere(opts, today);
+  const rows = db
+    .prepare(`${LISTED_SELECT} ${where} ${LIST_ORDER} LIMIT @limit OFFSET @offset`)
+    .all({ ...params, limit: page.limit, offset: page.offset }) as ListedOffer[];
+  const { total } = db
+    .prepare(`SELECT COUNT(*) AS total FROM offers o JOIN customers c ON c.id = o.customer_id ${where}`)
+    .get(params) as { total: number };
+  return { rows: toRows(db, rows, today), total };
 }
 
 export interface DetailContext {
@@ -249,7 +285,8 @@ function addEvent(
 }
 
 /** Create a draft. Drafts have NO number — numbering happens at finalization. */
-export function createDraft(db: Database.Database, input: OfferInput): number {
+/** `actor` is the person creating it (rule 4) — there is no default to fall back on. */
+export function createDraft(db: Database.Database, input: OfferInput, actor: string): number {
   getCustomer(db, input.customerId);
   const at = input.createdAt ?? nowIso();
   return db.transaction(() => {
@@ -269,7 +306,7 @@ export function createDraft(db: Database.Database, input: OfferInput): number {
       );
     const offerId = Number(info.lastInsertRowid);
     writeLines(db, offerId, input.lines);
-    addEvent(db, offerId, 'created', 'admin', null, at);
+    addEvent(db, offerId, 'created', actor, null, at);
     return offerId;
   })();
 }
@@ -310,7 +347,8 @@ export interface FinalizeOptions {
   sentDate?: string;
   /** Timestamp recorded on sent_at and the "sent" event. Defaults to noon of sentDate. */
   at?: string;
-  actor?: string;
+  /** The person sending it (rule 4). */
+  actor: string;
 }
 
 /**
@@ -324,7 +362,7 @@ export interface FinalizeOptions {
 export function finalizeOffer(
   db: Database.Database,
   id: number,
-  opts: FinalizeOptions = {},
+  opts: FinalizeOptions,
 ): { number: string; sent_at: string } {
   const offer = getOffer(db, id);
   if (offer.status !== 'draft') {
@@ -362,7 +400,7 @@ export function finalizeOffer(
       at,
       id,
     );
-    addEvent(db, id, 'sent', opts.actor ?? 'admin', null, at);
+    addEvent(db, id, 'sent', opts.actor, null, at);
     return { number, sent_at: at };
   })();
 }
@@ -375,7 +413,7 @@ export function withdrawOffer(
   db: Database.Database,
   id: number,
   reason: string | null,
-  opts: { actor?: string; at?: string; today?: string } = {},
+  opts: { actor: string; at?: string; today?: string },
 ): void {
   const offer = getOffer(db, id);
   const today = opts.today ?? todayIso();
@@ -385,11 +423,12 @@ export function withdrawOffer(
   }
   const at = opts.at ?? nowIso();
   db.prepare("UPDATE offers SET status = 'withdrawn' WHERE id = ?").run(id);
-  addEvent(db, id, 'withdrawn', opts.actor ?? 'admin', reason, at);
+  addEvent(db, id, 'withdrawn', opts.actor, reason, at);
 }
 
 export interface DecisionOptions {
-  actor?: string;
+  /** The person deciding, or 'customer' on the public link (rule 4). */
+  actor: string;
   note?: string | null;
   at?: string;
   today?: string;
@@ -406,7 +445,7 @@ export function decideOffer(
   db: Database.Database,
   id: number,
   decision: 'accepted' | 'rejected',
-  opts: DecisionOptions = {},
+  opts: DecisionOptions,
 ): void {
   const offer = getOffer(db, id);
   const today = opts.today ?? todayIso();
@@ -422,7 +461,7 @@ export function decideOffer(
   }
   const at = opts.at ?? nowIso();
   db.prepare('UPDATE offers SET status = ? WHERE id = ?').run(decision, id);
-  addEvent(db, id, decision, opts.actor ?? 'admin', opts.note ?? null, at);
+  addEvent(db, id, decision, opts.actor, opts.note ?? null, at);
 }
 
 /**
@@ -435,7 +474,7 @@ export function decideOffer(
 export function reviseOffer(
   db: Database.Database,
   id: number,
-  opts: { actor?: string; at?: string } = {},
+  opts: { actor: string; at?: string },
 ): number {
   const offer = getOffer(db, id);
   if (offer.status === 'draft') {
@@ -446,6 +485,13 @@ export function reviseOffer(
   }
   if (offer.status === 'withdrawn') {
     throw new DomainError(409, `${offer.number} was withdrawn and cannot be revised`);
+  }
+  // A decided offer is final. Revising an accepted one flipped it to
+  // `superseded`, and its revision could be accepted and invoiced again — the
+  // same work billed twice. Only a sent offer (an expired one included: the
+  // customer may still want it, at a new date) is revised.
+  if (offer.status !== 'sent') {
+    throw new DomainError(409, `${offer.number} was ${offer.status} and cannot be revised — create a new offer instead`);
   }
   const at = opts.at ?? nowIso();
   const lines = offerLines(db, offer.id);
@@ -469,9 +515,9 @@ export function reviseOffer(
         discountPercent: l.discount_percent,
       })),
     );
-    addEvent(db, newId, 'created', opts.actor ?? 'admin', `Revision of ${offer.number}`, at);
+    addEvent(db, newId, 'created', opts.actor, `Revision of ${offer.number}`, at);
     db.prepare("UPDATE offers SET status = 'superseded' WHERE id = ?").run(offer.id);
-    addEvent(db, offer.id, 'superseded', opts.actor ?? 'admin', 'Replaced by a revision', at);
+    addEvent(db, offer.id, 'superseded', opts.actor, 'Replaced by a revision', at);
     return newId;
   })();
 }

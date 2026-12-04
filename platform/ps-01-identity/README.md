@@ -79,11 +79,13 @@ foreign tenant) · **409** (conflict).
 | Method & path | Purpose |
 | ------------- | ------- |
 | `GET /api/health` | Liveness. |
-| `POST /api/login` | `{org_slug,email,password,otp?}` → `{token,user}` + session cookie. Repeated failures against one account slow every further attempt down (no lockout — see `server/throttle.ts`). |
+| `POST /api/login` | `{org_slug,email,password,otp?}` → `{token,user}` + session cookie. Repeated failures against one account slow every further attempt down (no lockout on the password — see `server/throttle.ts`); one attempt per account at a time, and wrong second-factor codes are capped (see Two-factor sign-in). **A module forwarding a sign-in** sends `X-Service-Token` (its own token, from a `SERVICE_CALLERS` entry granted `login`) and `X-Client-IP` (its own caller's address): the login rate limit is then per (that address, account) instead of per module container — otherwise 20 bad logins through one module lock everyone out of it. Without a token granted `login` the header is ignored (`server/forwarded-login.ts`). |
 | `POST /api/login/mfa` | `{mfa_ticket,otp}` → `{token,user}`: the second half of a provider sign-in on an account with a second factor. |
 | `POST /api/logout` | Clear the session cookie. |
-| `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or the mock IdP). `?redirect_uri=` must be same-site or allowlisted. |
-| `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, provisions-or-links the user, issues a session. |
+| `GET /api/oauth/:provider/authorize` | `?org_slug=` → records a CSRF state nonce, 302 to the provider (or, only with `OAUTH_MOCK=true`, the offline mock IdP — production refuses to boot with it). `?redirect_uri=` must be same-site or allowlisted. |
+| `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, links it to the account with that email, issues a session. Only an address the provider **verified** is taken (Google/OIDC `email_verified: true`; GitHub's primary verified `/user/emails` entry, never `login`; Microsoft only on a named tenant — `OAUTH_MICROSOFT_TENANT`, boot refuses `common`/`organizations`/`consumers`). An unknown identity is refused (403) unless its org is listed in `OAUTH_AUTO_PROVISION_ORGS`, where it becomes a new `member`. The mock IdP always provisions. With a `redirect_uri` the 302 carries only `?login_code=` — never the token or the MFA ticket, which a URL would leave in history, proxy logs and `Referer`. |
+| `POST /api/oauth/exchange` | `{login_code}` → `{token,user}` + session cookie, or `{mfa_required, mfa_ticket}` when the account owes a second factor. The code is single-use, valid 60 seconds, stored only as SHA-256, and dies with a revocation in that minute; anything else is 401. |
+| `GET /api/directory/holders` | **Machine route**, `X-Service-Token` of a caller in `SERVICE_CALLERS` granted `directory` (401 missing or unknown, 403 not granted). PS-01's own token towards PS-03 is `PLATFORM_SERVICE_TOKEN`. `?org_slug=&permission=` → `{holders: [email…]}`: active accounts holding the permission, with the same implication `tokens/verify` applies. |
 
 ### Authenticated
 
@@ -101,16 +103,19 @@ foreign tenant) · **409** (conflict).
 | `POST /api/users/:id/mfa/reset` | `user:write` | Remove someone's factor (lost phone); signs them out. Not for yourself, not for an account above you. |
 | `POST /api/users/:id/sessions/revoke` | `user:write` | Invalidate all of a user's sessions. |
 | `GET /api/orgs` | `org:read` | The caller's organization. |
+| `PATCH /api/orgs/current` | `user:write` | `{mfa_required: boolean}` — the org's sign-in policy. Switching it on ends every other session opened without a factor; each person sets one up at next sign-in. |
 | `POST /api/orgs` | `org:write` | Provision an organization (`{slug,name,owner?:{email,name,password}}`). Without an `owner` nobody can log into it. |
-| `GET /api/users` | `user:read` | List users in the caller's org. |
+| `GET /api/users` | `user:read` | List users in the caller's org, oldest first: `?limit=` (default 50, max 200) and `?offset=`; returns `{ users, total, limit, offset }`. Out-of-range values are 422. |
 | `POST /api/users` | `user:write` | Create a user (`{email,name,password,role_keys?}`). |
 | `GET /api/users/:id` | `user:read` | Fetch a user (foreign tenant → 404). |
 | `PATCH /api/users/:id` | `user:write` | Update name/status. |
+| `POST /api/users/:id/erase` | `user:write` | GDPR erasure: anonymizes email/name in place (row and id kept), scrambles the password, removes the second factor, ends sessions, disables the account for good, revokes the API keys it created. Not for an account above you. |
+| `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). |
 | `POST /api/users/:id/password` | `user:write` (other) or self | Set password (bumps `token_version`). Changing your **own** requires `current_password`. |
-| `GET /api/roles` | `role:read` | System roles + org custom roles. |
+| `GET /api/roles` | `role:read` | System roles + org custom roles — whole, not paged: a role is configuration, not a growing record. |
 | `POST /api/roles` | `role:write` | Create a custom role (`{key,name,permissions[]}`). |
 | `POST /api/users/:id/roles` | `role:write` | Assign a role (`{role_id}`). |
-| `DELETE /api/users/:id/roles/:roleId` | `role:write` | Unassign a role. |
+| `DELETE /api/users/:id/roles/:roleId` | `role:write` | Unassign a role. Not from an account above you (403); never the last active holder of `org:write` (409). |
 | `GET /api/api-keys` | `apikey:read` | List keys (prefixes only). |
 | `POST /api/api-keys` | `apikey:write` | Mint a key — secret returned **once**. |
 | `DELETE /api/api-keys/:id` | `apikey:write` | Revoke a key. |
@@ -130,6 +135,12 @@ pinned by `test/mfa.test.ts`.
   `is invalid`, is counted by the same per-account backoff as a wrong
   password, and goes on the trail as `mfa_failed`. The backoff is cleared
   only once the code holds, never by the password alone.
+- **Guessing caps.** One attempt per account at a time (a concurrent second
+  is **429**). An MFA ticket dies after 5 wrong codes — start again with the
+  password or the provider. 10 wrong codes on one account within 15 minutes
+  lock its second factor (**429** + `Retry-After`, even for the right code);
+  only someone past the password can trigger that, so it cannot be used to
+  lock an owner out by their email alone (`AttemptGuard`, `test/attempts.test.ts`).
 - **Every module.** A module that signs people in through PS-01
   (`server/sso.ts`, copy-in) carries the code across like the password, and
   answers with the same `details`; every login form shows the field when
@@ -141,7 +152,8 @@ pinned by `test/mfa.test.ts`.
   usable wherever a code is asked for. Using one is on the trail with how many
   are left.
 - **Provider sign-in (OAuth).** The provider proves the first factor only: for
-  an account with a factor the callback returns (or redirects with)
+  an account with a factor the callback returns (or, on a redirect, hands
+  over through `POST /api/oauth/exchange`)
   `mfa_ticket` instead of a session, valid five minutes, and
   `POST /api/login/mfa` trades it plus a code for the session.
 - **Changes ask for the password again**, so a stolen session can neither

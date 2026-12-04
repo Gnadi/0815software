@@ -40,6 +40,8 @@ export interface PlatformConfig {
   /** Base URL of MOD-10 CRM Lite, for quoting a deal still in play. */
   crmUrl?: string;
   serviceToken?: string;
+  /** PEER_TOKEN, for the calls to other modules below — never sent to a service. */
+  peerToken?: string;
   channel?: string;
 }
 
@@ -133,7 +135,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       let res: Response;
       try {
         res = await fetch(`${crmUrl}/api/deals/${encodeURIComponent(dealId)}/transfer`, {
-          headers: cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {},
+          headers: cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {},
           signal: AbortSignal.timeout(DEAL_FETCH_TIMEOUT_MS),
         });
       } catch (err) {

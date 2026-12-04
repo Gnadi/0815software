@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { admit, type Admission, type ServiceCaller } from './callers.js';
 
 export interface AuthConfig {
   username: string;
@@ -7,8 +8,11 @@ export interface AuthConfig {
   secret: string;
   ttlHours: number;
   secureCookie: boolean;
-  /** Shared secret for event ingestion and the inbound hook receiver. */
-  serviceToken: string;
+  /**
+   * The machines that may call this service, each with its own token and
+   * scopes (SERVICE_CALLERS, server/callers.ts).
+   */
+  callers: readonly ServiceCaller[];
   /**
    * Identity seam: when set, a Bearer token that is not this service's own
    * admin token is verified against PS-01 (`POST {identityUrl}/api/tokens/verify`)
@@ -20,14 +24,17 @@ export interface AuthConfig {
 /** Minimal fetch surface for the identity-seam verification call. */
 export type SeamFetch = (
   url: string,
-  init?: { method?: string; headers?: Record<string, string>; body?: string },
+  init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal },
 ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 /** Permission a PS-01 principal must hold to act through this service's seam. */
 export const REQUIRED_SEAM_PERMISSION = 'platform:admin';
 
 const SEAM_CACHE_TTL_MS = 30_000;
-const seamCache = new Map<string, { ok: boolean; expires: number }>();
+// The request waits on this call, so a PS-01 that never answers would hang
+// every seam-authenticated request with it; a timeout fails it closed instead.
+const SEAM_TIMEOUT_MS = 5_000;
+const seamCache = new Map<string, { principal: string | null; expires: number }>();
 
 /**
  * Verify a token against PS-01's cross-service contract. The principal must
@@ -40,28 +47,45 @@ export async function verifyIdentityToken(
   token: string,
   doFetch: SeamFetch,
 ): Promise<boolean> {
+  return (await verifyIdentityPrincipal(identityUrl, token, doFetch)) !== null;
+}
+
+/**
+ * The same verification, answering WHO: `ps-01:user:<id>` for a person's
+ * session, `ps-01:api-key` for a PS-01 machine key (which names no one), null
+ * when refused. An operator who signed in through PS-01 and sent a payment
+ * was filed as `service`, so the order history could not say who it was.
+ */
+export async function verifyIdentityPrincipal(
+  identityUrl: string,
+  token: string,
+  doFetch: SeamFetch,
+): Promise<string | null> {
   const cacheKey = `${identityUrl}\n${token}`;
   const cached = seamCache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.ok;
+  if (cached && cached.expires > Date.now()) return cached.principal;
   try {
     const res = await doFetch(`${identityUrl.replace(/\/+$/, '')}/api/tokens/verify`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token }),
+      signal: AbortSignal.timeout(SEAM_TIMEOUT_MS),
     });
-    let ok = false;
+    let principal: string | null = null;
     if (res.ok) {
-      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[] };
-      ok =
+      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[]; claims?: { userId?: unknown } };
+      const ok =
         verdict.valid === true &&
         Array.isArray(verdict.permissions) &&
         verdict.permissions.includes(REQUIRED_SEAM_PERMISSION);
+      const userId = verdict.claims?.userId;
+      if (ok) principal = Number.isSafeInteger(userId) ? `ps-01:user:${userId as number}` : 'ps-01:api-key';
     }
     if (seamCache.size > 5_000) seamCache.clear();
-    seamCache.set(cacheKey, { ok, expires: Date.now() + SEAM_CACHE_TTL_MS });
-    return ok;
+    seamCache.set(cacheKey, { principal, expires: Date.now() + SEAM_CACHE_TTL_MS });
+    return principal;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -111,9 +135,12 @@ export function checkCredentials(config: AuthConfig, username: unknown, password
   );
 }
 
-export function checkServiceToken(config: AuthConfig, provided: unknown): 'ok' | 'missing' | 'bad' {
-  if (typeof provided !== 'string' || provided.length === 0) return 'missing';
-  return safeEqual(provided, config.serviceToken) ? 'ok' : 'bad';
+/**
+ * Admit a machine call (`X-Service-Token`) for one scope: 401 when the token
+ * is missing or nobody's, 403 when its caller was not granted the scope.
+ */
+export function admitService(config: AuthConfig, provided: unknown, scope: string): Admission {
+  return admit(config.callers, provided, scope);
 }
 
 // ── Cookie / bearer helpers ────────────────────────────────────────────

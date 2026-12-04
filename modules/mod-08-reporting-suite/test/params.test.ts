@@ -12,7 +12,8 @@ import { seedMeta, seedSourceDb } from '../server/seed.js';
 import { resolveParams, resolveRelativeDate, validateParamDefs, validateParamValues } from '../server/params.js';
 import { queryParameters } from '../server/query-policy.js';
 import { tick } from '../server/scheduler.js';
-import { createEmbedToken, type AuthConfig } from '../server/auth.js';
+import type { AuthConfig } from '../server/auth.js';
+import { createEmbedToken } from '../server/tokens.js';
 import type { ReportParam } from '../shared/types.js';
 import { unzip } from './unzip.js';
 

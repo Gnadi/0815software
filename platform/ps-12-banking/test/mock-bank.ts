@@ -17,12 +17,10 @@ import {
   encryptTransactionKey,
   newTransactionKey,
   packOrderData,
-  publicKeyParts,
   sha256,
   unpackOrderData,
   verifyOrderData,
 } from '../server/ebics/crypto.js';
-import { spkiPemFromParts } from '../server/ebics/parse.js';
 import { BANK_AUTH, BANK_ENC } from './fixtures/keys.js';
 
 /**
@@ -810,6 +808,9 @@ export class MockBank {
     }
 
     const service = at(statics, EBICS_NS, 'OrderDetails', 'BTDOrderParams', 'Service');
+    if (service === null) {
+      return this.response({ technical: '091005', reportText: 'BTD without a service' });
+    }
     const btfKey = `${textOf(at(service, EBICS_NS, 'ServiceName')).trim()}/${textOf(
       at(service, EBICS_NS, 'MsgName'),
     ).trim()}`;
@@ -1195,7 +1196,7 @@ export class MockBank {
     if (open === undefined) return this.response({});
 
     const code = textOf(at(root, EBICS_NS, 'body', 'TransferReceipt', 'ReceiptCode')).trim();
-    if (code === '0') {
+    if (code === '0' && open.queued !== undefined) {
       const index = this.queue.indexOf(open.queued);
       if (index >= 0) this.queue.splice(index, 1);
     }

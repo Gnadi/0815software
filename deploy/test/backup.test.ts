@@ -63,25 +63,24 @@ describe('backup coverage', () => {
       });
 
       const fileDirs = fileDirsOf(pkg);
-      if (fileDirs.length > 0) {
-        it(`also copies ${fileDirs.join(', ')} — the files are not in the database`, () => {
-          const src = readFileSync(scriptPath, 'utf8');
-          for (const dir of fileDirs) {
-            expect(src, `${pkg} persists files under ${dir} but does not back them up`).toContain(
-              `process.env.${dir}`,
-            );
-          }
-        });
+      it(fileDirs.length > 0 ? `also copies ${fileDirs.join(', ')} — the files are not in the database` : 'copies no files directory it does not have', async () => {
+        // backup.mjs is a copy-in; which directories it copies is the module's
+        // own scripts/backup-files.mjs, held here to the registry's *_DIR vars.
+        const listPath = `${root}/${pkg}/scripts/backup-files.mjs`;
+        const listed: string[] = existsSync(listPath) ? (await import(listPath)).FILE_DIRS : [];
+        expect([...listed].sort(), `${pkg} persists files under ${fileDirs.join(', ')}`).toEqual([...fileDirs].sort());
+        if (listed.length > 0) expect(readFileSync(scriptPath, 'utf8')).toContain("new URL('./backup-files.mjs', import.meta.url)");
+      });
 
+      if (fileDirs.length > 0) {
         it('names each files folder <prefix>-<stamp> after its env var — the restore maps it back by that name', () => {
           // deploy/backup.mjs restores "storage-<stamp>" into STORAGE_DIR, and so
-          // on. A folder named any other way would restore into nothing.
+          // on. A folder named any other way would restore into nothing — so
+          // the name is derived from the variable, never written per module.
           const src = readFileSync(scriptPath, 'utf8');
-          for (const dir of fileDirs) {
-            const prefix = dir.slice(0, -'_DIR'.length).toLowerCase();
-            expect(src).toContain(`process.env.${dir} ?? './${prefix}'`);
-            expect(src).toContain(`join(dir, \`${prefix}-\${stamp}\`)`);
-          }
+          expect(src).toContain("const prefix = name.slice(0, -'_DIR'.length).toLowerCase();");
+          expect(src).toContain('process.env[name] || `./${prefix}`');
+          expect(src).toContain('join(dir, `${prefix}-${stamp}`)');
         });
       }
     });

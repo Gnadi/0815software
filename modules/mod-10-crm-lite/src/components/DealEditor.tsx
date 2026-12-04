@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { AppConfig, CompanyRow, ContactRow, DealDetail } from '../../shared/types';
-import { api, ApiError } from '../api';
+import type { AppConfig, ContactRow, DealDetail } from '../../shared/types';
+import { api, ApiError, type CompanyOption } from '../api';
 import { centsToInput, parseEurToCents } from '../format';
 import { Field, Modal, activeStages } from './ui';
 
@@ -26,7 +26,7 @@ export function DealEditor({
   const [value, setValue] = useState(deal ? centsToInput(deal.value_cents) : '');
   const [stage, setStage] = useState(deal?.stage ?? activeStages(config.stages)[0]!.key);
   const [note, setNote] = useState(deal?.note ?? '');
-  const [companies, setCompanies] = useState<CompanyRow[]>([]);
+  const [companies, setCompanies] = useState<CompanyOption[]>([]);
   const [contacts, setContacts] = useState<ContactRow[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -34,7 +34,7 @@ export function DealEditor({
   useEffect(() => {
     void (async () => {
       try {
-        setCompanies((await api.companies()).companies);
+        setCompanies((await api.companyOptions()).companies);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
       }
@@ -48,8 +48,8 @@ export function DealEditor({
     }
     void (async () => {
       try {
-        const params = new URLSearchParams({ company_id: companyId });
-        setContacts((await api.contacts(params)).contacts);
+        // The company's own contacts, whole — not one page of everyone's.
+        setContacts((await api.company(Number(companyId))).contacts);
       } catch {
         setContacts([]);
       }

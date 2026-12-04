@@ -47,9 +47,6 @@ import { deflateSync, inflateSync } from 'node:zlib';
 export const ES_VERSIONS = ['A005', 'A006'] as const;
 export type EsVersion = (typeof ES_VERSIONS)[number];
 
-export const AUTH_VERSION = 'X002';
-export const ENC_VERSION = 'E002';
-
 /** EBICS mandates 2048-bit RSA at minimum for H005. */
 export const KEY_BITS = 2048;
 

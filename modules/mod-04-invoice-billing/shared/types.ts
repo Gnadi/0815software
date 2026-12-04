@@ -118,6 +118,8 @@ export interface Payment {
   amount_cents: number;
   note: string | null;
   created_at: string;
+  /** Who recorded it; null on payments from before the column existed. */
+  actor: string | null;
 }
 
 /** One row of the invoice list — everything money/status is derived. */
@@ -179,6 +181,8 @@ export interface InvoiceDetail extends InvoiceRow {
   /** The day it was cancelled, in the business time zone: the cancellation's own date. */
   cancelled_on: string | null;
   cancellation_reason: string | null;
+  /** Who cancelled it; null on cancellations from before the column existed. */
+  cancelled_by: string | null;
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
   payments: Payment[];
@@ -287,6 +291,29 @@ export interface Creditor {
   created_at: string;
 }
 
+/** Why a creditor's bills stay out of payment runs for now (server/bills.ts `bankChangeHold`). */
+export interface BankChangeHold {
+  /** When the IBAN or BIC last changed, and who changed it. */
+  changed_at: string;
+  changed_by: string;
+  /** "YYYY-MM-DD" — the first day its bills may be paid without a confirmation. */
+  held_until: string;
+}
+
+export type CreditorHistoryEvent = 'created' | 'changed' | 'confirmed' | 'deleted';
+
+/** One append-only line of a creditor's history: one field, before and after, and who. */
+export interface CreditorHistoryEntry {
+  id: number;
+  creditor_id: number;
+  event: CreditorHistoryEvent;
+  field: 'name' | 'iban' | 'bic' | 'note';
+  old_value: string | null;
+  new_value: string | null;
+  actor: string;
+  at: string;
+}
+
 export interface CreditorRow extends Creditor {
   bill_count: number;
   /** Gross still owed to this creditor: bills that are neither paid nor cancelled. */
@@ -299,6 +326,8 @@ export interface CreditorRow extends Creditor {
    * as a Finanzamtszahlung?" rather than leaving an operator to know.
    */
   finanzamt: { office: number; name: string } | null;
+  /** Set while a changed bank account waits for a second person. */
+  bank_hold: BankChangeHold | null;
 }
 
 /** One incoming bill — what we owe, to whom, by when. */

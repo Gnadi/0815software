@@ -13,8 +13,9 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { loadKey } from '../server/crypto.js';
 import { REGISTRY, providerEntry } from '../server/provider-registry.js';
-import { expectedSignature } from '../server/webhooks.js';
+import { expectedSignature, webhookSecretFor } from '../server/webhooks.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -22,7 +23,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const webhookSecret = 'whsec-test';
 const as = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -64,7 +65,7 @@ describe('inbound webhook trust', () => {
     const payload = JSON.stringify({ ref: 'refs/heads/main' });
     const res = await request(app)
       .post('/api/webhooks/github')
-      .set(entry.signature_header!, expectedSignature(entry, webhookSecret, payload))
+      .set(entry.signature_header!, expectedSignature(entry, webhookSecretFor(webhookSecret, 'github'), payload))
       .set('content-type', 'application/json')
       .send(payload);
     expect(res.status).toBe(202);

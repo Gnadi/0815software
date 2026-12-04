@@ -1,10 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
-import { isTriggerType, type InstanceDetail, type InstanceSummary } from '../shared/types.js';
+import { INSTANCE_STATUSES, isTriggerType, type InstanceDetail, type InstanceSummary } from '../shared/types.js';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   createToken,
   nowIso,
@@ -14,7 +14,7 @@ import {
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -30,10 +30,12 @@ import {
   validateDefinition,
   type InstanceRow,
   type WorkflowDefRow,
+  type WorkflowEventRow,
 } from './workflows.js';
 import { advanceInstance, ingestEvent, startInstance } from './events.js';
+import { findHookTrigger, hookDigest, newHookSecret } from './hooks.js';
 import { runSchedules } from './scheduler.js';
-import { defaultFetch, dispatch, mapDelivery, mapWebhook, type DeliveryRow, type FetchLike, type WebhookRow } from './webhooks.js';
+import { dispatch, mapDelivery, mapWebhook, type DeliveryRow, type FetchLike, type WebhookRow } from './webhooks.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import type { WorkflowDefinitionBody } from '../shared/types.js';
 
@@ -59,11 +61,16 @@ function idParam(req: Request, name = 'id'): number | null {
   return /^\d+$/.test(raw) ? Number(raw) : null;
 }
 
+/** How a freshly minted hook secret is handed out — once, in this response. */
+function hookOf(secret: string): { hook_token: string; hook_path: string } {
+  return { hook_token: secret, hook_path: `/api/hooks/${secret}` };
+}
+
 function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
 }
 
-export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, identityFetch, egress = OPEN_EGRESS, resolveHost, hardening, logRequests }: AppOptions): express.Express {
+export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, egress = OPEN_EGRESS, resolveHost, hardening, logRequests }: AppOptions): express.Express {
   const app = express();
   if (hardening) {
     // Behind the stack's reverse proxy every socket peer is the proxy, so the
@@ -71,11 +78,18 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  app.use(requestTelemetry({ service: 'ps-02', log: logRequests === true }));
+  app.use(
+    requestTelemetry({
+      service: 'ps-02',
+      log: logRequests === true,
+      // The inbound hook's path segment IS the service token: logging it
+      // would hand the token to anyone who can read logs or scrape metrics.
+      redactPath: (path) => path.replace(/^\/api\/hooks\/[^/]+/, '/api/hooks/:token'),
+    }),
+  );
   app.use(express.json({ limit: '256kb' }));
 
-  const summarize = (row: InstanceRow): InstanceSummary => {
-    const events = instanceEvents(db, row.id);
+  const summarize = (row: InstanceRow, events: WorkflowEventRow[] = instanceEvents(db, row.id)): InstanceSummary => {
     return {
       id: row.id,
       workflow_key: row.workflow_key,
@@ -96,7 +110,7 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
       .get(row.workflow_key, row.workflow_version) as WorkflowDefRow | undefined;
     const def = defRow ? (JSON.parse(defRow.definition) as WorkflowDefinitionBody) : null;
     return {
-      ...summarize(row),
+      ...summarize(row, events),
       input: JSON.parse(row.input) as Record<string, unknown>,
       events: events.map(mapEvent),
       allowed_transitions: def ? allowedTransitions(def, currentStep, status) : [],
@@ -155,11 +169,15 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     res.json({ ok: true });
   });
 
-  // Event ingestion — authenticated by the shared service token.
+  /** A machine caller granted `scope`, or the matching 401/403. */
+  const requireMachine = (req: Request, scope: string): void => {
+    const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+    if (!admission.ok) fail(admission.status, admission.error);
+  };
+
+  // Event ingestion — a caller granted `events`.
   app.post('/api/events', (req, res) => {
-    const verdict = checkServiceToken(auth, req.headers[SERVICE_HEADER]);
-    if (verdict === 'missing') fail(401, 'Service token required');
-    if (verdict === 'bad') fail(403, 'Invalid service token');
+    requireMachine(req, 'events');
     const b = body(req);
     const type = reqText(b, 'type', 120);
     const payload = (b.payload ?? {}) as Record<string, unknown>;
@@ -167,18 +185,53 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     res.json(ingestEvent(db, { type, payload, idempotencyKey, now: now() }));
   });
 
-  // Inbound webhook receiver — shared secret in the path. Fires both `event`
-  // and `webhook` triggers whose configured event name matches.
+  // Inbound webhook receiver — the path segment is ONE webhook trigger's own
+  // secret (server/hooks.ts), and it starts that trigger's workflow and
+  // nothing else: no event fan-out, no outbound deliveries. A machine token
+  // is not a hook secret and is not accepted here. Unknown and disabled look
+  // the same (404), so a guess learns nothing about which triggers exist.
   app.post('/api/hooks/:token', (req, res) => {
-    if (checkServiceToken(auth, req.params.token) !== 'ok') fail(403, 'Invalid hook token');
+    const trigger = findHookTrigger(db, String(req.params.token ?? ''));
+    if (!trigger || trigger.enabled !== 1) fail(404, 'Hook not found');
     const b = body(req);
-    const type = reqText(b, 'type', 120);
     const payload = (b.payload ?? {}) as Record<string, unknown>;
-    res.status(202).json(ingestEvent(db, { type, payload, matchTypes: ['event', 'webhook'], now: now() }));
+    const idempotencyKey = typeof b.idempotency_key === 'string' ? b.idempotency_key : null;
+    const defRow = currentDefinition(db, trigger.workflow_key);
+    // A workflow switched off is a configuration state, as on /api/events:
+    // the sender is told nothing ran, not that its request was wrong.
+    if (!defRow || defRow.enabled !== 1) {
+      res.status(202).json({ matched: 0, instance_ids: [], enqueued: 0, skipped: 1, replayed: 0 });
+      return;
+    }
+    const started = startInstance(db, {
+      key: trigger.workflow_key,
+      input: payload,
+      idempotencyKey,
+      triggerId: trigger.id,
+      now: now(),
+    });
+    res.status(202).json({
+      matched: 1,
+      instance_ids: [started.instance.id],
+      enqueued: 0,
+      skipped: 0,
+      replayed: started.created ? 0 : 1,
+    });
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  app.use('/api', requireAuth(auth, { fetch: identityFetch }));
+  // One machine exception: the stack's ticker drives `/api/tick` with a token
+  // granted `tick`. Presenting a token commits the request to it — a wrong one
+  // is refused here, not retried as an admin.
+  const adminGate = requireAuth(auth, { fetch: identityFetch });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'POST' && req.path === '/tick' && req.headers[SERVICE_HEADER] !== undefined) {
+      requireMachine(req, 'tick');
+      next();
+      return;
+    }
+    adminGate(req, res, next);
+  });
 
   // ── Workflows ──────────────────────────────────────────────────────
   app.get('/api/workflows', (_req, res) => {
@@ -273,12 +326,37 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     if (!isTriggerType(type)) fail(422, 'Validation failed', [{ field: 'type', message: 'unknown trigger type' }]);
     if (!currentDefinition(db, workflowKey)) fail(404, 'Workflow not found');
     const config = (b.config ?? {}) as Record<string, unknown>;
+    // A webhook trigger is born with its own inbound secret. The plaintext is
+    // in this response and nowhere else — only its digest is stored.
+    const hookSecret = type === 'webhook' ? newHookSecret() : null;
     const info = db
       .prepare(
-        `INSERT INTO triggers (workflow_key, type, config, enabled, created_at) VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO triggers (workflow_key, type, config, enabled, created_at, hook_secret_hash) VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(workflowKey, type, JSON.stringify(config), b.enabled === false ? 0 : 1, nowIso(now()));
-    res.status(201).json({ trigger_id: Number(info.lastInsertRowid) });
+      .run(
+        workflowKey,
+        type,
+        JSON.stringify(config),
+        b.enabled === false ? 0 : 1,
+        nowIso(now()),
+        hookSecret === null ? null : hookDigest(hookSecret),
+      );
+    const triggerId = Number(info.lastInsertRowid);
+    res.status(201).json(hookSecret === null ? { trigger_id: triggerId } : { trigger_id: triggerId, ...hookOf(hookSecret) });
+  });
+
+  // Rotate a webhook trigger's inbound secret: the old URL stops working at
+  // once, the new one is shown in this response only.
+  app.post('/api/triggers/:id/hook-secret', (req, res) => {
+    const id = idParam(req);
+    const row = id
+      ? (db.prepare('SELECT id, type FROM triggers WHERE id = ?').get(id) as { id: number; type: string } | undefined)
+      : undefined;
+    if (!row) fail(404, 'Trigger not found');
+    if (row.type !== 'webhook') fail(422, 'Only webhook triggers have a hook secret');
+    const hookSecret = newHookSecret();
+    db.prepare('UPDATE triggers SET hook_secret_hash = ? WHERE id = ?').run(hookDigest(hookSecret), row.id);
+    res.json({ trigger_id: row.id, ...hookOf(hookSecret) });
   });
 
   app.patch('/api/triggers/:id', (req, res) => {
@@ -314,20 +392,51 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
   });
 
   // ── Instances ──────────────────────────────────────────────────────
+  // Paged, with status derived in SQL by the same rule as `deriveStatus`
+  // (any `completed` event wins, then any `failed`): filtering a page in JS
+  // would make `total` and every later page wrong. The page's events are read
+  // in one query and folded per instance, not one query per row.
   app.get('/api/instances', (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const { limit, offset } = pageParams(q);
     const clauses: string[] = [];
     const params: unknown[] = [];
-    if (typeof req.query.workflow === 'string') {
+    if (typeof q.workflow === 'string') {
       clauses.push('workflow_key = ?');
-      params.push(req.query.workflow);
+      params.push(q.workflow);
+    }
+    if (q.status !== undefined) {
+      if (typeof q.status !== 'string' || !(INSTANCE_STATUSES as readonly string[]).includes(q.status)) {
+        fail(422, 'Validation failed', [{ field: 'status', message: `must be one of ${INSTANCE_STATUSES.join(', ')}` }]);
+      }
+      clauses.push('status = ?');
+      params.push(q.status);
     }
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
-    let rows = db.prepare(`SELECT * FROM workflow_instances ${where} ORDER BY id DESC`).all(...params) as InstanceRow[];
-    let summaries = rows.map(summarize);
-    if (typeof req.query.status === 'string') {
-      summaries = summaries.filter((s) => s.status === req.query.status);
+    const derived = `SELECT i.*, CASE
+        WHEN EXISTS (SELECT 1 FROM workflow_events e WHERE e.instance_id = i.id AND e.type = 'completed') THEN 'completed'
+        WHEN EXISTS (SELECT 1 FROM workflow_events e WHERE e.instance_id = i.id AND e.type = 'failed') THEN 'failed'
+        ELSE 'running' END AS status
+      FROM workflow_instances i`;
+    const rows = db
+      .prepare(`SELECT * FROM (${derived}) ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as InstanceRow[];
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM (${derived}) ${where}`).get(...params) as { n: number };
+    const events = new Map<number, WorkflowEventRow[]>();
+    if (rows.length > 0) {
+      const all = db
+        .prepare(
+          `SELECT * FROM workflow_events WHERE instance_id IN (SELECT value FROM json_each(?))
+           ORDER BY instance_id, created_at, id`,
+        )
+        .all(JSON.stringify(rows.map((r) => r.id))) as WorkflowEventRow[];
+      for (const e of all) {
+        const list = events.get(e.instance_id) ?? [];
+        list.push(e);
+        events.set(e.instance_id, list);
+      }
     }
-    res.json({ instances: summaries });
+    res.json({ instances: rows.map((row) => summarize(row, events.get(row.id) ?? [])), total: n, limit, offset });
   });
 
   app.get('/api/instances/:id', (req, res) => {
@@ -371,13 +480,19 @@ export function createApp({ db, auth, now = Date.now, fetchImpl = defaultFetch, 
     res.json({ ok: true });
   });
 
+  // Paged: one row per attempt to reach a subscriber, so it grows with every
+  // event the engine fans out.
   app.get('/api/deliveries', (req, res) => {
-    const rows = (
-      typeof req.query.status === 'string'
-        ? db.prepare('SELECT * FROM webhook_deliveries WHERE status = ? ORDER BY id DESC').all(req.query.status)
-        : db.prepare('SELECT * FROM webhook_deliveries ORDER BY id DESC').all()
-    ) as DeliveryRow[];
-    res.json({ deliveries: rows.map(mapDelivery) });
+    const q = req.query as Record<string, unknown>;
+    const { limit, offset } = pageParams(q);
+    const filtered = typeof q.status === 'string';
+    const where = filtered ? 'WHERE status = ?' : '';
+    const params = filtered ? [q.status] : [];
+    const rows = db
+      .prepare(`SELECT * FROM webhook_deliveries ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset) as DeliveryRow[];
+    const { n } = db.prepare(`SELECT COUNT(*) AS n FROM webhook_deliveries ${where}`).get(...params) as { n: number };
+    res.json({ deliveries: rows.map(mapDelivery), total: n, limit, offset });
   });
 
   app.post('/api/deliveries/:id/retry', (req, res) => {

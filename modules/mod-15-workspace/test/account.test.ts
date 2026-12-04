@@ -21,6 +21,7 @@ import { createApp as createNotifyApp } from '../../../platform/ps-03-notificati
 import { openDb as openNotifyDb } from '../../../platform/ps-03-notification-hub/server/db.js';
 import { seed as seedNotify } from '../../../platform/ps-03-notification-hub/server/seed.js';
 import { generateVapidKeys } from '../../../platform/ps-03-notification-hub/server/webpush.js';
+import { serviceCaller } from '../../../platform/ps-03-notification-hub/server/callers.js';
 
 const auth: AuthConfig = { username: 'admin', password: 'local-only', secret: 'test-secret', ttlHours: 1, secureCookie: false };
 const TOKEN = 'stack-token';
@@ -40,6 +41,13 @@ let memberSecret: Buffer | null = null;
 beforeAll(async () => {
   const idDb = openIdentityDb(':memory:');
   await seedIdentity(idDb);
+  // More people than one PS-01 page holds, so the admin list must walk pages.
+  // Created last, so the seeded people stay on the first page this setup reads.
+  const acme = (idDb.prepare("SELECT id FROM organizations WHERE slug = 'acme'").get() as { id: number }).id;
+  const extra = idDb.prepare(
+    "INSERT INTO users (org_id, email, name, password_hash, created_at) VALUES (?, ?, ?, 'x', '2099-01-01T00:00:00.000Z')",
+  );
+  for (let i = 0; i < 230; i++) extra.run(acme, `bulk${i}@acme.test`, `Bulk ${i}`);
   const identityUrl = listen(createIdentityApp({ db: idDb, session: { secret: 'id', ttlHours: 12, secureCookie: false }, sleep: async () => {} }));
 
   const nDb = openNotifyDb(':memory:');
@@ -47,7 +55,7 @@ beforeAll(async () => {
   const notifyUrl = listen(
     createNotifyApp({
       db: nDb,
-      auth: { username: 'a', password: 'b', secret: 'c', ttlHours: 1, secureCookie: false, serviceToken: TOKEN },
+      auth: { username: 'a', password: 'b', secret: 'c', ttlHours: 1, secureCookie: false, callers: [serviceCaller('mod-15-workspace', TOKEN, ['people', 'settings'])] },
       resendApiKey: null,
       vapid: { privateKey: generateVapidKeys().privateKey, subject: 'mailto:ops@acme.test' },
     }),
@@ -152,6 +160,9 @@ describe('the account page, through the shell, decided by PS-01', () => {
     const admin = await signIn('admin@acme.test', 'demo-admin');
     const users = await request(shell).get('/api/admin/users').set('Cookie', admin).expect(200);
     expect(users.body.users.find((u: { email: string }) => u.email === 'member@acme.test').mfa_enabled).toBe(true);
+    // Every page of PS-01's directory, the last bulk person included.
+    expect(users.body.users.some((u: { email: string }) => u.email === 'bulk229@acme.test')).toBe(true);
+    expect(new Set(users.body.users.map((u: { id: number }) => u.id)).size).toBe(users.body.users.length);
     const policy = await request(shell).put('/api/admin/policy').set('Cookie', admin).send({ mfa_required: true }).expect(200);
     expect(policy.body.organization.mfa_required).toBe(true);
     await request(shell).put('/api/admin/policy').set('Cookie', admin).send({ mfa_required: false }).expect(200);

@@ -1,8 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
 import {
+  admitService,
   checkCredentials,
-  checkServiceToken,
   clearedCookie,
   COOKIE_NAME,
   createToken,
@@ -10,12 +10,13 @@ import {
   parseCookies,
   SERVICE_HEADER,
   sessionCookie,
-  verifyIdentityToken,
+  verifyIdentityPrincipal,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
 } from './auth.js';
-import { DomainError, fail, reqText } from './errors.js';
+import { identifyCaller, type ServiceCaller } from './callers.js';
+import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -42,6 +43,7 @@ import {
   type ExchangeContext,
 } from './connections.js';
 import {
+  countOrders,
   listOrders,
   orderDetail,
   previewOrder,
@@ -49,9 +51,10 @@ import {
   type OrderContext,
   type VopMode,
 } from './orders.js';
-import { exchangeDetail, listExchanges, sqliteRecorder } from './exchanges.js';
+import { countExchanges, exchangeDetail, listExchanges, sqliteRecorder } from './exchanges.js';
 import { chainHead, verifyChain } from './chain.js';
 import {
+  countDownloads,
   downloadContent,
   downloadDetail,
   fetchOne,
@@ -83,6 +86,8 @@ import {
 } from './subscriptions.js';
 import { changeKeys, completeKeyChange, discardKeyChange, pendingKeyChange } from './key-change.js';
 import {
+  countEntries,
+  countStatements,
   findEntries,
   listStatements,
   reparseStatements,
@@ -141,18 +146,6 @@ function queryInt(req: Request, name: string, min: number, max: number): number 
   const value = Number(raw);
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new DomainError(422, 'Validation failed', [{ field: name, message: `must be an integer ${min}..${max}` }]);
-  }
-  return value;
-}
-
-function optionalInt(source: Record<string, unknown>, field: string, min: number, max: number): number | undefined {
-  const raw = source[field];
-  if (raw === undefined || raw === null || raw === '') return undefined;
-  const value = Number(raw);
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new DomainError(422, 'Validation failed', [
-      { field, message: `must be a whole number between ${min} and ${max}` },
-    ]);
   }
   return value;
 }
@@ -294,39 +287,91 @@ export function createApp(opts: AppOptions): express.Express {
     return token !== undefined && token !== null && token !== '' && verifyToken(auth, token);
   };
 
+  // The person the admin gate let through, keyed by request so the many
+  // handlers that build an `exchangeCtx(req)` need not thread `res` along.
+  const principals = new WeakMap<Request, string>();
+
   /** A human. Everything to do with keys goes through this. */
   const requireAdmin = (req: Request, res: Response, next: NextFunction): void => {
     if (sessionOk(req)) {
+      principals.set(req, auth.username);
       next();
       return;
     }
     const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
+      void verifyIdentityPrincipal(auth.identityUrl, token, doFetch)
+        .then((principal) => {
+          if (principal === null) {
+            res.status(401).json({ error: 'Authentication required' });
+            return;
+          }
+          principals.set(req, principal);
+          next();
+        })
         .catch(() => res.status(401).json({ error: 'Authentication required' }));
       return;
     }
-    // Deliberately explicit: a module presenting a service token here is not
+    // Deliberately explicit: a module presenting its service token here is not
     // "unauthenticated", it is using the wrong credential for a human's job.
-    if (checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok') {
+    if (identifyCaller(auth.callers, req.headers[SERVICE_HEADER]) !== null) {
       res.status(403).json({ error: 'This route is for an operator with an admin session, not a service token' });
       return;
     }
     res.status(401).json({ error: 'Authentication required' });
   };
 
-  /** A human or a module. Orders only. */
-  const requireCaller = (req: Request, res: Response, next: NextFunction): void => {
-    if (checkServiceToken(auth, req.headers[SERVICE_HEADER]) === 'ok') {
-      next();
-      return;
-    }
-    requireAdmin(req, res, next);
+  /**
+   * A human, or a module whose own token was granted `scope` — `orders`
+   * (submit and read payment orders), `statements` (what the bank sent back),
+   * `banks`, `tick`. A presented service token decides the request: a module
+   * outside its grant gets 403, an unknown token 401.
+   */
+  const requireCaller =
+    (scope: string) =>
+    (req: Request, res: Response, next: NextFunction): void => {
+      if (req.headers[SERVICE_HEADER] !== undefined && !sessionOk(req)) {
+        const admission = admitService(auth, req.headers[SERVICE_HEADER], scope);
+        if (!admission.ok) {
+          res.status(admission.status).json({ error: admission.error });
+          return;
+        }
+        res.locals.caller = admission.caller;
+        next();
+        return;
+      }
+      requireAdmin(req, res, next);
+    };
+
+  // A person (this service's session, or one signed in through PS-01) is
+  // named; a machine call is the module behind its token, as `module:<id>`.
+  const actorOf = (req: Request): string => {
+    const person = principals.get(req);
+    if (person !== undefined) return person;
+    const caller = req.res?.locals.caller as ServiceCaller | undefined;
+    return caller?.principal ?? 'service';
   };
 
-  const actorOf = (req: Request): string => (sessionOk(req) ? auth.username : 'service');
+  /**
+   * Who an order is on behalf of.
+   *
+   * A module's service token says which module, not which person: every
+   * payment run MOD-04 submitted was filed under `service`, so the order
+   * history could not answer "who sent this?". A module may therefore name
+   * the person in `actor`, as it already does for PS-03 — its word, carried
+   * under its own token, which is granted `orders`. A session names its own
+   * user and ignores the field; without one, the module's principal
+   * (`module:<id>`) stands.
+   */
+  const orderActorOf = (req: Request, b: Record<string, unknown>): string => {
+    if (principals.has(req) || b.actor === undefined || b.actor === null) return actorOf(req);
+    const actor = reqText(b, 'actor', 200);
+    if (/[\u0000-\u001f\u007f]/.test(actor)) {
+      throw new DomainError(422, 'Validation failed', [{ field: 'actor', message: 'must not contain control characters' }]);
+    }
+    return actor;
+  };
 
   const exchangeCtx = (req: Request): ExchangeContext & OrderContext & DownloadContext & VeuContext => ({
     db,
@@ -423,13 +468,27 @@ export function createApp(opts: AppOptions): express.Express {
    * Copy this head somewhere outside the container — a log shipper, a backup
    * manifest, a note — and the remaining hole becomes one an outsider can see.
    */
+  let lastFullVerify = -Infinity;
   app.get('/api/audit/chain', requireAdmin, (req, res) => {
-    // Full by default — this route is a deliberate act, not a timer. It reads
-    // and re-hashes every stored body, so it is slow in proportion to what is
-    // kept; `?quick=1` runs the links-only pass instead, and the response says
-    // which one answered.
-    const quick = (req.query as Record<string, unknown>).quick;
-    res.json(verifyChain(db, { content: quick !== '1' && quick !== 'true' }));
+    // Records re-derived by default, from the last verified checkpoint on: the
+    // work grows with what was appended since, not with the age of the log.
+    // `?quick=1` walks the links only. `?full=1` re-walks and re-hashes
+    // everything — the only pass that catches an edit before the checkpoint,
+    // and slow in proportion to the bytes kept, so at most one a minute: it
+    // blocks the event loop while it runs. The response says which answered.
+    const query = req.query as Record<string, unknown>;
+    const flag = (v: unknown): boolean => v === '1' || v === 'true';
+    const full = flag(query.full);
+    if (full) {
+      const t = Date.now();
+      if (t - lastFullVerify < 60_000) {
+        res.setHeader('Retry-After', String(Math.ceil((lastFullVerify + 60_000 - t) / 1000)));
+        res.status(429).json({ error: 'A full verification ran less than a minute ago' });
+        return;
+      }
+      lastFullVerify = t;
+    }
+    res.json(verifyChain(db, { content: !flag(query.quick), full }));
   });
 
   /** The cheap version: the head hash, without walking the chain to get it. */
@@ -455,7 +514,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── The bank profile registry ──────────────────────────────────────
-  app.get('/api/banks', requireCaller, (_req, res) => {
+  app.get('/api/banks', requireCaller('banks'), (_req, res) => {
     res.json({ banks: publicRegistry() });
   });
 
@@ -646,6 +705,7 @@ export function createApp(opts: AppOptions): express.Express {
         { field: 'btf', message: 'is required — name what to fetch on every tick' },
       ]);
     }
+    const lookbackDays = optionalInt(b, 'lookback_days', 1, 3650);
     res.status(201).json(
       addSubscription(
         db,
@@ -653,9 +713,7 @@ export function createApp(opts: AppOptions): express.Express {
         {
           btf,
           ...(typeof b.label === 'string' ? { label: b.label.slice(0, 120) } : {}),
-          ...(optionalInt(b, 'lookback_days', 1, 3650) === undefined
-            ? {}
-            : { lookbackDays: optionalInt(b, 'lookback_days', 1, 3650) as number }),
+          ...(lookbackDays === undefined ? {} : { lookbackDays }),
           ...(b.enabled === false ? { enabled: false } : {}),
         },
         now,
@@ -724,7 +782,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Orders — what a module reaches ─────────────────────────────────
-  app.post('/api/orders', requireCaller, (req, res, next) => {
+  app.post('/api/orders', requireCaller('orders'), (req, res, next) => {
     void (async () => {
       const b = body(req);
       const input = {
@@ -733,6 +791,9 @@ export function createApp(opts: AppOptions): express.Express {
         payload: payloadFrom(b),
         idempotencyKey: optionalText(b, 'idempotency_key'),
       };
+      // Validated before the dry run returns, so a preview refuses what a
+      // submission would.
+      const actor = orderActorOf(req, b);
 
       // A dry run signs nothing and stores nothing: it is how a caller checks
       // a file and a BTF against a connection before committing to them.
@@ -741,21 +802,19 @@ export function createApp(opts: AppOptions): express.Express {
         return;
       }
 
-      const { order, replayed } = await submitOrder(exchangeCtx(req), input);
+      const { order, replayed } = await submitOrder({ ...exchangeCtx(req), actor }, input);
       res.status(replayed ? 200 : 201).json(order);
     })().catch(next);
   });
 
-  app.get('/api/orders', requireCaller, (req, res) => {
-    res.json({
-      orders: listOrders(db, {
-        connection: optionalText(req.query as Record<string, unknown>, 'connection'),
-        limit: optionalInt(req.query as Record<string, unknown>, 'limit', 1, 1_000),
-      }),
-    });
+  app.get('/api/orders', requireCaller('orders'), (req, res) => {
+    const query = req.query as Record<string, unknown>;
+    const page = pageParams(query);
+    const filter = { connection: optionalText(query, 'connection') };
+    res.json({ orders: listOrders(db, { ...filter, ...page }), total: countOrders(db, filter), ...page });
   });
 
-  app.get('/api/orders/:public_id', requireCaller, (req, res) => {
+  app.get('/api/orders/:public_id', requireCaller('orders'), (req, res) => {
     res.json(orderDetail(db, req.params.public_id as string));
   });
 
@@ -771,18 +830,16 @@ export function createApp(opts: AppOptions): express.Express {
     // Resolves the order first, so an unknown id is a 404 rather than a
     // convincing empty list.
     const order = orderDetail(db, req.params.public_id as string);
+    // Whole, not paged: one order's conversations are bounded by its own
+    // lifecycle (a few phases, a few retries), unlike the stack-wide log.
     res.json({ exchanges: listExchanges(db, { order: order.public_id, limit: 500 }) });
   });
 
   app.get('/api/exchanges', requireAdmin, (req, res) => {
     const query = req.query as Record<string, unknown>;
-    res.json({
-      exchanges: listExchanges(db, {
-        connection: optionalText(query, 'connection'),
-        order: optionalText(query, 'order'),
-        limit: optionalInt(query, 'limit', 1, 1_000),
-      }),
-    });
+    const page = pageParams(query);
+    const filter = { connection: optionalText(query, 'connection'), order: optionalText(query, 'order') };
+    res.json({ exchanges: listExchanges(db, { ...filter, ...page }), total: countExchanges(db, filter), ...page });
   });
 
   /** One conversation with its bodies. The evidence, not the summary. */
@@ -793,18 +850,14 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Downloads — what the bank has for us ───────────────────────────
-  app.get('/api/downloads', requireCaller, (req, res) => {
+  app.get('/api/downloads', requireCaller('statements'), (req, res) => {
     const query = req.query as Record<string, unknown>;
-    res.json({
-      downloads: listDownloads(db, {
-        connection: optionalText(query, 'connection'),
-        kind: optionalText(query, 'kind'),
-        limit: optionalInt(query, 'limit', 1, 1_000),
-      }),
-    });
+    const page = pageParams(query);
+    const filter = { connection: optionalText(query, 'connection'), kind: optionalText(query, 'kind') };
+    res.json({ downloads: listDownloads(db, { ...filter, ...page }), total: countDownloads(db, filter), ...page });
   });
 
-  app.get('/api/downloads/:public_id', requireCaller, (req, res) => {
+  app.get('/api/downloads/:public_id', requireCaller('statements'), (req, res) => {
     res.json(downloadDetail(db, req.params.public_id as string));
   });
 
@@ -815,7 +868,7 @@ export function createApp(opts: AppOptions): express.Express {
    * XML, and so a module can stream a statement it wants to parse without
    * this service having an opinion about what is in it.
    */
-  app.get('/api/downloads/:public_id/content', requireCaller, (req, res) => {
+  app.get('/api/downloads/:public_id/content', requireCaller('statements'), (req, res) => {
     const detail = downloadDetail(db, req.params.public_id as string);
     res.type('application/xml').setHeader(
       'Content-Disposition',
@@ -861,18 +914,17 @@ export function createApp(opts: AppOptions): express.Express {
   // an invoice. Which invoice a payment settles depends on the invoices, and
   // those live in the module that issued them. This answers "what did the bank
   // book"; the module decides what that means.
-  app.get('/api/statements', requireCaller, (req, res) => {
-    res.json({
-      statements: listStatements(db, {
-        ...(typeof req.query.connection === 'string' ? { connection: req.query.connection } : {}),
-        ...(typeof req.query.account === 'string' ? { account: req.query.account } : {}),
-        ...(typeof req.query.source === 'string' ? { source: req.query.source } : {}),
-        ...(queryInt(req, 'limit', 1, 500) === undefined ? {} : { limit: queryInt(req, 'limit', 1, 500) as number }),
-      }),
-    });
+  app.get('/api/statements', requireCaller('statements'), (req, res) => {
+    const page = pageParams(req.query as Record<string, unknown>);
+    const filter = {
+      ...(typeof req.query.connection === 'string' ? { connection: req.query.connection } : {}),
+      ...(typeof req.query.account === 'string' ? { account: req.query.account } : {}),
+      ...(typeof req.query.source === 'string' ? { source: req.query.source } : {}),
+    };
+    res.json({ statements: listStatements(db, { ...filter, ...page }), total: countStatements(db, filter), ...page });
   });
 
-  app.get('/api/statements/:public_id', requireCaller, (req, res) => {
+  app.get('/api/statements/:public_id', requireCaller('statements'), (req, res) => {
     res.json(statementDetail(db, req.params.public_id as string));
   });
 
@@ -884,7 +936,7 @@ export function createApp(opts: AppOptions): express.Express {
    * settled against a transaction that later vanishes — so a caller that
    * wants them has to say so.
    */
-  app.get('/api/entries', requireCaller, (req, res) => {
+  app.get('/api/entries', requireCaller('statements'), (req, res) => {
     const text = (name: string): string | undefined =>
       typeof req.query[name] === 'string' && req.query[name] !== '' ? (req.query[name] as string) : undefined;
     const query: EntryQuery = {
@@ -905,9 +957,9 @@ export function createApp(opts: AppOptions): express.Express {
       ...(queryInt(req, 'amount_hundredths', 0, Number.MAX_SAFE_INTEGER) === undefined
         ? {}
         : { amountHundredths: queryInt(req, 'amount_hundredths', 0, Number.MAX_SAFE_INTEGER) as number }),
-      ...(queryInt(req, 'limit', 1, 1000) === undefined ? {} : { limit: queryInt(req, 'limit', 1, 1000) as number }),
     };
-    res.json({ entries: findEntries(db, query) });
+    const page = pageParams(req.query as Record<string, unknown>);
+    res.json({ entries: findEntries(db, { ...query, ...page }), total: countEntries(db, query), ...page });
   });
 
   /**
@@ -923,7 +975,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ downloads_queued: reparseStatements(db, connection) });
   });
 
-  app.post('/api/tick', requireCaller, (req, res, next) => {
+  app.post('/api/tick', requireCaller('tick'), (req, res, next) => {
     void (async () => {
       res.json(await tick(exchangeCtx(req)));
     })().catch(next);

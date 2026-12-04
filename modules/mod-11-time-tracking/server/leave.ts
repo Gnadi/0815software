@@ -134,8 +134,17 @@ export function holidaysOf(db: Database.Database, year: number): Map<string, str
 
 /** Working days from `start` to `end` for the employee, by the schedule on each day. */
 export function workingDays(db: Database.Database, employeeId: number, start: string, end: string, halfDay = false): number {
-  const holidays = holidaysOf(db, Number(start.slice(0, 4)));
-  const schedules = listSchedules(db, employeeId);
+  return workingDaysWith(listSchedules(db, employeeId), holidaysOf(db, Number(start.slice(0, 4))), start, end, halfDay);
+}
+
+/** `workingDays` with the person's schedules and the start year's holidays already read. */
+function workingDaysWith(
+  schedules: ReturnType<typeof listSchedules>,
+  holidays: Map<string, string>,
+  start: string,
+  end: string,
+  halfDay: boolean,
+): number {
   let count = 0;
   for (let day = start; day <= end; day = addDaysIso(day, 1)) {
     if (worksOn(schedules, day) && !holidays.has(day)) count += 1;
@@ -212,18 +221,39 @@ function costOf(db: Database.Database, row: RequestStored): number {
 }
 
 function toRequest(db: Database.Database, row: RequestStored, viewer: Viewer, today: string): LeaveRequest {
-  const person = employee(db, row.employee_id);
-  const reason = maySeeReason(db, viewer.actor, viewer.access, row.employee_id);
-  const masked = row.type === 'sick' && !reason;
-  return {
-    id: row.id,
-    employee_id: row.employee_id,
-    employee_name: person.name,
+  return toRequests(db, [{ ...row, employee_name: employee(db, row.employee_id).name }], viewer, today)[0]!;
+}
+
+/**
+ * Requests as the viewer sees them. Whatever their number: the viewer's own
+ * employee id once, each person's schedules and each year's holidays once —
+ * `workingDays` per row would read both again for every request. The rules
+ * are the named ones above, applied to the id looked up once.
+ */
+function toRequests(db: Database.Database, rows: (RequestStored & { employee_name: string })[], viewer: Viewer, today: string): LeaveRequest[] {
+  const me = employeeOf(db, viewer.actor);
+  const manage = viewer.access === 'manage';
+  const schedules = new Map<number, ReturnType<typeof listSchedules>>();
+  const holidays = new Map<number, Map<string, string>>();
+  const cost = (row: RequestStored): number => {
+    const year = Number(row.start_date.slice(0, 4));
+    if (!holidays.has(year)) holidays.set(year, holidaysOf(db, year));
+    if (!schedules.has(row.employee_id)) schedules.set(row.employee_id, listSchedules(db, row.employee_id));
+    return workingDaysWith(schedules.get(row.employee_id)!, holidays.get(year)!, row.start_date, row.end_date, row.half_day === 1);
+  };
+  return rows.map((row) => {
+    // maySeeReason, mayDecide and mayActFor, with `me` resolved once.
+    const own = me === row.employee_id;
+    const masked = row.type === 'sick' && !(manage || own);
+    return {
+      id: row.id,
+      employee_id: row.employee_id,
+      employee_name: row.employee_name,
     type: masked ? 'absent' : row.type,
     start_date: row.start_date,
     end_date: row.end_date,
     half_day: row.half_day === 1,
-    days: costOf(db, row),
+    days: cost(row),
     note: masked ? null : row.note,
     status: row.status,
     created_by: row.created_by,
@@ -231,9 +261,10 @@ function toRequest(db: Database.Database, row: RequestStored, viewer: Viewer, to
     decided_by: row.decided_by,
     decided_at: row.decided_at,
     decision_note: masked ? null : row.decision_note,
-    can_decide: row.status === 'requested' && mayDecide(db, viewer.actor, viewer.access, row.employee_id),
-    can_withdraw: withdrawable(row, today) && mayActFor(db, viewer.actor, viewer.access, row.employee_id),
-  };
+    can_decide: row.status === 'requested' && manage && !own,
+    can_withdraw: withdrawable(row, today) && (manage || own),
+    };
+  });
 }
 
 function withdrawable(row: RequestStored, today: string): boolean {
@@ -254,26 +285,59 @@ export interface RequestFilter {
   toDecide?: boolean;
 }
 
+/** Every matching request — one person's, for their own overview. */
 export function listRequests(db: Database.Database, viewer: Viewer, filter: RequestFilter = {}, today = todayIso()): LeaveRequest[] {
+  const { where, params } = requestWhere(db, viewer, filter);
+  const rows = db
+    .prepare(`SELECT r.*, e.name AS employee_name FROM leave_requests r JOIN employees e ON e.id = r.employee_id ${where} ORDER BY r.start_date DESC, r.id DESC`)
+    .all(...params) as (RequestStored & { employee_name: string })[];
+  return toRequests(db, rows, viewer, today);
+}
+
+/** One page of requests, newest start first. */
+export function listRequestsPage(
+  db: Database.Database,
+  viewer: Viewer,
+  filter: RequestFilter,
+  page: { limit: number; offset: number },
+  today = todayIso(),
+): { requests: LeaveRequest[]; total: number } {
+  const { where, params } = requestWhere(db, viewer, filter);
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM leave_requests r ${where}`).get(...params) as { total: number };
+  const rows = db
+    .prepare(
+      `SELECT r.*, e.name AS employee_name FROM leave_requests r JOIN employees e ON e.id = r.employee_id ${where}
+       ORDER BY r.start_date DESC, r.id DESC LIMIT ? OFFSET ?`,
+    )
+    .all(...params, page.limit, page.offset) as (RequestStored & { employee_name: string })[];
+  return { requests: toRequests(db, rows, viewer, today), total };
+}
+
+/**
+ * The filter in SQL, so a page and its total are right. "To decide" is
+ * `mayDecide` on a requested row: `manage`, and not one's own.
+ */
+function requestWhere(db: Database.Database, viewer: Viewer, filter: RequestFilter): { where: string; params: unknown[] } {
   const clauses: string[] = [];
   const params: unknown[] = [];
   if (filter.employeeId !== undefined) {
-    clauses.push('employee_id = ?');
+    clauses.push('r.employee_id = ?');
     params.push(filter.employeeId);
   }
   if (filter.status) {
-    clauses.push('status = ?');
+    clauses.push('r.status = ?');
     params.push(filter.status);
   }
   if (filter.year !== undefined) {
-    clauses.push("substr(start_date, 1, 4) = ?");
+    clauses.push('substr(r.start_date, 1, 4) = ?');
     params.push(String(filter.year));
   }
-  const rows = db
-    .prepare(`SELECT * FROM leave_requests ${clauses.length ? `WHERE ${clauses.join(' AND ')}` : ''} ORDER BY start_date DESC, id DESC`)
-    .all(...params) as RequestStored[];
-  const out = rows.map((r) => toRequest(db, r, viewer, today));
-  return filter.toDecide ? out.filter((r) => r.can_decide) : out;
+  if (filter.toDecide) {
+    if (viewer.access !== 'manage') clauses.push('0');
+    clauses.push("r.status = 'requested' AND r.employee_id IS NOT ?");
+    params.push(employeeOf(db, viewer.actor));
+  }
+  return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
 
 export function getRequest(db: Database.Database, id: number, viewer: Viewer, today = todayIso()): LeaveRequest {

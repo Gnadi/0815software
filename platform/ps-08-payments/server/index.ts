@@ -10,7 +10,6 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
-  { name: 'SERVICE_TOKEN', value: config.auth.serviceToken },
   { name: 'WEBHOOK_SECRET', value: config.webhookSecret },
 ]);
 const db = openDb(config.databasePath);
@@ -21,6 +20,7 @@ const app = createApp({
   db,
   auth: config.auth,
   webhookSecret: config.webhookSecret,
+  webhookSecrets: config.webhookSecrets,
   stripeSecretKey: config.stripeSecretKey,
   hardening: hardeningFromEnv(), logRequests: true,
 });

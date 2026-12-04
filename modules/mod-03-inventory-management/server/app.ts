@@ -8,10 +8,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -19,6 +23,7 @@ import { moduleSummary } from './summary.js';
 import { stockCsv } from './csv.js';
 import { recordGoodsIssue } from './goods-issues.js';
 import { recordGoodsReceipt } from './goods-receipts.js';
+import { pageOr422 } from './paging.js';
 import { listReservations, releaseReservations, setReservations } from './reservations.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
@@ -29,12 +34,13 @@ import {
   recordReceipt,
   stockByWarehouse,
   stockOverview,
+  stockOverviewPage,
   transfer,
 } from './ledger.js';
 import {
   createPurchaseOrder,
   deleteDraft,
-  listPurchaseOrders,
+  listPurchaseOrdersPage,
   markOrdered,
   purchaseOrderDetail,
   receivePurchaseOrder,
@@ -138,7 +144,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -158,9 +170,11 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -234,10 +248,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -431,16 +445,21 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -463,7 +482,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/stock', (req, res) => {
-    res.json({ rows: stockOverview(db, overviewOpts(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...stockOverviewPage(db, overviewOpts(req), page), ...page });
   });
 
   app.get('/api/stock/export.csv', (req, res) => {
@@ -478,8 +499,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // What is promised to orders, with what is still reserved (derived).
-  app.get('/api/reservations', (_req, res) => {
-    res.json({ reservations: listReservations(db) });
+  app.get('/api/reservations', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listReservations(db, page), ...page });
   });
 
   // ── Products ─────────────────────────────────────────────────────────
@@ -528,6 +551,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       values.barcode,
       req.params.id,
     );
+    void platform.audit({ actor: actorOf(res, auth), action: 'product.updated', resource: `product:${req.params.id}`, after: values });
     res.json(db.prepare('SELECT * FROM products WHERE id = ?').get(req.params.id));
   });
 
@@ -544,13 +568,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(409, 'Product has ledger movements or purchase order lines and cannot be deleted');
     }
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
+    void platform.audit({ actor: actorOf(res, auth), action: 'product.deleted', resource: `product:${req.params.id}` });
     res.json({ ok: true });
   });
 
   app.get('/api/products/:id/movements', (req, res) => {
     const existing = db.prepare('SELECT id FROM products WHERE id = ?').get(req.params.id);
     if (!existing) throw new DomainError(404, 'Product not found');
-    res.json({ movements: movementHistory(db, Number(req.params.id)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...movementHistory(db, Number(req.params.id), page), ...page });
   });
 
   // ── Ledger movements ─────────────────────────────────────────────────
@@ -587,12 +614,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
 
     const result = transfer(db, { productId, fromWarehouseId, toWarehouseId, quantity: qty, reference, note });
+    void platform.audit({ actor: actorOf(res, auth), action: 'stock.transfer', resource: `product:${productId}`, metadata: { from_warehouse_id: fromWarehouseId, to_warehouse_id: toWarehouseId, quantity: qty } });
     res.status(201).json({ ok: true, ...result });
   });
 
   // ── Purchase orders ──────────────────────────────────────────────────
-  app.get('/api/purchase-orders', (_req, res) => {
-    res.json({ purchase_orders: listPurchaseOrders(db) });
+  app.get('/api/purchase-orders', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listPurchaseOrdersPage(db, page), ...page });
   });
 
   app.post('/api/purchase-orders', (req, res) => {
@@ -608,6 +638,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
 
     const poId = createPurchaseOrder(db, { supplierId, lines });
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.created', resource: `purchase_order:${poId}` });
     res.status(201).json(purchaseOrderDetail(db, poId));
   });
 
@@ -617,6 +648,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.post('/api/purchase-orders/:id/order', (req, res) => {
     markOrdered(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.ordered', resource: `purchase_order:${req.params.id}` });
     res.json(purchaseOrderDetail(db, Number(req.params.id)));
   });
 
@@ -635,11 +667,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
 
     receivePurchaseOrder(db, Number(req.params.id), { warehouseId, lines });
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.received', resource: `purchase_order:${req.params.id}`, metadata: { warehouse_id: warehouseId, lines } });
     res.json(purchaseOrderDetail(db, Number(req.params.id)));
   });
 
   app.delete('/api/purchase-orders/:id', (req, res) => {
     deleteDraft(db, Number(req.params.id));
+    void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.deleted', resource: `purchase_order:${req.params.id}` });
     res.json({ ok: true });
   });
 

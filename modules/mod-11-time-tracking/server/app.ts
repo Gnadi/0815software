@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import { weekStartOf } from '../shared/time.js';
@@ -8,10 +9,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -81,7 +86,7 @@ import {
   holidaysOf,
   leaveSettingsStamp,
   listEntitlements,
-  listRequests,
+  listRequestsPage,
   readLeaveSettings,
   requestEvents,
   validateLeaveSettings,
@@ -254,7 +259,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -274,9 +285,11 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -350,10 +363,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -459,16 +472,21 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -689,14 +707,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.get('/api/leave/requests', (req, res) => {
     const status = typeof req.query.status === 'string' && (LEAVE_STATUSES as readonly string[]).includes(req.query.status) ? (req.query.status as LeaveStatus) : undefined;
-    res.json({
-      requests: listRequests(db, viewerOf(res), {
-        employeeId: optInt(req.query.employee_id),
-        year: optInt(req.query.year),
-        status,
-        toDecide: req.query.to_decide === '1',
-      }),
-    });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    const filter = { employeeId: optInt(req.query.employee_id), year: optInt(req.query.year), status, toDecide: req.query.to_decide === '1' };
+    res.json({ ...listRequestsPage(db, viewerOf(res), filter, page), ...page });
   });
 
   app.post('/api/leave/requests', (req, res) => {
@@ -1043,6 +1057,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       const weekStart = reqDate(body(req).week_start, 'week_start', errors);
       const note = withNote ? optText(body(req).note, 'note', errors, 300) : null;
       if (errors.length > 0) fail(errors);
+      // As with leave and expense claims: a manager's own week is decided by
+      // somebody else, or the approval vouches for nothing.
+      if (employeeOf(db, actorOf(res, auth)) === employeeId) throw new DomainError(403, 'Nobody decides their own timesheet');
       res.json(fn(db, employeeId, weekStartOf(weekStart), actorOf(res, auth), note));
     };
   }
@@ -1148,7 +1165,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Trips ───────────────────────────────────────────────────────────
   app.get('/api/expenses/trips', (req, res) => {
-    res.json({ trips: listTrips(db, viewerOf(res), itemFilter(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listTrips(db, viewerOf(res), itemFilter(req), page), ...page });
   });
   app.post('/api/expenses/trips', (req, res) => {
     const viewer = viewerOf(res);
@@ -1169,7 +1188,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Mileage ─────────────────────────────────────────────────────────
   app.get('/api/expenses/mileage', (req, res) => {
-    res.json({ mileage: listMileage(db, viewerOf(res), itemFilter(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listMileage(db, viewerOf(res), itemFilter(req), page), ...page });
   });
   app.post('/api/expenses/mileage', (req, res) => {
     const viewer = viewerOf(res);
@@ -1190,7 +1211,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // ── Receipts ────────────────────────────────────────────────────────
   app.get('/api/expenses/receipts', (req, res) => {
-    res.json({ receipts: listReceipts(db, viewerOf(res), itemFilter(req)) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listReceipts(db, viewerOf(res), itemFilter(req), page), ...page });
   });
   app.post('/api/expenses/receipts', (req, res) => {
     const viewer = viewerOf(res);
@@ -1257,7 +1280,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // ── Claims ──────────────────────────────────────────────────────────
   app.get('/api/expenses/claims', (req, res) => {
     const status = typeof req.query.status === 'string' && (CLAIM_STATUSES as readonly string[]).includes(req.query.status) ? (req.query.status as ClaimStatus) : undefined;
-    res.json({ claims: listClaims(db, viewerOf(res), { employeeId: optInt(req.query.employee_id), status, toDecide: req.query.to_decide === '1' }) });
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...listClaims(db, viewerOf(res), { employeeId: optInt(req.query.employee_id), status, toDecide: req.query.to_decide === '1' }, page), ...page });
   });
 
   app.post('/api/expenses/claims', async (req, res) => {

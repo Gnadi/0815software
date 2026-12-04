@@ -11,12 +11,23 @@ export function fmtDate(iso: string): string {
 }
 
 /**
- * Signed relative distance in days from now to a YYYY-MM-DD date, e.g.
- * "in 12d", "today", "5d ago". Used to render deadline distances.
+ * Today on the viewer's own calendar, "YYYY-MM-DD" — the default of a date
+ * field. Never `toISOString()`, the UTC day: at 00:30 in Vienna that is
+ * still yesterday.
+ */
+export function localToday(now: number = Date.now()): string {
+  const d = new Date(now);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/**
+ * Signed relative distance in days from today to a YYYY-MM-DD date, e.g.
+ * "in 12d", "today", "5d ago". Used to render deadline distances. Counted
+ * in calendar days from the viewer's today, not from a UTC end of day.
  */
 export function fmtDaysUntil(date: string, now: number = Date.now()): string {
-  const due = Date.parse(`${date}T23:59:59Z`);
-  const deltaDay = Math.round((due - now) / 86_400_000);
+  const deltaDay = Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${localToday(now)}T00:00:00Z`)) / 86_400_000);
   if (deltaDay === 0) return 'today';
   return deltaDay > 0 ? `in ${deltaDay}d` : `${Math.abs(deltaDay)}d ago`;
 }

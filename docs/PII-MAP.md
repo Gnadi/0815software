@@ -45,6 +45,13 @@ requires the issuer to keep for eight years, so erasing the customer clears
 the master record and leaves these; for them the lever is the end of the
 retention period (Art. 17(3)(b) GDPR), not deletion.
 
+MOD-04's `creditor_history` is the same kind of record: every IBAN, BIC, name
+and note a creditor ever had, with who changed it, refused any update or
+delete by trigger and kept after the creditor is deleted — it is the evidence
+a redirected payment is investigated with. A creditor that is a person (an
+employee paid an expense claim) therefore leaves their old accounts here; the
+lever is again the end of the accounting retention period, not deletion.
+
 **Health data in MOD-11.** Sick leave is special-category data (GDPR Art. 9).
 MOD-11 stores only the type and the dates of a sick day (no diagnosis, no
 sick-note upload), shows the type only to the person and to `manage`, and
@@ -84,6 +91,12 @@ sent; **signing out deletes them**, with the cached login. Lever: these are
 accounting records (§ 132 BAO: seven years) and block deleting the employee;
 after that period, delete the person's expense rows and pictures (no route
 yet), and the bank-account history with them.
+
+**Sessions in every module.** Each module's `sessions` table holds who is
+signed in (the PS-01 email, or the local admin; MOD-01/09 a customer or user
+id), when, and when last seen — plus, for an SSO login, the person's PS-01
+token, encrypted under `SESSION_SECRET`. Rows go once the session expires
+(at most `SESSION_TTL_HOURS`), signed out or not.
 
 **The installed shells (MOD-15, MOD-16).** To open without a connection, a shell
 keeps the signed-in name, the module catalogue and the arrangement of its

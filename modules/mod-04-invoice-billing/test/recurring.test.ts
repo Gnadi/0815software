@@ -5,7 +5,7 @@ import type { Express } from 'express';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { getInvoice, invoiceDetail } from '../server/invoices.js';
 import {
@@ -38,7 +38,7 @@ let db: Database.Database;
 let app: Express;
 let customerId: number;
 
-const as = (access: AccessLevel) => `${COOKIE_NAME}=${createToken(auth, `${access}@example`, Date.now(), access)}`;
+const as = (access: AccessLevel) => `${COOKIE_NAME}=${openSessions(db, auth).create(`${access}@example`, access)}`;
 
 beforeEach(async () => {
   db = openDb(':memory:');
@@ -188,13 +188,16 @@ describe('through the API', () => {
     await request(app).post('/api/recurring/run').set('Cookie', as('manage')).expect(200);
   });
 
-  it('locks the start date and refuses deletion once a period is invoiced', async () => {
+  it('locks the start date and the interval and refuses deletion once a period is invoiced', async () => {
     const created = await request(app).post('/api/recurring').set('Cookie', as('edit')).send({ ...body, customer_id: customerId }).expect(201);
     const id = created.body.id as number;
     await request(app).put(`/api/recurring/${id}`).set('Cookie', as('edit')).send({ ...body, customer_id: customerId, start_date: '2026-02-01' }).expect(200);
     await request(app).post(`/api/recurring/${id}/generate`).set('Cookie', as('edit')).expect(200);
 
     await request(app).put(`/api/recurring/${id}`).set('Cookie', as('edit')).send({ ...body, customer_id: customerId, start_date: '2026-03-01' }).expect(409);
+    // A new interval would re-cut the periods too: monthly drafts on top of the
+    // quarters already invoiced.
+    await request(app).put(`/api/recurring/${id}`).set('Cookie', as('edit')).send({ ...body, customer_id: customerId, start_date: '2026-02-01', interval: 'monthly' }).expect(409);
     const paused = await request(app)
       .put(`/api/recurring/${id}`)
       .set('Cookie', as('edit'))

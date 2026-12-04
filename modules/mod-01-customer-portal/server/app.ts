@@ -9,12 +9,14 @@ import {
   clearedCookie,
   COOKIE_NAME,
   createToken,
+  openLedger,
   dummyPasswordHash,
   hashPassword,
   parseCookies,
   sessionCookie,
   verifyPassword,
   verifyToken,
+  crossSiteWrite,
   type SessionConfig,
 } from './auth.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -74,7 +76,7 @@ export interface AppOptions {
   /** Optional PS-07 Audit integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
@@ -103,11 +105,13 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
   }
   app.use(express.json({ limit: '256kb' }));
 
+  // Every session is a row too, so signing out can end it (auth.ts).
+  const ledger = openLedger(db);
   const customerById = db.prepare('SELECT * FROM customers WHERE id = ?');
   const customerByEmail = db.prepare('SELECT * FROM customers WHERE email = ?');
 
   const issueSession = (res: Response, customer: CustomerRow): void => {
-    const token = createToken(session, {
+    const token = createToken(session, ledger, {
       customerId: customer.id,
       tokenVersion: customer.token_version,
     });
@@ -204,8 +208,14 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       const customer = customerById.get(claims.customerId) as CustomerRow | undefined;
       // Token versions must match: bumping the version on password change
       // invalidates every previously issued token for the account.
-      if (customer && customer.token_version === claims.tokenVersion) {
+      if (customer && customer.token_version === claims.tokenVersion && ledger.isLive(claims.sessionId)) {
+        // A write another site's page made with this cookie (auth.ts).
+        if (crossSiteWrite(req, hardening?.corsOrigins ?? [])) {
+          res.status(403).json({ error: 'Cross-site request refused' });
+          return;
+        }
         res.locals.customer = customer;
+        res.locals.sessionId = claims.sessionId;
         next();
         return;
       }
@@ -216,8 +226,21 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
   const me = (res: Response): CustomerRow => res.locals.customer as CustomerRow;
 
   app.post('/api/logout', (_req, res) => {
+    // Revoked, not only cleared: a copy of this cookie is worth nothing afterwards.
+    ledger.revoke(res.locals.sessionId as string);
     res.setHeader('Set-Cookie', clearedCookie());
     res.json({ ok: true });
+  });
+
+  // Sign out on every device: the token version every session carries moves
+  // on, as a password change does, so none of them verifies any more.
+  app.post('/api/sessions/sign-out-everywhere', (_req, res) => {
+    const customer = me(res);
+    db.prepare('UPDATE customers SET token_version = token_version + 1 WHERE id = ?').run(customer.id);
+    const revoked = ledger.revokeSubject(String(customer.id));
+    void platform.audit({ actor: `customer:${me(res).id}`, action: 'sessions.revoked', resource: `customer:${customer.id}` });
+    res.setHeader('Set-Cookie', clearedCookie());
+    res.json({ revoked });
   });
 
   // ── Account ──────────────────────────────────────────────────────────

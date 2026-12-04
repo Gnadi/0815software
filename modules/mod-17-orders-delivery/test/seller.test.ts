@@ -4,7 +4,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { buildPlatform, noopPlatform } from '../server/platform.js';
 import { PlatformSeller } from '../server/seller.js';
 import type { SellerConfig } from '../server/config.js';
@@ -17,8 +17,10 @@ import type { SellerConfig } from '../server/config.js';
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 's', ttlHours: 1, secureCookie: false };
 const ENV: SellerConfig = { name: 'Env GmbH', addressLines: ['Envgasse 1', '1010 Wien'], vatId: 'ATU11111111' };
-const view = `${COOKIE_NAME}=${createToken(auth, 'v@example', Date.now(), 'view')}`;
-const manage = `${COOKIE_NAME}=${createToken(auth, 'boss@example', Date.now(), 'manage')}`;
+/** The database of the app `settingsOf` built last, and sessions in it. */
+let db: ReturnType<typeof openDb>;
+let view = '';
+let manage = '';
 
 /** A stand-in PS-11 answering GET /api/self, counting the calls. */
 let server: Server | null;
@@ -44,8 +46,10 @@ afterEach(async () => {
 });
 
 async function settingsOf(platformSeller: PlatformSeller | undefined) {
-  const db = openDb(':memory:');
+  db = openDb(':memory:');
   const app = createApp({ db, auth, seller: ENV, platformSeller });
+  view = `${COOKIE_NAME}=${openSessions(db, auth).create('v@example', 'view')}`;
+  manage = `${COOKIE_NAME}=${openSessions(db, auth).create('boss@example', 'manage')}`;
   return { app, get: async () => (await request(app).get('/api/settings').set('Cookie', view).expect(200)).body };
 }
 
@@ -63,7 +67,7 @@ describe('the letterhead from PS-11', () => {
     expect(await get()).toMatchObject({ seller: { name: 'Filiale Graz', vat_id: 'ATU33333333' }, seller_source: { name: 'settings', vat_id: 'ps-11' } });
     const order = await request(app)
       .post('/api/orders')
-      .set('Cookie', `${COOKIE_NAME}=${createToken(auth, 'e@example', Date.now(), 'edit')}`)
+      .set('Cookie', `${COOKIE_NAME}=${openSessions(db, auth).create('e@example', 'edit')}`)
       .send({ customer: { name: 'K' }, lines: [{ description: 'x', quantity: 1, unit_price_cents: 100, vat_rate: 20 }] })
       .expect(201);
     const pdf = ((await request(app).get(`/api/orders/${order.body.id}/pdf`).set('Cookie', view).buffer(true).expect(200)).body as Buffer).toString('latin1');
@@ -110,7 +114,7 @@ describe('standalone: the module needs no other module or service', () => {
   it('every peer-dependent action answers 501 and says which variable to set', async () => {
     const db = openDb(':memory:');
     const app = createApp({ db, auth });
-    const edit = `${COOKIE_NAME}=${createToken(auth, 'e@example', Date.now(), 'edit')}`;
+    const edit = `${COOKIE_NAME}=${openSessions(db, auth).create('e@example', 'edit')}`;
     const imported = await request(app).post('/api/orders/import-offer').set('Cookie', edit).send({ offer_number: 'AN-1' }).expect(501);
     expect(imported.body.error).toMatch(/OFFERS_URL/);
     const order = await request(app)

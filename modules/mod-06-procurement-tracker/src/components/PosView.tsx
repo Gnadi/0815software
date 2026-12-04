@@ -4,6 +4,9 @@ import { api, ApiError } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { PoBadge, TierProgress } from './StatusBadge';
 import { Can } from '../access';
+import { Pager } from './Pager';
+
+const PAGE_SIZE = 50;
 
 interface Props {
   onOpen: (id: number) => void;
@@ -26,23 +29,38 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
+  const [offset, setOffset] = useState(0);
+  const [total, setTotal] = useState(0);
+
+  const load = useCallback(async (signal: AbortSignal) => {
     try {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
       if (search.trim()) params.set('search', search.trim());
       if (filter) params.set('status', filter);
-      const { pos } = await api.pos(params);
-      setRows(pos);
+      const page = await api.pos(params, signal);
+      if (signal.aborted) return;
+      setRows(page.pos);
+      setTotal(page.total);
       setError('');
     } catch (err) {
+      if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load purchase orders');
     }
-  }, [search, filter, onAuthLost]);
+  }, [search, filter, onAuthLost, offset]);
+
+  // A new search or filter starts again at the first page.
+  useEffect(() => setOffset(0), [search, filter]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    // Debounced, and the previous request aborted, so a fast typist neither
+    // fires a query per keystroke nor sees an older answer land last.
+    const controller = new AbortController();
+    const t = setTimeout(() => void load(controller.signal), 300);
+    return () => {
+      clearTimeout(t);
+      controller.abort();
+    };
   }, [load]);
 
   return (
@@ -80,7 +98,7 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} POS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${total} POS` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -128,6 +146,7 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={offset} limit={PAGE_SIZE} total={total} onOffset={setOffset} />
     </div>
   );
 }

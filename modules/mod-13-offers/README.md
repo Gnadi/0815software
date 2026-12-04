@@ -89,6 +89,7 @@ default. See [`.env.example`](./.env.example). The important ones:
 | `SESSION_SECRET`  | `dev-secret-change-me`      | Signs the session cookie **and** offer tokens  |
 | `PUBLIC_BASE_URL` | `http://localhost:<PORT>`   | Base for the composed acceptance link          |
 | `SELLER_*`        | 0815software GmbH placeholders | Letterhead identity printed on the PDF      |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`           | Zone "today" is read in: sent date, expiry, the year a number counts in. An unknown zone stops the start |
 
 ---
 
@@ -132,7 +133,10 @@ All amounts are integer cents; euros exist only at the rendering edge.
 Rounding follows Austrian/German practice:
 
 - **line net** = `round(quantity × unit_price_cents × (1 − discount%/100))`
-  — per-line rounding, *after* the line discount.
+  — per-line rounding, *after* the line discount, half up on the exact
+  decimal amount (integers, the transfer contract's `transferLineNet`), so
+  `1 × €2.50` at 7 % off is €2.33, not the €2.32 floating point gave
+  (`test/money.test.ts`).
 - **VAT** = `round(Σ line nets at a rate × rate / 100)` — computed once per
   rate on the discounted tax base, not per line.
 - **gross** = net + VAT.
@@ -155,8 +159,9 @@ withdrawn / superseded offer keeps its number forever.
 Every sent offer has a `valid_until` date. An offer whose validity date is
 strictly before "today" reads as **expired** — a derived status, computed
 against an injectable clock (the tests move the clock both directions; the
-app uses the real UTC date). Accepting or rejecting an expired offer is a
-`409`.
+app uses today in `BUSINESS_TIMEZONE`, not the UTC date — at 00:30 in Vienna
+UTC still has yesterday, `test/business-date.test.ts`). Accepting or
+rejecting an expired offer is a `409`.
 
 ### Immutability & revisions
 
@@ -165,7 +170,9 @@ A sent offer is immutable: any edit to its lines, validity or text is a
 content and points back at the original through `supersedes_id`. The
 original moves to `superseded` (keeping its number) and points forward.
 The chain is append-only: an already-superseded offer cannot be revised
-again.
+again. Only a **sent** offer is revised (an expired one included); an
+accepted or rejected offer is final (`409`) — a revision of an accepted
+offer could be accepted and invoiced a second time.
 
 ### Discounts
 
@@ -230,8 +237,8 @@ Admin routes require the session cookie (`mod13_session`) from
 
 | Method & path                    | Purpose                                          |
 | -------------------------------- | ------------------------------------------------ |
-| `GET /api/offers`                | List (`?search=`, `?status=`)                    |
-| `GET /api/offers/export.csv`     | CSV export of the current filter                 |
+| `GET /api/offers`                | One page (`?search=`, `?status=`, `?limit=`, `?offset=`) → `{ offers, total, limit, offset, today }` |
+| `GET /api/offers/export.csv`     | CSV export of the current filter — every match, not a page |
 | `POST /api/offers`               | Create a draft                                   |
 | `GET /api/offers/:id`            | Offer detail (lines, VAT breakdown, timeline, token) |
 | `PUT /api/offers/:id`            | Update a draft — `409` once sent                 |
@@ -251,6 +258,12 @@ Admin routes require the session cookie (`mod13_session`) from
 | `GET /api/public/offers/:ref`          | Read-only view (`?token=`)       |
 | `POST /api/public/offers/:ref/accept`  | Customer accepts (`?token=`)     |
 | `POST /api/public/offers/:ref/reject`  | Customer rejects (`?token=`)     |
+
+The list is paged: `limit` defaults to 50, at most 200, `offset` from 0, and
+`total` counts every offer the search and status match. Out-of-range or
+non-integer values are a `422`. "expired" is derived in SQL from the clock, so
+the status filter runs before the page is cut (`test/paging.test.ts`).
+Customers stay whole — the offer editor picks from the full list.
 
 Errors are JSON `{ error, details? }` with status `401` (unauth), `404`
 (not found / bad token), `409` (illegal transition) or `422` (validation,
@@ -319,7 +332,7 @@ side) and is self-checking — each line carries the net this module computed an
 the document carries its totals, so an importer can recompute and refuse rather
 than silently produce a wrong invoice.
 
-- Authenticated with `PLATFORM_SERVICE_TOKEN` in `X-Service-Token`, **not** a
+- Authenticated with `PEER_TOKEN` in `X-Service-Token`, **not** a
   staff session: the caller is another service in the same stack. With no token
   configured the endpoint is closed.
 - Only an accepted offer is exportable. A draft, a merely sent, a rejected, a
@@ -348,8 +361,7 @@ still the quoting person's job.
   zero-rated, and that number reaches a customer.
 - **It refuses an accepted offer.** The transfer shape carries those too, and
   importing one here would make a rival copy of a document this module already
-  owns. The operation someone wants in that case is a **revision**, which
-  already exists and keeps the chain intact.
+  owns. An accepted offer is final; changed work is a new offer.
 - **It is idempotent on the deal**, recorded in `offers.origin_reference`, so
   clicking twice cannot leave a customer holding two quotes for one job.
 
@@ -376,7 +388,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

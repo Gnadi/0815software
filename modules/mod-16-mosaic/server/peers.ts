@@ -41,7 +41,7 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
 export interface PeerClientOptions {
   peers: PeerMap;
-  /** PLATFORM_SERVICE_TOKEN. Without it no peer will answer, by their design. */
+  /** PEER_TOKEN. Without it no peer will answer, by their design. */
   serviceToken?: string;
   timeoutMs: number;
   /** Injectable for tests; defaults to the global fetch. */
@@ -230,7 +230,7 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
       const publicUrl = peerOf(peers, moduleId)?.publicUrl ?? null;
       if (!entry?.embeddable) return { ok: false as const, problem: 'this module cannot be embedded' };
       if (!publicUrl) return { ok: false as const, problem: 'no public URL is configured for this module' };
-      if (!serviceToken) return { ok: false as const, problem: 'no PLATFORM_SERVICE_TOKEN is configured for this stack' };
+      if (!serviceToken) return { ok: false as const, problem: 'no PEER_TOKEN is configured for this stack' };
 
       const res = await call(moduleId, '/api/session/handoff', {
         method: 'POST',
@@ -251,7 +251,7 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
 
 
     async inbox(moduleId: string, actor: string, access: AccessLevel) {
-      if (!serviceToken) return { ok: false as const, problem: 'no PLATFORM_SERVICE_TOKEN is configured for this stack' };
+      if (!serviceToken) return { ok: false as const, problem: 'no PEER_TOKEN is configured for this stack' };
       const query = new URLSearchParams({ for: actor, level: access });
       const res = await call(moduleId, `/api/inbox?${query.toString()}`, { headers: machineHeaders() });
       if (!res.ok) return res;

@@ -1,12 +1,15 @@
 import {
+  ACCESS_LEVELS,
   accessLevelFor,
   IdentityClient,
+  modulePermission,
   secondFactorRefusal,
   secondFactorSetup,
   ServiceError,
   type AccessLevel,
 } from '@0815software/platform-clients';
 import { MODULE_SLUG } from './access.js';
+import type { SessionCheck, SessionVerdict } from './auth.js';
 
 /**
  * SSO login-exchange (copy-in, standalone). When IDENTITY_URL + IDENTITY_ORG
@@ -26,9 +29,31 @@ export type LoginOutcome =
   | {
       ok: true;
       actor: string;
+      /** What PS-01 says they may do in this module. */
       access: AccessLevel;
       /** Set when this sign-in enrolled the second factor: shown to the person once. */
       recoveryCodes: string[] | null;
+      /**
+       * The PS-01 session token that validated this login.
+       *
+       * Carried out of the exchange because some Platform Services gate their
+       * READS behind a principal rather than the machine token — PS-07 Audit
+       * Log is the one that matters to a shell: any module may WRITE an event
+       * with the stack's service token, but reading the trail takes an
+       * identity, which is the right boundary for a log of everyone's actions.
+       * Forwarding this token as `Authorization: Bearer` is the sanctioned
+       * identity-propagation path (`ClientOptions.identityToken`), and it means
+       * a shell reads the audit log AS the person looking at the board, with
+       * exactly their authority — not with a borrowed admin account. A module
+       * that reads nothing as the person ignores it; it never leaves the server.
+       */
+      identityToken: string;
+      /**
+       * Everything PS-01 says they hold. A shell signs its user into the other
+       * modules on the board and tells each the level these grant there
+       * (MOD-15/16 `grants.ts`), so it has to keep them, not just its own level.
+       */
+      permissions: string[];
     }
   /**
    * `otp_required`: the password was right and the account has a second
@@ -93,12 +118,18 @@ export function loginModeOf(cfg: SsoConfig): LoginMode {
   return target ? { sso: true, org: target.org } : LOCAL_LOGIN;
 }
 
-export function buildLoginVerifier(cfg: SsoConfig): LoginVerifier {
+/**
+ * `serviceToken` is the stack's machine token. With it, PS-01 believes the
+ * end user's address this module passes on (`deviceOf`, sent as
+ * `X-Client-IP`) and limits failed logins per person rather than per module —
+ * every login forwarded from here comes from this container's one address.
+ */
+export function buildLoginVerifier(cfg: SsoConfig, serviceToken?: string): LoginVerifier {
   const target = ssoTarget(cfg);
   if (!target) return nullVerifier;
   const org = target.org;
   const permission = cfg.identityPermission;
-  const client = new IdentityClient({ baseUrl: target.url });
+  const client = new IdentityClient({ baseUrl: target.url, serviceToken });
   return async (username, password, otp, device): Promise<LoginOutcome> => {
     if (typeof username !== 'string' || typeof password !== 'string') return { ok: false, reason: 'rejected' };
     try {
@@ -120,7 +151,7 @@ export function buildLoginVerifier(cfg: SsoConfig): LoginVerifier {
       if (access === null) return { ok: false, reason: 'rejected' };
       // The PS-01 email is the identity worth recording: stable, unique within
       // the organization, and readable by whoever reads the trail later.
-      return { ok: true, actor: user.email, access, recoveryCodes: recovery_codes ?? null };
+      return { ok: true, actor: user.email, access, recoveryCodes: recovery_codes ?? null, identityToken: token, permissions: perms };
     } catch (err) {
       // Both fail closed — SSO, once configured, is never silently bypassed by
       // the local fallback. They are not the same answer to the caller though.
@@ -147,6 +178,62 @@ export function buildLoginVerifier(cfg: SsoConfig): LoginVerifier {
       if (verdictAboutTheCredential) return { ok: false, reason: 'rejected' };
       console.warn('[mod-02] identity login unavailable:', err);
       return { ok: false, reason: 'unavailable' };
+    }
+  };
+}
+
+/** How long one directory answer serves every session that asks within it. */
+const DIRECTORY_CACHE_MS = 5_000;
+
+/**
+ * Asks PS-01 whether a session may go on, and at which level
+ * (`auth.ts: openSessions`). `null` standalone: nothing to ask.
+ *
+ * The same rule as the login: the level PS-01 grants on this module (or the
+ * legacy `IDENTITY_PERMISSION`), and no grant is the end of the session. Any
+ * failure to get an answer — PS-01 down, slow, answering 5xx or 429 — is
+ * `unreachable`, never `ended`: the session's grace period decides what an
+ * outage costs, not a timeout.
+ */
+export function buildSessionCheck(cfg: SsoConfig, serviceToken?: string): SessionCheck | null {
+  const target = ssoTarget(cfg);
+  if (!target) return null;
+  const org = target.org;
+  const permission = cfg.identityPermission;
+  // Short and without retries: a request is waiting on this answer.
+  const client = new IdentityClient({ baseUrl: target.url, serviceToken, timeoutMs: 5_000, retries: 0 });
+  const levelOf = (perms: readonly string[]): AccessLevel | null =>
+    permission ? (perms.includes(permission) ? 'manage' : null) : accessLevelFor(perms, MODULE_SLUG);
+
+  // The directory answers "who holds X" for the whole organization; one answer
+  // per permission serves every shell session that comes due within seconds.
+  const cache = new Map<string, { at: number; emails: Promise<Set<string>> }>();
+  const holders = (perm: string): Promise<Set<string>> => {
+    const hit = cache.get(perm);
+    if (hit && Date.now() - hit.at < DIRECTORY_CACHE_MS) return hit.emails;
+    const emails = client.holders(org, perm).then(({ holders: list }) => new Set(list.map((e) => e.toLowerCase())));
+    cache.set(perm, { at: Date.now(), emails });
+    emails.catch(() => cache.delete(perm));
+    return emails;
+  };
+
+  return async (link): Promise<SessionVerdict> => {
+    try {
+      if (link.kind === 'token') {
+        const verdict = await client.verify(link.token);
+        if (!verdict.valid) return { status: 'ended' };
+        const access = levelOf((verdict as { permissions?: string[] }).permissions ?? []);
+        return access ? { status: 'valid', access } : { status: 'ended' };
+      }
+      if (!serviceToken) return { status: 'unreachable' };
+      const email = link.email.toLowerCase();
+      const asked = permission ? [permission] : ACCESS_LEVELS.map((level) => modulePermission(MODULE_SLUG, level));
+      const held: string[] = [];
+      for (const perm of asked) if ((await holders(perm)).has(email)) held.push(perm);
+      const access = levelOf(held);
+      return access ? { status: 'valid', access } : { status: 'ended' };
+    } catch {
+      return { status: 'unreachable' };
     }
   };
 }

@@ -1,9 +1,9 @@
 import type Database from 'better-sqlite3';
-import { DomainError } from './errors.js';
-import { listConnections, nowIso, productOf, publicId, requireReady } from './connections.js';
+import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
+import { listConnections, nowIso, publicId, requireReady, subscriberOf, verifiedBankPemsOf } from './connections.js';
 import { activeSubscriptions, recordPoll } from './subscriptions.js';
 import { privatePemFor } from './keystore.js';
-import { buildDownloadInit, buildDownloadSegment, buildReceipt, type Btf, type Subscriber, type SubscriberKeys } from './ebics/envelopes.js';
+import { buildDownloadInit, buildDownloadSegment, buildReceipt, type Btf, type SubscriberKeys } from './ebics/envelopes.js';
 import { decryptTransactionKey, unpackOrderData, type EsVersion } from './ebics/crypto.js';
 import { parseResponse } from './ebics/parse.js';
 import { EBICS_NO_DOWNLOAD_DATA } from './ebics/codes.js';
@@ -92,14 +92,17 @@ interface DownloadDbRow {
   fetched_at: string;
   acknowledged_at: string | null;
   processed_at: string | null;
+  /** Joined in by a listing, so a page does not look its connection up row by row. */
+  connection_key?: string;
 }
 
 // ── Reading ───────────────────────────────────────────────────────────
 
 function toRow(db: Database.Database, row: DownloadDbRow): DownloadRow {
-  const connection = db.prepare('SELECT key FROM bank_connections WHERE id = ?').get(row.connection_id) as
-    | { key: string }
-    | undefined;
+  const connection =
+    row.connection_key === undefined
+      ? (db.prepare('SELECT key FROM bank_connections WHERE id = ?').get(row.connection_id) as { key: string } | undefined)
+      : { key: row.connection_key };
   return {
     public_id: row.public_id,
     connection: connection?.key ?? '',
@@ -113,10 +116,14 @@ function toRow(db: Database.Database, row: DownloadDbRow): DownloadRow {
   };
 }
 
-export function listDownloads(
-  db: Database.Database,
-  opts: { connection?: string; kind?: string; limit?: number } = {},
-): DownloadRow[] {
+export interface DownloadFilter {
+  connection?: string;
+  kind?: string;
+  limit?: number;
+  offset?: number;
+}
+
+function downloadWhere(opts: DownloadFilter): { sql: string; args: unknown[] } {
   const where: string[] = [];
   const args: unknown[] = [];
   if (opts.connection !== undefined) {
@@ -127,16 +134,32 @@ export function listDownloads(
     where.push('d.kind = ?');
     args.push(opts.kind);
   }
+  return { sql: where.length > 0 ? `WHERE ${where.join(' AND ')}` : '', args };
+}
+
+/** One page, newest first. Metadata only — never the bytes. */
+export function listDownloads(db: Database.Database, opts: DownloadFilter = {}): DownloadRow[] {
+  const { sql, args } = downloadWhere(opts);
   const rows = db
     .prepare(
       `SELECT d.id, d.connection_id, d.public_id, d.kind, d.btf, d.sha256, d.byte_length,
-              d.transaction_id, d.fetched_at, d.acknowledged_at, d.processed_at
+              d.transaction_id, d.fetched_at, d.acknowledged_at, d.processed_at, c.key AS connection_key
          FROM downloads d JOIN bank_connections c ON c.id = d.connection_id
-        ${where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''}
-        ORDER BY d.id DESC LIMIT ?`,
+        ${sql}
+        ORDER BY d.id DESC LIMIT ? OFFSET ?`,
     )
-    .all(...args, opts.limit ?? 100) as DownloadDbRow[];
+    .all(...args, opts.limit ?? PAGE_DEFAULT_LIMIT, opts.offset ?? 0) as DownloadDbRow[];
   return rows.map((row) => toRow(db, row));
+}
+
+/** How many downloads the same filter matches in all — the page's `total`. */
+export function countDownloads(db: Database.Database, opts: DownloadFilter = {}): number {
+  const { sql, args } = downloadWhere(opts);
+  return (
+    db
+      .prepare(`SELECT COUNT(*) AS n FROM downloads d JOIN bank_connections c ON c.id = d.connection_id ${sql}`)
+      .get(...args) as { n: number }
+  ).n;
 }
 
 export function downloadDetail(db: Database.Database, publicIdValue: string): DownloadDetail {
@@ -269,15 +292,6 @@ function documentsOf(content: Buffer): Buffer[] {
   }
 }
 
-function subscriberOf(row: ConnectionRow): Subscriber {
-  return {
-    hostId: row.host_id,
-    partnerId: row.partner_id,
-    userId: row.user_id,
-    ...productOf(row),
-  };
-}
-
 function keysOf(ctx: DownloadContext, row: ConnectionRow): SubscriberKeys {
   return {
     esPrivatePem: privatePemFor(ctx.db, { connectionId: row.id, purpose: 'ES', keySecret: ctx.keySecret }).pem,
@@ -285,16 +299,6 @@ function keysOf(ctx: DownloadContext, row: ConnectionRow): SubscriberKeys {
     authPrivatePem: privatePemFor(ctx.db, { connectionId: row.id, purpose: 'AUTH', keySecret: ctx.keySecret }).pem,
     encPrivatePem: privatePemFor(ctx.db, { connectionId: row.id, purpose: 'ENC', keySecret: ctx.keySecret }).pem,
   };
-}
-
-function bankKeysOf(db: Database.Database, connectionId: number): { authPublicPem: string; encPublicPem: string } {
-  const rows = db
-    .prepare('SELECT purpose, public_pem, verified_at FROM bank_keys WHERE connection_id = ?')
-    .all(connectionId) as { purpose: string; public_pem: string; verified_at: string | null }[];
-  const auth = rows.find((r) => r.purpose === 'AUTH');
-  const enc = rows.find((r) => r.purpose === 'ENC');
-  if (auth === undefined || enc === undefined) throw new DomainError(409, 'the bank keys are missing');
-  return { authPublicPem: auth.public_pem, encPublicPem: enc.public_pem };
 }
 
 function toBtf(btf: BtfInput): Btf {
@@ -334,7 +338,7 @@ export async function fetchOne(
   const at = (ctx.now ?? nowIso)();
   const subscriber = subscriberOf(connection);
   const keys = keysOf(ctx, connection);
-  const bank = bankKeysOf(ctx.db, connection.id);
+  const bank = verifiedBankPemsOf(ctx.db, connection.id);
 
   const init = parseResponse(
     await ctx.transport.send(

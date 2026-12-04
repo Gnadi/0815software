@@ -134,7 +134,10 @@ POST   /api/login                      {username, password} → session cookie
 GET    /api/auth-mode                  local or SSO — which credentials to name
 POST   /api/logout
 GET    /api/config                     resource definitions
-GET    /api/:resource                  ?search=&f_<field>=&sort=&dir=&page=&pageSize=
+GET    /api/:resource                  ?search=&f_<field>=&sort=&dir=&limit=&offset=
+                                       → {rows, total, limit, offset}; limit 50 by
+                                       default, max 200 (422 beyond); total counts
+                                       every matching row; ties sort by id
 GET    /api/:resource/:id
 POST   /api/:resource                  create (422 + details on validation error)
 PUT    /api/:resource/:id              full update
@@ -172,6 +175,21 @@ This is an *internal* tool — put it behind your VPN or reverse proxy.
   per-record permissions are commissioned work — exactly the kind
   0815software does.
 
+## Out of scope
+
+- **Relations between resources.** A field holds a value, not a reference to
+  another resource's row; there are no joins, lookups or cascading deletes.
+  Data that relates belongs in the module that owns that domain.
+- **Business rules.** Validation is per field (required, type, options).
+  Derived values, workflows and state transitions are what the business
+  modules are for; this is a table editor over a data model.
+- **Schema migrations.** Tables are created from the config; changing the
+  fields of an existing table is an `ALTER TABLE` done by hand (see "Pointing
+  it at your own data model").
+- **Per-row permissions.** Access is per module (`view`/`edit`/`manage`), not
+  per resource or per row.
+- **Import.** Export is CSV; bulk import is not offered.
+
 ## License
 
 MIT © 0815software — see [LICENSE](LICENSE).
@@ -198,13 +216,13 @@ person signs in as themselves and gets the level PS-01 grants them here:
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
 method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `POST /api/:resource/bulk-delete` → `manage`. A refused request answers **403**
-`{ error, required, access }`; `GET /api/me` reports the caller's `access`.
+`{ error, required, access }`; `GET /api/config` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

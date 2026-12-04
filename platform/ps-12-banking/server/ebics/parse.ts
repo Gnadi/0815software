@@ -1,10 +1,10 @@
 import { at, attrOf, childrenOf, findAll, parse, textOf, type XmlElement } from './xml.js';
 import { EBICS_NS, HEV_NS } from './envelopes.js';
 import { verdictOf, type Verdict } from './codes.js';
-import { verifyAuthSignature } from './dsig.js';
+import { DS_NS, verifyAuthSignature } from './dsig.js';
 import { publicKeyDigest, publicKeyParts } from './crypto.js';
 import { certificateFromBase64, publicPemFromCertificate } from './x509.js';
-import { DS_NS } from './dsig.js';
+import { derBitString, derInteger, derNull, derOid, derSequence, pem } from './der.js';
 
 /**
  * Reading what the bank said.
@@ -250,39 +250,12 @@ function base64Buffer(value: string): Buffer {
  * machinery than the alternative of taking on an ASN.1 library.
  */
 export function spkiPemFromParts(modulus: Buffer, exponent: Buffer): string {
+  // `der.ts`'s INTEGER also strips redundant leading zeros: a bank that sends
+  // its modulus already padded with 0x00 would otherwise yield a non-minimal
+  // INTEGER, which OpenSSL refuses as "illegal padding".
   const rsaPublicKey = derSequence([derInteger(modulus), derInteger(exponent)]);
-  const algorithm = derSequence([
-    // OID 1.2.840.113549.1.1.1 (rsaEncryption), then an explicit NULL.
-    Buffer.from([0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01]),
-    Buffer.from([0x05, 0x00]),
-  ]);
-  const spki = derSequence([algorithm, derBitString(rsaPublicKey)]);
-  const body = (spki.toString('base64').match(/.{1,64}/g) ?? []).join('\n');
-  return `-----BEGIN PUBLIC KEY-----\n${body}\n-----END PUBLIC KEY-----\n`;
-}
-
-function derLength(length: number): Buffer {
-  if (length < 0x80) return Buffer.from([length]);
-  const bytes: number[] = [];
-  for (let n = length; n > 0; n = Math.floor(n / 256)) bytes.unshift(n % 256);
-  return Buffer.from([0x80 | bytes.length, ...bytes]);
-}
-
-function derSequence(parts: Buffer[]): Buffer {
-  const body = Buffer.concat(parts);
-  return Buffer.concat([Buffer.from([0x30]), derLength(body.length), body]);
-}
-
-function derInteger(value: Buffer): Buffer {
-  // DER integers are signed, so a leading byte >= 0x80 needs a zero in front —
-  // omit it and the modulus is read as a negative number.
-  const body = value[0]! >= 0x80 ? Buffer.concat([Buffer.from([0]), value]) : value;
-  return Buffer.concat([Buffer.from([0x02]), derLength(body.length), body]);
-}
-
-function derBitString(content: Buffer): Buffer {
-  const body = Buffer.concat([Buffer.from([0x00]), content]); // 0 unused bits
-  return Buffer.concat([Buffer.from([0x03]), derLength(body.length), body]);
+  const algorithm = derSequence([derOid('1.2.840.113549.1.1.1'), derNull()]); // rsaEncryption
+  return pem('PUBLIC KEY', derSequence([algorithm, derBitString(rsaPublicKey)]));
 }
 
 /** Every `<ReturnCode>` in a response, for logging a rejection in full. */

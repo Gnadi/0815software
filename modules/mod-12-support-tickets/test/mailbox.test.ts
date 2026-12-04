@@ -5,7 +5,8 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel, MailMessage } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions } from '../server/auth.js';
+import type { HelpdeskAuthConfig as AuthConfig } from '../server/tokens.js';
 import { replyText } from '../server/mailbox.js';
 import { noopPlatform, type PlatformHooks, type TicketCreatedInfo } from '../server/platform.js';
 import type { TicketDetail } from '../shared/types.js';
@@ -18,8 +19,8 @@ import type { TicketDetail } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'agent', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false, intakeSecret: 'intake' };
-const as = (access: AccessLevel) => `${COOKIE_NAME}=${createToken(auth, 'lead@desk.example', Date.now(), access)}`;
-const MANAGER = as('manage');
+const as = (access: AccessLevel) => `${COOKIE_NAME}=${openSessions(db, auth).create('lead@desk.example', access)}`;
+let MANAGER = '';
 const NOW = Date.parse('2026-10-29T09:00:00Z');
 
 let db: Database.Database;
@@ -84,6 +85,7 @@ beforeEach(async () => {
   fetchFails = false;
   ackFails = false;
   app = createApp({ db, auth, now: () => NOW, platform: ps05, attachmentLimits: { maxBytes: 100, perMessage: 2 } });
+  MANAGER = as('manage');
   await request(app).put('/api/settings').set('Cookie', MANAGER).send({ mailbox: { enabled: true, connection_id: 7 } }).expect(200);
 });
 
@@ -201,7 +203,7 @@ describe('the settings and the status page', () => {
   });
 
   it('standalone there is no mailbox to read, and it says why', async () => {
-    const standalone = createApp({ db: openDb(':memory:'), auth, now: () => NOW });
+    const standalone = createApp({ db, auth, now: () => NOW });
     expect((await request(standalone).get('/api/mailbox').set('Cookie', MANAGER).expect(200)).body).toMatchObject({ configured: false, connections: [] });
     await request(standalone).put('/api/settings').set('Cookie', MANAGER).send({ mailbox: { enabled: true, connection_id: 3 } }).expect(200);
     expect((await request(standalone).post('/api/mailbox/poll').set('Cookie', MANAGER).send({}).expect(501)).body.error).toMatch(/INTEGRATION_URL/);

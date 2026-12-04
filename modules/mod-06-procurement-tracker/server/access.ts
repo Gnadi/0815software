@@ -23,6 +23,11 @@ export const MODULE_SLUG = 'procurement-tracker';
 export const ACCESS_RULES: readonly AccessRule[] = [
   // Signing out is never refused, whatever the level.
   { method: 'POST', path: '/api/logout', access: 'view' },
+  // Nor is signing yourself out everywhere (auth.ts: sessionRoutes). Seeing
+  // who is signed in, and ending someone else's sessions, is for managers.
+  { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
+  { method: 'GET', path: '/api/sessions', access: 'manage' },
+  { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
   // Signs off an approval tier.
   { method: 'POST', path: '/api/pos/:id/approvals', access: 'manage' },
   // Rejects at an approval tier.

@@ -5,8 +5,10 @@ import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
+import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
+import { readTimerSettings } from './timer.js';
 import { openDb } from './db.js';
 import { seed } from './seed.js';
 import { startReminderScheduler } from './reminders.js';
@@ -19,8 +21,14 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+// Before anything reads today's date, the seed included. BUSINESS_TIMEZONE
+// is the default; the zone chosen in Settings, once saved, wins (timer.ts).
+setBusinessTimeZone(config.businessTimeZone);
 const db = openDb(config.databasePath);
+setBusinessTimeZone(readTimerSettings(db).timezone);
 
 // First start on an empty database: load the example data so the app is
 // usable immediately. A database with existing data is never touched.
@@ -34,7 +42,7 @@ const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/cli
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
 const platform = buildPlatform(config.platform);
-const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso), loginMode: loginModeOf(config.sso), serviceToken: config.platform.serviceToken, shellOrigins: config.shellOrigins });
+const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
 
 
 // Notifications to people and the clock checks behind them

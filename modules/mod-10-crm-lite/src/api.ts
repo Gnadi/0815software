@@ -1,4 +1,5 @@
 import type { AccessLevel } from './access';
+import type { PageRequest } from './paging';
 import type {
   Activity,
   AppConfig,
@@ -71,6 +72,20 @@ export interface ContactDetail extends Contact {
  */
 export type AuthMode = { sso: false } | { sso: true; org: string };
 
+/** A list endpoint's page: its rows under their usual key, plus where the page sits. */
+export type Paged<T> = T & { total: number; limit: number; offset: number };
+
+export function pageQuery(page: PageRequest, params = new URLSearchParams()): URLSearchParams {
+  params.set('limit', String(page.limit));
+  params.set('offset', String(page.offset));
+  return params;
+}
+
+export interface CompanyOption {
+  id: number;
+  name: string;
+}
+
 export const api = {
   login: (username: string, password: string, otp?: string) =>
     request<{ ok: true; recovery_codes?: string[] }>('/api/login', post({ username, password, ...(otp ? { otp } : {}) })),
@@ -80,25 +95,26 @@ export const api = {
   me: () => request<{ username: string; access: AccessLevel }>('/api/me'),
   config: () => request<AppConfig>('/api/config'),
 
-  companies: (search?: string) =>
-    request<{ companies: CompanyRow[] }>(
-      `/api/companies${search ? `?search=${encodeURIComponent(search)}` : ''}`,
-    ),
+  companies: (search: string, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ companies: CompanyRow[] }>>(`/api/companies?${pageQuery(page, new URLSearchParams(search ? { search } : {}))}`, { signal }),
+  /** Every company's id and name, whole — for the pickers. */
+  companyOptions: () => request<{ companies: CompanyOption[] }>('/api/companies/options'),
   company: (id: number) => request<CompanyDetail>(`/api/companies/${id}`),
   createCompany: (values: Record<string, unknown>) => request<Company>('/api/companies', post(values)),
   updateCompany: (id: number, values: Record<string, unknown>) =>
     request<Company>(`/api/companies/${id}`, put(values)),
   deleteCompany: (id: number) => request<{ ok: true }>(`/api/companies/${id}`, { method: 'DELETE' }),
 
-  contacts: (params: URLSearchParams) =>
-    request<{ contacts: ContactRow[] }>(`/api/contacts?${params}`),
+  contacts: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ contacts: ContactRow[] }>>(`/api/contacts?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
   contact: (id: number) => request<ContactDetail>(`/api/contacts/${id}`),
   createContact: (values: Record<string, unknown>) => request<Contact>('/api/contacts', post(values)),
   updateContact: (id: number, values: Record<string, unknown>) =>
     request<Contact>(`/api/contacts/${id}`, put(values)),
   deleteContact: (id: number) => request<{ ok: true }>(`/api/contacts/${id}`, { method: 'DELETE' }),
 
-  deals: (params: URLSearchParams) => request<{ deals: DealRow[] }>(`/api/deals?${params}`),
+  deals: (params: URLSearchParams, page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ deals: DealRow[] }>>(`/api/deals?${pageQuery(page, new URLSearchParams(params))}`, { signal }),
   deal: (id: number) => request<DealDetail>(`/api/deals/${id}`),
   createDeal: (values: Record<string, unknown>) => request<DealDetail>('/api/deals', post(values)),
   updateDeal: (id: number, values: Record<string, unknown>) => request<DealDetail>(`/api/deals/${id}`, put(values)),
@@ -110,9 +126,11 @@ export const api = {
   /** Hand the deal to a colleague (their sign-in email), or to nobody. */
   assignDeal: (id: number, owner: string | null) => request<DealDetail>(`/api/deals/${id}/owner`, post({ owner })),
 
-  activities: () => request<{ activities: Activity[] }>('/api/activities'),
+  activities: (page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ activities: Activity[] }>>(`/api/activities?${pageQuery(page)}`, { signal }),
   createActivity: (values: Record<string, unknown>) => request<Activity>('/api/activities', post(values)),
-  followups: () => request<{ followups: FollowUp[] }>('/api/followups'),
+  followups: (page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ followups: FollowUp[]; overdue: number }>>(`/api/followups?${pageQuery(page)}`, { signal }),
   setDone: (id: number, done: boolean) => request<Activity>(`/api/activities/${id}/done`, post({ done })),
 
   metrics: (from?: string, to?: string) => {

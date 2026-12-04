@@ -3,6 +3,7 @@ import type { ClaimDetail, ExpenseClaim } from '../../../shared/expense-types';
 import { api, ApiError, expensesCsvUrl, receiptFileUrl } from '../../api';
 import { fmtEur } from '../../format';
 import { CATEGORY_LABEL, ClaimBadge, fmtKm, fmtLocal } from './common';
+import { Pager, usePagedList, type PageRequest } from '../../paging';
 
 /**
  * Claims: one's own, and — for `manage` — the office's desk: what is to be
@@ -25,7 +26,6 @@ const EVENT_LABEL: Record<string, string> = {
 };
 
 export function ClaimsPanel({ scope, onAuthLost }: Props) {
-  const [claims, setClaims] = useState<ExpenseClaim[]>([]);
   const [toDecide, setToDecide] = useState<ExpenseClaim[]>([]);
   const [status, setStatus] = useState(scope === 'office' ? 'approved' : '');
   const [open, setOpen] = useState<ClaimDetail | null>(null);
@@ -40,25 +40,40 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
     [onAuthLost],
   );
 
-  const load = useCallback(async () => {
-    try {
-      const me = await api.me();
+  // One's own claims, or the office's list by status: a page at a time.
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
       if (scope === 'mine') {
-        setClaims(me.employee_id ? (await api.claims({ employee_id: me.employee_id })).claims : []);
-      } else {
-        const [decide, list] = await Promise.all([api.claims({ to_decide: true }), api.claims({ status: status || undefined })]);
-        setToDecide(decide.claims);
-        setClaims(list.claims);
+        const me = await api.me();
+        if (!me.employee_id) return { items: [], total: 0 };
+        const list = await api.claims({ employee_id: me.employee_id }, page, signal);
+        return { items: list.claims, total: list.total };
       }
+      const list = await api.claims({ status: status || undefined }, page, signal);
+      return { items: list.claims, total: list.total };
+    },
+    [scope, status],
+  );
+  const page = usePagedList<ExpenseClaim>(fetchPage, `${scope}:${status}`, handle);
+  const claims = page.items ?? [];
+
+  const loadToDecide = useCallback(async () => {
+    if (scope !== 'office') return;
+    try {
+      setToDecide((await api.claims({ to_decide: true })).claims);
       setError('');
     } catch (err) {
       handle(err);
     }
-  }, [scope, status, handle]);
+  }, [scope, handle]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void loadToDecide();
+  }, [loadToDecide]);
+
+  const load = useCallback(async () => {
+    await Promise.all([loadToDecide(), page.reload()]);
+  }, [loadToDecide, page.reload]);
 
   async function act(work: () => Promise<ClaimDetail>) {
     setBusy(true);
@@ -118,6 +133,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
         )}
         {scope === 'mine' && claims.length === 0 && <div className="table__empty mono">No claims yet.</div>}
         {claims.map(row)}
+        <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
       </div>
 
       {open && (

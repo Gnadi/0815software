@@ -80,24 +80,35 @@ function call(
 }
 
 describe('hardeningFromEnv — numeric settings', () => {
-  // The regression this whole block exists for: Number('off') is NaN, and a
-  // NaN rate limit is not `<= 0`, so the limiter looked configured while every
-  // comparison inside its token bucket quietly permitted the request.
+  // The regression this block exists for: Number('off') is NaN, and a NaN rate
+  // limit is not `<= 0`, so the limiter looked configured while every
+  // comparison inside its token bucket quietly permitted the request. A later
+  // fix fell back to the default instead, which kept the limit but hid the
+  // typo; a value that does not parse now stops the boot and names itself.
   it.each([
     ['off', 'a word'],
     ['sixty', 'a misspelled number'],
     ['12x', 'trailing junk'],
     ['-5', 'a negative count'],
-    ['', 'an empty value from an unset compose variable'],
-    ['   ', 'whitespace'],
-  ])('falls back to the default when RATE_LIMIT_RPM is %o (%s)', (raw) => {
-    expect(hardeningFromEnv({ RATE_LIMIT_RPM: raw })).toMatchObject({ rateLimitRpm: 600 });
+    ['Infinity', 'a non-finite number'],
+  ])('refuses to start when RATE_LIMIT_RPM is %o (%s)', (raw) => {
+    expect(() => hardeningFromEnv({ RATE_LIMIT_RPM: raw })).toThrow(/RATE_LIMIT_RPM/);
   });
 
-  it('falls back for the login bucket and the socket timeout too', () => {
-    const parsed = hardeningFromEnv({ LOGIN_RATE_LIMIT_RPM: 'none', REQUEST_TIMEOUT_MS: 'never' });
-    expect(parsed.loginRateLimitRpm).toBe(20);
-    expect(parsed.requestTimeoutMs).toBe(30_000);
+  it('refuses a bad login bucket and socket timeout too, by name', () => {
+    expect(() => hardeningFromEnv({ LOGIN_RATE_LIMIT_RPM: 'none' })).toThrow(/LOGIN_RATE_LIMIT_RPM/);
+    expect(() => hardeningFromEnv({ REQUEST_TIMEOUT_MS: 'never' })).toThrow(/REQUEST_TIMEOUT_MS/);
+  });
+
+  it.each([
+    ['', 'an empty value from an unset compose variable'],
+    ['   ', 'whitespace'],
+  ])('reads %o (%s) as unset: the default, not 0', (raw) => {
+    expect(hardeningFromEnv({ RATE_LIMIT_RPM: raw, LOGIN_RATE_LIMIT_RPM: raw, REQUEST_TIMEOUT_MS: raw })).toMatchObject({
+      rateLimitRpm: 600,
+      loginRateLimitRpm: 20,
+      requestTimeoutMs: 30_000,
+    });
   });
 
   it('keeps an explicit 0, which is the documented way to disable a limiter', () => {
@@ -116,11 +127,10 @@ describe('hardeningFromEnv — numeric settings', () => {
     expect(hardeningFromEnv({})).toMatchObject({ rateLimitRpm: 600, loginRateLimitRpm: 20, requestTimeoutMs: 30_000 });
   });
 
-  it('a mistyped setting still yields a limiter that refuses', () => {
-    // End to end over the parser: garbage in, working rate limit out.
-    const middleware = hardeningMiddleware(hardeningFromEnv({ RATE_LIMIT_RPM: 'off' }), () => 1_000);
-    for (let i = 0; i < 600; i += 1) expect(call(middleware).passed).toBe(true);
-    expect(call(middleware).status).toBe(429);
+  it('a config assembled in code with a NaN rate still never admits through NaN arithmetic', () => {
+    // The backstop in makeLimiter: NaN disables visibly rather than looking on.
+    const middleware = hardeningMiddleware(config({ rateLimitRpm: Number.NaN }), () => 1_000);
+    for (let i = 0; i < 1_000; i += 1) expect(call(middleware).passed).toBe(true);
   });
 });
 
@@ -132,11 +142,12 @@ describe('trustProxyHops', () => {
     ['true', 1],
     ['2', 2],
     ['0', 0],
-    ['-1', 0],
-    ['1.5', 0],
-    ['yes', 0],
   ])('reads %o as %i hops', (raw, expected) => {
     expect(trustProxyHops(raw)).toBe(expected);
+  });
+
+  it.each(['-1', '1.5', 'yes', 'TRUE'])('refuses to start on %o rather than trusting nobody', (raw) => {
+    expect(() => trustProxyHops(raw)).toThrow(/TRUST_PROXY/);
   });
 });
 
@@ -175,6 +186,14 @@ describe('rate limiting', () => {
     expect(call(middleware, { method: 'POST', path: '/api/login' }).status).toBe(429);
     // Exhausting the login bucket must not touch the general one.
     expect(call(middleware, { method: 'GET', path: '/api/health' }).passed).toBe(true);
+  });
+
+  it('the login bucket holds however the path is spelled', () => {
+    for (const path of ['/api/LOGIN', '/api/login/', '/api/login/mfa']) {
+      const middleware = hardeningMiddleware(config({ rateLimitRpm: 100, loginRateLimitRpm: 1 }), () => 1_000);
+      expect(call(middleware, { method: 'POST', path: '/api/login' }).passed).toBe(true);
+      expect(call(middleware, { method: 'POST', path }).status, path).toBe(429);
+    }
   });
 
   it('rpm 0 disables the limiter entirely', () => {

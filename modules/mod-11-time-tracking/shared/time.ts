@@ -30,19 +30,9 @@ export function billableCents(minutes: number, rateCents: number): number {
   return Math.round((minutes * rateCents) / 60);
 }
 
-/** Exact decimal hours as a number (minutes / 60). Formatting is separate. */
-export function hoursOf(minutes: number): number {
-  return minutes / 60;
-}
-
 /** "1.75" — decimal hours rounded to 2 places, dot decimal. */
 export function fmtHoursDot(minutes: number): string {
   return (minutes / 60).toFixed(2);
-}
-
-/** "1,75" — decimal hours rounded to 2 places, comma decimal (de-AT). */
-export function fmtHoursComma(minutes: number): string {
-  return (minutes / 60).toFixed(2).replace('.', ',');
 }
 
 /** "1:45" — hours and minutes, the human daily-grid format. */
@@ -68,6 +58,18 @@ export function fmtEur(cents: number): string {
 }
 
 const DAY_MS = 86_400_000;
+
+/**
+ * "YYYY-MM-DD" for today on the viewer's own calendar — the default of a date
+ * field on the screens. Never `toISOString()`, the UTC day: at 00:30 in Vienna
+ * that is still yesterday, and hours landed on yesterday's sheet. The server
+ * does not use this: its today is the business date (server/tracking.ts),
+ * not the zone its process happens to run in.
+ */
+export function todayIso(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
 
 /**
  * Monday (ISO week start) of the week containing `date`, as "YYYY-MM-DD".

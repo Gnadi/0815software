@@ -16,9 +16,9 @@ export function Dashboard({ onOpen, onAuthLost }: Props) {
 
   const load = useCallback(async () => {
     try {
-      const [s, list] = await Promise.all([api.stats(), api.offers(new URLSearchParams())]);
+      const [s, list] = await Promise.all([api.stats(), api.offers(new URLSearchParams({ limit: '8' }))]);
       setStats(s);
-      setRecent(list.offers.slice(0, 8));
+      setRecent(list.offers);
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();

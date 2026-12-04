@@ -25,6 +25,7 @@ import { submitOrder, type OrderContext } from '../server/orders.js';
 import { MockBank } from './mock-bank.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { BtfInput } from '../shared/types.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Tamper-evidence over this service's own history.
@@ -58,7 +59,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let db: Database.Database;
@@ -516,6 +517,61 @@ describe('verifying without re-reading every stored body', () => {
   });
 });
 
+// ── Routine verification from a checkpoint ───────────────────────────
+
+describe('routine verification from the last verified checkpoint', () => {
+  it('walks only what was appended since the last pass that held', async () => {
+    await history();
+    const first = verifyChain(db);
+    expect(first.valid).toBe(true);
+    expect(first.checked_from_seq).toBe(1);
+
+    // Nothing new: the routine pass starts past the end and walks nothing.
+    expect(verifyChain(db).checked_from_seq).toBe(first.count + 1);
+
+    await submitOrder(ctx, { connection: 'main', btf: BTF, payload: pain001('CHAIN-0002') });
+    const next = verifyChain(db);
+    expect(next.valid).toBe(true);
+    expect(next.checked_from_seq).toBe(first.count + 1);
+    expect(next.count).toBeGreaterThan(first.count);
+  });
+
+  it('leaves an edit before the checkpoint to the full pass — which still catches it', async () => {
+    await history();
+    expect(verifyChain(db).valid).toBe(true);
+    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+
+    // The routine pass vouches only for what it walked, and says from where.
+    const routine = verifyChain(db);
+    expect(routine.valid).toBe(true);
+    expect(routine.checked_from_seq).toBeGreaterThan(1);
+
+    const full = verifyChain(db, { full: true });
+    expect(full.valid).toBe(false);
+    expect(full.broken_kind).toBe('content');
+    expect(full.checked_from_seq).toBe(1);
+    // And once anything failed, no routine pass may skip past it again.
+    expect(verifyChain(db).valid).toBe(false);
+  });
+
+  it('catches the checkpoint link itself being rewritten', async () => {
+    await history();
+    expect(verifyChain(db).valid).toBe(true);
+    db.prepare("UPDATE event_chain SET hash = 'forged' WHERE seq = (SELECT MAX(seq) FROM event_chain)").run();
+    const verdict = verifyChain(db);
+    expect(verdict.valid).toBe(false);
+    expect(verdict.broken_kind).toBe('link');
+  });
+
+  it('does not let a links-only pass move the checkpoint', async () => {
+    await history();
+    expect(verifyChain(db, { content: false }).valid).toBe(true);
+    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    // No content-checked pass has held yet, so the routine one walks it all.
+    expect(verifyChain(db).broken_kind).toBe('content');
+  });
+});
+
 // ── Over HTTP ─────────────────────────────────────────────────────────
 
 describe('asking the service whether its own history holds', () => {
@@ -567,6 +623,19 @@ describe('asking the service whether its own history holds', () => {
       .set('Authorization', `Bearer ${session}`)
       .expect(200);
     expect(quick.body.content_checked).toBe(false);
+  });
+
+  it('re-verifies everything on ?full=1, at most once a minute', async () => {
+    await history();
+    await request(app).get('/api/audit/chain').set('Authorization', `Bearer ${session}`).expect(200);
+    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+
+    const full = await request(app).get('/api/audit/chain?full=1').set('Authorization', `Bearer ${session}`).expect(200);
+    expect(full.body.valid).toBe(false);
+    expect(full.body.checked_from_seq).toBe(1);
+
+    const again = await request(app).get('/api/audit/chain?full=1').set('Authorization', `Bearer ${session}`).expect(429);
+    expect(Number(again.headers['retry-after'])).toBeGreaterThan(0);
   });
 
   it('is admin-only — a module may pay, not audit', async () => {

@@ -7,10 +7,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -19,6 +23,7 @@ import { toCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { validateRecord } from './validate.js';
+import { pageOr422 } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 function likeTerm(term: string): string {
@@ -29,8 +34,6 @@ interface ListQuery {
   where: string;
   params: (string | number)[];
   orderBy: string;
-  page: number;
-  pageSize: number;
 }
 
 function str(value: unknown): string | undefined {
@@ -78,15 +81,13 @@ function buildListQuery(resource: ResourceDef, query: Request['query']): ListQue
   const column = sort && sortable.has(sort) ? sort : 'id';
   const dir = str(query.dir) === 'desc' ? 'DESC' : 'ASC';
 
-  const page = Math.max(1, Number(str(query.page)) || 1);
-  const pageSize = Math.min(200, Math.max(1, Number(str(query.pageSize)) || 25));
-
   return {
     where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '',
     params,
-    orderBy: `ORDER BY "${column}" ${dir}`,
-    page,
-    pageSize,
+    // The id tiebreaker keeps pages stable: sorted by a column with ties
+    // (status, a shared city), SQLite may order the tied rows differently on
+    // each query, and a row could then appear on two pages or on none.
+    orderBy: column === 'id' ? `ORDER BY id ${dir}` : `ORDER BY "${column}" ${dir}, id ${dir}`,
   };
 }
 
@@ -140,7 +141,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -160,9 +167,11 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -242,10 +251,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -347,16 +356,21 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
   // ── Everything below requires a valid session ────────────────────────
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -394,14 +408,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const resource = findResource(req, res);
     if (!resource) return;
 
+    const page = pageOr422(req, res);
+    if (!page) return;
     const q = buildListQuery(resource, req.query);
     const { total } = db
       .prepare(`SELECT COUNT(*) AS total FROM "${resource.name}" ${q.where}`)
       .get(...q.params) as { total: number };
     const rows = db
       .prepare(`SELECT * FROM "${resource.name}" ${q.where} ${q.orderBy} LIMIT ? OFFSET ?`)
-      .all(...q.params, q.pageSize, (q.page - 1) * q.pageSize);
-    res.json({ rows, total, page: q.page, pageSize: q.pageSize });
+      .all(...q.params, page.limit, page.offset);
+    res.json({ rows, total, limit: page.limit, offset: page.offset });
   });
 
   app.get('/api/:resource/:id', (req, res) => {
@@ -482,10 +498,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       return;
     }
     const { ids } = batch;
-    const info = db
-      .prepare(`DELETE FROM "${resource.name}" WHERE id IN (${ids.map(() => '?').join(',')})`)
-      .run(...ids);
-    res.json({ ok: true, deleted: info.changes });
+    const marks = ids.map(() => '?').join(',');
+    // Which of the ids existed, read in the same transaction as the delete: one
+    // audit event per row actually removed, as a single delete records it —
+    // not one per id asked for, and not one for the whole batch.
+    const deleted = db.transaction(() => {
+      const found = db.prepare(`SELECT id FROM "${resource.name}" WHERE id IN (${marks})`).all(...ids) as { id: number }[];
+      db.prepare(`DELETE FROM "${resource.name}" WHERE id IN (${marks})`).run(...ids);
+      return found.map((r) => r.id);
+    })();
+    const actor = actorOf(res, auth);
+    for (const id of deleted) void platform.audit({ actor, action: `${resource.name}.deleted`, resource: `${resource.name}:${id}` });
+    res.json({ ok: true, deleted: deleted.length });
   });
 
   // ── Static client (production build) ─────────────────────────────────

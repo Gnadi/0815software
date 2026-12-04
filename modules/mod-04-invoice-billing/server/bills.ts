@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type {
+  BankChangeHold,
   BillLine,
   Bill,
   BillRow,
   BillStatus,
   Creditor,
+  CreditorHistoryEntry,
+  CreditorHistoryEvent,
   CreditorRow,
   PaymentConfig,
   PaymentRunDetail,
@@ -26,7 +29,6 @@ import {
   PAIN_VERSION,
   PLACEHOLDER_BIC,
   PLACEHOLDER_IBAN,
-  sepaControlSum,
   sepaText,
   validateSepaInstruction,
   type AustrianPurpose,
@@ -34,9 +36,10 @@ import {
 } from '../shared/sepa.js';
 import { buildEactRemittance } from '../shared/eact.js';
 import { finanzamtFor } from '../shared/finanzamt.js';
-import { DomainError, likeTerm, nowIso, todayIso } from './invoices.js';
+import { addDays, DomainError, likeTerm, nowIso, todayIso } from './invoices.js';
 import type { SellerConfig } from './config.js';
-import { billMatch } from './bill-match.js';
+import { billMatches } from './bill-match.js';
+import type { Page, PageResult } from './paging.js';
 
 /**
  * PAYABLES — the bills we owe, and the bank file that pays them.
@@ -101,6 +104,7 @@ export function listCreditors(db: Database.Database, search?: string): CreditorR
       ...row,
       open_cents: row.open_cents ?? 0,
       finanzamt: office === null ? null : { office: office.office, name: office.name },
+      bank_hold: bankChangeHold(db, row.id),
     };
   });
 }
@@ -131,18 +135,36 @@ export function paymentReference(bill: { remittance: string | null; reference: s
   return text.trim();
 }
 
-function toBillRow(db: Database.Database, row: BillJoinRow, today: string): BillRow {
-  const status = billStatus(row, row.payment_run_id);
-  const lines = billLines(db, row.id);
-  return {
-    ...row,
-    status,
-    overdue: status === 'open' && row.due_date < today,
-    payment_reference: paymentReference(row),
-    match: billMatch(db, row),
-    lines,
-    lines_net_cents: lines.length === 0 ? null : lines.reduce((sum, l) => sum + l.net_cents, 0),
-  };
+/** Rows with their lines and match state, bulk-loaded for all of them at once. */
+function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): BillRow[] {
+  const linesByBill = new Map<number, BillLine[]>();
+  if (rows.length > 0) {
+    const all = db
+      .prepare(
+        `SELECT bill_id, position, description, item_id, quantity, unit_code, unit_price_cents, net_cents, vat_rate
+         FROM bill_lines WHERE bill_id IN (${rows.map(() => '?').join(', ')}) ORDER BY bill_id, position`,
+      )
+      .all(...rows.map((r) => r.id)) as (BillLine & { bill_id: number })[];
+    for (const { bill_id, ...line } of all) {
+      const list = linesByBill.get(bill_id) ?? [];
+      list.push(line);
+      linesByBill.set(bill_id, list);
+    }
+  }
+  const matches = billMatches(db, rows);
+  return rows.map((row) => {
+    const status = billStatus(row, row.payment_run_id);
+    const lines = linesByBill.get(row.id) ?? [];
+    return {
+      ...row,
+      status,
+      overdue: status === 'open' && row.due_date < today,
+      payment_reference: paymentReference(row),
+      match: matches.get(row.id)!,
+      lines,
+      lines_net_cents: lines.length === 0 ? null : lines.reduce((sum, l) => sum + l.net_cents, 0),
+    };
+  });
 }
 
 const BILL_SELECT = `
@@ -162,30 +184,60 @@ export interface BillListOptions {
   overdueOnly?: boolean;
 }
 
+// `billStatus` in SQL, so the status and overdue filters run before LIMIT.
+const BILL_STATUS_SQL = `CASE WHEN b.cancelled_at IS NOT NULL THEN 'cancelled'
+                              WHEN b.paid_at IS NOT NULL THEN 'paid'
+                              WHEN live.run_id IS NULL THEN 'open' ELSE 'scheduled' END`;
+
+function billWhere(opts: BillListOptions, today: string): { where: string; params: unknown[] } {
+  const search = opts.search?.trim();
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  if (search) {
+    clauses.push("(b.reference LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')");
+    params.push(likeTerm(search), likeTerm(search));
+  }
+  if (opts.status) {
+    clauses.push(`${BILL_STATUS_SQL} = ?`);
+    params.push(opts.status);
+  }
+  if (opts.overdueOnly) {
+    clauses.push(`${BILL_STATUS_SQL} = 'open' AND b.due_date < ?`);
+    params.push(today);
+  }
+  return { where: clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '', params };
+}
+
+/** Every matching bill — for the totals and the inbox, which need them all. */
 export function listBills(
   db: Database.Database,
   opts: BillListOptions = {},
   today = todayIso(),
 ): BillRow[] {
-  const search = opts.search?.trim();
-  const rows = db
-    .prepare(
-      `${BILL_SELECT}
-       ${search ? "WHERE b.reference LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'" : ''}
-       ORDER BY b.due_date, b.id DESC`,
-    )
-    .all(...(search ? [likeTerm(search), likeTerm(search)] : [])) as BillJoinRow[];
+  const { where, params } = billWhere(opts, today);
+  const rows = db.prepare(`${BILL_SELECT} ${where} ORDER BY b.due_date, b.id DESC`).all(...params) as BillJoinRow[];
+  return toBillRows(db, rows, today);
+}
 
-  let bills = rows.map((row) => toBillRow(db, row, today));
-  if (opts.status) bills = bills.filter((b) => b.status === opts.status);
-  if (opts.overdueOnly) bills = bills.filter((b) => b.overdue);
-  return bills;
+/** One page of the bills screen, and how many bills match in all. */
+export function listBillsPage(
+  db: Database.Database,
+  opts: BillListOptions,
+  page: Page,
+  today = todayIso(),
+): PageResult<BillRow> {
+  const { where, params } = billWhere(opts, today);
+  const rows = db
+    .prepare(`${BILL_SELECT} ${where} ORDER BY b.due_date, b.id DESC LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as BillJoinRow[];
+  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${BILL_SELECT} ${where})`).get(...params) as { total: number };
+  return { rows: toBillRows(db, rows, today), total };
 }
 
 export function getBill(db: Database.Database, id: number, today = todayIso()): BillRow {
   const row = db.prepare(`${BILL_SELECT} WHERE b.id = ?`).get(id) as BillJoinRow | undefined;
   if (row === undefined) throw new DomainError(404, 'Bill not found');
-  return toBillRow(db, row, today);
+  return toBillRows(db, [row], today)[0]!;
 }
 
 // ── Creditors ─────────────────────────────────────────────────────────
@@ -196,6 +248,24 @@ export interface CreditorInput {
   bic: string | null;
   note: string | null;
 }
+
+/**
+ * How long a creditor's new bank account keeps its bills out of payment runs
+ * unless a second person confirms it.
+ *
+ * Payment redirection — "we have changed banks, please pay into…" — is the
+ * fraud a payables screen exists to stop, whether the letter comes from
+ * outside or the edit from inside. The money leaves on the next run and is
+ * gone within a day; two weeks is long enough for the real supplier to chase
+ * an invoice nobody paid, which is how such a change is usually discovered.
+ * A second person who checked the change (by phone, on a number already on
+ * file) lifts it at once.
+ */
+export const BANK_CHANGE_HOLD_DAYS = 14;
+
+/** The fields whose history is kept, and the two that move money. */
+const CREDITOR_FIELDS = ['name', 'iban', 'bic', 'note'] as const;
+const BANK_FIELDS: readonly string[] = ['iban', 'bic'];
 
 /**
  * Validate a creditor as strictly as the bank will, and normalize what it
@@ -221,40 +291,179 @@ function checkCreditor(input: CreditorInput): CreditorInput {
   return { name, iban, bic, note: input.note };
 }
 
-export function createCreditor(db: Database.Database, input: CreditorInput): number {
-  const value = checkCreditor(input);
-  const info = db
-    .prepare('INSERT INTO creditors (name, iban, bic, note, created_at) VALUES (?, ?, ?, ?, ?)')
-    .run(value.name, value.iban, value.bic, value.note, nowIso());
-  return Number(info.lastInsertRowid);
+/**
+ * Append what changed to `creditor_history`, one row per field, in the
+ * caller's transaction — so there is no stored creditor without the record of
+ * who made it so.
+ */
+function recordCreditorHistory(
+  db: Database.Database,
+  creditorId: number,
+  event: CreditorHistoryEvent,
+  before: Partial<CreditorInput>,
+  after: Partial<CreditorInput>,
+  actor: string,
+): string[] {
+  const at = nowIso();
+  const insert = db.prepare(
+    `INSERT INTO creditor_history (creditor_id, event, field, old_value, new_value, actor, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const changed: string[] = [];
+  for (const field of CREDITOR_FIELDS) {
+    if (!(field in after)) continue;
+    const old = before[field] ?? null;
+    const next = after[field] ?? null;
+    if (old === next) continue;
+    insert.run(creditorId, event, field, old, next, actor, at);
+    changed.push(field);
+  }
+  return changed;
 }
 
-export function updateCreditor(db: Database.Database, id: number, input: CreditorInput): void {
-  getCreditor(db, id);
+export function createCreditor(db: Database.Database, input: CreditorInput, actor: string): number {
   const value = checkCreditor(input);
-  db.prepare('UPDATE creditors SET name = ?, iban = ?, bic = ?, note = ? WHERE id = ?').run(
-    value.name,
-    value.iban,
-    value.bic,
-    value.note,
-    id,
-  );
+  return db.transaction((): number => {
+    const info = db
+      .prepare('INSERT INTO creditors (name, iban, bic, note, created_at) VALUES (?, ?, ?, ?, ?)')
+      .run(value.name, value.iban, value.bic, value.note, nowIso());
+    const id = Number(info.lastInsertRowid);
+    recordCreditorHistory(db, id, 'created', {}, value, actor);
+    return id;
+  })();
+}
+
+/**
+ * Change a creditor's name and note. The bank account is NOT changed here: an
+ * `iban` or `bic` that differs from the stored one is refused, because that
+ * change needs `manage` and a route of its own (`changeCreditorBankAccount`).
+ * Sending the stored values back — what a form does — is fine.
+ */
+export function updateCreditor(
+  db: Database.Database,
+  id: number,
+  input: { name: string; note: string | null; iban?: string; bic?: string | null },
+  actor: string,
+): string[] {
+  const current = getCreditor(db, id);
+  const value = checkCreditor({
+    name: input.name,
+    note: input.note,
+    iban: input.iban ?? current.iban,
+    bic: input.bic === undefined ? current.bic : input.bic,
+  });
+  const moved = BANK_FIELDS.filter((field) => value[field as 'iban' | 'bic'] !== current[field as 'iban' | 'bic']);
+  if (moved.length > 0) {
+    throw new DomainError(
+      422,
+      'The bank account is changed on its own, by someone who may manage payables',
+      moved.map((field) => ({ field, message: `use PUT /api/creditors/${id}/bank-account to change the ${field.toUpperCase()}` })),
+    );
+  }
+  return db.transaction((): string[] => {
+    db.prepare('UPDATE creditors SET name = ?, note = ? WHERE id = ?').run(value.name, value.note, id);
+    return recordCreditorHistory(db, id, 'changed', current, { name: value.name, note: value.note }, actor);
+  })();
+}
+
+/**
+ * Point a creditor's payments at another account — the change payment fraud
+ * is made of. `server/access.ts` reserves the route for `manage`; here the
+ * change is recorded, field by field, in the same transaction, and from then
+ * on `bankChangeHold` keeps the creditor's bills out of payment runs until a
+ * second person confirms or BANK_CHANGE_HOLD_DAYS pass.
+ */
+export function changeCreditorBankAccount(
+  db: Database.Database,
+  id: number,
+  input: { iban: string; bic: string | null },
+  actor: string,
+): string[] {
+  const current = getCreditor(db, id);
+  const value = checkCreditor({ name: current.name, note: current.note, iban: input.iban, bic: input.bic });
+  return db.transaction((): string[] => {
+    db.prepare('UPDATE creditors SET iban = ?, bic = ? WHERE id = ?').run(value.iban, value.bic, id);
+    return recordCreditorHistory(db, id, 'changed', current, { iban: value.iban, bic: value.bic }, actor);
+  })();
+}
+
+/**
+ * Whether the creditor's bank account changed recently enough, and without a
+ * second person's confirmation, that its bills must not be paid yet. Derived
+ * from the history at read time; nothing about the hold is stored.
+ */
+export function bankChangeHold(db: Database.Database, creditorId: number, today = todayIso()): BankChangeHold | null {
+  const change = db
+    .prepare(
+      `SELECT id, actor, at FROM creditor_history
+       WHERE creditor_id = ? AND event = 'changed' AND field IN ('iban', 'bic')
+       ORDER BY id DESC LIMIT 1`,
+    )
+    .get(creditorId) as { id: number; actor: string; at: string } | undefined;
+  if (change === undefined) return null;
+  const heldUntil = addDays(change.at.slice(0, 10), BANK_CHANGE_HOLD_DAYS);
+  if (today >= heldUntil) return null;
+  const confirmed = db
+    .prepare(
+      `SELECT 1 FROM creditor_history
+       WHERE creditor_id = ? AND event = 'confirmed' AND id > ? AND actor <> ?`,
+    )
+    .get(creditorId, change.id, change.actor);
+  if (confirmed !== undefined) return null;
+  return { changed_at: change.at, changed_by: change.actor, held_until: heldUntil };
+}
+
+/**
+ * A second person vouches for the new account, lifting the hold. Refused for
+ * the person who made the change — the point is that two people looked — and
+ * when there is nothing to confirm.
+ */
+export function confirmCreditorBankAccount(db: Database.Database, id: number, actor: string, today = todayIso()): void {
+  const current = getCreditor(db, id);
+  const hold = bankChangeHold(db, id, today);
+  if (hold === null) throw new DomainError(409, 'This bank account has no unconfirmed change');
+  if (hold.changed_by === actor) {
+    throw new DomainError(409, 'The person who changed the bank account cannot also confirm it — ask a colleague');
+  }
+  db.prepare(
+    `INSERT INTO creditor_history (creditor_id, event, field, old_value, new_value, actor, at)
+     VALUES (?, 'confirmed', 'iban', NULL, ?, ?, ?)`,
+  ).run(id, current.iban, actor, nowIso());
+}
+
+/** A creditor with what a screen needs to warn about it. */
+export function creditorDetail(db: Database.Database, id: number, today = todayIso()): Creditor & { bank_hold: BankChangeHold | null } {
+  return { ...getCreditor(db, id), bank_hold: bankChangeHold(db, id, today) };
+}
+
+/** Every change ever made to a creditor, newest first. Append-only. */
+export function creditorHistory(db: Database.Database, id: number): CreditorHistoryEntry[] {
+  getCreditor(db, id);
+  return db
+    .prepare('SELECT * FROM creditor_history WHERE creditor_id = ? ORDER BY id DESC')
+    .all(id) as CreditorHistoryEntry[];
 }
 
 /**
  * Delete a creditor, but only one nothing points at. A creditor with bills is
  * part of the payment history — the run items keep their own frozen copy of
- * the name and IBAN, but the bills would lose theirs.
+ * the name and IBAN, but the bills would lose theirs. Its history stays.
  */
-export function deleteCreditor(db: Database.Database, id: number): void {
-  getCreditor(db, id);
+export function deleteCreditor(db: Database.Database, id: number, actor: string): void {
+  const current = getCreditor(db, id);
   const { count } = db.prepare('SELECT COUNT(*) AS count FROM bills WHERE creditor_id = ?').get(id) as {
     count: number;
   };
   if (count > 0) {
     throw new DomainError(409, `This creditor has ${count} bill(s) — they would lose their payee`);
   }
-  db.prepare('DELETE FROM creditors WHERE id = ?').run(id);
+  db.transaction(() => {
+    db.prepare(
+      `INSERT INTO creditor_history (creditor_id, event, field, old_value, new_value, actor, at)
+       VALUES (?, 'deleted', 'name', ?, NULL, ?, ?)`,
+    ).run(id, current.name, actor, nowIso());
+    db.prepare('DELETE FROM creditors WHERE id = ?').run(id);
+  })();
 }
 
 // ── Bills ─────────────────────────────────────────────────────────────
@@ -625,6 +834,22 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
         .join(', ')}`,
     );
   }
+  // A creditor whose account was just changed is not paid until a second
+  // person confirms it — or the hold runs out (bankChangeHold). Refused, not
+  // skipped: a run silently shorter than the selection is a supplier nobody
+  // paid and nobody noticed.
+  const redirected = bills.filter((b) => bankChangeHold(db, b.creditor_id, today) !== null);
+  if (redirected.length > 0) {
+    throw new DomainError(
+      409,
+      `New bank account not yet confirmed — ${redirected
+        .map((b) => {
+          const hold = bankChangeHold(db, b.creditor_id, today)!;
+          return `${b.reference} (${b.creditor_name}): changed by ${hold.changed_by} on ${hold.changed_at.slice(0, 10)}, held until ${hold.held_until}`;
+        })
+        .join('; ')}. A second person confirms it on the creditor.`,
+    );
+  }
   if (input.matchRequired) {
     const held = bills.filter((b) => b.match.state === 'held' || b.match.state === 'not_checked');
     if (held.length > 0) {
@@ -747,10 +972,12 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
   })();
 }
 
-function runRow(db: Database.Database, row: RunStoredRow): PaymentRunRow {
-  const totals = db
-    .prepare('SELECT COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS total FROM payment_run_items WHERE run_id = ?')
-    .get(row.id) as { count: number; total: number };
+function runRow(db: Database.Database, row: RunStoredRow, known?: { count: number; total: number }): PaymentRunRow {
+  const totals =
+    known ??
+    (db
+      .prepare('SELECT COUNT(*) AS count, COALESCE(SUM(amount_cents), 0) AS total FROM payment_run_items WHERE run_id = ?')
+      .get(row.id) as { count: number; total: number });
   return {
     id: row.id,
     message_id: row.message_id,
@@ -776,9 +1003,22 @@ function runRow(db: Database.Database, row: RunStoredRow): PaymentRunRow {
   };
 }
 
+/**
+ * Every run, unpaged: a run is one deliberate act by a person — a few a month —
+ * so the list stays short where bills and invoices grow. The counts come in
+ * the same query rather than one more per run.
+ */
 export function listPaymentRuns(db: Database.Database): PaymentRunRow[] {
-  const rows = db.prepare('SELECT * FROM payment_runs ORDER BY id DESC').all() as RunStoredRow[];
-  return rows.map((row) => runRow(db, row));
+  const rows = db
+    .prepare(
+      `SELECT r.*, COALESCE(t.count, 0) AS item_count_, COALESCE(t.total, 0) AS total_cents_
+       FROM payment_runs r
+       LEFT JOIN (SELECT run_id, COUNT(*) AS count, SUM(amount_cents) AS total FROM payment_run_items GROUP BY run_id) t
+         ON t.run_id = r.id
+       ORDER BY r.id DESC`,
+    )
+    .all() as (RunStoredRow & { item_count_: number; total_cents_: number })[];
+  return rows.map((row) => runRow(db, row, { count: row.item_count_, total: row.total_cents_ }));
 }
 
 function getRun(db: Database.Database, id: number): RunStoredRow {
@@ -1008,16 +1248,19 @@ export function payablesSummary(
   db: Database.Database,
   today = todayIso(),
 ): { open_count: number; open_cents: number; overdue_count: number; overdue_cents: number; scheduled_count: number; scheduled_cents: number } {
-  const bills = listBills(db, {}, today);
-  const open = bills.filter((b) => b.status === 'open');
-  const overdue = open.filter((b) => b.overdue);
-  const scheduled = bills.filter((b) => b.status === 'scheduled');
-  return {
-    open_count: open.length,
-    open_cents: sepaControlSum(open),
-    overdue_count: overdue.length,
-    overdue_cents: sepaControlSum(overdue),
-    scheduled_count: scheduled.length,
-    scheduled_cents: sepaControlSum(scheduled),
-  };
+  // One aggregate over the same status the list derives: the screen shows the
+  // totals beside a single page, so they cannot come from adding up the page.
+  return db
+    .prepare(
+      `SELECT
+         COALESCE(SUM(status = 'open'), 0)                                  AS open_count,
+         COALESCE(SUM(CASE WHEN status = 'open' THEN amount_cents END), 0)  AS open_cents,
+         COALESCE(SUM(status = 'open' AND due_date < @today), 0)            AS overdue_count,
+         COALESCE(SUM(CASE WHEN status = 'open' AND due_date < @today THEN amount_cents END), 0) AS overdue_cents,
+         COALESCE(SUM(status = 'scheduled'), 0)                             AS scheduled_count,
+         COALESCE(SUM(CASE WHEN status = 'scheduled' THEN amount_cents END), 0) AS scheduled_cents
+       FROM (SELECT ${BILL_STATUS_SQL} AS status, b.amount_cents, b.due_date
+             FROM bills b LEFT JOIN payment_run_items live ON live.bill_id = b.id AND live.active = 1)`,
+    )
+    .get({ today }) as ReturnType<typeof payablesSummary>;
 }

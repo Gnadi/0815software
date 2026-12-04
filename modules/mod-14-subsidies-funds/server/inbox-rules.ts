@@ -3,6 +3,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { mayAct } from './inbox.js';
+import { businessDate } from './business-date.js';
 
 /**
  * Deadlines in subsidies and funds — who must know, and when
@@ -18,13 +19,31 @@ import { mayAct } from './inbox.js';
  */
 
 const DAY = 86_400_000;
-const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+/**
+ * The business date `days` after the instant `ms`. Counted on the office's
+ * calendar, not UTC's: until 01:00/02:00 the UTC day is still yesterday, and
+ * a deadline that passed at midnight was not yet reported as passed.
+ */
+const day = (ms: number, days = 0) => {
+  const today = businessDate(new Date(ms));
+  return days === 0 ? today : new Date(Date.parse(`${today}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
+};
 
-function ownerOf(db: Database.Database, applicationId: number): string | null {
-  const row = db
-    .prepare("SELECT actor FROM application_events WHERE application_id = ? AND type = 'created' ORDER BY id LIMIT 1")
-    .get(applicationId) as { actor: string } | undefined;
-  return row?.actor.toLowerCase() ?? null;
+/**
+ * Who opened each application (its first 'created' event), lower-cased —
+ * one grouped query for every deadline in the window, not one per item.
+ */
+function ownersOf(db: Database.Database, applicationIds: number[]): Map<number, string> {
+  const owners = new Map<number, string>();
+  if (applicationIds.length === 0) return owners;
+  const rows = db
+    .prepare(
+      `SELECT e.application_id, e.actor FROM application_events e
+        WHERE e.id IN (SELECT MIN(id) FROM application_events WHERE type = 'created' AND application_id IN (${applicationIds.map(() => '?').join(',')}) GROUP BY application_id)`,
+    )
+    .all(...applicationIds) as { application_id: number; actor: string }[];
+  for (const r of rows) owners.set(r.application_id, r.actor.toLowerCase());
+  return owners;
 }
 
 interface Due {
@@ -56,8 +75,10 @@ function deadlines(db: Database.Database, upTo: string): Due[] {
 
 export function collectInbox(db: Database.Database, person: string, level: AccessLevel, nowMs = Date.now()): { count: number; items: InboxItem[] } {
   const today = day(nowMs);
-  const items = deadlines(db, day(nowMs + 14 * DAY))
-    .filter((d) => ownerOf(db, d.application_id) === person || (mayAct(level, 'manage') && d.due < today))
+  const due = deadlines(db, day(nowMs, 14));
+  const owners = ownersOf(db, [...new Set(due.map((d) => d.application_id))]);
+  const items = due
+    .filter((d) => owners.get(d.application_id) === person || (mayAct(level, 'manage') && d.due < today))
     .map<InboxItem>((d) => ({
       id: `${d.kind}-${d.id}`,
       kind: 'deadline',
@@ -72,10 +93,12 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
 
 export function watchSubsidies(db: Database.Database, people: People, nowMs: number): void {
   const today = day(nowMs);
-  const in14 = day(nowMs + 14 * DAY);
-  const in3 = day(nowMs + 3 * DAY);
-  for (const d of deadlines(db, in14)) {
-    const owner = ownerOf(db, d.application_id);
+  const in14 = day(nowMs, 14);
+  const in3 = day(nowMs, 3);
+  const due = deadlines(db, in14);
+  const owners = ownersOf(db, [...new Set(due.map((d) => d.application_id))]);
+  for (const d of due) {
+    const owner = owners.get(d.application_id) ?? null;
     const what = d.kind === 'obligation' ? 'A funding obligation' : 'A funding programme deadline';
     const detail = `${d.ref} · ${d.title} · ${d.due}`;
     const href = `/applications/${d.application_id}`;

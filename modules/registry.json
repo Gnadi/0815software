@@ -11,9 +11,14 @@
       "urlEnv": "IDENTITY_URL",
       "tickDriven": false,
       "secrets": [
-        "SESSION_SECRET",
-        "SERVICE_TOKEN"
-      ]
+        "SESSION_SECRET"
+      ],
+      "callsModules": false,
+      "grants": {
+        "ps-03-notification-hub": [
+          "events"
+        ]
+      }
     },
     {
       "id": "ps-02-workflow-engine",
@@ -25,9 +30,9 @@
       "tickDriven": true,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": true
     },
     {
       "id": "ps-03-notification-hub",
@@ -40,9 +45,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "VAPID_PRIVATE_KEY"
-      ]
+      ],
+      "callsModules": true
     },
     {
       "id": "ps-04-ai-platform",
@@ -54,9 +59,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-05-integration-hub",
@@ -69,10 +74,10 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "WEBHOOK_SECRET",
         "INTEGRATION_ENCRYPTION_KEY"
-      ]
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-06-file-storage",
@@ -85,9 +90,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "SIGNING_SECRET"
-      ]
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-07-audit-log",
@@ -99,9 +104,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-08-payments",
@@ -114,9 +119,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "WEBHOOK_SECRET"
-      ]
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-09-search",
@@ -128,9 +133,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-10-number",
@@ -142,9 +147,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-11-customers",
@@ -156,9 +161,9 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD",
-        "SERVICE_TOKEN"
-      ]
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false
     },
     {
       "id": "ps-12-banking",
@@ -171,9 +176,9 @@
       "secrets": [
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
-        "SERVICE_TOKEN",
         "EBICS_KEY_SECRET"
-      ]
+      ],
+      "callsModules": false
     }
   ],
   "modules": [
@@ -189,6 +194,11 @@
         "required": [],
         "optional": [
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "env": {
@@ -224,10 +234,20 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -259,10 +279,24 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -298,6 +332,41 @@
           "ps-10-number",
           "ps-11-customers",
           "ps-12-banking"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-04-ai-platform": [
+          "extract"
+        ],
+        "ps-06-file-storage": [
+          "objects:invoices"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-08-payments": [
+          "intents",
+          "intents:confirm"
+        ],
+        "ps-10-number": [
+          "next"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write",
+          "self"
+        ],
+        "ps-12-banking": [
+          "orders",
+          "statements"
         ]
       },
       "peers": {
@@ -346,7 +415,9 @@
           "SELLER_REGISTRATION",
           "SELLER_STREET",
           "SELLER_TAX_NUMBER",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -377,10 +448,21 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "BUSINESS_TIMEZONE",
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -413,10 +495,30 @@
           "ps-11-customers"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "BUSINESS_TIMEZONE",
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -452,7 +554,19 @@
         "required": [],
         "optional": [
           "ps-03-notification-hub",
+          "ps-07-audit-log",
           "ps-08-payments"
+        ]
+      },
+      "grants": {
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-08-payments": [
+          "intents"
         ]
       },
       "env": {
@@ -490,13 +604,27 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
           "EXPORTS_DIR",
           "SCHEDULER_TICK_SECONDS",
           "SHELL_ORIGIN",
-          "SOURCE_VIEWS_ONLY"
+          "SOURCE_VIEWS_ONLY",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -527,6 +655,20 @@
           "ps-06-file-storage",
           "ps-07-audit-log",
           "ps-09-search"
+        ]
+      },
+      "grants": {
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-06-file-storage": [
+          "objects:documents"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-09-search": [
+          "index"
         ]
       },
       "env": {
@@ -565,10 +707,29 @@
           "ps-11-customers"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "BUSINESS_TIMEZONE",
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -600,11 +761,27 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "REMINDER_TICK_SECONDS",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -647,13 +824,37 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-04-ai-platform": [
+          "chat"
+        ],
+        "ps-05-integration-hub": [
+          "mail"
+        ],
+        "ps-06-file-storage": [
+          "objects:mod-12-attachments"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
           "NOTIFICATION_ACK_CHANNEL",
           "SHELL_ORIGIN",
           "ATTACHMENT_MAX_BYTES",
-          "ATTACHMENTS_PER_MESSAGE"
+          "ATTACHMENTS_PER_MESSAGE",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -687,6 +888,24 @@
           "ps-11-customers"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties",
+          "parties:write",
+          "self"
+        ]
+      },
       "env": {
         "required": [
           "SELLER_NAME",
@@ -695,8 +914,11 @@
           "SELLER_EMAIL"
         ],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "SELLER_REFRESH_MS",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -736,10 +958,26 @@
           "ps-07-audit-log"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events",
+          "send"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "BUSINESS_TIMEZONE",
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -770,6 +1008,21 @@
           "ps-03-notification-hub",
           "ps-07-audit-log",
           "ps-11-customers"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "people",
+          "settings"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "parties"
         ]
       },
       "peers": {
@@ -854,7 +1107,9 @@
       "env": {
         "required": [],
         "optional": [
-          "PEER_TIMEOUT_MS"
+          "PEER_TIMEOUT_MS",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -884,6 +1139,18 @@
           "ps-01-identity",
           "ps-03-notification-hub",
           "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "people",
+          "settings"
+        ],
+        "ps-07-audit-log": [
+          "events"
         ]
       },
       "peers": {
@@ -974,7 +1241,9 @@
         "required": [],
         "optional": [
           "PUBLIC_BASE_URL",
-          "PEER_TIMEOUT_MS"
+          "PEER_TIMEOUT_MS",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -1007,14 +1276,32 @@
           "ps-11-customers"
         ]
       },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ],
+        "ps-11-customers": [
+          "self"
+        ]
+      },
       "env": {
         "required": [],
         "optional": [
+          "BUSINESS_TIMEZONE",
           "SELLER_ADDRESS",
           "SELLER_NAME",
           "SELLER_REFRESH_MS",
           "SELLER_VAT_ID",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",

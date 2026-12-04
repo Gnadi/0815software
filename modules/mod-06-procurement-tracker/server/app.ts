@@ -8,13 +8,18 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { exportOrderedPos } from './csv.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
@@ -38,6 +43,7 @@ import {
   DomainError,
   getSupplier,
   listPos,
+  listPosPage,
   markOrdered,
   nowIso,
   poDetail,
@@ -55,7 +61,7 @@ import {
   createRfq,
   deleteRfq,
   inviteSupplier,
-  listRfqs,
+  listRfqsPage,
   rfqDetail,
   updateRfq,
   upsertQuote,
@@ -66,6 +72,7 @@ import { likeTerm } from './purchase-orders.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
+import { businessDate } from './business-date.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
 
@@ -195,17 +202,18 @@ function validatePo(input: Record<string, unknown>): PoInput {
   return { supplierId, note, lines };
 }
 
-function validateDecision(input: Record<string, unknown>): { tier: number; approver: string; note: string | null } {
+/**
+ * A tier decision. The approver is whoever is signed in — an `approver` in
+ * the body (older clients still send one) is ignored, because a typed name
+ * let anyone at `manage` sign off as somebody else.
+ */
+function validateDecision(input: Record<string, unknown>): { tier: number; note: string | null } {
   const errors: FieldError[] = [];
   const tier = Number(input.tier);
   if (!Number.isInteger(tier) || tier <= 0) errors.push({ field: 'tier', message: 'tier must be a positive integer' });
-  const approver = typeof input.approver === 'string' ? input.approver.trim() : '';
-  if (approver === '' || approver.length > 120) {
-    errors.push({ field: 'approver', message: 'Approver name is required (max 120 characters)' });
-  }
   const note = optText(input.note, 'note', errors, 300);
   if (errors.length > 0) fail(errors);
-  return { tier, approver, note };
+  return { tier, note };
 }
 
 export interface AppOptions {
@@ -219,7 +227,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -239,9 +253,11 @@ export interface AppOptions {
   loginMode?: LoginMode;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -315,10 +331,10 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -398,7 +414,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
@@ -435,10 +451,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(matchVerdict(db, poNumber, invoiced, lines));
   });
 
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -534,12 +555,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (rawStatus && !(RFQ_STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${RFQ_STATUSES.join(', ')}` }]);
     }
-    res.json({
-      rfqs: listRfqs(db, {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listRfqsPage(
+      db,
+      {
         status: rawStatus as RfqStatus | undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+      },
+      page,
+    );
+    res.json({ rfqs: rows, total, ...page });
   });
 
   app.post('/api/rfqs', (req, res) => {
@@ -604,12 +630,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (rawStatus && !(PO_STATUSES as readonly string[]).includes(rawStatus)) {
       fail([{ field: 'status', message: `status must be one of: ${PO_STATUSES.join(', ')}` }]);
     }
-    res.json({
-      pos: listPos(db, {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listPosPage(
+      db,
+      {
         status: rawStatus as PoStatus | undefined,
         search: typeof req.query.search === 'string' ? req.query.search : undefined,
-      }),
-    });
+      },
+      page,
+    );
+    res.json({ pos: rows, total, ...page });
   });
 
   app.post('/api/pos', (req, res) => {
@@ -643,12 +674,19 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/pos/:id/approvals', (req, res) => {
-    approvePo(db, Number(req.params.id), validateDecision(body(req)));
+    const decision = validateDecision(body(req));
+    const actor = actorOf(res, auth);
+    // The shared local admin is exempt from four eyes (DecisionInput).
+    approvePo(db, Number(req.params.id), { ...decision, approver: actor, separationOfDuties: actor !== auth.username });
+    void platform.audit({ actor, action: 'po.approved', resource: `po:${req.params.id}`, metadata: { tier: decision.tier } });
     res.status(201).json(poDetail(db, Number(req.params.id)));
   });
 
   app.post('/api/pos/:id/reject', (req, res) => {
-    rejectPo(db, Number(req.params.id), validateDecision(body(req)));
+    const decision = validateDecision(body(req));
+    const actor = actorOf(res, auth);
+    rejectPo(db, Number(req.params.id), { ...decision, approver: actor });
+    void platform.audit({ actor, action: 'po.rejected', resource: `po:${req.params.id}`, metadata: { tier: decision.tier } });
     res.json(poDetail(db, Number(req.params.id)));
   });
 
@@ -696,7 +734,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const kind = input.kind === undefined ? 'receipt' : input.kind;
     if (kind !== 'receipt' && kind !== 'correction') errors.push({ field: 'kind', message: 'kind is receipt or correction' });
-    const receivedOn = optDate(input.received_on, 'received_on', errors) ?? new Date().toISOString().slice(0, 10);
+    // Today in the business time zone: the UTC day is still yesterday until 01:00/02:00.
+    const receivedOn = optDate(input.received_on, 'received_on', errors) ?? businessDate();
     const note = optText(input.note, 'note', errors, 300);
     const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
     const lines = raw.map((line, i) => {
@@ -759,6 +798,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
         columns: p.columns.map((c) => ({ header: c.header, field: c.field, money: c.money, date: c.date })),
       })),
     });
+  });
+
+  // What the next export holds, counted over every ordered PO — the PO list
+  // is paged, so the export screen cannot add it up from a page.
+  app.get('/api/export/summary', (_req, res) => {
+    const ordered = listPos(db, { status: 'ordered' });
+    res.json({ count: ordered.length, total_cents: ordered.reduce((sum, po) => sum + po.total_cents, 0) });
   });
 
   app.get('/api/export/pos.csv', (req, res) => {

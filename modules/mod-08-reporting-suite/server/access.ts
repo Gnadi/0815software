@@ -23,6 +23,11 @@ export const MODULE_SLUG = 'reporting-suite';
 export const ACCESS_RULES: readonly AccessRule[] = [
   // Signing out is never refused, whatever the level.
   { method: 'POST', path: '/api/logout', access: 'view' },
+  // Nor is signing yourself out everywhere (auth.ts: sessionRoutes). Seeing
+  // who is signed in, and ending someone else's sessions, is for managers.
+  { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
+  { method: 'GET', path: '/api/sessions', access: 'manage' },
+  { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
   // A report is hand-written SQL against the source database.
   { method: 'POST', path: '/api/reports', access: 'manage' },
   // Changes that SQL.
@@ -37,6 +42,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/reports/:id/pivot', access: 'view' },
   // Renders a chart of a saved report; reads only.
   { method: 'POST', path: '/api/reports/:id/chart-preview', access: 'view' },
+  // A GET, but it hands out a URL that shows the chart to anyone, with no
+  // session and no expiry — publishing, not reading.
+  { method: 'GET', path: '/api/charts/:id/embed', access: 'edit' },
   // The time zone every relative date and every schedule is read in.
   { method: 'PUT', path: '/api/settings', access: 'manage' },
   // A threshold on a figure is the person's own — any level that may read the

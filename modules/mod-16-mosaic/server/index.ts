@@ -6,7 +6,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { createPeerClient } from './peers.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { CATALOGUE } from '../shared/catalogue.js';
@@ -15,6 +15,8 @@ const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
+  { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -29,7 +31,7 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 const platform = buildPlatform(config.platform);
 const peers = createPeerClient({
   peers: config.peers,
-  serviceToken: config.platform.serviceToken,
+  serviceToken: config.peerToken,
   timeoutMs: config.peerTimeoutMs,
 });
 
@@ -40,7 +42,7 @@ const app = createApp({
   peers,
   staticDir,
   platform,
-  verifyLogin: buildLoginVerifier(config.sso),
+  verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   // Derived from the same two fields the verifier switches on, so the login
   // form's hint, the board's shared-account notice and what actually happens at
   // sign-in cannot drift apart. Half-configured counts as unconfigured — the
@@ -68,8 +70,8 @@ app.listen(config.port, () => {
     console.log(`[mod-16] ${tileable.length} module(s) tileable: ${tileable.map((e) => e.label).join(', ')}`);
   }
 
-  if (!config.platform.serviceToken) {
-    console.warn('[mod-16] WARNING: PLATFORM_SERVICE_TOKEN is unset — no module will mint a session, so every pane will fail');
+  if (!config.peerToken) {
+    console.warn('[mod-16] WARNING: PEER_TOKEN is unset — no module will mint a session, so every pane will fail');
   }
   const noPublic = configured.filter((entry) => entry.embeddable && config.peers[entry.id]!.publicUrl === null);
   if (noPublic.length > 0) {

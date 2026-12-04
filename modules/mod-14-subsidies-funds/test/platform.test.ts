@@ -31,6 +31,33 @@ describe('PS-07 audit integration', () => {
     await new Promise((r) => setImmediate(r));
     expect(events.map((e) => e.action)).toContain('application.transitioned');
   });
+  it('names the person on program, application, tranche and obligation writes', async () => {
+    const events: AuditInfo[] = [];
+    const app = appWith({ ...noopPlatform, async audit(info) { events.push(info); } });
+    const c = await cookie(app);
+    const post = (path: string, body: object = {}) => request(app).post(path).set('Cookie', c).send(body);
+    const prog = await post('/api/programs', program).expect(201);
+    await request(app).put(`/api/programs/${prog.body.id}`).set('Cookie', c).send({ ...program, name: 'Digital Jetzt II' }).expect(200);
+    const appn = await post('/api/applications', application(prog.body.id)).expect(201);
+    const id = appn.body.id as number;
+    await request(app).put(`/api/applications/${id}`).set('Cookie', c).send({ ...application(prog.body.id), title: 'ERP II' }).expect(200);
+    for (const to of ['submitted', 'under_review']) await post(`/api/applications/${id}/transition`, { to }).expect(200);
+    await post(`/api/applications/${id}/transition`, { to: 'approved', approved_amount_cents: 1_000_00 }).expect(200);
+    await post(`/api/applications/${id}/tranches`, { disbursed_on: '2026-07-01', amount_cents: 500_00 }).expect(200);
+    const withDuty = await post(`/api/applications/${id}/obligations`, { title: 'Report', due_date: '2026-12-01' }).expect(200);
+    await post(`/api/obligations/${withDuty.body.obligations[0].id}/toggle`).expect(200);
+    const draft = await post('/api/applications', application(prog.body.id)).expect(201);
+    await request(app).delete(`/api/applications/${draft.body.id}`).set('Cookie', c).expect(200);
+    const spare = await post('/api/programs', { ...program, name: 'Spare' }).expect(201);
+    await request(app).delete(`/api/programs/${spare.body.id}`).set('Cookie', c).expect(200);
+    await new Promise((r) => setImmediate(r));
+    expect(events.map((e) => e.action).filter((a) => a !== 'application.transitioned')).toEqual([
+      'program.created', 'program.updated', 'application.created', 'application.updated',
+      'tranche.recorded', 'obligation.added', 'obligation.toggled',
+      'application.created', 'application.deleted', 'program.created', 'program.deleted',
+    ]);
+    expect(new Set(events.map((e) => e.actor))).toEqual(new Set(['admin']));
+  });
   it('is a no-op when unconfigured (standalone)', async () => {
     expect(buildPlatform({})).toBe(noopPlatform);
     const app = createApp({ db, auth });
@@ -66,7 +93,7 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test' }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 

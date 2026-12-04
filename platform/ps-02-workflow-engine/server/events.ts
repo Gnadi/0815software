@@ -135,11 +135,11 @@ interface TriggerRow {
 }
 
 /**
- * Ingest an external event: start an instance for every enabled trigger whose
- * type is in `matchTypes` and whose configured event name matches, and enqueue
- * a delivery for every webhook subscribed to that event type. `/api/events`
- * matches `event` triggers; the inbound hook receiver additionally matches
- * `webhook` triggers.
+ * Ingest an external event: start an instance for every enabled `event`
+ * trigger whose configured event name matches, and enqueue a delivery for
+ * every webhook subscribed to that event type. `webhook` triggers are never
+ * matched here: each is reached only through its own hook secret
+ * (server/hooks.ts).
  */
 export function ingestEvent(
   db: Database.Database,
@@ -147,18 +147,15 @@ export function ingestEvent(
     type: string;
     payload?: Record<string, unknown>;
     idempotencyKey?: string | null;
-    matchTypes?: readonly ('event' | 'webhook')[];
     now?: number;
   },
 ): IngestResult {
   const now = opts.now ?? Date.now();
   const payload = opts.payload ?? {};
   const idempotencyKey = opts.idempotencyKey ?? null;
-  const matchTypes = opts.matchTypes ?? ['event'];
-  const placeholders = matchTypes.map(() => '?').join(', ');
   const triggers = db
-    .prepare(`SELECT * FROM triggers WHERE type IN (${placeholders}) AND enabled = 1`)
-    .all(...matchTypes) as TriggerRow[];
+    .prepare("SELECT * FROM triggers WHERE type = 'event' AND enabled = 1")
+    .all() as TriggerRow[];
 
   // One event is one unit of work: either every matching trigger starts and
   // every webhook is enqueued, or nothing is. Without the transaction, a

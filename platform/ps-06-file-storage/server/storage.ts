@@ -97,12 +97,25 @@ export function getObject(db: Database.Database, bucket: string, key: string): {
   return { info: mapInfo(row), content: row.content };
 }
 
-export function listObjects(db: Database.Database, bucket: string): ObjectInfo[] {
+/**
+ * One page of a bucket's objects, by key — a bucket holds every file a module
+ * ever stored, so listing it whole grows without bound. The key is unique
+ * within a bucket, which makes it a stable order on its own.
+ */
+export function listObjects(
+  db: Database.Database,
+  bucket: string,
+  page: { limit: number; offset: number },
+): { objects: ObjectInfo[]; total: number } {
   requireBucket(db, bucket);
   const rows = db
-    .prepare('SELECT bucket, key, content_type, size, sha256, metadata, created_at, updated_at FROM objects WHERE bucket = ? ORDER BY key')
-    .all(bucket) as Omit<ObjectRow, 'content'>[];
-  return rows.map(mapInfo);
+    .prepare(
+      `SELECT bucket, key, content_type, size, sha256, metadata, created_at, updated_at
+         FROM objects WHERE bucket = ? ORDER BY key LIMIT ? OFFSET ?`,
+    )
+    .all(bucket, page.limit, page.offset) as Omit<ObjectRow, 'content'>[];
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM objects WHERE bucket = ?').get(bucket) as { n: number };
+  return { objects: rows.map(mapInfo), total: n };
 }
 
 export function deleteObject(db: Database.Database, bucket: string, key: string): boolean {

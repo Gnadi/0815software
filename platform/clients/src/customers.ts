@@ -1,4 +1,5 @@
 import { BaseClient } from './http.js';
+import type { PageInfo, PageQuery } from './types.js';
 
 /**
  * `customer` is someone you sell to, `supplier` someone you buy from — separate
@@ -91,9 +92,10 @@ export class CustomersClient extends BaseClient {
     return this.apiGet(`/api/parties/${encodeURIComponent(String(id))}`);
   }
 
-  list(filter?: { q?: string; kind?: PartyKind; include_archived?: boolean; limit?: number }): Promise<{
-    parties: Party[];
-  }> {
+  /** One page of parties by name; `total` counts every match. */
+  list(
+    filter?: { q?: string; kind?: PartyKind; include_archived?: boolean } & PageQuery,
+  ): Promise<{ parties: Party[] } & PageInfo> {
     const qs = new URLSearchParams();
     for (const [key, value] of Object.entries(filter ?? {})) {
       if (value !== undefined) qs.set(key, String(value));

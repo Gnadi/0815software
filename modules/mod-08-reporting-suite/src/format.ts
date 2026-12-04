@@ -20,3 +20,13 @@ export function ts(iso: string | null): string {
   if (!iso) return '—';
   return iso.replace('T', ' ').slice(0, 19).replace('Z', '');
 }
+
+/**
+ * Today on the viewer's own calendar, "YYYY-MM-DD" — what a fixed-date field
+ * starts at. Never `toISOString()`, the UTC day: at 00:30 in Vienna that is
+ * still yesterday.
+ */
+export function localToday(now: Date = new Date()): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}

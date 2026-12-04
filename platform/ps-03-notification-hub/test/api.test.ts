@@ -7,6 +7,7 @@ import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { FetchLike } from '../server/providers/index.js';
 import { MAX_ATTEMPTS } from '../server/retry.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -14,7 +15,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let app: Express;
@@ -104,7 +105,7 @@ describe('send + queue', () => {
     const t = await token();
     await makeChannel(t, { type: 'email', name: 'mail', provider: 'console' });
     expect((await request(app).post('/api/send').send({ channel: 'mail', to: 'x', body: 'B' })).status).toBe(401);
-    expect((await request(app).post('/api/send').set({ 'X-Service-Token': 'no' }).send({ channel: 'mail', to: 'x', body: 'B' })).status).toBe(403);
+    expect((await request(app).post('/api/send').set({ 'X-Service-Token': 'no' }).send({ channel: 'mail', to: 'x', body: 'B' })).status).toBe(401);
   });
 
   it('dedupes by idempotency key', async () => {

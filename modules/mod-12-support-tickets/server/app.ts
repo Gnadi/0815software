@@ -13,25 +13,26 @@ import {
   accessOf,
   actorOf,
   checkCredentials,
-  checkIntakeSecret,
   clearedCookie,
-  createToken,
-  INTAKE_HEADER,
-  lookupToken,
   requireAuth,
   sessionCookie,
-  verifyLookupToken,
-  type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
+import { checkIntakeSecret, INTAKE_HEADER, lookupToken, verifyLookupToken, type HelpdeskAuthConfig } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
+import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { SLA_POLICIES } from './sla-config.js';
 import { TRANSITIONS } from './status-config.js';
 import { DEFAULT_ATTACHMENT_LIMITS, parseUploads, readAttachment, type AttachmentLimits } from './attachments.js';
 import { createCanned, deleteCanned, getCanned, listCanned, renderTemplate, updateCanned } from './canned.js';
 import { rateTicket, rateableResolution } from './csat.js';
-import { createMailboxPoller } from './mailbox.js';
+import { appendMailReply, createMailboxPoller } from './mailbox.js';
 import { currentPolicy, policyVersions, readSettings, savePolicy, settingsStamp, writeSettings } from './policy.js';
 import {
   addComment,
@@ -43,7 +44,7 @@ import {
   DomainError,
   eventsOf,
   listAgents,
-  listTickets,
+  listTicketsPage,
   nowIso,
   openTicketByRef,
   publicView,
@@ -139,7 +140,7 @@ export interface AppOptions {
   /** Optional transport hardening; omit it (as the tests do) to run unthrottled. */
   hardening?: HardeningConfig;
   db: Database.Database;
-  auth: AuthConfig;
+  auth: HelpdeskAuthConfig;
   /** Injectable clock — drives BOTH event timestamps and SLA "now". */
   now?: () => number;
   /** Absolute path to the built client (dist/client). Omit to serve API only. */
@@ -148,7 +149,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -172,9 +179,11 @@ export interface AppOptions {
   publicBaseUrl?: string;
 }
 
-export function createApp({ db, hardening, auth, now = Date.now, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, publicBaseUrl = 'http://localhost:3012' }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, now = Date.now, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, publicBaseUrl = 'http://localhost:3012' }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -293,8 +302,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   // Email intake: an authenticated bridge (see scripts/simulate-inbound.mjs
   // and the README) POSTs a parsed email here with the shared secret. A
-  // matching in-reply-to ref on a non-closed ticket appends a public
-  // comment (reopening it if resolved); otherwise a new ticket is opened.
+  // matching in-reply-to ref on a non-closed ticket appends the reply — public
+  // (reopening it if resolved) from the requester, an internal note from
+  // anyone else; otherwise a new ticket is opened.
   app.post('/api/intake/email', async (req, res) => {
     const verdict = checkIntakeSecret(auth, req.headers[INTAKE_HEADER]);
     if (verdict === 'missing') {
@@ -316,16 +326,11 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
     const existing = inReplyTo ? openTicketByRef(db, inReplyTo) : null;
     if (existing) {
-      const eventId = addComment(db, existing.ref, {
-        body: bodyText,
-        visibility: 'public',
-        actor: from,
-        actorType: 'requester',
-        at: stamp(),
-        attachments: files,
-      });
+      // The poller's rule: a reference alone is guessable, so only the
+      // requester's reply goes public (and reopens); anyone else's is noted.
+      const { eventId, fromRequester } = appendMailReply(db, existing, from, undefined, { body: bodyText, at: stamp(), attachments: files });
       if (files.length > 0) await mirrorFiles(existing.ref, eventId);
-      res.status(200).json({ ref: existing.ref, action: 'appended' });
+      res.status(200).json({ ref: existing.ref, action: fromRequester ? 'appended' : 'noted' });
       return;
     }
     const ref = createTicket(db, {
@@ -465,10 +470,10 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, agent: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -552,15 +557,20 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -687,18 +697,20 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     if (rawAssignee === 'unassigned') assignee = 'unassigned';
     else if (typeof rawAssignee === 'string' && /^\d+$/.test(rawAssignee)) assignee = Number(rawAssignee);
 
-    res.json({
-      tickets: listTickets(
-        db,
-        {
-          status: status as Status | undefined,
-          priority: priority as Priority | undefined,
-          assignee,
-          search: typeof req.query.search === 'string' ? req.query.search : undefined,
-        },
-        now(),
-      ),
-    });
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listTicketsPage(
+      db,
+      {
+        status: status as Status | undefined,
+        priority: priority as Priority | undefined,
+        assignee,
+        search: typeof req.query.search === 'string' ? req.query.search : undefined,
+      },
+      page,
+      now(),
+    );
+    res.json({ tickets: rows, total, ...page });
   });
 
   app.get('/api/tickets/:ref', (req, res) => {

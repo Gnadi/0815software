@@ -82,6 +82,23 @@ export const MIGRATIONS: Migration[] = [
       if (!cols.some((c) => c.name === 'records')) db.exec('ALTER TABLE sync_jobs ADD COLUMN records INTEGER NOT NULL DEFAULT 0');
     },
   },
+  {
+    id: 3,
+    name: 'webhook-replay',
+    // Signatures already accepted, until they could no longer verify anyway
+    // (server/webhooks.ts). A second delivery of one is a replay.
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS webhook_replay (
+          provider   TEXT    NOT NULL,
+          signature  TEXT    NOT NULL,
+          expires_at INTEGER NOT NULL,
+          PRIMARY KEY (provider, signature)
+        );
+        CREATE INDEX IF NOT EXISTS idx_webhook_replay_expiry ON webhook_replay(expires_at);
+      `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

@@ -205,8 +205,10 @@ flag with `done_at`. Obligations attach to **approved** applications only
 Overdue / at-risk / upcoming is **derived at read time from an injectable
 clock** (`server/reporting-config.ts`), never stored:
 
-- A due date is treated as the **end of its calendar day** (23:59:59Z): an
-  obligation due today is not overdue until today is over.
+- A due date is treated as the **end of its calendar day** in
+  `BUSINESS_TIMEZONE` (Europe/Berlin unless set), not in UTC: an obligation
+  due today is not overdue until today is over where the office is — and is
+  overdue from midnight there (`test/business-date.test.ts`).
 - **overdue** — not done and `now` is past the end of the due day.
 - **at_risk** — not done, within `AT_RISK_DAYS` (default **30**) of the due
   day.
@@ -248,12 +250,13 @@ Everything below requires the `mod14_session` cookie — else **401**.
 | ------ | ---- | ----- |
 | `GET`  | `/api/config` | workflow + categories (session probe) |
 | `GET`  | `/api/dashboard` | derived deadlines + portfolio |
-| `GET`  | `/api/programs?status=&category=&search=` | list |
+| `GET`  | `/api/programs?status=&category=&search=&limit=&offset=` | list → `{ programs, total, limit, offset }` |
+| `GET`  | `/api/programs/options` | every open program `{ id, name, funding_rate, max_grant_cents }`, whole — the application form's picker |
 | `POST` | `/api/programs` | create |
 | `GET`  | `/api/programs/:id` | detail + its applications |
 | `PUT`  | `/api/programs/:id` | update (also used to close/reopen) |
 | `DELETE` | `/api/programs/:id` | **409** if it has applications |
-| `GET`  | `/api/applications?status=&program_id=&search=` | list |
+| `GET`  | `/api/applications?status=&program_id=&search=&limit=&offset=` | list → `{ applications, total, limit, offset }`, newest first |
 | `POST` | `/api/applications` | create draft (requested ≤ cap → else 422) |
 | `GET`  | `/api/applications/:id` | detail + timeline + tranches + obligations |
 | `PUT`  | `/api/applications/:id` | edit (drafts only → else 409) |
@@ -263,6 +266,14 @@ Everything below requires the `mod14_session` cookie — else **401**.
 | `POST` | `/api/applications/:id/obligations` | `{ title, due_date }` (approved only → 409) |
 | `POST` | `/api/obligations/:id/toggle` | flip done / not-done |
 | `GET`  | `/api/export/applications.csv` | one row per application, incl. approved/disbursed/remaining |
+
+The two lists page with `limit`/`offset`: 50 rows by default, at most 200
+(**422** beyond, or for a negative or fractional value). `total` counts
+every row the filters match — status and programme are filtered in SQL
+before the page is cut — and ties sort by id (`test/pagination.test.ts`).
+Each application row carries its programme, disbursed sum and latest
+activity from one statement rather than four lookups per row. A program's
+detail lists its applications whole, and so does the CSV export.
 
 Errors are `{ error, details? }`. Validation failures are **422** with a
 `details: [{ field, message }]` array.
@@ -280,6 +291,7 @@ local-dev default. The **status workflow** and the **at-risk window** are
 | --- | ------- | ------- |
 | `PORT` | `3014` | API / production server port |
 | `DATABASE_PATH` | `./data.db` | SQLite file (created automatically) |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin` | Zone "today" is read in: when deadlines end, the submission date; an unknown zone stops the start |
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | the single login |
 | `SESSION_SECRET` | `dev-secret-change-me` | signs the session cookie |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
@@ -372,7 +384,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

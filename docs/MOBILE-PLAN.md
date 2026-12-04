@@ -223,6 +223,12 @@ ihre Einträge, Raster bekommen ihren Kasten.
 
 Abweichungen vom Plan und was bewusst offen bleibt:
 
+- **Statt `deploy/test/mobile.e2e.ts` und je einer `test/mobile-views.json`**
+  prüft `deploy/mobile-check.mjs` die Ansichten, die die Navigation eines Moduls
+  selbst nennt. Eine eigene Liste je Modul gibt es nicht; eine neue Ansicht ist
+  abgedeckt, sobald sie in der Navigation steht.
+- **`src/components/NavBar.tsx`** wurde nicht gebaut; Abschnitt 5 und die
+  Bausteinliste oben beschreiben den ursprünglichen Plan.
 - **Statt eines `ResponsiveTable`-Bausteins** beschriftet `src/mobile.ts` jede
   Tabelle automatisch aus ihrer Kopfzeile. So musste keine der rund 150
   Tabellen einzeln umgebaut werden, und neue Tabellen sind ohne Zutun

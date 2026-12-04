@@ -197,19 +197,27 @@ These must be closed before a customer's real data touches the platform.
 ### A1. Dev secrets everywhere; services boot on defaults
 Every service ships and *boots* on well-known dev defaults —
 `SESSION_SECRET=dev-secret-change-me`, `ADMIN_PASSWORD=change-me`,
-`SERVICE_TOKEN=dev-service-token`, `WEBHOOK_SECRET=dev-webhook-secret`, PS-05's
+`SERVICE_CALLERS` unset (the dev token), `WEBHOOK_SECRET=dev-webhook-secret`, PS-05's
 all-zero `INTEGRATION_ENCRYPTION_KEY`. They warn but start.
 **Do:** refuse to boot in `NODE_ENV=production` when any secret is a known
 default; integrate a secret manager; document key rotation. (Small, high-value.)
 
-### A2. Service-to-service auth is a single shared static token
-The identity seam (`IDENTITY_URL` → PS-01 `tokens/verify`) is **optional and
-off by default**. In the default posture, all inter-service and module→service
-calls authenticate with one shared `SERVICE_TOKEN` per service — no per-caller
-identity, no scopes, no rotation, no revocation.
-**Do:** make PS-01-issued, scoped service credentials (or mTLS) the standard
-for machine calls; enable the identity seam by default in deployed
-environments; add token rotation/revocation.
+### A2. Service-to-service auth is a single shared static token — ✅ CLOSED
+Was: every module and the ticker sent one stack-wide token, and every service
+compared it against its own `SERVICE_TOKEN` — no per-caller identity, no scopes.
+Now every service reads `SERVICE_CALLERS` (`<caller>:<token>:<scopes>`, see
+each service's `server/callers.ts`): a token nobody holds is **401**, a known
+caller asking for a scope it was not granted is **403**, tokens are compared
+as SHA-256 digests with `timingSafeEqual`, and the caller is the audit
+principal (`module:<id>`). `deploy/provision.mjs` generates one token per
+module and composes each service's list from the registry's `grants`, so a
+module holds no credential at all for a service it does not list (the shop,
+MOD-07, gets `intents` on PS-08 and nothing on PS-12). The ticker, alerting
+and the operator's subject export are callers of their own; module-to-module
+calls use a separate `PEER_TOKEN`. Production refuses the dev token, a token
+under 32 characters and the `*` scope. Rotation is "replace one value in
+`.env`, restart"; PS-01-issued keys through the identity seam remain the
+revocable alternative.
 
 ### A3. Services have a single hardcoded admin; no RBAC of their own
 PS-02…10 each authenticate exactly one operator (`ADMIN_USERNAME`/`PASSWORD`).

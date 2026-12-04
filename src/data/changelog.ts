@@ -2,6 +2,22 @@
 // derives its "REV" stamp from the newest entry, so the two cannot disagree.
 export const releases = [
   {
+    version: 'v0.12.0',
+    date: '2026-12-04',
+    title: 'Sessions that end, tokens of their own',
+    changes: [
+      { type: 'Added', text: 'Signing out of a module ends the session on the server; “sign out everywhere”, and managers can end someone else’s sessions' },
+      { type: 'Added', text: 'Module sessions are checked against Identity every minute: a disabled account or a lowered permission takes effect at once' },
+      { type: 'Added', text: 'Every module calls the platform services with a token of its own, allowed only what it needs; each workflow webhook has its own secret' },
+      { type: 'Added', text: 'Invoice & Billing: a supplier’s changed bank account holds its payments until a second person confirms it' },
+      { type: 'Added', text: 'Every list in every module and service is paged, filtered in the database' },
+      { type: 'Changed', text: 'Audit Log and Banking check their hash chains from the last checkpoint; a full check is one request away' },
+      { type: 'Breaking', text: 'Existing stacks are provisioned again so each module gets its token; workflow webhooks created earlier need a new secret' },
+      { type: 'Fixed', text: 'Writes from another site’s page, replayed or stale webhooks, and addresses that resolve to internal hosts are refused' },
+      { type: 'Fixed', text: 'Dates follow the office’s time zone instead of UTC; online payments settle the invoice or order they were taken for' },
+    ],
+  },
+  {
     version: 'v0.11.0',
     date: '2026-11-01',
     title: 'One app, the modules inside',

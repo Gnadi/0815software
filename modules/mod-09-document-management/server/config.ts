@@ -8,6 +8,13 @@ export interface ServerConfig {
   maxUploadBytes: number;
   session: SessionConfig;
   platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
 }
 
 const DEFAULT_MAX_UPLOAD = 25 * 1024 * 1024; // 25 MiB
@@ -56,6 +63,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     },
+    peerToken: env.PEER_TOKEN || undefined,
     platform: {
       filesUrl: env.FILES_URL || undefined,
       auditUrl: env.AUDIT_URL || undefined,

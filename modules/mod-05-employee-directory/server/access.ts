@@ -23,6 +23,11 @@ export const MODULE_SLUG = 'employee-directory';
 export const ACCESS_RULES: readonly AccessRule[] = [
   // Signing out is never refused, whatever the level.
   { method: 'POST', path: '/api/logout', access: 'view' },
+  // Nor is signing yourself out everywhere (auth.ts: sessionRoutes). Seeing
+  // who is signed in, and ending someone else's sessions, is for managers.
+  { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
+  { method: 'GET', path: '/api/sessions', access: 'manage' },
+  { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
   // Self-service: one's own record, whatever the level — keeping one's own
   // phone number or emergency contact current is not editing the directory.
   // The paths carry no id; server/profile.ts acts on the signed-in person only.

@@ -60,7 +60,7 @@ curl -s 'localhost:4009/api/search?collection=products&q=widget&facet.color=blue
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
 | `POST /api/index` | caller | Upsert a document `{collection, id, title, body?, facets?, tenant?}`. |
 | `DELETE /api/index/:collection/:id` | caller | Remove a document (`?tenant=`). |
-| `GET /api/search` | caller | `?collection=&q=&facet.k=v&tenant=&limit=&offset=` → `{total, hits, facets}`. |
+| `GET /api/search` | caller | `?collection=&q=&facet.k=v&tenant=&limit=&offset=` → `{total, hits, facets, limit, offset}`. Paged like every list: `limit` defaults to 50, at most 200 (422 above); ties in score are broken by index order so pages never overlap. |
 
 A **caller** is the admin session or a module presenting `X-Service-Token`.
 

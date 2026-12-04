@@ -169,11 +169,18 @@ configs. The UI renders the rules fetched from `GET /api/config` — it
 never duplicates the thresholds. Because each submission freezes its
 own tier list, config changes never affect POs already in approval.
 
-**Approver names are free text.** There is no user management (single
-staff admin, like every 0815 module) — the approver field records *who*
-decided as a name, the way a paper signature line would. If you need
-enforced identities, that's the multi-user extension listed under out
-of scope.
+**The approver is the signed-in person.** Deciding a tier needs `manage`
+on this module (PS-01 `module:procurement-tracker:manage`, see
+[`server/access.ts`](server/access.ts)); the approval row, the PS-07
+audit event (`po.approved` / `po.rejected`) and the submitter's
+notification all carry `actorOf` — the session's identity. An `approver`
+field in the request body is ignored. Four eyes on top: the person who
+submitted a PO cannot approve it, and one person cannot approve two
+tiers of the same submission — both 409. Rejecting is not restricted,
+since it only ever sends the PO back to draft. The standalone local
+admin is exempt from the four-eyes rule: it is one shared login, so the
+rule would only compare the account with itself and leave every PO
+above tier 1 unapprovable.
 
 ## ERP CSV export — "any format" kept honest
 
@@ -239,7 +246,7 @@ rejects unknown field paths or format/field mismatches.
 - **PO list** — search, status filter (including derived `approved`),
   tier-dot approval progress per row.
 - **PO detail** — line items, frozen-tier summary, approve/reject with
-  approver name + note at the pending tier, submit / return-to-draft /
+  a note at the pending tier (signed as whoever is signed in), submit / return-to-draft /
   mark-ordered / close according to state, and the full append-only
   timeline: every submission snapshot and every decision, voided rows
   labelled.
@@ -270,6 +277,7 @@ All runtime settings via environment variables (see
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                    |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
 | `INVENTORY_URL`     | —                      | MOD-03, to book received stock lines (warehouse chosen under Matching) |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in (received-on default, PO number year); an unknown zone stops the start |
 
 Approval tiers and export profiles are deliberately *code* config
 (`server/approval-config.ts`, `server/export-profiles.ts`), not env
@@ -297,7 +305,8 @@ GET    /api/suppliers/:id
 PUT    /api/suppliers/:id
 DELETE /api/suppliers/:id                409 if referenced by RFQs/POs
 
-GET    /api/rfqs                         ?search=&status= (open|quoted|awarded|closed)
+GET    /api/rfqs                         ?search=&status=&limit=&offset= (open|quoted|awarded|closed)
+                                          → {rfqs, total, limit, offset}
 POST   /api/rfqs                         {title, due_date?, note?,
                                           lines: [{description, quantity, unit?}]}
 GET    /api/rfqs/:id                     lines, invitations, quotes w/ derived totals
@@ -311,8 +320,9 @@ POST   /api/rfqs/:id/award               {supplier_id} → {rfq, po (draft, copi
                                           no quote → 422; already awarded → 409
 POST   /api/rfqs/:id/close               close without award — terminal
 
-GET    /api/pos                          ?search=&status= (draft|submitted|approved|
-                                          ordered|closed — approved is derived)
+GET    /api/pos                          ?search=&status=&limit=&offset= (draft|submitted|
+                                          approved|ordered|closed — approved is derived)
+                                          → {pos, total, limit, offset}
 POST   /api/pos                          {supplier_id, note?, lines: [{description,
                                           quantity, unit?, unit_price_cents}]}
 GET    /api/pos/:id                      lines, frozen tiers, submissions, timeline
@@ -340,8 +350,16 @@ POST   /api/match                        machine token: {po_number, invoiced_net
                                           lines: [{item_id, description, quantity, net_cents}]
 
 GET    /api/export/profiles              the shipped profiles
+GET    /api/export/summary               {count, total_cents} of every ordered PO
 GET    /api/export/pos.csv?profile=NAME  ordered POs through a profile (CSV download)
 ```
+
+RFQs and POs are paged: `limit` defaults to 50, at most 200, `offset` from 0;
+`total` counts every row the search and status match. Out-of-range or
+non-integer values are a 422, never clamped. The derived statuses ("quoted",
+"approved") are computed in SQL so the filter runs before the page is cut
+(`test/paging.test.ts` holds them to the detail's). Suppliers stay whole —
+master data, and the RFQ and PO forms pick from the full list.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (editing frozen POs, double award,
@@ -397,9 +415,8 @@ these, that's commissioned work — exactly the kind 0815software does:
 
 - **Per-tier permissions** — signing off a tier needs `manage` (see
   [Users and access levels](#users-and-access-levels)), but which manager
-  may sign which tier is not enforced: approver names are still free-text
-  signature lines, and nothing stops a manager recording any name at any
-  tier.
+  may sign which tier is not enforced: any `manage` holder may decide any
+  tier, within the four-eyes rule above.
 - **Emailing RFQs or POs to suppliers** — inviting records intent,
   quotes are entered by your staff. No SMTP, no supplier portal; this
   module has zero external services.
@@ -520,7 +537,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

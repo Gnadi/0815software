@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { AppConfig, PoRow } from '../../shared/types';
+import type { AppConfig } from '../../shared/types';
 import { api, ApiError, exportCsvUrl } from '../api';
 import { fmtEur } from '../format';
 
@@ -9,13 +9,12 @@ interface Props {
 }
 
 export function ExportView({ config, onAuthLost }: Props) {
-  const [ordered, setOrdered] = useState<PoRow[] | null>(null);
+  const [ordered, setOrdered] = useState<{ count: number; total_cents: number } | null>(null);
   const [error, setError] = useState('');
 
   const load = useCallback(async () => {
     try {
-      const { pos } = await api.pos(new URLSearchParams({ status: 'ordered' }));
-      setOrdered(pos);
+      setOrdered(await api.exportSummary());
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
@@ -45,11 +44,11 @@ export function ExportView({ config, onAuthLost }: Props) {
       <div className="stat-row">
         <div className="stat">
           <div className="stat__label mono">ORDERED POS IN EXPORT</div>
-          <div className="stat__value">{ordered ? ordered.length : '…'}</div>
+          <div className="stat__value">{ordered ? ordered.count : '…'}</div>
         </div>
         <div className="stat">
           <div className="stat__label mono">EXPORT VOLUME (NET)</div>
-          <div className="stat__value">{ordered ? fmtEur(ordered.reduce((s, p) => s + p.total_cents, 0)) : '…'}</div>
+          <div className="stat__value">{ordered ? fmtEur(ordered.total_cents) : '…'}</div>
         </div>
       </div>
 

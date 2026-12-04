@@ -7,7 +7,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { buildPlatform, noopPlatform, type AuditInfo } from '../server/platform.js';
 import type { SellerConfig } from '../server/config.js';
 
@@ -20,7 +20,7 @@ import type { SellerConfig } from '../server/config.js';
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 's', ttlHours: 1, secureCookie: false };
 const TOKEN = 'machine-token';
 const ENV_SELLER: SellerConfig = { name: 'Env GmbH', addressLines: ['Envgasse 1', '1010 Wien'], vatId: 'ATU11111111' };
-const as = (access: AccessLevel, actor = `${access}@example`) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor = `${access}@example`) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 
 /** A stand-in MOD-03: stock per SKU in MUC-1, goods issues idempotent on reference. */
 let server: Server | null;
@@ -91,7 +91,7 @@ function boot(url: string | undefined): void {
     db,
     auth,
     seller: ENV_SELLER,
-    platform: { ...buildPlatform({ inventoryUrl: url, serviceToken: TOKEN }), audit: async (info) => void audits.push(info) },
+    platform: { ...buildPlatform({ inventoryUrl: url, serviceToken: 'own-platform-token', peerToken: TOKEN }), audit: async (info) => void audits.push(info) },
   });
 }
 

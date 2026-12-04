@@ -5,6 +5,7 @@ import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -12,7 +13,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const svc = { 'X-Service-Token': 'test-service' };
 let clock: number;
@@ -57,7 +58,14 @@ describe('telemetry', () => {
       .expect(201);
     expect((await request(app).get('/api/metrics')).text).toContain('audit_chain_valid{service="ps-07"} 1');
 
-    db.prepare("UPDATE audit_events SET action = 'tampered' WHERE id = 1").run();
+    // The gauge runs the routine pass, which walks what was appended since the
+    // last one that held — so the edit lands on an event it has not seen yet.
+    await request(app)
+      .post('/api/events')
+      .set(svc)
+      .send({ actor: 'user:1', action: 'thing.done', resource: 'thing:2' })
+      .expect(201);
+    db.prepare("UPDATE audit_events SET action = 'tampered' WHERE id = 2").run();
     // Verdict is cached for a minute — still reported valid…
     expect((await request(app).get('/api/metrics')).text).toContain('audit_chain_valid{service="ps-07"} 1');
     // …until the cache expires.

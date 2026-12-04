@@ -87,7 +87,36 @@ export function userRoles(db: Database.Database, userId: number): Role[] {
        ORDER BY r.is_system DESC, r.key`,
     )
     .all(userId) as RoleRow[];
-  return rows.map((row) => mapRole(db, row));
+  return mapRoles(db, rows);
+}
+
+/**
+ * Roles with their permissions in two queries, however many roles there are:
+ * `mapRole` per row asked once per role, and every token verification and
+ * role listing paid for it.
+ */
+export function mapRoles(db: Database.Database, rows: RoleRow[]): Role[] {
+  if (rows.length === 0) return [];
+  const perms = db
+    .prepare(
+      `SELECT role_id, permission FROM role_permissions
+       WHERE role_id IN (SELECT value FROM json_each(?)) ORDER BY permission`,
+    )
+    .all(JSON.stringify(rows.map((r) => r.id))) as { role_id: number; permission: string }[];
+  const byRole = new Map<number, Permission[]>();
+  for (const p of perms) {
+    const list = byRole.get(p.role_id) ?? [];
+    list.push(p.permission as Permission);
+    byRole.set(p.role_id, list);
+  }
+  return rows.map((row) => ({
+    id: row.id,
+    org_id: row.org_id,
+    key: row.key,
+    name: row.name,
+    is_system: row.is_system === 1,
+    permissions: byRole.get(row.id) ?? [],
+  }));
 }
 
 /** The distinct permission set granted to a user across all their roles. */
@@ -111,7 +140,7 @@ export function listRoles(db: Database.Database, orgId: number): Role[] {
        ORDER BY is_system DESC, key`,
     )
     .all(orgId) as RoleRow[];
-  return rows.map((row) => mapRole(db, row));
+  return mapRoles(db, rows);
 }
 
 /** A role usable by an org: either a system role or one the org owns. */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { AppConfig, ApplicationRow, ProgramRow } from '../../shared/types';
-import { api, ApiError, EXPORT_URL } from '../api';
+import type { AppConfig, ApplicationRow } from '../../shared/types';
+import { api, ApiError, EXPORT_URL, type ProgramOption } from '../api';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { eurosToCents, fmtEur } from '../format';
 import { StatusBadge } from './Badges';
 import { Can } from '../access';
@@ -12,9 +13,9 @@ interface Props {
 }
 
 export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
-  const [rows, setRows] = useState<ApplicationRow[] | null>(null);
-  const [programs, setPrograms] = useState<ProgramRow[]>([]);
+  const [programs, setPrograms] = useState<ProgramOption[]>([]);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [status, setStatus] = useState('');
   const [programId, setProgramId] = useState('');
   const [error, setError] = useState('');
@@ -24,36 +25,40 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
 
   const loadPrograms = useCallback(async () => {
     try {
-      const { programs: ps } = await api.programs(new URLSearchParams({ status: 'open' }));
+      const { programs: ps } = await api.programOptions();
       setPrograms(ps);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
     }
   }, [onAuthLost]);
 
-  const load = useCallback(async () => {
-    try {
-      const params = new URLSearchParams();
-      if (search.trim()) params.set('search', search.trim());
-      if (status) params.set('status', status);
-      if (programId) params.set('program_id', programId);
-      const { applications } = await api.applications(params);
-      setRows(applications);
+  const params = new URLSearchParams();
+  if (query) params.set('search', query);
+  if (status) params.set('status', status);
+  if (programId) params.set('program_id', programId);
+  const filterKey = params.toString();
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.applications(new URLSearchParams(filterKey), page, signal);
       setError('');
-    } catch (err) {
+      return { items: data.applications, total: data.total };
+    },
+    [filterKey],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load applications');
-    }
-  }, [search, status, programId, onAuthLost]);
+    },
+    [onAuthLost],
+  );
+  const page = usePagedList<ApplicationRow>(fetchPage, filterKey, onError);
+  const rows = page.items;
 
   useEffect(() => {
     void loadPrograms();
   }, [loadPrograms]);
 
-  useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
-  }, [load]);
 
   async function create(event: FormEvent) {
     event.preventDefault();
@@ -168,7 +173,7 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${rows.length} APPLICATIONS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? `${page.total} APPLICATIONS` : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -216,6 +221,7 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
     </div>
   );
 }

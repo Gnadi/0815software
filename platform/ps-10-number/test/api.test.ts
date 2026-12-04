@@ -6,6 +6,7 @@ import { createApp, type AppOptions } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { formatNumber } from '../server/numbering.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -13,7 +14,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const svc = { 'X-Service-Token': 'test-service' };
 const as = (t: string) => ({ Authorization: `Bearer ${t}` });
@@ -81,6 +82,34 @@ describe('gapless allocation', () => {
 
   it('rejects a format without a {seq} token', async () => {
     expect((await request(app).post('/api/sequences').set(svc).send({ scope: 'x', format: 'no-seq' })).status).toBe(422);
+  });
+
+  it('rejects a format that would repeat numbers across the periods it resets on', async () => {
+    const configure = (format: string, period: string) =>
+      request(app).post('/api/sequences').set(svc).send({ scope: 'x', format, period });
+    // A yearly reset without the year re-issues INV-1 every January.
+    expect((await configure('INV-{seq}', 'year')).status).toBe(422);
+    expect((await configure('INV-{MM}-{seq}', 'month')).status).toBe(422); // month without the year
+    expect((await configure('{YYYY}-{MM}-{seq}', 'day')).status).toBe(422);
+    expect((await configure('INV-{YY}-{seq}', 'year')).status).toBe(201);
+    expect((await configure('{YYYY}{MM}-{seq}', 'month')).status).toBe(201);
+    expect((await configure('{YY}{MM}{DD}-{seq}', 'day')).status).toBe(201);
+    expect((await configure('INV-{seq}', 'none')).status).toBe(201);
+  });
+
+  it('refuses to change the period once numbers were issued, so none is issued twice', async () => {
+    const configure = (period: string) =>
+      request(app).post('/api/sequences').set(svc).send({ scope: 'po', format: 'PO-{YYYY}-{seq}', period });
+    await configure('none').expect(201);
+    expect((await request(app).post('/api/next').set(svc).send({ scope: 'po' })).body.formatted).toBe('PO-2026-1');
+    expect((await request(app).post('/api/next').set(svc).send({ scope: 'po' })).body.formatted).toBe('PO-2026-2');
+
+    // none → year would start a fresh 2026 counter at 1: PO-2026-1 again.
+    expect((await configure('year')).status).toBe(409);
+    expect((await request(app).post('/api/next').set(svc).send({ scope: 'po' })).body.formatted).toBe('PO-2026-3');
+
+    // Re-sending the same period (a new prefix, say) is still fine.
+    await request(app).post('/api/sequences').set(svc).send({ scope: 'po', format: 'P-{YYYY}-{seq}', period: 'none' }).expect(201);
   });
 
   it('exposes the current value without incrementing', async () => {

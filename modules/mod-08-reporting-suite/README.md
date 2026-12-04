@@ -365,7 +365,10 @@ Every saved chart has a stable, HMAC-signed embed URL:
 /embed/chart/:id?token=<hmac(secret, "embed:chart:<id>")>
 ```
 
-`GET /api/charts/:id/embed` returns the `path`. The embed route renders
+`GET /api/charts/:id/embed` returns the `path`; it needs `edit`, since
+the URL it hands out shows the chart to anyone who has it, with no
+session and no expiry (a viewer sees the chart but no embed URL). The
+embed route renders
 the chart's SVG **with no session** — that's the point, it goes in a
 dashboard or wiki iframe:
 
@@ -488,7 +491,8 @@ GET    /api/me
 GET    /api/source                       source schema (tables/columns) + query policy
                                          (report_* only when SOURCE_VIEWS_ONLY=true)
 
-GET    /api/reports                      ?search= → saved reports
+GET    /api/reports                      ?search=&limit=&offset= → {reports, total, limit, offset},
+                                         saved reports by name
 POST   /api/reports                      {name, description?, sql, params?}  (SELECT-only → 422)
 GET    /api/reports/:id
 PUT    /api/reports/:id                  {name, description?, sql, params?}
@@ -515,7 +519,12 @@ PUT    /api/schedules/report/:reportId   {interval, enabled?, format?, params?} 
 DELETE /api/schedules/:id
 POST   /api/schedules/:id/run-now        run this schedule's report now
 
-GET    /api/runs                         ?report_id= → append-only run history (with bound values)
+GET    /api/runs                         ?report_id=&limit=&offset= → {runs, total, limit, offset}:
+                                         append-only run history, newest first (with bound values)
+
+GET    /api/reports/:id/alerts           the caller's own thresholds on this report
+POST   /api/reports/:id/alerts           {column, op: above|below, threshold} → one for the caller
+DELETE /api/alerts/:id                   the caller's own only; another person's → 404
 
 GET    /api/settings                     time zone for relative dates
 PUT    /api/settings                     {timezone}  (manage)
@@ -523,6 +532,14 @@ PUT    /api/settings                     {timezone}  (manage)
 GET    /embed/chart/:id?token=…          PUBLIC signed SVG; bad/foreign token → 404
 GET    /api/health                       liveness
 ```
+
+The reports list and the run history page with `?limit=&offset=`: 50 rows
+by default, at most 200 (`422` beyond, or for a negative or fractional
+value); `total` counts every row the filters match and ties sort by id
+(`test/pagination.test.ts`). Run history used to stop at the newest 200
+without saying so. Charts and schedules come whole — both are authored by
+hand, a schedule at most one per report — and a report's result rows keep
+their own cap (`QUERY_POLICY.maxRows`).
 
 Validation failures return `422` with `{error, details?}`; missing
 resources return `404`.
@@ -650,7 +667,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

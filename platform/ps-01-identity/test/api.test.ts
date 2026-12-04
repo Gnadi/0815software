@@ -15,7 +15,7 @@ let db: Database.Database;
 beforeAll(async () => {
   db = openDb(':memory:');
   await seed(db);
-  app = createApp({ db, session });
+  app = createApp({ db, session, allowMockIdp: true });
 });
 
 interface Login {
@@ -285,7 +285,7 @@ describe('OAuth authorization-code flow', () => {
       return {
         ok: true,
         status: 200,
-        json: async () => ({ sub: 'g-1', email: 'real.user@example.com', name: 'Real User' }),
+        json: async () => ({ sub: 'g-1', email: 'real.user@example.com', email_verified: true, name: 'Real User' }),
         text: async () => '',
       };
     };
@@ -305,6 +305,7 @@ describe('OAuth authorization-code flow', () => {
         },
       },
       fetch: fakeFetch,
+      autoProvisionOrgs: ['acme'],
     });
     const authorize = await request(oauthApp).get('/api/oauth/google/authorize?org_slug=acme').redirects(0);
     const loc = authorize.headers['location'] as string;
@@ -441,12 +442,12 @@ describe('schema migrations', () => {
       const keyCols = (upgraded.prepare("PRAGMA table_info('api_keys')").all() as { name: string }[]).map((c) => c.name);
       expect(oauthCols).toContain('org_slug'); // migration 2 applied
       expect(keyCols).toContain('scopes'); // migration 3 applied
-      expect((upgraded.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(9);
+      expect((upgraded.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(10);
       upgraded.close();
 
       // Re-opening applies nothing further.
       const again = openDb(path);
-      expect((again.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(9);
+      expect((again.prepare('SELECT COUNT(*) AS n FROM schema_migrations').get() as { n: number }).n).toBe(10);
       again.close();
     } finally {
       rmSync(dir, { recursive: true, force: true });

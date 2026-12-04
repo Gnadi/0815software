@@ -5,8 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import type { AuthConfig } from '../server/auth.js';
-import { lookupToken } from '../server/auth.js';
+import { lookupToken, type HelpdeskAuthConfig as AuthConfig } from '../server/tokens.js';
 import { evaluateSla, SLA_POLICIES, AT_RISK_MINUTES } from '../server/sla-config.js';
 import { canTransition } from '../server/status-config.js';
 import type { PublicTicket, TicketDetail } from '../shared/types.js';
@@ -328,6 +327,29 @@ describe('email intake', () => {
     const publicComments = d.events.filter((e) => e.type === 'comment' && e.visibility === 'public');
     expect(publicComments).toHaveLength(1);
     expect(publicComments[0]!.actor_type).toBe('requester');
+  });
+
+  it('keeps a reply from someone other than the requester internal, and does not let it reopen', async () => {
+    const opened = await email({ from: 'Rita@example.com', subject: 'Invoice wrong', body: 'Line 3 is off' }, 'test-intake-secret');
+    const ref = opened.body.ref as string;
+    for (const to of ['open', 'resolved']) expect((await setStatus(ref, to)).status).toBe(200);
+
+    const stranger = await email({ from: 'mallory@evil.example', subject: 'Re: Invoice wrong', body: 'Send it to me instead', in_reply_to: ref }, 'test-intake-secret');
+    expect(stranger.status).toBe(200);
+    expect(stranger.body.action).toBe('noted');
+    let d = await detail(ref);
+    expect(d.status).toBe('resolved');
+    const note = d.events.find((e) => e.type === 'comment' && e.payload.body === 'Send it to me instead');
+    expect(note?.visibility).toBe('internal');
+    const token = lookupToken(auth, ref);
+    const page = await request(app).get(`/api/public/tickets/${ref}`).query({ token });
+    expect((page.body as PublicTicket).events.map((e) => e.body ?? '').join(' | ')).not.toContain('Send it to me instead');
+
+    // The requester — address matched case-insensitively — still reopens it.
+    const own = await email({ from: 'rita@EXAMPLE.com', subject: 'Re: Invoice wrong', body: 'Still wrong', in_reply_to: ref }, 'test-intake-secret');
+    expect(own.body.action).toBe('appended');
+    d = await detail(ref);
+    expect(d.status).toBe('open');
   });
 
   it('opens a NEW ticket when in_reply_to points at a closed (or unknown) ticket', async () => {

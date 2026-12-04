@@ -15,7 +15,6 @@
  */
 
 export type Country = 'AT' | 'DE';
-export const COUNTRIES: readonly Country[] = ['AT', 'DE'];
 
 export interface Holiday {
   date: string;

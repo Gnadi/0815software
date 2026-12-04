@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useState } from 'react';
 import type { Report } from '../../shared/types';
 import { api, ApiError, exportCsvUrl, exportXlsxUrl } from '../api';
 import { Can } from '../access';
+import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -11,24 +12,28 @@ interface Props {
 }
 
 export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
-  const [reports, setReports] = useState<Report[]>([]);
   const [search, setSearch] = useState('');
+  const query = useDebounced(search.trim());
   const [error, setError] = useState('');
 
-  const load = useCallback(async () => {
-    try {
-      const { reports } = await api.reports(search);
-      setReports(reports);
+  const fetchPage = useCallback(
+    async (page: PageRequest, signal: AbortSignal) => {
+      const data = await api.reports(query, page, signal);
       setError('');
-    } catch (err) {
+      return { items: data.reports, total: data.total };
+    },
+    [query],
+  );
+  const onError = useCallback(
+    (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       setError(err instanceof Error ? err.message : 'Failed to load reports');
-    }
-  }, [search, onAuthLost]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
+    },
+    [onAuthLost],
+  );
+  const page = usePagedList<Report>(fetchPage, query, onError);
+  const reports = page.items ?? [];
+  const load = page.reload;
 
   async function remove(id: number) {
     if (!confirm('Delete this report? Its charts, schedule and run history go with it.')) return;
@@ -70,7 +75,7 @@ export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{reports.length} REPORTS</span>
+        <span className="toolbar__count mono">{page.total} REPORTS</span>
       </div>
 
       {reports.length === 0 ? (
@@ -115,6 +120,7 @@ export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
           ))}
         </div>
       )}
+      <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
     </div>
   );
 }

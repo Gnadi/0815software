@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { Delivery, DeliveryStatus, Webhook } from '../shared/types.js';
 import { hmacSign, nowIso } from './auth.js';
 import { nextBackoffMs } from './retry.js';
-import { checkEgressTarget, enforceEgress, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
+import { checkEgressTarget, egressFetch, enforceEgress, OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 
 export interface WebhookRow {
   id: number;
@@ -57,10 +57,26 @@ export type FetchLike = (
   init: { method: string; headers: Record<string, string>; body: string },
 ) => Promise<{ ok: boolean; status: number }>;
 
-export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, init);
-  return { ok: res.ok, status: res.status };
-};
+/**
+ * Redirects are not followed: the egress check vetted `url`, not wherever a
+ * 302 points next, so following one would let any receiver bounce a delivery
+ * into the private network. A 3xx is simply a failed delivery. The timeout
+ * keeps one receiver that never answers from holding the dispatch run — and
+ * every delivery queued behind it — open indefinitely. The connection is
+ * pinned to an address the policy approved (`egressFetch`), so a receiver's
+ * DNS cannot answer public for the check and private for the connect.
+ */
+const WEBHOOK_TIMEOUT_MS = 10_000;
+
+export function webhookFetch(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: ResolveHost): FetchLike {
+  const send = egressFetch(egress, resolveHost);
+  return async (url, init) => {
+    const res = await send(url, { ...init, signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS) });
+    return { ok: res.ok, status: res.status };
+  };
+}
+
+export const defaultFetch: FetchLike = webhookFetch();
 
 /** Enqueue one delivery per active webhook subscribed to `eventType`. */
 export function enqueueDeliveries(
@@ -87,6 +103,8 @@ export interface DispatchResult {
   delivered: number;
   failed: number;
   dead: number;
+  /** True when another run was still in flight, so this call did nothing. */
+  skipped: boolean;
 }
 
 /**
@@ -95,54 +113,64 @@ export interface DispatchResult {
  * A delivery is only marked attempted AFTER its HTTP call returns, so two
  * overlapping runs — the internal ticker and a `POST /api/tick`, or one slow
  * run and the next timer firing — both select the same due rows and deliver
- * every webhook twice. Callers therefore queue behind the run in flight
- * instead of racing it.
+ * every webhook twice. A call that arrives while a run is in flight is
+ * skipped rather than queued: queueing let slow receivers stack one waiting
+ * run per tick without bound, and the run in flight already covers the work.
  */
-let dispatchInFlight: Promise<unknown> = Promise.resolve();
+let dispatchRunning = false;
+
+/**
+ * Deliveries attempted per run. Bounds how long one run holds the slot (and
+ * memory for the selected rows) after a backlog — say, a receiver that was
+ * down for a day; the rest go out on the following ticks.
+ */
+export const DISPATCH_BATCH_SIZE = 100;
 
 export interface DispatchOptions {
   /** Outbound target policy. Defaults to observe-only for library callers. */
   egress?: EgressPolicy;
   /** Injectable resolver so tests judge targets without touching DNS. */
   resolveHost?: ResolveHost;
+  /** Overrides DISPATCH_BATCH_SIZE (tests). */
+  batchSize?: number;
 }
 
-export function dispatch(
+/** Without a `fetchImpl`, deliveries go out through `webhookFetch` under `options.egress`. */
+export async function dispatch(
   db: Database.Database,
-  fetchImpl: FetchLike = defaultFetch,
+  fetchImpl: FetchLike | undefined,
   now = Date.now(),
   options: DispatchOptions = {},
 ): Promise<DispatchResult> {
-  const run = dispatchInFlight.then(
-    () => dispatchDue(db, fetchImpl, now, options),
-    () => dispatchDue(db, fetchImpl, now, options),
-  );
-  // Keep the chain alive whatever this run does; the caller sees the rejection.
-  dispatchInFlight = run.then(
-    () => undefined,
-    () => undefined,
-  );
-  return run;
+  if (dispatchRunning) return { delivered: 0, failed: 0, dead: 0, skipped: true };
+  dispatchRunning = true;
+  try {
+    return await dispatchDue(db, fetchImpl, now, options);
+  } finally {
+    dispatchRunning = false;
+  }
 }
 
-/** Attempt every due delivery once, applying backoff / dead-lettering. */
+/** Attempt up to one batch of due deliveries, applying backoff / dead-lettering. */
 async function dispatchDue(
   db: Database.Database,
-  fetchImpl: FetchLike,
+  fetchImpl: FetchLike | undefined,
   now: number,
   options: DispatchOptions = {},
 ): Promise<DispatchResult> {
   const egress = options.egress ?? OPEN_EGRESS;
+  const send = fetchImpl ?? webhookFetch(egress, options.resolveHost);
   const at = nowIso(now);
   const due = db
     .prepare(
       `SELECT * FROM webhook_deliveries
        WHERE status IN ('pending', 'failed') AND next_attempt_at <= ?
-       ORDER BY id`,
+       ORDER BY id
+       LIMIT ?`,
     )
-    .all(at) as DeliveryRow[];
+    .all(at, options.batchSize ?? DISPATCH_BATCH_SIZE) as DeliveryRow[];
 
-  const result: DispatchResult = { delivered: 0, failed: 0, dead: 0 };
+  const result: DispatchResult = { delivered: 0, failed: 0, dead: 0, skipped: false };
 
   for (const d of due) {
     const hook = db.prepare('SELECT * FROM webhooks WHERE id = ?').get(d.webhook_id) as
@@ -169,7 +197,7 @@ async function dispatchDue(
     let responseStatus: number | null = null;
     let error: string | null = null;
     try {
-      const res = await fetchImpl(hook.url, {
+      const res = await send(hook.url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

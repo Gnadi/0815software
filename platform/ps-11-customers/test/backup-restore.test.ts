@@ -53,14 +53,14 @@ describe('backup and restore', () => {
     db.close();
     rmSync(dbPath);
     db = openDb(dbPath);
-    expect(listParties(db)).toHaveLength(0); // a fresh, empty database
+    expect(listParties(db).parties).toHaveLength(0); // a fresh, empty database
     db.close();
 
     copyFileSync(snapshot, dbPath);
     db = openDb(dbPath);
 
     expect(getSelf(db)?.vat_id).toBe('ATU00000000');
-    expect(listParties(db, { kind: 'customer' }).map((p) => p.name)).toEqual(['Blaustern GmbH']);
-    expect(listParties(db, { kind: 'supplier' }).map((p) => p.name)).toEqual(['Nordwind AG']);
+    expect(listParties(db, { kind: 'customer' }).parties.map((p) => p.name)).toEqual(['Blaustern GmbH']);
+    expect(listParties(db, { kind: 'supplier' }).parties.map((p) => p.name)).toEqual(['Nordwind AG']);
   });
 });

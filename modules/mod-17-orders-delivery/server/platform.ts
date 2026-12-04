@@ -24,6 +24,8 @@ export interface PlatformConfig {
   inventoryUrl?: string;
   customersUrl?: string;
   serviceToken?: string;
+  /** PEER_TOKEN, for the calls to other modules below — never sent to a service. */
+  peerToken?: string;
 }
 
 export interface ReservationRequest {
@@ -128,7 +130,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const client = cfg.auditUrl ? new AuditClient({ baseUrl: cfg.auditUrl, serviceToken: cfg.serviceToken }) : null;
   const offersUrl = cfg.offersUrl?.replace(/\/+$/, '');
   const inventoryUrl = cfg.inventoryUrl?.replace(/\/+$/, '');
-  const headers = { 'Content-Type': 'application/json', ...(cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {}) };
+  const headers = { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) };
 
   /** Call MOD-03; its refusals come back as PeerError carrying its message and field details. */
   async function inventory(path: string, init: RequestInit = {}): Promise<unknown> {
@@ -219,7 +221,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       let res: Response;
       try {
         res = await fetch(`${offersUrl}/api/offers/${encodeURIComponent(offerNumber)}/transfer`, {
-          headers: cfg.serviceToken ? { 'X-Service-Token': cfg.serviceToken } : {},
+          headers: cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {},
           signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
         });
       } catch (err) {

@@ -1,5 +1,6 @@
 import { createAlert, deleteAlert, listAlerts } from './alerts.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
 import {
@@ -22,13 +23,16 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createEmbedToken,
-  createToken,
   requireAuth,
   sessionCookie,
-  verifyEmbedToken,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
+import { createEmbedToken, verifyEmbedToken } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
@@ -188,14 +192,16 @@ function validatePivotConfig(input: Record<string, unknown>): PivotConfig {
   return { row, col, measure, aggregation: aggregation as PivotConfig['aggregation'] };
 }
 
-function scheduleRow(db: Database.Database, schedule: ScheduleRow): Record<string, unknown> {
-  const report = db.prepare('SELECT name FROM reports WHERE id = ?').get(schedule.report_id) as
-    | { name: string }
-    | undefined;
+function scheduleRow(db: Database.Database, schedule: ScheduleRow & { report_name?: string | null }): Record<string, unknown> {
+  // The list joins the name in; a single schedule looks it up.
+  const name =
+    schedule.report_name !== undefined
+      ? schedule.report_name
+      : (db.prepare('SELECT name FROM reports WHERE id = ?').get(schedule.report_id) as { name: string } | undefined)?.name;
   return {
     ...schedule,
     param_values: parseParamValues(schedule.param_values),
-    report_name: report?.name ?? '(deleted report)',
+    report_name: name ?? '(deleted report)',
     next_due_at: nextDueAt(schedule),
   };
 }
@@ -221,7 +227,13 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
-   * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
@@ -243,9 +255,11 @@ export interface AppOptions {
   now?: () => number;
 }
 
-export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now }: AppOptions): express.Express {
+export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
   // The policy for THIS request, with the published view set read fresh from
   // the source's catalog (see source-db.ts `sourcePolicy` for why per-check
   // rather than snapshotted at boot). Called at every validation and every
@@ -349,10 +363,10 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -475,15 +489,20 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
 
-  app.use('/api', requireAuth(auth));
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 
@@ -505,15 +524,16 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // ── Reports CRUD ─────────────────────────────────────────────────────
   app.get('/api/reports', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
     const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const where = search ? 'WHERE name LIKE @s ESCAPE \'\\\' OR description LIKE @s ESCAPE \'\\\'' : '';
+    const filter = search ? { s: likeTerm(search) } : {};
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM reports ${where}`).get(filter) as { total: number };
     const reports = db
-      .prepare(
-        `SELECT * FROM reports
-         ${search ? 'WHERE name LIKE @s ESCAPE \'\\\' OR description LIKE @s ESCAPE \'\\\'' : ''}
-         ORDER BY name`,
-      )
-      .all(search ? { s: likeTerm(search) } : {}) as ReportRow[];
-    res.json({ reports: reports.map(toReport) });
+      .prepare(`SELECT * FROM reports ${where} ORDER BY name, id LIMIT @limit OFFSET @offset`)
+      .all({ ...filter, ...page }) as ReportRow[];
+    res.json({ reports: reports.map(toReport), total, ...page });
   });
 
   app.post('/api/reports', (req, res) => {
@@ -742,7 +762,9 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // ── Schedules ────────────────────────────────────────────────────────
   app.get('/api/schedules', (_req, res) => {
-    const schedules = db.prepare('SELECT * FROM schedules ORDER BY id').all() as ScheduleRow[];
+    const schedules = db
+      .prepare('SELECT s.*, r.name AS report_name FROM schedules s LEFT JOIN reports r ON r.id = s.report_id ORDER BY s.id')
+      .all() as (ScheduleRow & { report_name: string | null })[];
     res.json({ schedules: schedules.map((s) => scheduleRow(db, s)) });
   });
 
@@ -821,19 +843,28 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   // ── Run history (append-only) ────────────────────────────────────────
+  // Paged rather than cut at the newest 200: a fixed cap hid every older run
+  // without saying so, and the screen could not reach them at all.
   app.get('/api/runs', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
     const reportId = Number(req.query.report_id);
     const hasFilter = Number.isInteger(reportId) && reportId > 0;
+    const where = hasFilter ? 'WHERE run.report_id = @id' : '';
+    const filter = hasFilter ? { id: reportId } : {};
+    const { total } = db
+      .prepare(`SELECT COUNT(*) AS total FROM runs run JOIN reports r ON r.id = run.report_id ${where}`)
+      .get(filter) as { total: number };
     const runs = db
       .prepare(
         `SELECT run.*, r.name AS report_name
          FROM runs run JOIN reports r ON r.id = run.report_id
-         ${hasFilter ? 'WHERE run.report_id = @id' : ''}
+         ${where}
          ORDER BY run.id DESC
-         LIMIT 200`,
+         LIMIT @limit OFFSET @offset`,
       )
-      .all(hasFilter ? { id: reportId } : {}) as { params: string | null }[];
-    res.json({ runs: runs.map(withParams) });
+      .all({ ...filter, ...page }) as { params: string | null }[];
+    res.json({ runs: runs.map(withParams), total, ...page });
   });
 
   // ── Settings (writing is `manage`) ───────────────────────────────────

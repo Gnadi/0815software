@@ -82,7 +82,8 @@ export const api = {
     request<Supplier>(`/api/suppliers/${id}`, put(values)),
   deleteSupplier: (id: number) => request<{ ok: true }>(`/api/suppliers/${id}`, { method: 'DELETE' }),
 
-  rfqs: (params: URLSearchParams) => request<{ rfqs: RfqRow[] }>(`/api/rfqs?${params}`),
+  rfqs: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<{ rfqs: RfqRow[]; total: number; limit: number; offset: number }>(`/api/rfqs?${params}`, { signal }),
   rfqDetail: (id: number) => request<RfqDetail>(`/api/rfqs/${id}`),
   createRfq: (values: Record<string, unknown>) => request<RfqDetail>('/api/rfqs', post(values)),
   updateRfq: (id: number, values: Record<string, unknown>) => request<RfqDetail>(`/api/rfqs/${id}`, put(values)),
@@ -95,7 +96,9 @@ export const api = {
     request<{ rfq: RfqDetail; po: PoDetail }>(`/api/rfqs/${rfqId}/award`, post({ supplier_id: supplierId })),
   closeRfq: (rfqId: number) => request<RfqDetail>(`/api/rfqs/${rfqId}/close`, post()),
 
-  pos: (params: URLSearchParams) => request<{ pos: PoRow[] }>(`/api/pos?${params}`),
+  pos: (params: URLSearchParams, signal?: AbortSignal) =>
+    request<{ pos: PoRow[]; total: number; limit: number; offset: number }>(`/api/pos?${params}`, { signal }),
+  exportSummary: () => request<{ count: number; total_cents: number }>('/api/export/summary'),
   poDetail: (id: number) => request<PoDetail>(`/api/pos/${id}`),
   createPo: (values: Record<string, unknown>) => request<PoDetail>('/api/pos', post(values)),
   updatePo: (id: number, values: Record<string, unknown>) => request<PoDetail>(`/api/pos/${id}`, put(values)),

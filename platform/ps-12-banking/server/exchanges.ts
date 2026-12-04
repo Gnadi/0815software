@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 
-import { DomainError } from './errors.js';
+import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
 import { chainAppend, markPruned } from './chain.js';
 
 /**
@@ -156,10 +156,14 @@ function summarise(row: ExchangeRow): ExchangeSummary {
   };
 }
 
-export function listExchanges(
-  db: Database.Database,
-  filter: { connection?: string; order?: string; limit?: number } = {},
-): ExchangeSummary[] {
+export interface ExchangeFilter {
+  connection?: string;
+  order?: string;
+  limit?: number;
+  offset?: number;
+}
+
+function exchangeWhere(filter: ExchangeFilter): { sql: string; params: unknown[] } {
   const where: string[] = [];
   const params: unknown[] = [];
   if (filter.connection !== undefined) {
@@ -170,9 +174,31 @@ export function listExchanges(
     where.push('o.public_id = ?');
     params.push(filter.order);
   }
-  const sql = `${SELECT}${where.length ? ` WHERE ${where.join(' AND ')}` : ''} ORDER BY e.id DESC LIMIT ?`;
-  params.push(filter.limit ?? 100);
-  return (db.prepare(sql).all(...params) as ExchangeRow[]).map(summarise);
+  return { sql: where.length ? ` WHERE ${where.join(' AND ')}` : '', params };
+}
+
+/** One page, newest first. Summaries only: the bodies are on the detail route. */
+export function listExchanges(db: Database.Database, filter: ExchangeFilter = {}): ExchangeSummary[] {
+  const { sql, params } = exchangeWhere(filter);
+  return (
+    db
+      .prepare(`${SELECT}${sql} ORDER BY e.id DESC LIMIT ? OFFSET ?`)
+      .all(...params, filter.limit ?? PAGE_DEFAULT_LIMIT, filter.offset ?? 0) as ExchangeRow[]
+  ).map(summarise);
+}
+
+/** How many exchanges the same filter matches in all — the page's `total`. */
+export function countExchanges(db: Database.Database, filter: ExchangeFilter = {}): number {
+  const { sql, params } = exchangeWhere(filter);
+  return (
+    db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM bank_exchanges e
+           LEFT JOIN bank_connections c ON c.id = e.connection_id
+           LEFT JOIN orders o ON o.id = e.order_id${sql}`,
+      )
+      .get(...params) as { n: number }
+  ).n;
 }
 
 /** One exchange, bodies included. Admin-only at the route — this is payment data. */

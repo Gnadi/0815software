@@ -9,7 +9,7 @@ import { buildSecurityNotifier } from './security-notify.js';
 const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.session.secret },
-  { name: 'SERVICE_TOKEN', value: config.serviceToken },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.notify?.serviceToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -26,9 +26,10 @@ const app = createApp({
   allowMockIdp: config.allowMockIdp,
   throttle: config.throttle,
   redirectAllowlist: config.redirectAllowlist,
+  autoProvisionOrgs: config.autoProvisionOrgs,
   hardening: hardeningFromEnv(), logRequests: true,
   securityNotify: buildSecurityNotifier(config.notify),
-  serviceToken: config.serviceToken,
+  callers: config.callers,
 });
 
 app.listen(config.port, () => {
@@ -42,7 +43,7 @@ app.listen(config.port, () => {
   if (config.allowMockIdp) {
     console.warn(
       '[ps-01] WARNING: the offline mock IdP is enabled — an unconfigured OAuth provider issues sessions ' +
-        'without any credential. Configure a provider (or set OAUTH_ALLOW_MOCK=false) before exposing this.',
+        'without any credential. Configure a provider and unset OAUTH_MOCK before exposing this.',
     );
   }
 });

@@ -4,9 +4,10 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp, type AppOptions } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { expectedSignature, stripeSignatureHeader } from '../server/webhooks.js';
+import { signatureHeader, webhookSecretFor, WEBHOOK_TOLERANCE_SEC } from '../server/webhooks.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { FetchLike } from '../server/providers/index.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -14,7 +15,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const webhookSecret = 'whsec-test';
 const svc = { 'X-Service-Token': 'test-service' };
@@ -132,21 +133,57 @@ describe('refunds', () => {
 
 describe('inbound PSP webhooks (Stripe scheme)', () => {
   const stripeHeader = (payload: string, t = Math.floor(clock / 1000)) =>
-    stripeSignatureHeader(webhookSecret, payload, t);
+    signatureHeader(webhookSecretFor(webhookSecret, 'stripe'), payload, t);
+  const mockHeader = (payload: string, t = Math.floor(clock / 1000)) =>
+    signatureHeader(webhookSecretFor(webhookSecret, 'mock'), payload, t);
+
+  /** An app with Stripe configured; its intents belong to provider "stripe". */
+  const stripeApp = () =>
+    make({
+      stripeSecretKey: 'sk_test',
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ id: 'pi_s', status: 'processing' }) }),
+    });
 
   it('reconciles a succeeded webhook signed with the Stripe scheme', async () => {
-    const created = await createIntent({ confirm: true });
+    const s = stripeApp();
+    const created = await request(s).post('/api/intents').set(svc).send({ reference: 'r', amount_minor: 500 });
+    expect(created.body.provider).toBe('stripe');
     const payload = JSON.stringify({ type: 'payment.succeeded', intent: created.body.public_id });
 
-    const good = await request(app)
+    const good = await request(s)
       .post('/api/webhooks/stripe')
       .set('Stripe-Signature', stripeHeader(payload))
       .set('content-type', 'application/json')
       .send(payload);
     expect(good.status).toBe(202);
 
-    const after = await request(app).get(`/api/intents/${created.body.id}`).set(svc);
+    const after = await request(s).get(`/api/intents/${created.body.id}`).set(svc);
     expect(after.body.status).toBe('succeeded'); // reconciled without a tick
+  });
+
+  it('lets no provider path settle another provider’s intent', async () => {
+    // A valid mock delivery must not be a way to move a Stripe intent's money.
+    const s = stripeApp();
+    const created = await request(s).post('/api/intents').set(svc).send({ reference: 'r', amount_minor: 500 });
+    const payload = JSON.stringify({ type: 'payment.succeeded', intent: created.body.public_id });
+    const viaMock = await request(s)
+      .post('/api/webhooks/mock')
+      .set('x-signature', mockHeader(payload))
+      .set('content-type', 'application/json')
+      .send(payload);
+    expect(viaMock.status).toBe(409);
+    expect((await request(s).get(`/api/intents/${created.body.id}`).set(svc)).body.status).not.toBe('succeeded');
+
+    // And the other way round: a mock intent is not Stripe's to settle.
+    const mock = await request(s).post('/api/intents').set(svc).send({ reference: 'm', amount_minor: 100, provider: 'mock' });
+    const mockPayload = JSON.stringify({ type: 'payment.succeeded', intent: mock.body.public_id });
+    const viaStripe = await request(s)
+      .post('/api/webhooks/stripe')
+      .set('Stripe-Signature', stripeHeader(mockPayload))
+      .set('content-type', 'application/json')
+      .send(mockPayload);
+    expect(viaStripe.status).toBe(409);
+    expect((await request(s).get(`/api/intents/${mock.body.id}`).set(svc)).body.status).not.toBe('succeeded');
   });
 
   it('rejects a missing, tampered, or stale Stripe signature', async () => {
@@ -173,14 +210,78 @@ describe('inbound PSP webhooks (Stripe scheme)', () => {
     expect(stale.status).toBe(403);
   });
 
-  it('still accepts the generic X-Signature HMAC for the mock provider', async () => {
+  it('accepts the timestamped X-Signature for the mock provider', async () => {
     const payload = JSON.stringify({ type: 'payment.failed', intent: 'pi_mock' });
     const res = await request(app)
       .post('/api/webhooks/mock')
-      .set('x-signature', expectedSignature(webhookSecret, payload))
+      .set('x-signature', mockHeader(payload))
       .set('content-type', 'application/json')
       .send(payload);
     expect(res.status).toBe(202);
+  });
+});
+
+/**
+ * A webhook is good once, for one provider, and only a verified one is kept.
+ * Regression cover for one shared secret over the body alone (a captured mock
+ * delivery replayed for ever, and the mock's key forged Stripe's) and for
+ * every payload — valid or not — being stored.
+ */
+describe('inbound webhook replay and storage', () => {
+  const payload = JSON.stringify({ type: 'payment.failed', intent: 'pi_none' });
+  const post = (provider: string, header: string, value: string, body = payload) =>
+    request(app).post(`/api/webhooks/${provider}`).set(header, value).set('content-type', 'application/json').send(body);
+  const sec = () => Math.floor(clock / 1000);
+  const stored = () => (db.prepare('SELECT COUNT(*) AS n FROM webhook_events').get() as { n: number }).n;
+  const rejected = async () =>
+    Number(/payments_webhooks_rejected\{service="ps-08"\} (\d+)/.exec((await request(app).get('/api/metrics')).text)?.[1]);
+
+  it('refuses a replay of an accepted delivery', async () => {
+    const sig = signatureHeader(webhookSecretFor(webhookSecret, 'mock'), payload, sec());
+    expect((await post('mock', 'x-signature', sig)).status).toBe(202);
+    clock += 10_000;
+    expect((await post('mock', 'x-signature', sig)).status).toBe(409);
+    expect(stored()).toBe(1);
+  });
+
+  it('refuses a stale timestamp, either way', async () => {
+    const key = webhookSecretFor(webhookSecret, 'mock');
+    expect((await post('mock', 'x-signature', signatureHeader(key, payload, sec() - WEBHOOK_TOLERANCE_SEC - 1))).status).toBe(403);
+    expect((await post('mock', 'x-signature', signatureHeader(key, payload, sec() + WEBHOOK_TOLERANCE_SEC + 1))).status).toBe(403);
+  });
+
+  it('refuses a delivery signed with another provider’s secret, or the master', async () => {
+    const mockKey = webhookSecretFor(webhookSecret, 'mock');
+    expect((await post('stripe', 'stripe-signature', signatureHeader(mockKey, payload, sec()))).status).toBe(403);
+    expect((await post('mock', 'x-signature', signatureHeader(webhookSecret, payload, sec()))).status).toBe(403);
+  });
+
+  it('verifies Stripe with the secret Stripe issued, when one is configured', async () => {
+    const own = make({ webhookSecrets: { stripe: 'whsec_from_stripe' } });
+    const send = (key: string) =>
+      request(own)
+        .post('/api/webhooks/stripe')
+        .set('stripe-signature', signatureHeader(key, payload, sec()))
+        .set('content-type', 'application/json')
+        .send(payload);
+    expect((await send(webhookSecretFor(webhookSecret, 'stripe'))).status).toBe(403);
+    expect((await send('whsec_from_stripe')).status).toBe(202);
+  });
+
+  it('stores nothing that failed verification, counts it, and refuses unknown providers', async () => {
+    await post('mock', 'x-signature', `t=${sec()},v1=${'0'.repeat(64)}`).expect(403);
+    await post('mock', 'x-signature', 'deadbeef').expect(403);
+    await post('nope', 'x-signature', 'deadbeef').expect(404);
+    expect(stored()).toBe(0);
+    expect(await rejected()).toBe(2);
+  });
+
+  it('expires stored deliveries', async () => {
+    const key = webhookSecretFor(webhookSecret, 'mock');
+    await post('mock', 'x-signature', signatureHeader(key, payload, sec())).expect(202);
+    clock += 91 * 86_400_000;
+    await post('mock', 'x-signature', signatureHeader(key, payload, sec())).expect(202);
+    expect(stored()).toBe(1);
   });
 });
 

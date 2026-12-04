@@ -31,7 +31,12 @@ const RETRYABLE_STATUS = new Set([502, 503, 504]);
 export interface ClientOptions {
   /** Base URL of the service, e.g. `http://localhost:4002`. No trailing slash required. */
   baseUrl: string;
-  /** Shared machine secret presented as `X-Service-Token`. */
+  /**
+   * This caller's OWN machine token, presented as `X-Service-Token`. Each
+   * module holds its own, and each service grants it only the scopes that
+   * module needs (the service's SERVICE_CALLERS) — so a token copied out of
+   * one module opens nothing another module may do.
+   */
   serviceToken?: string;
   /**
    * A PS-01 session token to forward as `Authorization: Bearer` — the

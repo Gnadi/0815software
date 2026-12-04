@@ -581,3 +581,43 @@ describe('seed', () => {
     expect(live.unit_price_cents).toBe(1_590);
   });
 });
+
+describe('a write from another site’s page', () => {
+  it('is refused with the person’s own cookie, and passes from this origin or a non-browser caller', async () => {
+    const cookie = (await request(app).post('/api/admin/login').send({ username: 'admin', password: 'test-password' })).headers['set-cookie']![0]!.split(';')[0]!;
+    const write = (headers: Record<string, string>) => {
+      const req = request(app).post('/api/admin/logout').set('Cookie', cookie).set('Host', 'shop.example');
+      for (const [name, value] of Object.entries(headers)) req.set(name, value);
+      return req;
+    };
+    for (const origin of ['https://evil.example', 'null']) {
+      expect((await write({ Origin: origin }).expect(403)).body).toEqual({ error: 'Cross-site request refused' });
+    }
+    await write({ 'Sec-Fetch-Site': 'same-site' }).expect(403);
+    // Reads are never refused for their origin.
+    await request(app).get('/api/admin/me').set('Cookie', cookie).set('Origin', 'https://evil.example').expect(200);
+    await write({ Origin: 'https://shop.example' }).expect(200);
+  });
+
+  it('passes a caller that sends neither header', async () => {
+    await request(app).post('/api/admin/logout').set('Cookie', (await request(app).post('/api/admin/login').send({ username: 'admin', password: 'test-password' })).headers['set-cookie']![0]!.split(';')[0]!).expect(200);
+  });
+});
+
+describe('ending sessions', () => {
+  it('signing out revokes the session: the same cookie, replayed, is a 401', async () => {
+    const cookie = (await request(app).post('/api/admin/login').send({ username: 'admin', password: 'test-password' })).headers['set-cookie']![0]!.split(';')[0]!;
+    await request(app).get('/api/admin/me').set('Cookie', cookie).expect(200);
+    await request(app).post('/api/admin/logout').set('Cookie', cookie).expect(200);
+    await request(app).get('/api/admin/me').set('Cookie', cookie).expect(401);
+  });
+
+  it('signs out everywhere: every session of the person ends', async () => {
+    const phone = (await request(app).post('/api/admin/login').send({ username: 'admin', password: 'test-password' })).headers['set-cookie']![0]!.split(';')[0]!;
+    const laptop = (await request(app).post('/api/admin/login').send({ username: 'admin', password: 'test-password' })).headers['set-cookie']![0]!.split(';')[0]!;
+    const res = await request(app).post('/api/admin/sessions/sign-out-everywhere').set('Cookie', phone).expect(200);
+    expect(res.body.revoked).toBeGreaterThanOrEqual(2);
+    await request(app).get('/api/admin/me').set('Cookie', laptop).expect(401);
+    await request(app).get('/api/admin/me').set('Cookie', phone).expect(401);
+  });
+});

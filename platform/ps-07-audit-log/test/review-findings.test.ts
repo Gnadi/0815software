@@ -6,6 +6,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { listEvents, recordEvent } from '../server/audit.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 /**
  * Defects found by the platform-wide review (docs/TEST-PLAN-PLATFORM.md).
@@ -18,7 +19,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 
 let app: Express;
@@ -59,6 +60,6 @@ describe('P7-1 · A malformed limit is a bad request, not a broken service', () 
 
   it('does not let a NaN reach SQLite from inside the process either', () => {
     expect(() => listEvents(db, { limit: Number.NaN })).not.toThrow();
-    expect(listEvents(db, { limit: Number.NaN })).toHaveLength(1);
+    expect(listEvents(db, { limit: Number.NaN }).events).toHaveLength(1);
   });
 });

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { at, findAll, parse, textOf } from './ebics/xml.js';
+import { at, childrenOf, findAll, parse, textOf, type XmlElement } from './ebics/xml.js';
 import type { BtfInput, FieldError } from '../shared/types.js';
 
 /**
@@ -17,8 +17,12 @@ import type { BtfInput, FieldError } from '../shared/types.js';
  *   *before* anything is signed, and they live inside the file.
  *
  * So the compromise is narrow and stated: when the BTF says the message is
- * `pain.001`, this file reads exactly four things out of it — MsgId, number of
- * transactions, control sum, currency. Anything else stays opaque, and its
+ * `pain.001` (credit transfers) or `pain.008` (direct debits), this file reads
+ * exactly four things out of it — MsgId, number of transactions, total,
+ * currency. The count and the total are COUNTED and ADDED
+ * from the transactions themselves, never taken from the header: `NbOfTxs` and
+ * `CtrlSum` are the file's claims about itself, and a ceiling checked against
+ * a claim is no ceiling. Anything else stays opaque, and its
  * identity falls back to the SHA-256 of the bytes, which is a perfectly good
  * answer to "have I sent this before?".
  *
@@ -32,10 +36,16 @@ export interface PayloadFacts {
   msgId: string;
   /** SHA-256 of exactly the bytes that will be signed. */
   sha256: string;
-  /** Total in minor units, when the file states one. */
+  /** Sum of every transaction's InstdAmt in minor units; null when one is unreadable. */
   amountMinor: number | null;
-  /** Number of transactions, when the file states one. */
+  /** Number of transactions actually in the file. */
   txCount: number | null;
+  /**
+   * Where the file's stated `NbOfTxs`/`CtrlSum` (group header or payment
+   * block) disagree with what it holds. Not empty means the file misstates
+   * itself, and `checkCeilings` refuses it.
+   */
+  mismatches: string[];
   currency: string | null;
   /**
    * How many distinct currencies the file's amounts are in.
@@ -46,9 +56,25 @@ export interface PayloadFacts {
   currencyCount: number;
   /** True when this was read as an ISO 20022 message rather than as bytes. */
   inspected: boolean;
+  /** What the transactions are, for a message a human reads; null when opaque. */
+  noun: 'transfers' | 'direct debits' | null;
 }
 
 const PAIN_NS_PREFIX = 'urn:iso:std:iso:20022:tech:xsd:';
+
+/**
+ * Where the two payment initiations keep what is measured.
+ *
+ * The shapes differ in one place that matters: a credit transfer wraps its
+ * amount in `Amt` (which may instead hold an `EqvtAmt`), a direct debit carries
+ * `InstdAmt` directly on the transaction. Reading a pain.008 by the pain.001
+ * path finds no amounts at all, which is why every direct debit used to be
+ * refused as unreadable.
+ */
+const PAIN_MESSAGES = {
+  'pain.001': { document: 'CstmrCdtTrfInitn', transaction: 'CdtTrfTxInf', amount: ['Amt', 'InstdAmt'], noun: 'transfers' },
+  'pain.008': { document: 'CstmrDrctDbtInitn', transaction: 'DrctDbtTxInf', amount: ['InstdAmt'], noun: 'direct debits' },
+} as const;
 
 export function sha256Hex(data: Buffer): string {
   return createHash('sha256').update(data).digest('hex');
@@ -71,10 +97,18 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
     txCount: null,
     currency: null,
     currencyCount: 0,
+    mismatches: [],
     inspected: false,
+    noun: null,
   };
 
-  if (!btf.msg_name.toLowerCase().startsWith('pain.001')) return opaque;
+  const name = btf.msg_name.toLowerCase();
+  const shape = name.startsWith('pain.001')
+    ? PAIN_MESSAGES['pain.001']
+    : name.startsWith('pain.008')
+      ? PAIN_MESSAGES['pain.008']
+      : null;
+  if (shape === null) return opaque;
 
   let root;
   try {
@@ -85,12 +119,14 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
   if (root.uri === null || !root.uri.startsWith(PAIN_NS_PREFIX)) return opaque;
 
   const ns = root.uri;
-  const header = at(root, ns, 'CstmrCdtTrfInitn', 'GrpHdr');
-  if (header === null) return opaque;
+  // A document of the other kind than the BTF names has no such element and
+  // stays opaque — refused when ceilings are set, rather than measured by the
+  // wrong rules.
+  const document = at(root, ns, shape.document);
+  const header = document === null ? null : at(document, ns, 'GrpHdr');
+  if (document === null || header === null) return opaque;
 
   const msgId = textOf(at(header, ns, 'MsgId')).trim();
-  const nbOfTxs = textOf(at(header, ns, 'NbOfTxs')).trim();
-  const ctrlSum = textOf(at(header, ns, 'CtrlSum')).trim();
 
   // The currency is on the amounts, not the header. Both the value and the
   // COUNT are carried out: `checkCeilings` refuses a file that mixes them,
@@ -101,15 +137,79 @@ export function inspectPayload(payload: Buffer, btf: BtfInput): PayloadFacts {
     amounts.map((node) => node.attrs.find((a) => a.local === 'Ccy')?.value ?? '').filter((c) => c !== ''),
   );
 
+  // Count and add the transactions themselves. A header of `CtrlSum 1.00`
+  // over five hundred large transfers passed the ceiling while the header was
+  // the only thing read; the bank books the transactions, so they are what
+  // gets measured. One unreadable amount (an EqvtAmt, three decimals) makes
+  // the total unknown rather than quietly smaller.
+  const mismatches: string[] = [];
+  let txCount = 0;
+  let amountMinor: number | null = 0;
+  for (const block of childrenOf(document, ns, 'PmtInf')) {
+    const { count, total } = tally(childrenOf(block, ns, shape.transaction), ns, shape.amount);
+    const label = `payment block ${textOf(at(block, ns, 'PmtInfId')).trim() || '(no PmtInfId)'}`;
+    compareStated(block, ns, label, count, total, mismatches);
+    txCount += count;
+    amountMinor = amountMinor === null || total === null ? null : amountMinor + total;
+  }
+  if (amountMinor !== null && !Number.isSafeInteger(amountMinor)) amountMinor = null;
+  compareStated(header, ns, 'the group header', txCount, amountMinor, mismatches);
+
   return {
     msgId: msgId === '' ? `sha256:${sha256}` : msgId,
     sha256,
-    amountMinor: parseDecimalToMinor(ctrlSum),
-    txCount: /^\d+$/.test(nbOfTxs) ? Number.parseInt(nbOfTxs, 10) : null,
+    amountMinor,
+    txCount,
     currency: currencies.size === 1 ? [...currencies][0]! : null,
     currencyCount: currencies.size,
+    mismatches,
     inspected: true,
+    noun: shape.noun,
   };
+}
+
+function tally(
+  transactions: XmlElement[],
+  ns: string,
+  path: readonly string[],
+): { count: number; total: number | null } {
+  let total: number | null = 0;
+  for (const tx of transactions) {
+    const amount = parseDecimalToMinor(textOf(at(tx, ns, ...path)));
+    total = total === null || amount === null ? null : total + amount;
+  }
+  return { count: transactions.length, total };
+}
+
+/**
+ * Hold a stated `NbOfTxs`/`CtrlSum` against what was counted. Both are
+ * optional in a payment block, so an absent one is not a mismatch — but a
+ * present one that disagrees, or cannot be read, is.
+ */
+function compareStated(
+  node: XmlElement,
+  ns: string,
+  label: string,
+  count: number,
+  total: number | null,
+  mismatches: string[],
+): void {
+  const nbOfTxs = at(node, ns, 'NbOfTxs');
+  if (nbOfTxs !== null) {
+    const stated = textOf(nbOfTxs).trim();
+    if (!/^\d+$/.test(stated) || Number.parseInt(stated, 10) !== count) {
+      mismatches.push(`${label} states NbOfTxs ${stated} but holds ${count} transactions`);
+    }
+  }
+  const ctrlSum = at(node, ns, 'CtrlSum');
+  // With an unreadable amount there is nothing to compare against; the null
+  // total is refused on its own in `checkCeilings`.
+  if (ctrlSum !== null && total !== null) {
+    const stated = textOf(ctrlSum).trim();
+    if (parseDecimalToMinor(stated) !== total) {
+      mismatches.push(`${label} states CtrlSum ${stated} but its transactions add up to ${formatMinor(total)}`);
+    }
+  }
 }
 
 /**
@@ -143,6 +243,12 @@ export interface Ceilings {
  * An UNREADABLE payload is refused when ceilings are set, and that is
  * deliberate: "I could not tell how much this is" is not a reason to send it.
  * The caller's way out is a BTF that names what the file is.
+ *
+ * A direct debit file is held to the SAME two limits as a transfer file. Its
+ * money flows in, but the signature still authorises it: a leaked module token
+ * collecting an unbounded sum from the creditor's customers costs returns,
+ * eight weeks of refund claims and the creditor identifier's standing. A
+ * connection's ceiling is "the most one signed file may move", either way.
  */
 export function checkCeilings(facts: PayloadFacts, ceilings: Ceilings): FieldError[] {
   const problems: FieldError[] = [];
@@ -157,8 +263,16 @@ export function checkCeilings(facts: PayloadFacts, ceilings: Ceilings): FieldErr
     return problems;
   }
 
+  // A file whose header disagrees with its own transactions is refused
+  // outright: which of the two numbers the bank honours is not something to
+  // find out after signing.
+  for (const mismatch of facts.mismatches) problems.push({ field: 'payload_base64', message: mismatch });
+
   if (facts.amountMinor === null) {
-    problems.push({ field: 'payload_base64', message: 'the file states no control sum, so it cannot be checked against the limit' });
+    problems.push({
+      field: 'payload_base64',
+      message: 'a transaction amount in the file could not be read, so its total cannot be checked against the limit',
+    });
   } else if (facts.amountMinor > ceilings.maxAmountMinor) {
     problems.push({
       field: 'payload_base64',
@@ -179,12 +293,12 @@ export function checkCeilings(facts: PayloadFacts, ceilings: Ceilings): FieldErr
     });
   }
 
-  if (facts.txCount === null) {
-    problems.push({ field: 'payload_base64', message: 'the file states no transaction count' });
+  if (facts.txCount === null || facts.txCount === 0) {
+    problems.push({ field: 'payload_base64', message: 'the file holds no transactions' });
   } else if (facts.txCount > ceilings.maxTransfers) {
     problems.push({
       field: 'payload_base64',
-      message: `the file holds ${facts.txCount} transfers, over this connection’s limit of ${ceilings.maxTransfers}`,
+      message: `the file holds ${facts.txCount} ${facts.noun ?? 'transactions'}, over this connection’s limit of ${ceilings.maxTransfers}`,
     });
   }
 

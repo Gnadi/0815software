@@ -163,6 +163,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `SESSION_SECRET`    | `dev-secret-change-me` | HMAC key for the session cookie     |
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                    |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in (onboarding windows); an unknown zone stops the start |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -185,8 +186,11 @@ GET    /api/departments/:id
 PUT    /api/departments/:id              parent cycle → 422
 DELETE /api/departments/:id              409 while employees or children exist
 
-GET    /api/employees                    ?search=&department=&location=&status=
-GET    /api/employees/export.csv         same filters, RFC-4180 CSV download
+GET    /api/employees                    ?search=&department=&location=&status=&limit=&offset=
+                                         → {employees, total, limit, offset, today}, by name
+GET    /api/employees/options            every active person {id, name, job_title} — the
+                                         manager picker (not paged)
+GET    /api/employees/export.csv         same filters, every row (not paged), RFC-4180 CSV
 POST   /api/employees                    {name, email, job_title, department_id,
                                           manager_id?, phone?, location?, start_date}
 GET    /api/employees/:id                detail + manager_chain + reports + onboarding
@@ -201,7 +205,8 @@ PUT    /api/me/profile                   {phone?, private_phone?, emergency_name
                                           emergency_phone?}  name/address → 422, use a request
 POST   /api/me/profile/requests          {field: name|address, value, reason?}  one pending per field
 POST   /api/me/profile/requests/:id/withdraw
-GET    /api/profile-requests             ?status=pending|approved|rejected|withdrawn  (edit)
+GET    /api/profile-requests             ?status=pending|approved|rejected|withdrawn&limit=&offset=
+                                         → {requests, total, limit, offset}, newest first  (edit)
 POST   /api/profile-requests/:id/approve applies the value  (edit; never one's own)
 POST   /api/profile-requests/:id/reject  {note}  (edit; never one's own)
 GET    /api/employees/:id/private        private data + history  (edit)
@@ -212,6 +217,13 @@ GET    /api/orgchart                     {roots: [...]} — active employees onl
 GET    /api/onboarding                   {today, upcoming, recent} — ±30/14-day window
 GET    /api/locations                    distinct locations (filter dropdown)
 ```
+
+The directory and HR's change requests page with `?limit=&offset=`: 50 rows
+by default, at most 200 (`422` beyond, or for a negative or fractional
+value); `total` counts every row the filters match, and ties sort by id
+(`test/pagination.test.ts`). Departments, locations, the org chart and the
+onboarding window come whole: they are bounded by the organisation's shape
+and a ±30-day window, not by how long the module has been in use.
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; state conflicts (deleting a non-empty department,
@@ -337,7 +349,7 @@ manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PLATFORM_SERVICE_TOKEN`, is how this module
+`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

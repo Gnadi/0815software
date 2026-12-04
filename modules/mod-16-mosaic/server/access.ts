@@ -23,6 +23,11 @@ export const MODULE_SLUG = 'mosaic';
 export const ACCESS_RULES: readonly AccessRule[] = [
   // Signing out is never refused, whatever the level.
   { method: 'POST', path: '/api/logout', access: 'view' },
+  // Nor is signing yourself out everywhere (auth.ts: sessionRoutes). Seeing
+  // who is signed in, and ending someone else's sessions, is for managers.
+  { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
+  { method: 'GET', path: '/api/sessions', access: 'manage' },
+  { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
   // Boards are personal — every query filters on the owner — so arranging your
   // own is not editing anything anyone else sees: `view` is enough. What a
   // board DOES in other modules is decided by those modules, at the level PS-01

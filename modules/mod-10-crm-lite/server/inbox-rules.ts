@@ -3,6 +3,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
+import { businessDate } from './business-date.js';
 
 /**
  * What waits for someone in the CRM, and whom a hand-over concerns
@@ -38,7 +39,7 @@ function openFollowUps(db: Database.Database, upTo: string): FollowUp[] {
 const about = (f: FollowUp) => [f.subject, f.deal_title, f.contact_name].filter(Boolean).join(' · ');
 
 export function collectInbox(db: Database.Database, person: string, _level: AccessLevel, nowMs = Date.now()): { count: number; items: InboxItem[] } {
-  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const today = businessDate(new Date(nowMs));
   const items = openFollowUps(db, today)
     .filter((f) => f.owner === person)
     .map<InboxItem>((f) => ({
@@ -73,7 +74,7 @@ export function watchCrm(db: Database.Database, people: People, nowMs: number): 
     });
   });
 
-  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const today = businessDate(new Date(nowMs));
   for (const f of openFollowUps(db, today).filter((x) => x.due_date === today)) {
     people.notify({
       kind: 'followup-due',
