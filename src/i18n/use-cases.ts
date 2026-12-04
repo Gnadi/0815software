@@ -36,7 +36,7 @@ export const UC: { en: Record<string, string>; de: Record<string, string> } = {
     'page.uc.cta.rail':        `Start`,
     'page.uc.cta.h2':          `Your situation probably maps to one of these.`,
     'page.uc.cta.body':        `Every project is fixed-price. If your scope matches one of these, you get a fixed quote for it. Describe what you need in a paragraph — we will reply within one business day.`,
-    'page.uc.cta.demo':        `Try the live demo →`,
+    'page.uc.cta.demo':        `Run the demo yourself →`,
     'page.uc.cta.modules':     `All modules →`,
 
     // ─── UC-01 · Hospitality ────────────────────────────────────────────
@@ -283,7 +283,7 @@ export const UC: { en: Record<string, string>; de: Record<string, string> } = {
     'page.uc.cta.rail':        `Start`,
     'page.uc.cta.h2':          `Ihre Situation passt wahrscheinlich zu einem dieser Fälle.`,
     'page.uc.cta.body':        `Jedes Projekt hat einen Festpreis. Passt Ihr Umfang zu einem dieser Fälle, bekommen Sie dafür ein Fixangebot. Beschreiben Sie in einem Absatz, was Sie brauchen — wir antworten innerhalb eines Werktags.`,
-    'page.uc.cta.demo':        `Live-Demo ansehen →`,
+    'page.uc.cta.demo':        `Demo selbst starten →`,
     'page.uc.cta.modules':     `Alle Module →`,
 
     // ─── UC-01 · Gastronomie ────────────────────────────────────────────

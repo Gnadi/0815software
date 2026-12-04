@@ -1,63 +1,66 @@
 ---
 import SubPage from '../layouts/SubPage.astro';
+// registry.ts, not registry.mjs: the .mjs reads the JSON from disk relative
+// to itself, which breaks once Astro bundles the page.
+import { moduleById, registry } from '../../modules/registry.ts';
+import { BLURBS, HUB_PORT, SELECTION, demoModulePort } from '../../demo/selection.mjs';
 
 export const prerender = true;
 
-// The hosted demo (see deploy/demo/): the hub lives on DEMO_DOMAIN and each
-// app on a subdomain of it — offers.<domain>, invoicing.<domain>, … — which is
-// how `subdomainFor()` in modules/registry.ts names them. Point the page at a
-// different deployment by setting PUBLIC_DEMO_URL in the site environment.
-const DEFAULT_DEMO_URL = 'https://demo.0815software.com';
-
-// The environment variable is hand-typed, so tolerate a bare host
-// ("demo.example.com") and a trailing slash, and never fail the build over it:
-// an unparseable value falls back to the default rather than throwing.
-function resolveDemoUrl(raw: string | undefined): URL {
+// The demo is NOT hosted at the moment. Until it is, this page says so and
+// shows how to start it on your own machine, instead of linking to a host
+// that answers nothing. Hosting it again (deploy/demo/HOSTING.md) is one
+// setting: PUBLIC_DEMO_URL in the site environment brings back the
+// "open it in your browser" version — the hub on that domain, each app on a
+// subdomain of it (offers.<domain>, …, see `subdomainFor()`).
+//
+// The variable is hand-typed, so tolerate a bare host ("demo.example.com")
+// and a trailing slash; an unparseable value counts as "not hosted" rather
+// than failing the build or linking somewhere broken.
+function resolveDemoUrl(raw: string | undefined): URL | null {
   const value = raw?.trim();
-  if (!value) return new URL(DEFAULT_DEMO_URL);
+  if (!value) return null;
   const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
   try {
     return new URL(withScheme);
   } catch {
-    console.warn(`[demo] PUBLIC_DEMO_URL is not a valid URL (${value}) — using ${DEFAULT_DEMO_URL}`);
-    return new URL(DEFAULT_DEMO_URL);
+    console.warn(`[demo] PUBLIC_DEMO_URL is not a valid URL (${value}) — showing the page as "not hosted"`);
+    return null;
   }
 }
 
-const demo = resolveDemoUrl(import.meta.env.PUBLIC_DEMO_URL);
-const demoHost = demo.host;
-const demoUrl = demo.origin;
+const hosted = resolveDemoUrl(import.meta.env.PUBLIC_DEMO_URL);
 
-const apps = [
-  {
-    label: 'Offers',
-    host: `offers.${demoHost}`,
-    login: 'SSO',
-    blurb: 'Draft a quote, send it, and let the customer accept it online through a public link.',
-    services: 'Notifications · Audit',
-  },
-  {
-    label: 'Invoicing',
-    host: `invoicing.${demoHost}`,
-    login: 'SSO',
-    blurb: 'Bill the accepted quote. One "finalize" click fans out to five services at once.',
-    services: 'Numbering · Files · Notifications · Payments · Audit',
-  },
-  {
-    label: 'Support',
-    host: `support.${demoHost}`,
-    login: 'SSO',
-    blurb: 'Open a ticket and ask the AI for a drafted reply the agent can review and send.',
-    services: 'AI · Notifications · Audit',
-  },
-  {
-    label: 'Documents',
-    host: `documents.${demoHost}`,
-    login: 'Local',
-    blurb: 'File a signed contract, then find it again with full-text search across the archive.',
-    services: 'Files · Search · Audit',
-  },
-];
+// The apps the hosted stack serves (deploy/demo/docker-compose.yml), each on
+// its own subdomain.
+const hostedApps = hosted
+  ? [
+      { label: 'Offers',    host: `offers.${hosted.host}`,    login: 'SSO',   blurb: 'Draft a quote, send it, and let the customer accept it online through a public link.', services: 'Notifications · Audit' },
+      { label: 'Invoicing', host: `invoicing.${hosted.host}`, login: 'SSO',   blurb: 'Bill the accepted quote. One "finalize" click fans out to five services at once.',     services: 'Numbering · Files · Notifications · Payments · Audit' },
+      { label: 'Support',   host: `support.${hosted.host}`,   login: 'SSO',   blurb: 'Open a ticket and ask the AI for a drafted reply the agent can review and send.',      services: 'AI · Notifications · Audit' },
+      { label: 'Documents', host: `documents.${hosted.host}`, login: 'Local', blurb: 'File a signed contract, then find it again with full-text search across the archive.', services: 'Files · Search · Audit' },
+    ]
+  : [];
+
+// The apps `npm run demo` boots, read from the same list the script reads
+// (demo/selection.mjs) and the registry — so ports and logins are the ones a
+// visitor will actually see in their terminal.
+const localApps = SELECTION.map((id: string) => {
+  const mod = moduleById(id);
+  return {
+    label: mod.label,
+    port: demoModulePort(mod),
+    login: mod.constraints.supportsSso ? 'SSO' : 'Local',
+    blurb: BLURBS[id] ?? '',
+    // As serve.mjs's hub cards: every service the app uses except Identity,
+    // which the SSO badge already says.
+    services: [...mod.services.required, ...mod.services.optional]
+      .map((id) => registry.services.find((s) => s.id === id)!)
+      .filter((s) => s.urlEnv !== 'IDENTITY_URL')
+      .map((s) => s.label)
+      .join(' · '),
+  };
+});
 
 const proves = [
   ['Single sign-on', 'Log into one app and PS-01 Identity signs you into all of them. The apps have no password of their own.'],
@@ -68,63 +71,116 @@ const proves = [
 ---
 
 <SubPage
-  title="Live Demo — 0815software"
-  description="A real, clickable demo: four independent business apps running against one shared platform. One command, offline, no keys."
+  title="Demo — 0815software"
+  description={hosted
+    ? 'A real, clickable demo: independent business apps running against one shared platform.'
+    : 'A real, clickable demo you start on your own machine: eight business apps on one shared platform. One command, offline, no keys.'}
   section="§ P5"
-  sectionName="Live Demo"
-  eyebrow="DIN 0815/DEMO · LIVE DEMO"
+  sectionName="Demo"
+  eyebrow={hosted ? 'DIN 0815/DEMO · LIVE DEMO' : 'DIN 0815/DEMO · RUN IT YOURSELF'}
   heading="See the whole platform,<br />actually running."
-  lead="Four independent apps, four separate UIs, one platform underneath. Log into one and you're logged into all of them; an action in one lights up the services the others share."
+  lead={hosted
+    ? "Independent apps, separate UIs, one platform underneath. Log into one and you're logged into all of them; an action in one lights up the services the others share."
+    : "Eight independent apps, separate UIs, one platform underneath. The demo is not hosted at the moment — start it on your own computer with one command and click through it there."}
 >
+
+  {!hosted && (
+    <section class="demo-status-section">
+      <div class="demo-status__inner">
+        <div class="section-rail" aria-hidden="true">
+          <div class="section-rail__num">§ P5.00</div>
+          <div class="section-rail__name">Status</div>
+        </div>
+        <div class="demo-status" role="status">
+          <p class="demo-status__key">● NOT HOSTED AT THE MOMENT</p>
+          <p class="demo-status__body">
+            There is currently no public instance of the demo to open in your browser. It runs
+            fine on your own machine, though: all you need is Node.js 22 and Git. No Docker, no
+            accounts, no vendor keys, and nothing leaves your computer.
+          </p>
+          <a href="#run" class="btn btn--primary">How to start it →</a>
+        </div>
+      </div>
+    </section>
+  )}
+
+  <!-- Run it -->
+  <section class="demo-run-section" id="run">
+    <div class="demo-run__inner">
+      <div class="section-rail" aria-hidden="true">
+        <div class="section-rail__num">§ P5.01</div>
+        <div class="section-rail__name">Run it</div>
+      </div>
+      <div class="demo-run__content">
+        {hosted ? (
+          <>
+            <h2 class="demo-run__h2">Open it in your browser.</h2>
+            <p class="demo-run__body">
+              The suite is live at <code>{hosted.host}</code>, nothing to install. Sign in with <code>owner@acme.test</code> / <code>demo-owner</code> (single sign-on), or <code>admin</code> / <code>demo-admin</code> for the Documents app. The data resets
+              every night.
+            </p>
+            <a href={hosted.origin} target="_blank" rel="noopener noreferrer" class="btn btn--primary demo-launch">Launch the live demo →</a>
+            <p class="demo-run__note">Prefer to run it yourself? The whole stack starts on your machine too:</p>
+          </>
+        ) : (
+          <>
+            <h2 class="demo-run__h2">Start it on your computer.</h2>
+            <p class="demo-run__body">
+              You need <strong>Node.js 22</strong> and <strong>Git</strong>. Clone the repository,
+              install the packages once, then start the whole stack — the platform services and
+              eight app UIs, wired together — with one command. The first start builds each app
+              (a few minutes); later starts take seconds.
+            </p>
+          </>
+        )}
+        <pre class="demo-code"><code>git clone https://github.com/Gnadi/0815software
+cd 0815software/demo
+npm run setup   # once: installs and builds what the demo needs
+npm run demo
+
+# → open http://localhost:{HUB_PORT}</code></pre>
+        <p class="demo-run__note">
+          The hub page lists every app with its address. Sign in with <code>owner@acme.test</code> / <code>demo-owner</code> (single sign-on, one login for
+          all apps) or <code>admin</code> / <code>demo-admin</code> for Documents. Stop it with <code>Ctrl+C</code>; the data lives only as long as the run. Details and a path worth
+          clicking are in the <a href="https://github.com/Gnadi/0815software/tree/main/demo" target="_blank" rel="noopener noreferrer">demo README ↗</a>.
+        </p>
+      </div>
+    </div>
+  </section>
 
   <!-- The apps -->
   <section class="demo-apps-section">
     <div class="demo-apps__inner">
       <div class="section-rail" aria-hidden="true">
-        <div class="section-rail__num">§ P5.01</div>
+        <div class="section-rail__num">§ P5.02</div>
         <div class="section-rail__name">The apps</div>
       </div>
       <div class="demo-apps__grid">
-        {apps.map((a) => (
-          <article class="demo-app">
-            <div class="demo-app__top">
-              <h2 class="demo-app__name">{a.label}</h2>
-              <span class={`demo-app__badge demo-app__badge--${a.login === 'SSO' ? 'sso' : 'local'}`}>{a.login}</span>
-            </div>
-            <p class="demo-app__blurb">{a.blurb}</p>
-            <div class="demo-app__svc">{a.services}</div>
-            <a class="demo-app__link" href={`https://${a.host}`} target="_blank" rel="noopener noreferrer">{a.host} ↗</a>
-          </article>
-        ))}
-      </div>
-    </div>
-  </section>
-
-  <!-- Run it -->
-  <section class="demo-run-section">
-    <div class="demo-run__inner">
-      <div class="section-rail" aria-hidden="true">
-        <div class="section-rail__num">§ P5.02</div>
-        <div class="section-rail__name">Run it</div>
-      </div>
-      <div class="demo-run__content">
-        <h2 class="demo-run__h2">Open it in your browser.</h2>
-        <p class="demo-run__body">
-          The full suite is live at <code>{demoHost}</code> — four apps on one platform, nothing to
-          install. Sign in with <code>owner@acme.test</code> / <code>demo-owner</code> (single
-          sign-on), or <code>admin</code> / <code>demo-admin</code> for the Documents app. The data
-          resets every night.
-        </p>
-        <a href={demoUrl} target="_blank" rel="noopener noreferrer" class="btn btn--primary demo-launch">Launch the live demo →</a>
-        <p class="demo-run__note">
-          Prefer to run it yourself? Clone the repo and start the whole stack — eight services and
-          four app UIs, wired together — with one command. No vendor keys.
-        </p>
-        <pre class="demo-code"><code>git clone https://github.com/Gnadi/0815software
-cd 0815software/demo
-npm run demo
-
-# → open http://localhost:4400</code></pre>
+        {hosted
+          ? hostedApps.map((a) => (
+              <article class="demo-app">
+                <div class="demo-app__top">
+                  <h2 class="demo-app__name">{a.label}</h2>
+                  <span class={`demo-app__badge demo-app__badge--${a.login === 'SSO' ? 'sso' : 'local'}`}>{a.login}</span>
+                </div>
+                <p class="demo-app__blurb">{a.blurb}</p>
+                <div class="demo-app__svc">{a.services}</div>
+                <a class="demo-app__link" href={`https://${a.host}`} target="_blank" rel="noopener noreferrer">{a.host} ↗</a>
+              </article>
+            ))
+          : localApps.map((a) => (
+              <article class="demo-app">
+                <div class="demo-app__top">
+                  <h2 class="demo-app__name">{a.label}</h2>
+                  <span class={`demo-app__badge demo-app__badge--${a.login === 'SSO' ? 'sso' : 'local'}`}>{a.login}</span>
+                </div>
+                <p class="demo-app__blurb">{a.blurb}</p>
+                {a.services && <div class="demo-app__svc">{a.services}</div>}
+                <!-- Plain text, not a link: it only answers once the visitor has
+                     started the demo themselves. -->
+                <span class="demo-app__link">localhost:{a.port}</span>
+              </article>
+            ))}
       </div>
     </div>
   </section>
@@ -153,6 +209,7 @@ npm run demo
 </SubPage>
 
 <style>
+.demo-status-section,
 .demo-apps-section,
 .demo-run-section,
 .demo-proves-section {
@@ -161,6 +218,7 @@ npm run demo
 }
 .demo-run-section { background: var(--bg-2); }
 
+.demo-status__inner,
 .demo-apps__inner,
 .demo-run__inner,
 .demo-proves__inner {
@@ -302,13 +360,38 @@ npm run demo
   margin-top: 3px;
 }
 
+/* ─── "Not hosted" notice ─────────────────────────────────────────── */
+.demo-status {
+  border: 1px solid var(--line-strong);
+  border-left: 2px solid var(--accent);
+  padding: 24px 28px;
+  max-width: 760px;
+}
+.demo-status__key {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 1px;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.demo-status__body {
+  font-size: 16px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+  margin-bottom: 20px;
+}
+.demo-run__body strong { color: var(--fg); font-weight: 500; }
+.demo-run__note a { text-decoration: underline; text-underline-offset: 3px; }
+
 /* Grid items must be allowed to shrink below their content's intrinsic width,
    otherwise a long line in the code block widens the whole page on mobile. */
+.demo-status,
 .demo-apps__grid,
 .demo-run__content,
 .demo-proves__content { min-width: 0; }
 
 @media (max-width: 999px) {
+  .demo-status__inner,
   .demo-apps__inner,
   .demo-run__inner,
   .demo-proves__inner { grid-template-columns: 1fr; gap: 24px; }
