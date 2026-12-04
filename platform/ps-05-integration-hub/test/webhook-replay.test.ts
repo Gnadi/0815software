@@ -23,6 +23,7 @@ import {
   WEBHOOK_TOLERANCE_SEC,
 } from '../server/webhooks.js';
 import type { AuthConfig } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
   username: 'admin',
@@ -30,7 +31,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('test', 'test-service', ['*'])],
 };
 const MASTER = 'whsec-master';
 const STRIPE_OWN = 'whsec_from_the_stripe_dashboard';

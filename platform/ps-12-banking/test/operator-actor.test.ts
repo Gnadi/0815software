@@ -4,6 +4,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { Transport } from '../server/transport.js';
 import type { AuthConfig, SeamFetch } from '../server/auth.js';
+import { serviceCaller } from '../server/callers.js';
 import { MockBank } from './mock-bank.js';
 
 /**
@@ -18,7 +19,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  serviceToken: 'test-service',
+  callers: [serviceCaller('mod-04-invoice-billing', 'test-service', ['orders'])],
   identityUrl: 'http://ps01.test',
 };
 
@@ -98,12 +99,12 @@ describe('an operator signed in through PS-01', () => {
     expect(order.body.created_by).toBe('ps-01:user:42');
     expect(order.body.events.every((e: { actor: string }) => e.actor === 'ps-01:user:42')).toBe(true);
 
-    // A module's service token still names no one but what it says.
+    // A module's own token names the module behind it, never a person.
     const byModule = await request(app)
       .post('/api/orders')
       .set('X-Service-Token', 'test-service')
       .send({ connection: 'main', btf: BTF, payload_base64: pain001('P2') })
       .expect(201);
-    expect(byModule.body.created_by).toBe('service');
+    expect(byModule.body.created_by).toBe('module:mod-04-invoice-billing');
   });
 });
