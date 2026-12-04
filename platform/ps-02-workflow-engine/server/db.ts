@@ -103,6 +103,23 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 3,
+    name: 'trigger_hook_secrets',
+    up(db) {
+      // Each webhook trigger's own inbound secret, as a SHA-256 digest (see
+      // server/hooks.ts). Webhook triggers created before this have none and
+      // answer no hook until their secret is rotated: the URL they were
+      // reached by was the stack's machine token, which no longer opens it.
+      const columns = db.prepare('PRAGMA table_info(triggers)').all() as { name: string }[];
+      if (!columns.some((c) => c.name === 'hook_secret_hash')) {
+        db.exec('ALTER TABLE triggers ADD COLUMN hook_secret_hash TEXT');
+      }
+      db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_triggers_hook_secret ON triggers(hook_secret_hash) WHERE hook_secret_hash IS NOT NULL',
+      );
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

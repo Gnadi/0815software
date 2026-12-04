@@ -33,6 +33,7 @@ import {
   type WorkflowEventRow,
 } from './workflows.js';
 import { advanceInstance, ingestEvent, startInstance } from './events.js';
+import { findHookTrigger, hookDigest, newHookSecret } from './hooks.js';
 import { runSchedules } from './scheduler.js';
 import { dispatch, mapDelivery, mapWebhook, type DeliveryRow, type FetchLike, type WebhookRow } from './webhooks.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
@@ -58,6 +59,11 @@ export interface AppOptions {
 function idParam(req: Request, name = 'id'): number | null {
   const raw = req.params[name] as string;
   return /^\d+$/.test(raw) ? Number(raw) : null;
+}
+
+/** How a freshly minted hook secret is handed out — once, in this response. */
+function hookOf(secret: string): { hook_token: string; hook_path: string } {
+  return { hook_token: secret, hook_path: `/api/hooks/${secret}` };
 }
 
 function body(req: Request): Record<string, unknown> {
@@ -179,14 +185,38 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     res.json(ingestEvent(db, { type, payload, idempotencyKey, now: now() }));
   });
 
-  // Inbound webhook receiver — shared secret in the path. Fires both `event`
-  // and `webhook` triggers whose configured event name matches.
+  // Inbound webhook receiver — the path segment is ONE webhook trigger's own
+  // secret (server/hooks.ts), and it starts that trigger's workflow and
+  // nothing else: no event fan-out, no outbound deliveries. A machine token
+  // is not a hook secret and is not accepted here. Unknown and disabled look
+  // the same (404), so a guess learns nothing about which triggers exist.
   app.post('/api/hooks/:token', (req, res) => {
-    if (!admitService(auth, req.params.token, 'hooks').ok) fail(403, 'Invalid hook token');
+    const trigger = findHookTrigger(db, String(req.params.token ?? ''));
+    if (!trigger || trigger.enabled !== 1) fail(404, 'Hook not found');
     const b = body(req);
-    const type = reqText(b, 'type', 120);
     const payload = (b.payload ?? {}) as Record<string, unknown>;
-    res.status(202).json(ingestEvent(db, { type, payload, matchTypes: ['event', 'webhook'], now: now() }));
+    const idempotencyKey = typeof b.idempotency_key === 'string' ? b.idempotency_key : null;
+    const defRow = currentDefinition(db, trigger.workflow_key);
+    // A workflow switched off is a configuration state, as on /api/events:
+    // the sender is told nothing ran, not that its request was wrong.
+    if (!defRow || defRow.enabled !== 1) {
+      res.status(202).json({ matched: 0, instance_ids: [], enqueued: 0, skipped: 1, replayed: 0 });
+      return;
+    }
+    const started = startInstance(db, {
+      key: trigger.workflow_key,
+      input: payload,
+      idempotencyKey,
+      triggerId: trigger.id,
+      now: now(),
+    });
+    res.status(202).json({
+      matched: 1,
+      instance_ids: [started.instance.id],
+      enqueued: 0,
+      skipped: 0,
+      replayed: started.created ? 0 : 1,
+    });
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
@@ -296,12 +326,37 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     if (!isTriggerType(type)) fail(422, 'Validation failed', [{ field: 'type', message: 'unknown trigger type' }]);
     if (!currentDefinition(db, workflowKey)) fail(404, 'Workflow not found');
     const config = (b.config ?? {}) as Record<string, unknown>;
+    // A webhook trigger is born with its own inbound secret. The plaintext is
+    // in this response and nowhere else — only its digest is stored.
+    const hookSecret = type === 'webhook' ? newHookSecret() : null;
     const info = db
       .prepare(
-        `INSERT INTO triggers (workflow_key, type, config, enabled, created_at) VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO triggers (workflow_key, type, config, enabled, created_at, hook_secret_hash) VALUES (?, ?, ?, ?, ?, ?)`,
       )
-      .run(workflowKey, type, JSON.stringify(config), b.enabled === false ? 0 : 1, nowIso(now()));
-    res.status(201).json({ trigger_id: Number(info.lastInsertRowid) });
+      .run(
+        workflowKey,
+        type,
+        JSON.stringify(config),
+        b.enabled === false ? 0 : 1,
+        nowIso(now()),
+        hookSecret === null ? null : hookDigest(hookSecret),
+      );
+    const triggerId = Number(info.lastInsertRowid);
+    res.status(201).json(hookSecret === null ? { trigger_id: triggerId } : { trigger_id: triggerId, ...hookOf(hookSecret) });
+  });
+
+  // Rotate a webhook trigger's inbound secret: the old URL stops working at
+  // once, the new one is shown in this response only.
+  app.post('/api/triggers/:id/hook-secret', (req, res) => {
+    const id = idParam(req);
+    const row = id
+      ? (db.prepare('SELECT id, type FROM triggers WHERE id = ?').get(id) as { id: number; type: string } | undefined)
+      : undefined;
+    if (!row) fail(404, 'Trigger not found');
+    if (row.type !== 'webhook') fail(422, 'Only webhook triggers have a hook secret');
+    const hookSecret = newHookSecret();
+    db.prepare('UPDATE triggers SET hook_secret_hash = ? WHERE id = ?').run(hookDigest(hookSecret), row.id);
+    res.json({ trigger_id: row.id, ...hookOf(hookSecret) });
   });
 
   app.patch('/api/triggers/:id', (req, res) => {

@@ -83,7 +83,7 @@ unknown token, 403 for one not granted the scope. Errors are `{ error, details? 
 | `POST /api/login` | none | `{username,password}` → admin token + cookie. |
 | `POST /api/logout` | none | Clear the cookie. |
 | `POST /api/events` | `X-Service-Token` | Ingest an event; matches `event` triggers, enqueues webhooks. Answers `{matched, instance_ids, enqueued, skipped, replayed}` — the fan-out is one transaction, and a trigger whose workflow is disabled is `skipped`, not an error. |
-| `POST /api/hooks/:token` | token in path | Inbound webhook receiver. |
+| `POST /api/hooks/:token` | the trigger's own hook secret in the path | Inbound webhook receiver: starts that one `webhook` trigger's workflow with `payload` as input (`idempotency_key` optional). Unknown or disabled is 404; a machine token is not accepted. |
 
 ### Admin
 
@@ -92,7 +92,8 @@ unknown token, 403 for one not granted the scope. Errors are `{ error, details? 
 | `GET/POST /api/workflows`, `GET /api/workflows/:key` | List / create / fetch (current version). |
 | `POST /api/workflows/:key/versions` | Append a new version. |
 | `POST /api/workflows/:key/run` | Start an instance (idempotent). |
-| `GET/POST /api/triggers`, `PATCH /api/triggers/:id` | Trigger admin. |
+| `GET/POST /api/triggers`, `PATCH /api/triggers/:id` | Trigger admin. Creating a `webhook` trigger returns its `hook_token` / `hook_path` once; only a SHA-256 digest is stored. |
+| `POST /api/triggers/:id/hook-secret` | Rotate a webhook trigger's secret: the old URL stops at once, the new one is in this response only. |
 | `GET /api/instances`, `GET /api/instances/:id` | Folded state + allowed transitions. The list is paged — `?limit=` (default 50, max 200), `?offset=`, filters `?workflow=` and `?status=running\|completed\|failed` (derived, filtered before the page is cut) — and answers `{ instances, total, limit, offset }`, newest first. |
 | `POST /api/instances/:id/advance` | Advance to a step (illegal → 422). |
 | `GET/POST/DELETE /api/webhooks` | Outbound subscriptions. |
@@ -113,7 +114,7 @@ npm test
 ```
 
 Covers idempotent runs (replay vs conflict), append-only folding + illegal
-transitions, service-token gating on ingestion + inbound hooks, the
+transitions, service-token gating on ingestion, per-trigger hook secrets (hashed, rotatable, never the machine token), the
 no-backfill scheduler, and webhook backoff → dead-letter → retry (with an
 injected clock and a mocked `fetch`).
 

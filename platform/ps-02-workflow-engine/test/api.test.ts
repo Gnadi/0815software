@@ -137,8 +137,9 @@ describe('event ingestion & inbound hooks', () => {
     expect(ok.status).toBe(200);
     expect(ok.body.matched).toBe(1);
 
-    expect((await request(app).post('/api/hooks/wrong').send({ type: 'x' })).status).toBe(403);
-    expect((await request(app).post('/api/hooks/test-service').send({ type: 'thing.happened' })).status).toBe(202);
+    // The machine token is no hook secret: it does not open the hook receiver.
+    expect((await request(app).post('/api/hooks/wrong').send({ type: 'x' })).status).toBe(404);
+    expect((await request(app).post('/api/hooks/test-service').send({ type: 'thing.happened' })).status).toBe(404);
   });
 });
 
@@ -203,7 +204,7 @@ describe('webhook & manual triggers', () => {
   it('fires a webhook trigger from the inbound hook receiver', async () => {
     const token = await adminToken();
     await request(app).post('/api/workflows').set(as(token)).send({ key: 'wh', name: 'WH', definition: SIMPLE });
-    await request(app)
+    const created = await request(app)
       .post('/api/triggers')
       .set(as(token))
       .send({ workflow_key: 'wh', type: 'webhook', config: { event: 'inbound.ping' } })
@@ -218,10 +219,64 @@ describe('webhook & manual triggers', () => {
 
     // The inbound hook receiver fires it.
     const viaHook = await request(app)
-      .post('/api/hooks/test-service')
+      .post(created.body.hook_path)
       .send({ type: 'inbound.ping', payload: { ref: 'R-1' } });
     expect(viaHook.status).toBe(202);
     expect(viaHook.body.matched).toBe(1);
+  });
+
+  it('gives each webhook trigger its own secret, stored hashed and shown once', async () => {
+    const token = await adminToken();
+    await request(app).post('/api/workflows').set(as(token)).send({ key: 'wa', name: 'A', definition: SIMPLE });
+    await request(app).post('/api/workflows').set(as(token)).send({ key: 'wb', name: 'B', definition: SIMPLE });
+    const a = await request(app).post('/api/triggers').set(as(token)).send({ workflow_key: 'wa', type: 'webhook' });
+    const b = await request(app).post('/api/triggers').set(as(token)).send({ workflow_key: 'wb', type: 'webhook' });
+    expect(a.body.hook_token).toMatch(/^whk_[A-Za-z0-9_-]{43}$/);
+    expect(a.body.hook_token).not.toBe(b.body.hook_token);
+    expect(a.body.hook_path).toBe(`/api/hooks/${a.body.hook_token}`);
+
+    // Not in the database, not in the listing: only the digest is kept.
+    const stored = db.prepare('SELECT hook_secret_hash FROM triggers WHERE id = ?').get(a.body.trigger_id) as {
+      hook_secret_hash: string;
+    };
+    expect(stored.hook_secret_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(JSON.stringify(db.prepare('SELECT * FROM triggers').all())).not.toContain(a.body.hook_token);
+    const listed = await request(app).get('/api/triggers').set(as(token));
+    expect(JSON.stringify(listed.body)).not.toContain(a.body.hook_token);
+    expect(JSON.stringify(listed.body)).not.toContain(stored.hook_secret_hash);
+
+    // A's secret starts A's workflow and nothing else.
+    const fired = await request(app).post(a.body.hook_path).send({ payload: { n: 1 } }).expect(202);
+    const instance = db.prepare('SELECT workflow_key, trigger_id FROM workflow_instances WHERE id = ?').get(fired.body.instance_ids[0]);
+    expect(instance).toEqual({ workflow_key: 'wa', trigger_id: a.body.trigger_id });
+
+    // Other trigger types carry no secret.
+    const manual = await request(app).post('/api/triggers').set(as(token)).send({ workflow_key: 'wa', type: 'manual' });
+    expect(manual.body.hook_token).toBeUndefined();
+  });
+
+  it('rotates a hook secret: the old URL stops at once, the new one works', async () => {
+    const token = await adminToken();
+    await request(app).post('/api/workflows').set(as(token)).send({ key: 'wr', name: 'R', definition: SIMPLE });
+    const created = await request(app).post('/api/triggers').set(as(token)).send({ workflow_key: 'wr', type: 'webhook' });
+    const rotated = await request(app).post(`/api/triggers/${created.body.trigger_id}/hook-secret`).set(as(token)).expect(200);
+    expect(rotated.body.hook_token).not.toBe(created.body.hook_token);
+    expect((await request(app).post(created.body.hook_path).send({})).status).toBe(404);
+    expect((await request(app).post(rotated.body.hook_path).send({})).status).toBe(202);
+
+    // Rotation is an admin act, and only for webhook triggers.
+    expect((await request(app).post(`/api/triggers/${created.body.trigger_id}/hook-secret`)).status).toBe(401);
+    const manual = await request(app).post('/api/triggers').set(as(token)).send({ workflow_key: 'wr', type: 'manual' });
+    expect((await request(app).post(`/api/triggers/${manual.body.trigger_id}/hook-secret`).set(as(token))).status).toBe(422);
+    expect((await request(app).post('/api/triggers/999/hook-secret').set(as(token))).status).toBe(404);
+  });
+
+  it('answers a disabled trigger’s hook as unknown', async () => {
+    const token = await adminToken();
+    await request(app).post('/api/workflows').set(as(token)).send({ key: 'wd', name: 'D', definition: SIMPLE });
+    const created = await request(app).post('/api/triggers').set(as(token)).send({ workflow_key: 'wd', type: 'webhook' });
+    await request(app).patch(`/api/triggers/${created.body.trigger_id}`).set(as(token)).send({ enabled: false }).expect(200);
+    expect((await request(app).post(created.body.hook_path).send({})).status).toBe(404);
   });
 
   it('fires a manual trigger on demand and rejects non-manual triggers', async () => {
