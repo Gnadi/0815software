@@ -58,7 +58,7 @@ const app = createApp({
   staticDir,
   platform,
   bankingConfigured: config.platform.bankingUrl !== undefined,
-  verifyLogin: buildLoginVerifier(config.sso), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
+  verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
   serviceToken: config.platform.serviceToken,
   shellOrigins: config.shellOrigins,

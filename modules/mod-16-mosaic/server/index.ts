@@ -41,7 +41,7 @@ const app = createApp({
   peers,
   staticDir,
   platform,
-  verifyLogin: buildLoginVerifier(config.sso), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
+  verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   // Derived from the same two fields the verifier switches on, so the login
   // form's hint, the board's shared-account notice and what actually happens at
   // sign-in cannot drift apart. Half-configured counts as unconfigured — the

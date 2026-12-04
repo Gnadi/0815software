@@ -118,12 +118,18 @@ export function loginModeOf(cfg: SsoConfig): LoginMode {
   return target ? { sso: true, org: target.org } : LOCAL_LOGIN;
 }
 
-export function buildLoginVerifier(cfg: SsoConfig): LoginVerifier {
+/**
+ * `serviceToken` is the stack's machine token. With it, PS-01 believes the
+ * end user's address this module passes on (`deviceOf`, sent as
+ * `X-Client-IP`) and limits failed logins per person rather than per module —
+ * every login forwarded from here comes from this container's one address.
+ */
+export function buildLoginVerifier(cfg: SsoConfig, serviceToken?: string): LoginVerifier {
   const target = ssoTarget(cfg);
   if (!target) return nullVerifier;
   const org = target.org;
   const permission = cfg.identityPermission;
-  const client = new IdentityClient({ baseUrl: target.url });
+  const client = new IdentityClient({ baseUrl: target.url, serviceToken });
   return async (username, password, otp, device): Promise<LoginOutcome> => {
     if (typeof username !== 'string' || typeof password !== 'string') return { ok: false, reason: 'rejected' };
     try {

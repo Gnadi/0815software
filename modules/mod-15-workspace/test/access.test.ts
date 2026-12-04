@@ -507,6 +507,19 @@ describe('an SSO login in an organization that requires a second factor', () => 
     expect(await verify('ada@example', 'pw', '123456', device)).toMatchObject({ ok: true, recoveryCodes: ['aaaaa-bbbbb'] });
   });
 
+  it('tells PS-01 whose sign-in it forwards: the person\'s address, beside the machine token', async () => {
+    const seen: Record<string, string>[] = [];
+    vi.stubGlobal('fetch', async (url: string | URL, init?: { headers?: Record<string, string> }) => {
+      seen.push(init?.headers ?? {});
+      const path = new URL(String(url)).pathname;
+      const body = path === '/api/login' ? { token: 't', user: { id: 1, email: 'ada@example' } } : { valid: true, permissions: ['platform:admin'] };
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    const verify = buildLoginVerifier({ identityUrl: 'http://identity.test', identityOrg: 'acme' }, 'machine-token');
+    await verify('ada@example', 'pw', undefined, { ip: '203.0.113.7' });
+    expect(seen[0]).toMatchObject({ 'X-Client-IP': '203.0.113.7', 'X-Service-Token': 'machine-token' });
+  });
+
   it('answers a form in the one shape it reads', () => {
     const setup = { secret: 'S', otpauth_uri: 'otpauth://totp/x?secret=S' };
     expect(secondFactorAnswer({ reason: 'otp_setup', setup })).toEqual({
