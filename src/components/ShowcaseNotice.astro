@@ -1,7 +1,9 @@
 ---
-// Shown every time the landing page opens: 0815software is a personal idea
-// and a working showcase, not a production-ready product. The visitor has to
-// acknowledge that before using the page.
+// Shown when the landing page opens: 0815software is a personal idea and a
+// working showcase, not a production-ready product. The visitor has to
+// acknowledge that before using the page — once per browser session. Every
+// "Use cases", "Questions" or logo link on a sub-page leads back here, and
+// asking again on each of those trips made the site's own navigation a chore.
 ---
 
 <dialog id="showcase-notice" class="notice" aria-labelledby="notice-title" aria-describedby="notice-body">
@@ -23,8 +25,13 @@
   if (dialog) {
     // Escape would close the dialog without the visitor accepting.
     dialog.addEventListener('cancel', (e) => e.preventDefault());
-    dialog.querySelector('[data-notice-accept]')?.addEventListener('click', () => dialog.close());
-    dialog.showModal();
+    dialog.querySelector('[data-notice-accept]')?.addEventListener('click', () => {
+      try { sessionStorage.setItem('showcase-notice', 'accepted'); } catch { /* private mode: ask again next time */ }
+      dialog.close();
+    });
+    let accepted = false;
+    try { accepted = sessionStorage.getItem('showcase-notice') === 'accepted'; } catch { /* storage blocked */ }
+    if (!accepted) dialog.showModal();
   }
 </script>
 

@@ -1,0 +1,146 @@
+// The release history. /changelog lists it; the meta strip on every page
+// derives its "REV" stamp from the newest entry, so the two cannot disagree.
+export const releases = [
+  {
+    version: 'v0.11.0',
+    date: '2026-11-01',
+    title: 'One app, the modules inside',
+    changes: [
+      { type: 'Added', text: 'Workspace and Mosaic install as apps of their own, on the desktop and the phone, with the modules living inside them' },
+      { type: 'Added', text: 'Mosaic on a phone: one module at a time, full screen, with a bar to switch; the Workspace stacks its widgets' },
+      { type: 'Added', text: 'Without a connection, both shells open, and the modules that work offline — Time Tracking’s expenses — open from the device' },
+      { type: 'Added', text: 'Signing out of a shell signs out of every module opened in it, and leaves nothing of the person on the device' },
+      { type: 'Fixed', text: 'Modules in a shell may use the camera — scanning a receipt’s code in Time Tracking now works inside Workspace and Mosaic' },
+    ],
+  },
+  {
+    version: 'v0.10.0',
+    date: '2026-11-01',
+    title: 'Expenses, on the phone',
+    changes: [
+      { type: 'Added', text: 'Time Tracking: travel expenses — trips with per diem and night allowance, drives with mileage, receipts — under Austrian law, with the foreign rates of 173 countries and places' },
+      { type: 'Added', text: 'Time Tracking: a receipt’s till code (RKSV) read by the phone’s camera or from a photo, checked again on the server; the same receipt is claimed once' },
+      { type: 'Added', text: 'Time Tracking: claims with approval — never by oneself — that keep the price they were submitted at; paid with the salary (payroll CSV) or by bank transfer' },
+      { type: 'Added', text: 'Time Tracking installs as an app: expenses captured offline are sent when the connection is back; signing out leaves nothing on the device' },
+      { type: 'Added', text: 'Invoice & Billing: pay employees’ approved expense claims through the SEPA payment run, and report back when they are paid' },
+    ],
+  },
+  {
+    version: 'v0.9.0',
+    date: '2026-11-01',
+    title: 'Documents that open, answer and expire',
+    changes: [
+      { type: 'Added', text: 'Document Management: preview in the browser — PDFs and images inline, Word, Excel and OpenDocument files as their text' },
+      { type: 'Added', text: 'Document Management: full-text search inside PDFs, Word, Excel, PowerPoint and OpenDocument files, in the module’s own index — never across matters you are not in' },
+      { type: 'Added', text: 'Document Management: share links that expire, with an optional password and download limit; administrators decide who may create them' },
+      { type: 'Added', text: 'Document Management: retention classes with their legal basis (AT and DE presets), legal holds, and disposal by hand with a record of what was destroyed' },
+      { type: 'Fixed', text: 'Document Management: search through the platform search service no longer shows titles from matters you are not a member of' },
+    ],
+  },
+  {
+    version: 'v0.8.0',
+    date: '2026-10-30',
+    title: 'Reports that ask',
+    changes: [
+      { type: 'Added', text: 'Reporting Suite: Excel downloads and scheduled Excel exports, the pivot as a second sheet — written without a library and checked against the published ECMA-376 schemas' },
+      { type: 'Added', text: 'Reporting Suite: report parameters — from, to, region — bound by the database, never pasted into the SQL; relative dates such as “start of last month” resolved in the office’s time zone' },
+      { type: 'Added', text: 'Reporting Suite: schedules and charts keep their parameter values; an embedded chart always shows the values it was saved with' },
+      { type: 'Added', text: 'Reporting Suite: pie, area, grouped and stacked bar charts and several lines, with a legend and values on hover' },
+      { type: 'Fixed', text: 'Reporting Suite: the sidebar no longer spreads its entries over the whole height, and table rows with buttons line up again' },
+    ],
+  },
+  {
+    version: 'v0.7.0',
+    date: '2026-10-29',
+    title: 'The help desk',
+    changes: [
+      { type: 'Added', text: 'Support Tickets: SLA in business hours with holidays, paused while a ticket waits on the requester — a versioned policy set in the UI, so a change never rewrites old verdicts' },
+      { type: 'Added', text: 'Support Tickets: attachments on the request, replies and follow-ups, never served to the requester from an internal note' },
+      { type: 'Added', text: 'Support Tickets: canned responses with placeholders, replies by email, and satisfaction ratings once per resolution' },
+      { type: 'Added', text: 'Integration Hub: IMAP mailboxes — unread mail parsed and handed over, marked read only once the module has it; Support Tickets reads its mailbox through it' },
+      { type: 'Fixed', text: 'Support Tickets: the sidebar no longer spreads its entries over the whole height' },
+    ],
+  },
+  {
+    version: 'v0.6.0',
+    date: '2026-10-29',
+    title: 'Self-service',
+    changes: [
+      { type: 'Added', text: 'Time Tracking: a start/stop timer that runs on the server and stops into an ordinary entry, capped at midnight and the daily maximum' },
+      { type: 'Added', text: 'Time Tracking: My area — the own week, flexitime, leave and tasks on one screen' },
+      { type: 'Added', text: 'Time Tracking: reminders for an unsubmitted week and a forgotten timer, through the notification hub' },
+      { type: 'Added', text: 'Employee Directory: people keep their own contact details current; name and address changes are approved by HR' },
+      { type: 'Fixed', text: 'A Time Tracking test that failed once the calendar reached its fixed week' },
+    ],
+  },
+  {
+    version: 'v0.5.0',
+    date: '2026-10-24',
+    title: 'The incoming side',
+    changes: [
+      { type: 'Added', text: 'Three-way match: a bill for a purchase order is paid only once the goods have arrived (Procurement ↔ Inventory ↔ Invoice & Billing)' },
+      { type: 'Added', text: 'Procurement Tracker: goods receipts against ordered POs, booked into Inventory Management' },
+      { type: 'Added', text: 'AI Platform: invoice extraction — e-invoices read exactly, printed PDFs from their labels, scans by a vision model' },
+      { type: 'Added', text: 'Invoice & Billing: read a supplier invoice into a bill, with its lines, instead of typing it; the same document twice is flagged' },
+      { type: 'Added', text: 'Three-way match line by line: the supplier’s article number against the PO line, quantity against what arrived, price against the order' },
+    ],
+  },
+  {
+    version: 'v0.4.0',
+    date: '2026-10-22',
+    title: 'Many users, and the order chain',
+    changes: [
+      { type: 'Added',   text: 'Per-person access levels (view, edit, manage) in every module, through PS-01 sign-in' },
+      { type: 'Added',   text: 'Orders & Delivery Notes module — order confirmations, partial deliveries, one invoice per delivery' },
+      { type: 'Added',   text: 'Invoice & Billing: dunning in levels, recurring invoices, partial credit notes, billing a delivery note' },
+      { type: 'Added',   text: 'Inventory Management: barcodes and labels, reservations for confirmed orders' },
+      { type: 'Added',   text: 'Time Tracking: absences with approval, flexitime and overtime, a task board per project' },
+      { type: 'Changed', text: 'The module generator first checks whether a topic belongs in an existing module' },
+    ],
+  },
+  {
+    version: 'v0.3.0',
+    date: '2026-04-01',
+    title: 'Spring clean',
+    changes: [
+      { type: 'Added',    text: 'Document Management module (beta) — upload, tag, version, access control' },
+      { type: 'Added',    text: 'Reporting Suite exports to CSV and XLSX' },
+      { type: 'Fixed',    text: 'Invoice PDF rendering on Safari 17' },
+      { type: 'Fixed',    text: 'Date formatting in German locale across all modules' },
+      { type: 'Breaking', text: 'Admin Dashboard API endpoints now require JWT; cookie-based auth removed' },
+    ],
+  },
+  {
+    version: 'v0.2.1',
+    date: '2026-02-14',
+    title: 'Patch release',
+    changes: [
+      { type: 'Fixed', text: 'Customer Portal session timeout edge case on slow connections' },
+      { type: 'Fixed', text: 'Procurement Tracker approval emails not sending in EU region' },
+      { type: 'Fixed', text: 'Inventory Management SKU search returning partial matches incorrectly' },
+    ],
+  },
+  {
+    version: 'v0.2.0',
+    date: '2026-01-20',
+    title: 'CRM and billing',
+    changes: [
+      { type: 'Added',   text: 'CRM Lite module — contacts, deals, activity log, pipeline view' },
+      { type: 'Added',   text: 'Invoice & Billing module — PDF generation, payment status, customer ledger' },
+      { type: 'Changed', text: 'Project hand-off process now includes Terraform scripts for common cloud targets' },
+      { type: 'Changed', text: 'Admin Dashboard table columns now configurable without code changes' },
+    ],
+  },
+  {
+    version: 'v0.1.0',
+    date: '2025-12-01',
+    title: 'First public release',
+    changes: [
+      { type: 'Added', text: 'Customer Portal v1 — order status, documents, history' },
+      { type: 'Added', text: 'Admin Dashboard v1 — generic CRUD over any data model' },
+      { type: 'Added', text: 'Inventory Management v1 — stock, SKUs, warehouse locations' },
+      { type: 'Added', text: 'MIT license confirmed; all repositories public on GitHub' },
+      { type: 'Added', text: 'Zero external SaaS dependencies across all modules' },
+    ],
+  },
+];

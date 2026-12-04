@@ -1,5 +1,20 @@
 ---
 import Monogram from './Monogram.astro';
+
+// One list for the bar and the phone menu, so the two cannot drift apart.
+// In-page anchors follow the order of the sections on the landing page
+// (§02, §05, §06, §07, §08, §09, §10); the two pages of their own sit with
+// the section they belong to (Modules → §06) or at the end (Demo).
+const links = [
+  { href: '/#compare',      key: 'nav.compare',  label: 'Your own SaaS' },
+  { href: '/#catch',        key: 'nav.catch',    label: 'Questions' },
+  { href: '/modules',       key: 'nav.modules',  label: 'Modules' },
+  { href: '/#use-cases',    key: 'nav.usecases', label: 'Use cases' },
+  { href: '/#how-it-works', key: 'nav.how',      label: 'How it works' },
+  { href: '/#glossary',     key: 'nav.glossary', label: 'Glossary' },
+  { href: '/#about',        key: 'nav.about',    label: 'About' },
+  { href: '/demo',          key: 'nav.demo',     label: 'Demo' },
+];
 ---
 
 <nav class="nav" aria-label="Main navigation">
@@ -9,14 +24,7 @@ import Monogram from './Monogram.astro';
   </a>
 
   <div class="nav__links">
-    <a href="/#compare" data-i18n="nav.compare">Your own SaaS</a>
-    <a href="/#use-cases" data-i18n="nav.usecases">Use cases</a>
-    <a href="/modules" data-i18n="nav.modules">Modules</a>
-    <a href="/demo" data-i18n="nav.demo">Demo</a>
-    <a href="/#how-it-works" data-i18n="nav.how">How it works</a>
-    <a href="/#catch" data-i18n="nav.catch">Questions</a>
-    <a href="/#glossary" data-i18n="nav.glossary">Glossary</a>
-    <a href="/#about" data-i18n="nav.about">About</a>
+    {links.map((l) => <a href={l.href} data-i18n={l.key}>{l.label}</a>)}
   </div>
 
   <div class="nav__actions">
@@ -27,8 +35,54 @@ import Monogram from './Monogram.astro';
       class="nav__github"
     ><svg class="nav__octocat" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg> GitHub ↗</a>
     <a href="/#contact" class="nav__cta" data-i18n="nav.cta">REQUEST A PROJECT</a>
+    <!-- Below 1000px the links no longer fit the bar; without this button a
+         phone had no way to reach Modules, Demo or any section but Contact. -->
+    <button
+      type="button"
+      class="nav__toggle"
+      aria-expanded="false"
+      aria-controls="nav-menu"
+      data-nav-toggle
+    ><span class="nav__toggle-icon" aria-hidden="true"></span><span data-i18n="nav.menu">Menu</span></button>
+  </div>
+
+  <div id="nav-menu" class="nav__menu" hidden>
+    <ul class="nav__menu-list">
+      {links.map((l) => <li><a href={l.href} data-i18n={l.key}>{l.label}</a></li>)}
+      <li><a href="https://github.com/Gnadi/0815software" target="_blank" rel="noopener noreferrer">GitHub ↗</a></li>
+    </ul>
+    <a href="/#contact" class="btn btn--primary nav__menu-cta" data-i18n="nav.cta">REQUEST A PROJECT</a>
   </div>
 </nav>
+
+<script>
+  const toggle = document.querySelector<HTMLButtonElement>('[data-nav-toggle]');
+  const menu = document.getElementById('nav-menu');
+
+  function setOpen(open: boolean) {
+    if (!toggle || !menu) return;
+    toggle.setAttribute('aria-expanded', String(open));
+    menu.hidden = !open;
+  }
+
+  toggle?.addEventListener('click', () => setOpen(menu?.hidden ?? false));
+  // A link jumps within the page more often than it leaves it; the menu
+  // would otherwise stay open over the section the visitor asked for.
+  menu?.addEventListener('click', (e) => {
+    if ((e.target as Element).closest('a')) setOpen(false);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu && !menu.hidden) {
+      setOpen(false);
+      toggle?.focus();
+    }
+  });
+  // Widening the window brings the bar's own links back; don't leave the
+  // panel open underneath them.
+  matchMedia('(min-width: 1000px)').addEventListener('change', (e) => {
+    if (e.matches) setOpen(false);
+  });
+</script>
 
 <style>
 .nav {
@@ -131,18 +185,83 @@ import Monogram from './Monogram.astro';
   .nav__links { gap: 14px; }
 }
 
+/* ─── Phone / tablet menu ─────────────────────────────────────────── */
+.nav__toggle {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+/* Three bars drawn in CSS; they turn into a cross while the menu is open. */
+.nav__toggle-icon,
+.nav__toggle-icon::before,
+.nav__toggle-icon::after {
+  display: block;
+  width: 14px;
+  height: 1.5px;
+  background: currentColor;
+  transition: transform 120ms ease-out, background-color 120ms ease-out;
+}
+.nav__toggle-icon { position: relative; }
+.nav__toggle-icon::before,
+.nav__toggle-icon::after { content: ''; position: absolute; left: 0; }
+.nav__toggle-icon::before { top: -4.5px; }
+.nav__toggle-icon::after  { top: 4.5px; }
+.nav__toggle[aria-expanded='true'] .nav__toggle-icon { background: transparent; }
+.nav__toggle[aria-expanded='true'] .nav__toggle-icon::before { transform: translateY(4.5px) rotate(45deg); }
+.nav__toggle[aria-expanded='true'] .nav__toggle-icon::after  { transform: translateY(-4.5px) rotate(-45deg); }
+
+.nav__menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  padding: 8px var(--pad-x) 24px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line-strong);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
+.nav__menu[hidden] { display: none; }
+.nav__menu-list a {
+  display: block;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  color: var(--fg-dim);
+}
+.nav__menu-list a:hover { color: var(--fg); }
+.nav__menu-cta { margin-top: 20px; width: 100%; justify-content: center; }
+
 @media (max-width: 999px) {
-  /* Eight links + actions crowd the bar below this width — drop the links. */
+  /* Eight links + actions crowd the bar below this width — the links move
+     into the menu behind the toggle. */
   .nav__links { display: none; }
+  .nav__toggle { display: inline-flex; }
 }
 
 @media (max-width: 767px) {
   .nav { padding: 18px var(--pad-x); gap: 12px; }
 }
 
-@media (max-width: 599px) {
-  /* Brand + GitHub link + CTA no longer fit — drop the GitHub link so the
-     bar stays within the viewport (no horizontal overflow / mobile zoom). */
-  .nav__github { display: none; }
+@media (max-width: 479px) {
+  /* Brand + CTA + menu button no longer fit — the monogram alone carries the
+     brand (the link keeps its accessible name), and the CTA moves into the
+     menu, which repeats it. Otherwise the bar overflows a 320px phone. */
+  .nav__wordmark { display: none; }
+}
+
+@media (max-width: 399px) {
+  .nav__cta { display: none; }
 }
 </style>

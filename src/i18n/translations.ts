@@ -18,6 +18,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'nav.glossary':      `Glossary`,
     'nav.about':         `About`,
     'nav.cta':           `REQUEST A PROJECT`,
+    'nav.menu':          `Menu`,
 
     // ─── Section rails (the § labels beside each section) ───────────────
     'rail.hero':         `Overview`,
@@ -59,7 +60,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'spec.k.5':          `DEPENDENCY`,
     'spec.v.5':          `None`,
     'spec.k.6':          `READY IN`,
-    'spec.v.6':          `2–6 weeks`,
+    'spec.v.6':          `3–7 weeks`,
 
     // ─── Rent or own (SaaS explained) ───────────────────────────────────
     'compare.h2':        `SaaS, but yours.`,
@@ -420,7 +421,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.inventory-management.feat.6':               'Goods issues and receipts booked from Orders and Procurement, exactly once',
     'mod.inventory-management.scope':                '4–5 WKS',
     'mod.invoice-billing.body':                      'Generate, send, and track invoices — and pay the bills you owe with a SEPA file for your online banking.',
-    'mod.invoice-billing.overview':                  'Totals are never stored, they are derived: an invoice stores line items only — quantity, unit net price in integer cents and VAT rate — and net, VAT-per-rate and gross are always recomputed from the lines. Send invoices, export clean PDFs, track payment status and keep a running customer ledger. The other direction is covered too: record the bills you owe, tick the ones to pay, and download a valid SEPA credit transfer file (ISO 20022 pain.001) to upload in your online banking — with the IBANs check-digit validated, a bill payable only once, and every produced file frozen. With PS-12 Banking wired the same run goes straight to the bank over EBICS instead, though the download never goes away. Invoices also go out as e-invoices — XRechnung and ZUGFeRD, ready for the German issuing obligation from 1 January 2027 — and a period exports as a DATEV or BMD booking batch for the tax adviser. The test suite proves the arithmetic to the cent.',
+    'mod.invoice-billing.overview':                  'Totals are never stored, they are derived: an invoice stores line items only — quantity, unit net price in integer cents and VAT rate — and net, VAT-per-rate and gross are always recomputed from the lines. Send invoices, export clean PDFs, track payment status and keep a running customer ledger. The other direction is covered too: record the bills you owe, tick the ones to pay, and download a valid SEPA credit transfer file (ISO 20022 pain.001) to upload in your online banking — with the IBANs check-digit validated, a bill payable only once, and every produced file frozen. With PS-12 Banking wired the same run goes straight to the bank over EBICS instead, though the download never goes away. Austrian installations can pay the tax office the way the tax office expects, and any payment can name the invoices it settles in a form the supplier’s ledger reads by itself. Invoices go out as e-invoices too — XRechnung for German public bodies and ZUGFeRD for everyone else, ready for the German issuing obligation from 1 January 2027 — and the issued invoices of a period export as a DATEV or BMD booking batch for the tax adviser. Every file the module can produce is validated against its published schema, and the arithmetic is proven to the cent.',
     'mod.invoice-billing.feat.0':                    'Line-item invoices with per-line VAT rates',
     'mod.invoice-billing.feat.1':                    'Totals recomputed from lines in integer cents — never stored',
     'mod.invoice-billing.feat.2':                    'PDF export and payment-status tracking',
@@ -523,7 +524,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.subsidies-funds.scope':                     '3–4 WKS',
     'mod.workspace.body':                            'One screen for every module you run. Drag-and-drop widgets fed live by your modules, one shared customer filter, and cross-module actions.',
     'mod.mosaic.body':   'The modules themselves, side by side. Whole apps in a grid you arrange, each one already signed in.',
-    'mod.workspace.overview':                        'A dashboard that hosts the other modules rather than replacing them. Each module you licensed contributes widgets — figures and short lists it computes itself — which you arrange on a board per person. Pick a customer once and every widget narrows to them. Open a module full-screen inside the Workspace, already signed in, or act across modules without opening either: an accepted offer becomes a draft invoice from a button on the board. Every module still installs and runs on its own; nothing here is a second copy of anything.',
+    'mod.workspace.overview':                        'A dashboard that hosts the other modules rather than replacing them. Each module you licensed contributes widgets — figures and short lists it computes itself — which you arrange on a board per person. Pick a customer once and every widget narrows to them. Open a module full-screen inside the Workspace, already signed in, or act across modules without opening either: a deal becomes a draft quote, an accepted quote becomes a draft invoice, and the work becomes a project to book time against — three buttons on the board, each recorded against you in the module it touched. Every module still installs and runs on its own; nothing here is a second copy of anything.',
     'mod.mosaic.overview':   'Where the Workspace summarises your modules, Mosaic runs them. Every pane is a whole module — its real interface, everything it can do — in its own frame on a grid you drag and resize. Open Invoicing next to Offers next to the CRM and work across all three without a single tab switch or a second login: each pane signs itself in through a one-time ticket, so the module mints its own session and this one never sees a credential. Nothing is reimplemented here, and nothing is summarised; the modules are simply present. Every one of them still installs and runs on its own.',
     'mod.workspace.feat.0':                          'Per-person drag-and-drop board of live module widgets',
     'mod.mosaic.feat.0':   'Whole modules as panes — the real UI, not a widget over it',
@@ -630,6 +631,10 @@ export const T: Record<Lang, Record<string, string>> = {
     'contact.err.msg':     'PLEASE DESCRIBE WHAT YOU NEED',
     'contact.err.generic': 'SOMETHING WENT WRONG. PLEASE TRY AGAIN.',
     'contact.err.network': 'NETWORK ERROR — PLEASE TRY AGAIN.',
+    'contact.err.msgShort': 'PLEASE WRITE AT LEAST 10 CHARACTERS',
+    'contact.err.tooLong': 'TOO LONG — PLEASE SHORTEN IT',
+    'contact.err.rate':    'TOO MANY REQUESTS — PLEASE TRY AGAIN LATER.',
+    'contact.err.unavailable': 'THE FORM IS NOT CONNECTED YET. PLEASE GET IN TOUCH VIA GNADLINGER.ME.',
 
     // ─── Footer ─────────────────────────────────────────────────────────
     'footer.tagline':    `Standard software, built to a higher standard. Public source code, no license fees, full transparency, because the price of business software should be what it costs to build, not what the market will bear.`,
@@ -657,6 +662,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'nav.glossary':      `Begriffe`,
     'nav.about':         `Über uns`,
     'nav.cta':           `PROJEKT ANFRAGEN`,
+    'nav.menu':          `Menü`,
 
     // ─── Section rails ──────────────────────────────────────────────────
     'rail.hero':         `Überblick`,
@@ -698,7 +704,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'spec.k.5':          `ABHÄNGIGKEIT`,
     'spec.v.5':          `Keine`,
     'spec.k.6':          `FERTIG IN`,
-    'spec.v.6':          `2–6 Wochen`,
+    'spec.v.6':          `3–7 Wochen`,
 
     // ─── Mieten oder besitzen (SaaS erklärt) ────────────────────────────
     'compare.h2':        `SaaS – aber Ihres.`,
@@ -1055,7 +1061,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.inventory-management.feat.6':               'Warenausgänge und -eingänge aus Aufträgen und Einkauf, genau einmal gebucht',
     'mod.inventory-management.scope':                '4–5 WO',
     'mod.invoice-billing.body':                      'Rechnungen erstellen, versenden und verfolgen — und offene Eingangsrechnungen mit einer SEPA-Datei fürs Online-Banking bezahlen.',
-    'mod.invoice-billing.overview':                  'Summen werden nie gespeichert, sie werden abgeleitet: Eine Rechnung speichert nur Positionen — Menge, Netto-Einzelpreis in ganzen Cent und Steuersatz — und Netto, Steuer je Satz und Brutto werden immer aus den Positionen neu berechnet. Rechnungen versenden, saubere PDFs exportieren, den Zahlungsstatus verfolgen und ein laufendes Kundenkonto führen. Die Gegenrichtung ist ebenso abgedeckt: Eingangsrechnungen erfassen, die zu zahlenden markieren und eine gültige SEPA-Überweisungsdatei (ISO 20022 pain.001) herunterladen, die im Online-Banking hochgeladen wird — mit geprüften IBAN-Prüfziffern, jeder Rechnung nur einmal zahlbar und jeder erzeugten Datei unveränderlich. Ist PS-12 Banking eingebunden, geht derselbe Zahlungslauf stattdessen direkt per EBICS an die Bank — der Download bleibt trotzdem erhalten. Rechnungen gehen auch als E-Rechnung hinaus — XRechnung und ZUGFeRD, bereit für die Ausstellungspflicht ab 1. Januar 2027 — und ein Zeitraum lässt sich als DATEV- oder BMD-Buchungsstapel für die Steuerberatung exportieren. Die Testsuite belegt die Rechenarbeit auf den Cent.',
+    'mod.invoice-billing.overview':                  'Summen werden nie gespeichert, sie werden abgeleitet: Eine Rechnung speichert nur Positionen — Menge, Netto-Einzelpreis in ganzen Cent und Steuersatz — und Netto, Steuer je Satz und Brutto werden immer aus den Positionen neu berechnet. Rechnungen versenden, saubere PDFs exportieren, den Zahlungsstatus verfolgen und ein laufendes Kundenkonto führen. Die Gegenrichtung ist ebenso abgedeckt: Eingangsrechnungen erfassen, die zu zahlenden markieren und eine gültige SEPA-Überweisungsdatei (ISO 20022 pain.001) herunterladen, die im Online-Banking hochgeladen wird — mit geprüften IBAN-Prüfziffern, jeder Rechnung nur einmal zahlbar und jeder erzeugten Datei unveränderlich. Ist PS-12 Banking eingebunden, geht derselbe Zahlungslauf stattdessen direkt per EBICS an die Bank — der Download bleibt trotzdem erhalten. Österreichische Installationen zahlen ans Finanzamt so, wie das Finanzamt es erwartet, und jede Zahlung kann die beglichenen Rechnungen in einer Form nennen, die die Buchhaltung des Lieferanten selbst liest. Rechnungen gehen auch als E-Rechnung hinaus — XRechnung für deutsche öffentliche Auftraggeber und ZUGFeRD für alle anderen, bereit für die Ausstellungspflicht ab 1. Januar 2027 — und die ausgestellten Rechnungen eines Zeitraums lassen sich als DATEV- oder BMD-Buchungsstapel für die Steuerberatung exportieren. Jede Datei, die das Modul erzeugen kann, wird gegen ihr veröffentlichtes Schema geprüft, und die Rechenarbeit ist auf den Cent belegt.',
     'mod.invoice-billing.feat.0':                    'Positionsbasierte Rechnungen mit Steuersatz je Position',
     'mod.invoice-billing.feat.1':                    'Summen aus den Positionen in ganzen Cent neu berechnet — nie gespeichert',
     'mod.invoice-billing.feat.2':                    'PDF-Export und Verfolgung des Zahlungsstatus',
@@ -1158,7 +1164,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.subsidies-funds.scope':                     '3–4 WO',
     'mod.workspace.body':                            'Ein Bildschirm für alle Module, die Sie betreiben. Frei anordenbare Widgets, live aus Ihren Modulen, ein gemeinsamer Kundenfilter und modulübergreifende Aktionen.',
     'mod.mosaic.body':   'Die Module selbst, nebeneinander. Ganze Anwendungen in einem Raster, das Sie anordnen — jede bereits angemeldet.',
-    'mod.workspace.overview':                        'Ein Dashboard, das die anderen Module beherbergt statt sie zu ersetzen. Jedes lizenzierte Modul liefert Widgets — Kennzahlen und kurze Listen, die es selbst berechnet — die Sie pro Person auf einem Board anordnen. Einmal eine Kundin auswählen, und jedes Widget schränkt sich darauf ein. Ein Modul im Vollbild innerhalb des Workspace öffnen, bereits angemeldet, oder modulübergreifend handeln, ohne eines davon zu öffnen: Aus einem angenommenen Angebot wird per Knopfdruck eine Rechnung im Entwurf. Jedes Modul läuft weiterhin eigenständig; nichts hier ist eine zweite Kopie von irgendetwas.',
+    'mod.workspace.overview':                        'Ein Dashboard, das die anderen Module beherbergt statt sie zu ersetzen. Jedes lizenzierte Modul liefert Widgets — Kennzahlen und kurze Listen, die es selbst berechnet — die Sie pro Person auf einem Board anordnen. Einmal eine Kundin auswählen, und jedes Widget schränkt sich darauf ein. Ein Modul im Vollbild innerhalb des Workspace öffnen, bereits angemeldet, oder modulübergreifend handeln, ohne eines davon zu öffnen: Aus einer Verkaufschance wird ein Angebotsentwurf, aus einem angenommenen Angebot eine Rechnung im Entwurf, und aus der Arbeit ein Projekt, auf das Zeit gebucht wird — drei Knöpfe auf dem Board, jeder im berührten Modul auf Sie verbucht. Jedes Modul läuft weiterhin eigenständig; nichts hier ist eine zweite Kopie von irgendetwas.',
     'mod.mosaic.overview':   'Wo der Workspace Ihre Module zusammenfasst, führt Mosaic sie aus. Jede Kachel ist ein ganzes Modul — seine echte Oberfläche, mit allem, was es kann — in einem eigenen Rahmen auf einem Raster, das Sie ziehen und skalieren. Öffnen Sie Rechnungen neben Angeboten neben dem CRM und arbeiten Sie in allen dreien, ohne einen einzigen Tab-Wechsel und ohne zweiten Login: jede Kachel meldet sich über ein Einmal-Ticket selbst an, das Modul stellt seine eigene Sitzung aus, und dieses hier bekommt nie ein Passwort zu sehen. Hier wird nichts nachgebaut und nichts zusammengefasst; die Module sind einfach da. Jedes läuft weiterhin für sich allein.',
     'mod.workspace.feat.0':                          'Frei anordenbares Board pro Person mit Live-Widgets der Module',
     'mod.mosaic.feat.0':   'Ganze Module als Kacheln — die echte Oberfläche, kein Widget darüber',
@@ -1265,6 +1271,10 @@ export const T: Record<Lang, Record<string, string>> = {
     'contact.err.msg':     'BITTE ANLIEGEN BESCHREIBEN',
     'contact.err.generic': 'ETWAS IST SCHIEFGEGANGEN. BITTE VERSUCHEN SIE ES ERNEUT.',
     'contact.err.network': 'NETZWERKFEHLER – BITTE VERSUCHEN SIE ES ERNEUT.',
+    'contact.err.msgShort': 'BITTE MINDESTENS 10 ZEICHEN SCHREIBEN',
+    'contact.err.tooLong': 'ZU LANG – BITTE KÜRZEN',
+    'contact.err.rate':    'ZU VIELE ANFRAGEN – BITTE SPÄTER ERNEUT VERSUCHEN.',
+    'contact.err.unavailable': 'DAS FORMULAR IST NOCH NICHT ANGEBUNDEN. BITTE ÜBER GNADLINGER.ME MELDEN.',
 
     // ─── Footer ─────────────────────────────────────────────────────────
     'footer.tagline':    `Standardsoftware auf höherem Niveau. Öffentlicher Quellcode, keine Lizenzgebühren, volle Transparenz, denn der Preis von Unternehmenssoftware sollte widerspiegeln, was sie in der Herstellung kostet, nicht, was der Markt hergibt.`,
