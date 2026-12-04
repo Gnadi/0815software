@@ -1,11 +1,16 @@
 ---
-// Top meta strip: DIN 0815 · STANDARD SOFTWARE  |  REV 2026.04  ● LIVE
+// Top meta strip: DIN 0815 · STANDARD SOFTWARE  |  REV <newest release>  ● LIVE
+// The revision is derived from the changelog rather than typed here, where it
+// went stale (it read 2026.04 seven months after the last release).
+import { releases } from '../data/changelog';
+
+const rev = releases[0].date.slice(0, 7).replace('-', '.');
 ---
 
 <div class="meta-strip">
   <span>DIN&nbsp;0815 · STANDARD SOFTWARE</span>
   <span class="meta-strip__right">
-    <span>REV&nbsp;2026.04</span>
+    <a href="/changelog" class="meta-strip__rev">REV&nbsp;{rev}</a>
     <span class="meta-strip__live">● LIVE</span>
   </span>
 </div>
@@ -28,6 +33,9 @@
   display: flex;
   gap: 24px;
 }
+
+.meta-strip__rev { transition: color 100ms ease-out; }
+.meta-strip__rev:hover { color: var(--fg); }
 
 .meta-strip__live {
   color: var(--accent);

@@ -2,10 +2,10 @@
 // §11 — Contact
 // Grid: 120px | 1fr | 1fr
 
-const contactMeta = [
+const contactMeta: [string, string, string?][] = [
   ['EMAIL',    'hello@0815software.com'],
   ['OFFICE',   'Linz, AT · CET'],
-  ['GITHUB',   'github.com/Gnadi/0815software'],
+  ['GITHUB',   'github.com/Gnadi/0815software', 'https://github.com/Gnadi/0815software'],
   ['RESPONSE', '\u003c 24h, weekdays'],
 ];
 ---
@@ -42,10 +42,16 @@ const contactMeta = [
 
       <!-- Contact meta -->
       <dl class="contact__meta-grid">
-        {contactMeta.map(([k, v], i) => (
+        {contactMeta.map(([k, v, href], i) => (
           <div class="contact__meta-item">
             <dt class="contact__meta-key">{k}</dt>
-            <dd class="contact__meta-val" data-i18n={`contact.meta.${i}`}>{v}</dd>
+            {href ? (
+              <dd class="contact__meta-val">
+                <a href={href} target="_blank" rel="noopener noreferrer" data-i18n={`contact.meta.${i}`}>{v}</a>
+              </dd>
+            ) : (
+              <dd class="contact__meta-val" data-i18n={`contact.meta.${i}`}>{v}</dd>
+            )}
           </div>
         ))}
       </dl>
@@ -196,7 +202,14 @@ const contactMeta = [
   font-family: 'JetBrains Mono', monospace;
   font-size: 13px;
   color: var(--fg);
+  overflow-wrap: anywhere;
 }
+.contact__meta-val a {
+  text-decoration: underline;
+  text-decoration-color: var(--fg-mute);
+  text-underline-offset: 4px;
+}
+.contact__meta-val a:hover { text-decoration-color: var(--fg); }
 
 /* ─── Form card ─────────────────────────────────────────────────── */
 .contact-form-card {
@@ -322,7 +335,9 @@ const contactMeta = [
 }
 
 @media (max-width: 999px) {
-  .contact__grid { grid-template-columns: 1fr; gap: 40px; }
+  /* minmax(0, …): a plain 1fr grows to the longest unbreakable line (the
+     GitHub address) and pushed the column past a 320px screen. */
+  .contact__grid { grid-template-columns: minmax(0, 1fr); gap: 40px; }
 }
 
 @media (max-width: 767px) {
@@ -332,16 +347,22 @@ const contactMeta = [
 </style>
 
 <script>
-import { T, LANGS } from '../i18n/translations';
 import type { Lang } from '../i18n/translations';
 
 // Messages follow the language the page is currently shown in (Base.astro
-// sets <html lang> when the visitor switches).
-function t(key: string): string {
+// sets <html lang> when the visitor switches). The dictionary is loaded on
+// the first submit, not with the page: most visitors never send the form.
+async function t(key: string): Promise<string> {
+  const { T } = await import('../i18n/translations');
   const lang = document.documentElement.lang as Lang;
-  const dict = (LANGS as readonly string[]).includes(lang) ? T[lang] : T.en;
+  const dict = T[lang] ?? T.en;
   return dict[key] ?? T.en[key] ?? key;
 }
+
+// The same limits as /api/contact, checked here so the visitor gets the
+// message in their language instead of the server's English one.
+const MAX = { name: 200, company: 200, email: 320, message: 5000 } as const;
+const MIN_MESSAGE = 10;
 
 const form = document.getElementById('contact-form') as HTMLFormElement;
 const submit = document.getElementById('cf-submit') as HTMLButtonElement;
@@ -372,25 +393,34 @@ form?.addEventListener('submit', async (e) => {
   // Client-side validation
   let hasError = false;
   if (!data.name) {
-    setError('cf-name-error', t('contact.err.name'));
+    setError('cf-name-error', await t('contact.err.name'));
+    hasError = true;
+  } else if (data.name.length > MAX.name || data.company.length > MAX.company) {
+    setError('cf-name-error', await t('contact.err.tooLong'));
     hasError = true;
   }
   if (!data.email) {
-    setError('cf-email-error', t('contact.err.email'));
+    setError('cf-email-error', await t('contact.err.email'));
     hasError = true;
-  } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
-    setError('cf-email-error', t('contact.err.emailInvalid'));
+  } else if (data.email.length > MAX.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
+    setError('cf-email-error', await t('contact.err.emailInvalid'));
     hasError = true;
   }
   if (!data.message) {
-    setError('cf-message-error', t('contact.err.msg'));
+    setError('cf-message-error', await t('contact.err.msg'));
+    hasError = true;
+  } else if (data.message.length < MIN_MESSAGE) {
+    setError('cf-message-error', await t('contact.err.msgShort'));
+    hasError = true;
+  } else if (data.message.length > MAX.message) {
+    setError('cf-message-error', await t('contact.err.tooLong'));
     hasError = true;
   }
   if (hasError) return;
 
   const originalText = submit.textContent;
   submit.disabled = true;
-  submit.textContent = t('contact.sending');
+  submit.textContent = await t('contact.sending');
 
   try {
     const res = await fetch('/api/contact', {
@@ -398,18 +428,24 @@ form?.addEventListener('submit', async (e) => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     });
-    const json = await res.json();
+    // A proxy or platform error page is not JSON; that is still a failure
+    // to report, not a network error.
+    const json: { code?: string } = await res.json().catch(() => ({}));
 
     if (res.ok) {
-      status.textContent = t('contact.ok');
+      status.textContent = await t('contact.ok');
       status.className = 'contact-form__status contact-form__status--ok';
       form.reset();
     } else {
-      status.textContent = (json.error || t('contact.err.generic')).toUpperCase();
+      const key =
+        json.code === 'not_configured' ? 'contact.err.unavailable'
+        : json.code === 'rate_limited' || res.status === 429 ? 'contact.err.rate'
+        : 'contact.err.generic';
+      status.textContent = await t(key);
       status.className = 'contact-form__status contact-form__status--err';
     }
   } catch {
-    status.textContent = t('contact.err.network');
+    status.textContent = await t('contact.err.network');
     status.className = 'contact-form__status contact-form__status--err';
   } finally {
     submit.disabled = false;

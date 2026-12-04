@@ -129,11 +129,14 @@ keeps its own user model).
 
 ## 4. Show it on the marketing site
 
-The `/demo` page points at `https://demo.0815software.com` by default — the
-**"Launch the live demo"** button opens the hub, and each app card links to its
-own subdomain. If you host the demo somewhere else, set
-`PUBLIC_DEMO_URL=https://demo.yourdomain.com` in the Vercel project's
-environment and redeploy; the page derives the app subdomains from that value.
+Without configuration the `/demo` page says the demo is **not hosted** and
+shows how to start it locally. Set `PUBLIC_DEMO_URL=https://demo.yourdomain.com`
+in the Vercel project's environment and redeploy: the page then shows the
+**"Launch the live demo"** button for the hub and links each app card to its
+own subdomain, derived from that value. Remove the variable again when the
+host goes away, so the page never links to a demo that does not answer.
+
+Looking for a host that costs nothing? See [FREE-HOSTING.md](./FREE-HOSTING.md).
 
 ## Operating it
 

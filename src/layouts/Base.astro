@@ -97,17 +97,31 @@ const siteSchema = {
     <slot />
   </body>
   <script>
-    import { T, LANGS } from '../i18n/translations';
     import type { Lang } from '../i18n/translations';
 
+    // The pages are rendered in English, and the English dictionary matches
+    // that HTML word for word. So the dictionary (both languages, ~185 KB) is
+    // fetched only when another language is shown, not on every visit.
+    const LANGS: readonly Lang[] = ['en', 'de'];
+    const isLang = (v: string | null): v is Lang => v !== null && (LANGS as readonly string[]).includes(v);
+
     function getLang(): Lang {
-      const saved = localStorage.getItem('lang') as Lang | null;
-      if (saved && (LANGS as readonly string[]).includes(saved)) return saved;
-      const browser = navigator.language.slice(0, 2) as Lang;
-      return (LANGS as readonly string[]).includes(browser) ? browser : 'en';
+      const saved = localStorage.getItem('lang');
+      if (isLang(saved)) return saved;
+      const browser = navigator.language.slice(0, 2);
+      return isLang(browser) ? browser : 'en';
     }
 
-    function applyLang(lang: Lang) {
+    function markToggles(lang: Lang) {
+      document.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]').forEach((btn) => {
+        const isActive = btn.getAttribute('data-lang-toggle') === lang;
+        btn.classList.toggle('lang-toggle--active', isActive);
+        btn.setAttribute('aria-pressed', String(isActive));
+      });
+    }
+
+    async function applyLang(lang: Lang) {
+      const { T } = await import('../i18n/translations');
       const dict = T[lang];
       document.documentElement.lang = lang;
 
@@ -126,23 +140,21 @@ const siteSchema = {
         if (dict[key] !== undefined) (el as HTMLInputElement).placeholder = dict[key];
       });
 
-      document.querySelectorAll<HTMLButtonElement>('[data-lang-toggle]').forEach((btn) => {
-        const isActive = btn.getAttribute('data-lang-toggle') === lang;
-        btn.classList.toggle('lang-toggle--active', isActive);
-        btn.setAttribute('aria-pressed', String(isActive));
-      });
+      markToggles(lang);
     }
 
     const lang = getLang();
-    applyLang(lang);
+    if (lang !== 'en') void applyLang(lang);
 
     document.addEventListener('click', (e) => {
       const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-lang-toggle]');
       if (!btn) return;
-      const next = btn.getAttribute('data-lang-toggle') as Lang;
-      if (!(LANGS as readonly string[]).includes(next)) return;
+      const next = btn.getAttribute('data-lang-toggle');
+      if (!isLang(next)) return;
       localStorage.setItem('lang', next);
-      applyLang(next);
+      // Mark the choice at once; the text follows when the dictionary is in.
+      markToggles(next);
+      void applyLang(next);
     });
   </script>
 </html>

@@ -40,7 +40,7 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   let ip = 'unknown';
   try { ip = clientAddress; } catch { /* not available in all runtimes */ }
   if (rateLimited(ip)) {
-    return json({ error: 'Too many requests. Please try again later.' }, 429);
+    return json({ error: 'Too many requests. Please try again later.', code: 'rate_limited' }, 429);
   }
 
   // ── Parse body ────────────────────────────────────────────────────────
@@ -74,6 +74,14 @@ export const POST: APIRoute = async ({ request, clientAddress }) => {
   const apiKey   = import.meta.env.RESEND_API_KEY;
   const toEmail  = import.meta.env.CONTACT_TO_EMAIL  || 'hello@0815software.com';
   const fromEmail= import.meta.env.CONTACT_FROM_EMAIL || 'contact@0815software.com';
+
+  // Without a mail key a deployed form would answer "sent" while the message
+  // only reaches a server log nobody reads. Say so instead; the log fallback
+  // is for `astro dev` alone.
+  if (!apiKey && import.meta.env.PROD) {
+    console.error('[contact] RESEND_API_KEY is not set; refusing to pretend the message was sent.');
+    return json({ error: 'The contact form is not connected yet.', code: 'not_configured' }, 503);
+  }
 
   if (apiKey) {
     const subject = `New project request from ${name}${company ? ` (${company})` : ''}`;

@@ -6,9 +6,14 @@ that puts them on one screen. Log into one and you're logged into all of them;
 an action in one lights up services the others also use.
 
 ```sh
-npm run demo         # from the demo/ directory  (node serve.mjs)
+npm run setup        # once, from the demo/ directory: builds platform/clients
+                     # and installs every service and app the demo boots
+npm run demo         # node serve.mjs
 # → open http://localhost:4400
 ```
+
+Needs Node.js 22 and nothing else. `npm run setup -- --force` reinstalls after
+a pull that changed a lockfile.
 
 That boots **9 Platform Services** and **7 business-app UIs**, wires them
 together, and serves a **hub page** that links you into each running app with
