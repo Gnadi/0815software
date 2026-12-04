@@ -4,7 +4,7 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { openDb } from '../server/db.js';
 import { BANK_CHANGE_HOLD_DAYS, bankChangeHold, createPaymentRun } from '../server/bills.js';
 import { addDays, todayIso } from '../server/invoices.js';
@@ -35,10 +35,10 @@ const seller: SellerConfig = {
 const OLD_IBAN = 'AT962011182202120077';
 const NEW_IBAN = 'DE89370400440532013000';
 
-const as = (actor: string, access: AccessLevel): string => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const EDITOR = as('eve@example', 'edit');
-const MANAGER = as('mia@example', 'manage');
-const SECOND = as('sam@example', 'manage');
+const as = (actor: string, access: AccessLevel): string => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let EDITOR = '';
+let MANAGER = '';
+let SECOND = '';
 
 let db: Database.Database;
 let app: Express;
@@ -58,6 +58,9 @@ beforeEach(() => {
       },
     },
   });
+  EDITOR = as('eve@example', 'edit');
+  MANAGER = as('mia@example', 'manage');
+  SECOND = as('sam@example', 'manage');
 });
 
 async function addCreditor(cookie = EDITOR): Promise<CreditorRow> {
