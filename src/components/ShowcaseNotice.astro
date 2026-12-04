@@ -1,14 +1,16 @@
 ---
-// Shown every time the landing page opens: 0815software is a personal idea
-// and a working showcase, not a production-ready product. The visitor has to
-// acknowledge that before using the page.
+// Shown when the landing page opens: 0815software is a personal idea and a
+// working showcase, not a production-ready product. The visitor has to
+// acknowledge that before using the page — once per browser session. Every
+// "Use cases", "Questions" or logo link on a sub-page leads back here, and
+// asking again on each of those trips made the site's own navigation a chore.
 ---
 
 <dialog id="showcase-notice" class="notice" aria-labelledby="notice-title" aria-describedby="notice-body">
   <p class="notice__eyebrow mono" data-i18n="notice.eyebrow">PLEASE NOTE · SHOWCASE</p>
   <h2 id="notice-title" class="notice__title" data-i18n="notice.h">This is an idea, not a finished product.</h2>
   <div id="notice-body" class="notice__body">
-    <p data-i18n="notice.p1">0815software is a personal idea of mine. It is a showcase: the modules and the live demo already work, but it is not production ready. There is no company, contract or support behind it yet.</p>
+    <p data-i18n="notice.p1">0815software is a personal idea of mine. It is a showcase: the modules and the demo already work, but it is not production ready. The demo is not hosted at the moment; you can start it on your own computer. There is no company, contract or support behind it yet.</p>
     <p data-i18n-html="notice.p2">If you are interested in the idea or want to talk about a project, get in touch through my website: <a href="https://gnadlinger.me" target="_blank" rel="noopener noreferrer">gnadlinger.me ↗</a></p>
   </div>
   <div class="notice__actions">
@@ -23,8 +25,13 @@
   if (dialog) {
     // Escape would close the dialog without the visitor accepting.
     dialog.addEventListener('cancel', (e) => e.preventDefault());
-    dialog.querySelector('[data-notice-accept]')?.addEventListener('click', () => dialog.close());
-    dialog.showModal();
+    dialog.querySelector('[data-notice-accept]')?.addEventListener('click', () => {
+      try { sessionStorage.setItem('showcase-notice', 'accepted'); } catch { /* private mode: ask again next time */ }
+      dialog.close();
+    });
+    let accepted = false;
+    try { accepted = sessionStorage.getItem('showcase-notice') === 'accepted'; } catch { /* storage blocked */ }
+    if (!accepted) dialog.showModal();
   }
 </script>
 

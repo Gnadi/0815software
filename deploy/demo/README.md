@@ -68,11 +68,11 @@ Schedule it nightly from the host's cron:
 
 ## Show it on the marketing site
 
-The `/demo` page links to `https://demo.0815software.com` — the official hosted
-demo — with a **"Launch the live demo"** button and one link per app subdomain.
-For any other deployment, set `PUBLIC_DEMO_URL=https://<DEMO_DOMAIN>` in the
-marketing site's environment (Vercel); the page derives the app subdomains from
-it, so nothing else has to change.
+The `/demo` page shows a hosted demo only when `PUBLIC_DEMO_URL=https://<DEMO_DOMAIN>`
+is set in the marketing site's environment (Vercel); it then offers a
+**"Launch the live demo"** button and one link per app subdomain, derived from
+that value. Unset, the page says the demo is not hosted and explains how to
+run it locally (`demo/`: `npm run setup && npm run demo`).
 
 ## How it's wired
 

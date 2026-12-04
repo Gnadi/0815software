@@ -2,9 +2,10 @@
   "name": "@0815software/demo",
   "version": "0.1.0",
   "private": true,
-  "description": "Live, clickable demo of the 0815software platform — boots 9 services + 5 real business-app UIs, wired together, behind one hub page.",
+  "description": "Live, clickable demo of the 0815software platform — boots the platform services and eight real business-app UIs, wired together, behind one hub page.",
   "type": "module",
   "scripts": {
+    "setup": "node setup.mjs",
     "demo": "node serve.mjs",
     "start": "node serve.mjs",
     "e2e": "node scenario.mjs"

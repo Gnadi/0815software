@@ -22,45 +22,19 @@ import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { peersOf, resolveSelection, servicesOf } from '../modules/registry.mjs';
 import { boot, c, client, shutdown, waitForHealth } from './lib/harness.mjs';
+import { BLURBS, HUB_PORT, SELECTION, demoModulePort } from './selection.mjs';
 
 const ROOT = resolve(new URL('..', import.meta.url).pathname);
-const HUB_PORT = 4400;
 const SVC_TOKEN = 'demo-service-token';
 const ADMIN_PW = 'demo-admin';
 const SESSION_SECRET = 'demo0815demo0815demo0815demo0815demo0815demo0815demo0815demo0815';
 const ORG = 'acme';
 
-// ── The demo's module selection, and the copy that goes with it ──────────────
-// The subset is a list of registry ids; everything structural — label, port,
-// which Platform Services to boot, whether the app does SSO — is derived from
-// modules/registry.json, so the demo cannot drift from the modules.
-const SELECTION = [
-  'mod-16-mosaic',
-  'mod-15-workspace',
-  'mod-10-crm-lite',
-  'mod-13-offers',
-  'mod-04-invoice-billing',
-  'mod-11-time-tracking',
-  'mod-12-support-tickets',
-  'mod-09-document-management',
-];
-
-/** Demo-only narrative copy, keyed by registry id. */
-const BLURBS = {
-  'mod-16-mosaic': 'The other modules themselves, tiled side by side.',
-  'mod-15-workspace': 'One board of live widgets over the other modules.',
-  'mod-10-crm-lite': 'Deals in a pipeline; each one can become a quote.',
-  'mod-13-offers': 'Quotes a customer accepts online.',
-  'mod-04-invoice-billing': 'Bills the accepted quote — one click, five services.',
-  'mod-11-time-tracking': 'Hours against projects, planned from accepted quotes.',
-  'mod-12-support-tickets': 'Tickets with AI-drafted replies.',
-  'mod-09-document-management': 'Files a contract, finds it by full-text search.',
-};
-
+// ── The demo's module selection: demo/selection.mjs, shared with the /demo
+// page of the website so the page lists exactly the apps this script boots.
 const stack = resolveSelection(SELECTION);
 
 /** Demo ports keep the module/service number: 3013 → 4413, 4001 → 4301. */
-const demoModulePort = (mod) => 4400 + (mod.defaultPort - 3000);
 const demoServicePort = (svc) => 4300 + (svc.defaultPort - 4000);
 
 const APPS = stack.modules.map((mod) => ({
