@@ -5,7 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { applicationDetail } from '../server/applications.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * Programmes and applications page with ?limit=&offset= (server/paging.ts):
@@ -14,7 +14,7 @@ import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const viewer = `${COOKIE_NAME}=${encodeURIComponent(createToken(auth, 'v@example', Date.now(), 'view'))}`;
+let viewer = '';
 let db: Database.Database;
 let app: Express;
 
@@ -38,6 +38,7 @@ beforeAll(() => {
     if (i % 5 === 0) event.run(id, 'status_change', '2026-02-01T00:00:00.000Z');
   }
   app = createApp({ db, auth });
+  viewer = `${COOKIE_NAME}=${encodeURIComponent(openSessions(db, auth).create('v@example', 'view'))}`;
 });
 
 const get = (path: string) => request(app).get(path).set('Cookie', viewer);

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from '../server/business-date.js';
 import { configFromEnv } from '../server/config.js';
 import { collectInbox } from '../server/inbox-rules.js';
@@ -39,7 +39,7 @@ describe('the business date', () => {
     const db = openDb(':memory:');
     const anna = createEmployee(db, { name: 'Anna', email: 'anna@example.com' });
     const app = createApp({ db, auth });
-    const cookie = `${COOKIE_NAME}=${createToken(auth, 'anna@example.com', Date.now(), 'edit')}`;
+    const cookie = `${COOKIE_NAME}=${openSessions(db, auth).create('anna@example.com', 'edit')}`;
 
     expect(todayIso()).toBe('2026-01-02');
     const day = (await request(app).get(`/api/day?employee_id=${anna}`).set('Cookie', cookie).expect(200)).body;

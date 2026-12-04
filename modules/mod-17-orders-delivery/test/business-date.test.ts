@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from '../server/business-date.js';
 import { configFromEnv } from '../server/config.js';
 
@@ -24,8 +24,9 @@ describe('the business date', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-01-01T23:30:00Z')); // 00:30 on 2 Jan in Vienna
     setBusinessTimeZone('Europe/Vienna');
-    const app = createApp({ db: openDb(':memory:'), auth });
-    const cookie = `${COOKIE_NAME}=${createToken(auth, 'lager@example', Date.now(), 'edit')}`;
+    const db = openDb(':memory:');
+    const app = createApp({ db, auth });
+    const cookie = `${COOKIE_NAME}=${openSessions(db, auth).create('lager@example', 'edit')}`;
 
     const order = (
       await request(app)

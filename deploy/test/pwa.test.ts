@@ -89,7 +89,10 @@ describe('signing out from a shell', () => {
     const framable = registry.modules.filter((m) => has(m.id, 'server/app.ts') && read(m.id, 'server/app.ts').includes("app.get('/session/handoff'"));
     expect(framable.length).toBeGreaterThan(10);
     for (const m of framable) {
-      expect(read(m.id, 'server/app.ts'), m.id).toContain("app.get('/session/logout', (req, res) => {\n      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());");
+      // The session row is revoked too, not only the cookie cleared (auth.ts: revokeCookie).
+      expect(read(m.id, 'server/app.ts'), m.id).toMatch(
+        /app\.get\('\/session\/logout', \(req, res\) => \{\n      const out = signOutResponse\(req\.headers\['sec-fetch-site'\], clearedCookie\(\), \(\) => revokeCookie\(\w+, req\.headers\.cookie, 'shell sign-out'\)\);/,
+      );
       expect(has(m.id, 'test/sign-out.test.ts'), m.id).toBe(true);
       expect(read(m.id, 'test/sign-out.test.ts')).toBe(read(REFERENCE, 'test/sign-out.test.ts'));
     }

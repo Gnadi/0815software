@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from '../server/business-date.js';
 import { configFromEnv } from '../server/config.js';
 import type { OnboardingLists } from '../shared/types.js';
@@ -28,7 +28,7 @@ describe('the business date', () => {
     const db = openDb(':memory:');
     db.prepare("INSERT INTO departments (id, code, name, created_at) VALUES (1, 'ENG', 'Engineering', '2025-01-01T00:00:00Z')").run();
     const app = createApp({ db, auth });
-    const cookie = `${COOKIE_NAME}=${createToken(auth, 'hr@example', Date.now(), 'manage')}`;
+    const cookie = `${COOKIE_NAME}=${openSessions(db, auth).create('hr@example', 'manage')}`;
 
     await request(app)
       .post('/api/employees')

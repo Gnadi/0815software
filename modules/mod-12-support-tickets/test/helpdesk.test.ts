@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken } from '../server/auth.js';
+import { COOKIE_NAME, openSessions } from '../server/auth.js';
 import { lookupToken, type HelpdeskAuthConfig as AuthConfig } from '../server/tokens.js';
 import { DEFAULT_POLICY } from '../server/sla-config.js';
 import { noopPlatform, type AttachmentCopy, type PlatformHooks, type RequesterMail } from '../server/platform.js';
@@ -20,10 +20,10 @@ import type { PublicTicket, SlaPolicy, TicketDetail } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'agent', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false, intakeSecret: 'intake' };
-const as = (access: AccessLevel, actor = 'mia@desk.example') => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const MANAGER = as('manage', 'lead@desk.example');
-const AGENT = as('edit');
-const VIEWER = as('view');
+const as = (access: AccessLevel, actor = 'mia@desk.example') => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let MANAGER = '';
+let AGENT = '';
+let VIEWER = '';
 const FRIDAY = Date.parse('2026-10-23T14:00:00Z');
 const MIN = 60_000;
 
@@ -62,6 +62,9 @@ beforeEach(() => {
   mails = [];
   copies = [];
   app = createApp({ db, auth, now: () => nowMs, platform: ps, publicBaseUrl: 'https://support.example', attachmentLimits: { maxBytes: 1000, perMessage: 2 } });
+  MANAGER = as('manage', 'lead@desk.example');
+  AGENT = as('edit');
+  VIEWER = as('view');
   db.prepare("INSERT INTO agents (name, email, created_at) VALUES ('Mia', 'mia@desk.example', 'x')").run();
 });
 

@@ -7,7 +7,7 @@ import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { stockLevel } from '../server/ledger.js';
 import { reservedByProduct, reservedQuantity } from '../server/reservations.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * Reservations (server/reservations.ts): stock promised to an order. What is
@@ -21,7 +21,7 @@ const SOURCE = 'mod-17-orders-delivery';
 let db: Database.Database;
 let app: Express;
 
-const view = `${COOKIE_NAME}=${createToken(auth, 'v@example', Date.now(), 'view')}`;
+let view = '';
 const sku = 'PK-6002';
 const level = () =>
   stockLevel(
@@ -51,6 +51,7 @@ beforeEach(() => {
   db = openDb(':memory:');
   seed(db);
   app = createApp({ db, auth, serviceToken: TOKEN });
+  view = `${COOKIE_NAME}=${openSessions(db, auth).create('v@example', 'view')}`;
 });
 
 describe('reserving', () => {

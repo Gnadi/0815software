@@ -5,7 +5,7 @@ import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { readTimerSettings } from './timer.js';
@@ -41,7 +41,7 @@ const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/cli
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
 const platform = buildPlatform(config.platform);
-const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso), loginMode: loginModeOf(config.sso), serviceToken: config.platform.serviceToken, shellOrigins: config.shellOrigins });
+const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.platform.serviceToken, shellOrigins: config.shellOrigins });
 
 
 // Notifications to people and the clock checks behind them

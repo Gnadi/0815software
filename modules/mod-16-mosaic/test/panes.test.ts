@@ -405,9 +405,12 @@ describe('a pane opens at the level PS-01 grants on that module', () => {
     const bodies: unknown[] = [];
     const app = asPerson(['module:mosaic:view', 'module:offers:edit'], bodies);
     const cookie = await login(app);
+    const other = await login(app);
     await request(app).post('/api/logout').set('Cookie', cookie).expect(200);
-    // The cookie is still a valid session for the gate; the grants are gone.
-    const res = await request(app).get('/api/embed/mod-13-offers').set('Cookie', cookie).expect(409);
+    // The session signed out is over; the person's other one still passes the
+    // gate, but the grants went with the logout.
+    await request(app).get('/api/embed/mod-13-offers').set('Cookie', cookie).expect(401);
+    const res = await request(app).get('/api/embed/mod-13-offers').set('Cookie', other).expect(409);
     expect(res.body.error).toMatch(/sign in again/);
   });
 });

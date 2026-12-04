@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { buildPlatform, noopPlatform, OfferFetchError, type PlatformHooks } from '../server/platform.js';
 import type { ExpenseClaimTransfer } from '../shared/expense-transfer.js';
@@ -28,9 +28,9 @@ const seller: SellerConfig = {
   iban: 'AT72 3200 0000 0123 4567',
   bic: 'RLNWATWWXXX',
 };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const CLERK = as('edit', 'buchhaltung@0815software.example');
-const BOSS = as('manage', 'david@0815software.example');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let CLERK = '';
+let BOSS = '';
 
 const claim = (over: Partial<ExpenseClaimTransfer> = {}): ExpenseClaimTransfer => ({
   version: 1,
@@ -92,6 +92,8 @@ beforeEach(() => {
   transfer = claim();
   refusePaid = false;
   app = createApp({ db, auth, seller, platform: fakeTimeTracking() });
+  CLERK = as('edit', 'buchhaltung@0815software.example');
+  BOSS = as('manage', 'david@0815software.example');
 });
 
 afterEach(() => {

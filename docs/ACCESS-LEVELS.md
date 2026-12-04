@@ -60,7 +60,7 @@ Four files, each with one job:
 | --- | --- |
 | `server/access.ts` | `MODULE_SLUG` and the rules — the only file to read or change |
 | `server/sso.ts` | turns PS-01's permissions into a level at login (`accessLevelFor`); no grant = rejected login |
-| `server/auth.ts` | carries the level in the session token; `requireAuth` enforces the policy; `accessOf(res)` reads it |
+| `server/auth.ts` | keeps sessions as rows (`openSessions`), the level on each; `requireAuth` enforces the policy; `accessOf(res)` reads it |
 | `server/handoff.ts` | a shell names the level (`access`), signed into the ticket; none named = 422 |
 
 ## Through a shell
@@ -120,15 +120,58 @@ MOD-05's `server/profile.ts` follows it (the `/api/me/profile` routes act on
 the signed-in person's own record only, at any level; nobody decides their own
 change request).
 
+## Sessions end when they should
+
+A module session is a row in the module's own `sessions` table; the signed
+cookie only names it (`<expiry>.<id>.<mac>`). An unknown or revoked id is a
+401, so a session can be taken back:
+
+| Who | How | Route (level) |
+| --- | --- | --- |
+| the person, this device | sign out | `POST /api/logout` (`view`) |
+| the person, every device | sign out everywhere | `POST /api/sessions/sign-out-everywhere` (`view`) |
+| a manager | see who is signed in; end someone's sessions | `GET /api/sessions`, `POST /api/sessions/revoke {actor}` (`manage`) |
+| the shell | its sign-out frame | `GET /session/logout` revokes the row too |
+| PS-01 | the person is disabled, signed out everywhere in PS-01, changed their password, or lost the grant | re-checked, below |
+
+**Re-checked against PS-01.** With SSO configured, a session is asked about
+again once `SESSION_REVALIDATE_SECONDS` (default 60) have passed, on the
+request that finds it due. A direct login carries the PS-01 token it was
+validated with (kept AES-GCM-encrypted under a key derived from
+`SESSION_SECRET`, so a database backup hands out no PS-01 credential) and
+re-presents it to `POST /api/tokens/verify` — which answers for a disabled
+account, a changed `token_version` and the current permissions alike. A
+session a shell asked for (handoff, issue) has no PS-01 token here; it is
+checked by the person's email against PS-01's directory
+(`GET /api/directory/holders`, machine token), which answers for a disabled
+account and the grant, not for a password change — the shell's own session
+is the one that change ends. "No longer valid" or "no grant" ends the session;
+a lower grant lowers it; a higher one never raises it above the level it
+started with.
+
+**PS-01 down.** Not answering is not a verdict: the session carries on at its
+last known level until `SESSION_REVALIDATE_GRACE_SECONDS` (default 900) after
+the last answer, then is refused until PS-01 answers again. The trade-off is
+deliberate — a few minutes of identity outage do not sign the whole company
+out, and a disabled person keeps access for at most window + grace instead of
+the session's whole `SESSION_TTL_HOURS`. Set the grace to 0 to fail closed at
+the first unanswered check. Standalone (no SSO) nothing is re-checked: the
+local admin's sessions end by signing out or expiring.
+
+Expired rows are pruned when new sessions start. MOD-01, 07 and 09 keep the
+same ledger in their own `auth.ts`; their "sign out everywhere" also moves
+the account's `token_version`, and in MOD-09 an admin ends someone's sessions
+with `POST /api/users/:id/sessions/revoke`.
+
 ## Compatibility
 
 - **No `module:` grant anywhere** behaves exactly as before: `platform:admin`
   manages, everyone else is refused at login.
 - **`IDENTITY_PERMISSION` set** restores the old rule verbatim: that one
   permission admits, as `manage`.
-- **Sessions minted before the `session.` MAC domain** (every two-, three- and
-  four-part token from before it) no longer verify: the upgrade signs everyone
-  out once, and `auth.ts` parses the four-part shape only.
+- **Sessions minted before the session table** (every token that carried the
+  actor and level itself) name no row and no longer verify: the upgrade signs
+  everyone out once, and `auth.ts` parses the three-part shape only.
 
 ## Not yet
 

@@ -6,7 +6,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { applySeller, startSellerRefresh } from './seller.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -55,7 +55,7 @@ const app = createApp({
   publicBaseUrl: config.publicBaseUrl,
   staticDir,
   platform,
-  verifyLogin: buildLoginVerifier(config.sso),
+  verifyLogin: buildLoginVerifier(config.sso), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
   serviceToken: config.platform.serviceToken,
   shellOrigins: config.shellOrigins,

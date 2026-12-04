@@ -3,7 +3,7 @@ import request from 'supertest';
 import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * The directory and HR's change requests page with ?limit=&offset=
@@ -12,7 +12,7 @@ import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const hr = `${COOKIE_NAME}=${createToken(auth, 'hr@example', Date.now(), 'edit')}`;
+let hr = '';
 let app: Express;
 
 // 130 people, all named alike in pairs (the tie the id breaks), every fifth
@@ -34,6 +34,7 @@ beforeAll(() => {
   );
   for (let i = 1; i <= 90; i += 1) ask.run((i % 3) + 1, i % 2 ? 'name' : 'address', i % 3 === 0 ? 'pending' : 'withdrawn');
   app = createApp({ db, auth });
+  hr = `${COOKIE_NAME}=${openSessions(db, auth).create('hr@example', 'edit')}`;
 });
 
 const get = (path: string) => request(app).get(path).set('Cookie', hr);

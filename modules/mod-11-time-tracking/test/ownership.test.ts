@@ -6,7 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * "Only my own time" (server/ownership.ts): below `manage`, a person records,
@@ -22,7 +22,7 @@ let anna: number;
 let bob: number;
 let project: number;
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 // A week the seed never touches: it writes the three weeks before the day it
 // runs, so a fixed recent week turned into a seeded (submitted) one as the
 // calendar caught up with it.

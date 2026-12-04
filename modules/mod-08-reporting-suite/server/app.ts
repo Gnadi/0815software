@@ -23,10 +23,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import { createEmbedToken, verifyEmbedToken } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
@@ -223,6 +227,12 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
    * The platform machine token (PLATFORM_SERVICE_TOKEN). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
@@ -245,9 +255,11 @@ export interface AppOptions {
   now?: () => number;
 }
 
-export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now }: AppOptions): express.Express {
+export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
   // The policy for THIS request, with the published view set read fresh from
   // the source's catalog (see source-db.ts `sourcePolicy` for why per-check
   // rather than snapshotted at boot). Called at every validation and every
@@ -351,10 +363,10 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
   });
 
@@ -477,7 +489,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
@@ -485,10 +497,12 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   // Writes from pages of another origin are refused there (auth.ts:
   // crossSiteWrite); the shells and the operator's CORS allow-list are the
   // exceptions.
-  app.use('/api', requireAuth(auth, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
 
   app.post('/api/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(sessions, res);
     res.json({ ok: true });
   });
 

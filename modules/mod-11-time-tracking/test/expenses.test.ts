@@ -6,7 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
 import { validateExpenseSettings } from '../server/expenses.js';
 
@@ -27,11 +27,11 @@ let anna: number;
 let bob: number;
 let sent: { to: string; subject: string; body: string; idempotencyKey: string }[];
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@0815software.example');
-const BOB = as('edit', 'bob@0815software.example');
-const BOSS = as('manage', 'david@0815software.example');
-const VIEWER = as('view', 'auditor@0815software.example');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let BOB = '';
+let BOSS = '';
+let VIEWER = '';
 
 const post = (cookie: string, path: string, values: Record<string, unknown> = {}) => request(app).post(path).set('Cookie', cookie).send(values);
 const put = (cookie: string, path: string, values: Record<string, unknown>) => request(app).put(path).set('Cookie', cookie).send(values);
@@ -84,6 +84,10 @@ beforeEach(() => {
     },
   };
   app = createApp({ db, auth, platform, serviceToken: SERVICE });
+  ANNA = as('edit', 'anna@0815software.example');
+  BOB = as('edit', 'bob@0815software.example');
+  BOSS = as('manage', 'david@0815software.example');
+  VIEWER = as('view', 'auditor@0815software.example');
 });
 
 describe('the rates ship with the law, and are versioned', () => {

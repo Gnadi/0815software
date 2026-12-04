@@ -7,7 +7,7 @@ import { refreshSellerSource, startSellerSourceRefresh } from './seller.js';
 import { SellerSource } from './seller-settings.js';
 import { assertProductionConfig } from './guard.js';
 import { buildPlatform } from './platform.js';
-import { buildLoginVerifier, loginModeOf } from './sso.js';
+import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -58,7 +58,7 @@ const app = createApp({
   staticDir,
   platform,
   bankingConfigured: config.platform.bankingUrl !== undefined,
-  verifyLogin: buildLoginVerifier(config.sso),
+  verifyLogin: buildLoginVerifier(config.sso), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
   serviceToken: config.platform.serviceToken,
   shellOrigins: config.shellOrigins,

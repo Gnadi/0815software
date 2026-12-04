@@ -5,7 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { stockOverview } from '../server/ledger.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * Every growing list pages with ?limit=&offset= (server/paging.ts): default
@@ -15,7 +15,7 @@ import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 's', ttlHours: 1, secureCookie: false };
 const TOKEN = 'machine-token';
-const view = `${COOKIE_NAME}=${createToken(auth, 'v@example', Date.now(), 'view')}`;
+let view = '';
 let db: Database.Database;
 let app: Express;
 
@@ -37,6 +37,7 @@ beforeAll(async () => {
   const po = db.prepare("INSERT INTO purchase_orders (po_number, supplier_id, created_at) VALUES (?, 1, '2026-01-01T00:00:00.000Z')");
   for (let i = 1; i <= 70; i += 1) po.run(`PO-${i}`);
   app = createApp({ db, auth, serviceToken: TOKEN });
+  view = `${COOKIE_NAME}=${openSessions(db, auth).create('v@example', 'view')}`;
   for (let i = 1; i <= 60; i += 1) {
     await request(app)
       .put('/api/reservations')

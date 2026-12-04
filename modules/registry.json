@@ -227,7 +227,9 @@
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -262,7 +264,9 @@
       "env": {
         "required": [],
         "optional": [
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -346,7 +350,9 @@
           "SELLER_REGISTRATION",
           "SELLER_STREET",
           "SELLER_TAX_NUMBER",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -381,7 +387,9 @@
         "required": [],
         "optional": [
           "BUSINESS_TIMEZONE",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -418,7 +426,9 @@
         "required": [],
         "optional": [
           "BUSINESS_TIMEZONE",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -499,7 +509,9 @@
           "EXPORTS_DIR",
           "SCHEDULER_TICK_SECONDS",
           "SHELL_ORIGIN",
-          "SOURCE_VIEWS_ONLY"
+          "SOURCE_VIEWS_ONLY",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -572,7 +584,9 @@
         "required": [],
         "optional": [
           "BUSINESS_TIMEZONE",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -609,7 +623,9 @@
         "optional": [
           "BUSINESS_TIMEZONE",
           "REMINDER_TICK_SECONDS",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -658,7 +674,9 @@
           "NOTIFICATION_ACK_CHANNEL",
           "SHELL_ORIGIN",
           "ATTACHMENT_MAX_BYTES",
-          "ATTACHMENTS_PER_MESSAGE"
+          "ATTACHMENTS_PER_MESSAGE",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -702,7 +720,9 @@
         "optional": [
           "BUSINESS_TIMEZONE",
           "SELLER_REFRESH_MS",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -746,7 +766,9 @@
         "required": [],
         "optional": [
           "BUSINESS_TIMEZONE",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -861,7 +883,9 @@
       "env": {
         "required": [],
         "optional": [
-          "PEER_TIMEOUT_MS"
+          "PEER_TIMEOUT_MS",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -981,7 +1005,9 @@
         "required": [],
         "optional": [
           "PUBLIC_BASE_URL",
-          "PEER_TIMEOUT_MS"
+          "PEER_TIMEOUT_MS",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -1022,7 +1048,9 @@
           "SELLER_NAME",
           "SELLER_REFRESH_MS",
           "SELLER_VAT_ID",
-          "SHELL_ORIGIN"
+          "SHELL_ORIGIN",
+          "SESSION_REVALIDATE_SECONDS",
+          "SESSION_REVALIDATE_GRACE_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",

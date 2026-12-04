@@ -1,7 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { isAccessLevel, type AccessLevel } from '@0815software/platform-clients';
-import { createToken, sessionCookie, COOKIE_NAME } from './auth.js';
-import type { AuthConfig } from './auth.js';
+import { sessionCookie, COOKIE_NAME, type SessionLink, type Sessions } from './auth.js';
 
 /**
  * SHELL HANDOFF (copy-in, standalone). How MOD-15 Workspace gets a signed-in
@@ -154,7 +153,15 @@ export interface Handoff {
   liveTickets(): number;
 }
 
-export function createHandoff(auth: AuthConfig): Handoff {
+export function createHandoff(sessions: Sessions): Handoff {
+  const auth = sessions.config;
+  /**
+   * A shell's sessions are tied to PS-01 by the person's email: this module
+   * never sees a PS-01 token for them, so it asks PS-01's directory whether
+   * the person still holds a level here (`auth.ts: SessionLink`). Standalone
+   * — no PS-01 check — the link is not kept.
+   */
+  const linkFor = (actor: string): SessionLink => ({ kind: 'directory', email: actor });
   /** nonce -> expiry. Presence is what makes a ticket redeemable exactly once. */
   const issued = new Map<string, number>();
   let prunedAt = -Infinity;
@@ -200,7 +207,7 @@ export function createHandoff(auth: AuthConfig): Handoff {
       if (actor === '') throw new Error('handoff actor must not be empty');
       return {
         cookie_name: COOKIE_NAME,
-        token: createToken(auth, actor, now, access),
+        token: sessions.create(actor, access, linkFor(actor), now),
         expires_at: new Date(now + auth.ttlHours * 3600_000).toISOString(),
       };
     },
@@ -228,7 +235,7 @@ export function createHandoff(auth: AuthConfig): Handoff {
       if (actor === '' || !isRedeemPath(path) || !isAccessLevel(access)) return { ok: false, reason: 'malformed' };
 
       prune(now);
-      return { ok: true, cookie: sessionCookie(auth, createToken(auth, actor, now, access)), location: path };
+      return { ok: true, cookie: sessionCookie(auth, sessions.create(actor, access, linkFor(actor), now)), location: path };
     },
 
     liveTickets(): number {
@@ -261,8 +268,8 @@ export function requestedAccess(value: unknown): AccessLevel | null {
  *   one). A cross-site page cannot sign people out of here, nor wipe what is
  *   waiting on their device; an older browser that sends no such header gets
  *   nothing done either — the session then ends at its own expiry.
- * - **The session, and what the module kept in this browser.** The cookie is
- *   cleared, and `Clear-Site-Data: "storage"` removes this origin's local
+ * - **The session, and what the module kept in this browser.** The session
+ *   is revoked and its cookie cleared, and `Clear-Site-Data: "storage"` removes this origin's local
  *   storage, IndexedDB and service worker caches — what an offline app keeps
  *   of the last person on a shared phone. Deliberately not `"cookies"`, which
  *   the specification extends to the whole registrable domain: that would
@@ -279,11 +286,14 @@ export interface SignOutResponse {
 const SIGNED_OUT_PAGE =
   '<!doctype html><meta charset="utf-8"><title>Signed out</title><p style="font:14px system-ui;color:#888">Signed out.</p>';
 
-export function signOutResponse(fetchSite: unknown, clearedSessionCookie: string): SignOutResponse {
+export function signOutResponse(fetchSite: unknown, clearedSessionCookie: string, endSession: () => void = () => {}): SignOutResponse {
   const fromStack = fetchSite === 'same-origin' || fetchSite === 'same-site';
   if (!fromStack) {
     return { status: 403, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, body: 'Signing out is asked by the shell of this stack' };
   }
+  // The session row is revoked, not only the cookie cleared: a copy of the
+  // cookie made before is worth nothing afterwards (auth.ts: revokeCookie).
+  endSession();
   return {
     status: 200,
     headers: {

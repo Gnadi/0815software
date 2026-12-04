@@ -1,12 +1,15 @@
 import {
+  ACCESS_LEVELS,
   accessLevelFor,
   IdentityClient,
+  modulePermission,
   secondFactorRefusal,
   secondFactorSetup,
   ServiceError,
   type AccessLevel,
 } from '@0815software/platform-clients';
 import { MODULE_SLUG } from './access.js';
+import type { SessionCheck, SessionVerdict } from './auth.js';
 
 /**
  * SSO login-exchange (copy-in, standalone). When IDENTITY_URL + IDENTITY_ORG
@@ -169,6 +172,62 @@ export function buildLoginVerifier(cfg: SsoConfig): LoginVerifier {
       if (verdictAboutTheCredential) return { ok: false, reason: 'rejected' };
       console.warn('[mod-12] identity login unavailable:', err);
       return { ok: false, reason: 'unavailable' };
+    }
+  };
+}
+
+/** How long one directory answer serves every session that asks within it. */
+const DIRECTORY_CACHE_MS = 5_000;
+
+/**
+ * Asks PS-01 whether a session may go on, and at which level
+ * (`auth.ts: openSessions`). `null` standalone: nothing to ask.
+ *
+ * The same rule as the login: the level PS-01 grants on this module (or the
+ * legacy `IDENTITY_PERMISSION`), and no grant is the end of the session. Any
+ * failure to get an answer — PS-01 down, slow, answering 5xx or 429 — is
+ * `unreachable`, never `ended`: the session's grace period decides what an
+ * outage costs, not a timeout.
+ */
+export function buildSessionCheck(cfg: SsoConfig, serviceToken?: string): SessionCheck | null {
+  const target = ssoTarget(cfg);
+  if (!target) return null;
+  const org = target.org;
+  const permission = cfg.identityPermission;
+  // Short and without retries: a request is waiting on this answer.
+  const client = new IdentityClient({ baseUrl: target.url, serviceToken, timeoutMs: 5_000, retries: 0 });
+  const levelOf = (perms: readonly string[]): AccessLevel | null =>
+    permission ? (perms.includes(permission) ? 'manage' : null) : accessLevelFor(perms, MODULE_SLUG);
+
+  // The directory answers "who holds X" for the whole organization; one answer
+  // per permission serves every shell session that comes due within seconds.
+  const cache = new Map<string, { at: number; emails: Promise<Set<string>> }>();
+  const holders = (perm: string): Promise<Set<string>> => {
+    const hit = cache.get(perm);
+    if (hit && Date.now() - hit.at < DIRECTORY_CACHE_MS) return hit.emails;
+    const emails = client.holders(org, perm).then(({ holders: list }) => new Set(list.map((e) => e.toLowerCase())));
+    cache.set(perm, { at: Date.now(), emails });
+    emails.catch(() => cache.delete(perm));
+    return emails;
+  };
+
+  return async (link): Promise<SessionVerdict> => {
+    try {
+      if (link.kind === 'token') {
+        const verdict = await client.verify(link.token);
+        if (!verdict.valid) return { status: 'ended' };
+        const access = levelOf((verdict as { permissions?: string[] }).permissions ?? []);
+        return access ? { status: 'valid', access } : { status: 'ended' };
+      }
+      if (!serviceToken) return { status: 'unreachable' };
+      const email = link.email.toLowerCase();
+      const asked = permission ? [permission] : ACCESS_LEVELS.map((level) => modulePermission(MODULE_SLUG, level));
+      const held: string[] = [];
+      for (const perm of asked) if ((await holders(perm)).has(email)) held.push(perm);
+      const access = levelOf(held);
+      return access ? { status: 'valid', access } : { status: 'ended' };
+    } catch {
+      return { status: 'unreachable' };
     }
   };
 }

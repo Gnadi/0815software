@@ -1,4 +1,5 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import type Database from 'better-sqlite3';
 import type { NextFunction, Request, Response } from 'express';
 
 export interface AuthConfig {
@@ -23,20 +24,84 @@ export function safeEqual(a: string, b: string): boolean {
   return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
 }
 
-/** Stateless admin session token: "<expiryMillis>.<hmac('session.' + expiryMillis)>". */
-export function createToken(config: AuthConfig, now = Date.now()): string {
-  const expiry = String(now + config.ttlHours * 3600_000);
-  return `${expiry}.${sign(expiry, config.secret)}`;
+/**
+ * Admin session token: "<expiryMillis>.<session id>.<hmac('session.' + payload)>".
+ * The id names a row in the ledger below, which is what signing out revokes.
+ */
+export function createToken(config: AuthConfig, ledger: SessionLedger, now = Date.now()): string {
+  const expiry = now + config.ttlHours * 3600_000;
+  const payload = `${expiry}.${ledger.open(config.username, expiry, now)}`;
+  return `${payload}.${sign(payload, config.secret)}`;
 }
 
-export function verifyToken(config: AuthConfig, token: string, now = Date.now()): boolean {
-  const dot = token.indexOf('.');
-  if (dot < 1) return false;
-  const expiry = token.slice(0, dot);
-  const mac = token.slice(dot + 1);
-  if (!/^\d+$/.test(expiry) || Number(expiry) < now) return false;
-  return safeEqual(mac, sign(expiry, config.secret));
+/** The session id a token names, when its MAC and expiry hold; null otherwise. */
+export function verifyToken(config: AuthConfig, token: string, now = Date.now()): string | null {
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  const [expiry, id, mac] = parts as [string, string, string];
+  if (!/^\d+$/.test(expiry) || Number(expiry) < now) return null;
+  if (!/^[A-Za-z0-9_-]{22}$/.test(id)) return null;
+  return safeEqual(mac, sign(`${expiry}.${id}`, config.secret)) ? id : null;
 }
+
+// ── Session ledger ─────────────────────────────────────────────────────
+//
+// A signed token alone cannot be taken back: signing out only cleared the
+// cookie, so a copy of it stayed good for the whole SESSION_TTL_HOURS. Each
+// session is therefore also a row here, the token names it, and a request
+// whose row is missing or revoked is a 401. Expired rows are pruned.
+
+export interface SessionLedger {
+  /** Record a new session for `subject`; its id, to sign into the token. */
+  open(subject: string, expiresAt: number, now?: number): string;
+  /** Is this session still live — known, not revoked, not expired? */
+  isLive(id: string, now?: number): boolean;
+  /** End one session (signing out). */
+  revoke(id: string, now?: number): void;
+  /** End every session of one subject; how many were live. */
+  revokeSubject(subject: string, now?: number): number;
+}
+
+const LEDGER_PRUNE_INTERVAL_MS = 60_000;
+
+export function openLedger(db: Database.Database): SessionLedger {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id          TEXT PRIMARY KEY,
+      subject     TEXT NOT NULL,
+      created_at  INTEGER NOT NULL,
+      expires_at  INTEGER NOT NULL,
+      revoked_at  INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_subject ON sessions (subject);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
+  `);
+  const live = db.prepare('SELECT 1 FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at >= ?');
+  let prunedAt = -Infinity;
+  return {
+    open(subject, expiresAt, now = Date.now()) {
+      if (now - prunedAt >= LEDGER_PRUNE_INTERVAL_MS) {
+        prunedAt = now;
+        db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+      }
+      const id = randomBytes(16).toString('base64url');
+      db.prepare('INSERT INTO sessions (id, subject, created_at, expires_at) VALUES (?, ?, ?, ?)').run(id, subject, now, expiresAt);
+      return id;
+    },
+    isLive(id, now = Date.now()) {
+      return live.get(id, now) !== undefined;
+    },
+    revoke(id, now = Date.now()) {
+      db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, id);
+    },
+    revokeSubject(subject, now = Date.now()) {
+      return db
+        .prepare('UPDATE sessions SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL AND expires_at >= ?')
+        .run(now, subject, now).changes;
+    },
+  };
+}
+
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -136,10 +201,12 @@ export function clearedCookie(): string {
   return `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
 }
 
-export function requireAuth(config: AuthConfig, allowedOrigins: readonly string[] = []) {
+export function requireAuth(config: AuthConfig, ledger: SessionLedger, allowedOrigins: readonly string[] = []) {
   return (req: Request, res: Response, next: NextFunction): void => {
     const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
-    if (token && verifyToken(config, token)) {
+    const id = token ? verifyToken(config, token) : null;
+    if (id !== null && ledger.isLive(id)) {
+      res.locals.sessionId = id;
       if (crossSiteWrite(req, allowedOrigins)) {
         res.status(403).json({ error: 'Cross-site request refused' });
         return;

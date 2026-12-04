@@ -280,3 +280,21 @@ describe('a write from another site’s page', () => {
     await request(app).post('/api/logout').set('Cookie', await login(ANNA)).expect(200);
   });
 });
+
+describe('ending sessions', () => {
+  it('signing out revokes the session: the same cookie, replayed, is a 401', async () => {
+    const cookie = await login(LUKAS);
+    await request(app).get('/api/me').set('Cookie', cookie).expect(200);
+    await request(app).post('/api/logout').set('Cookie', cookie).expect(200);
+    await request(app).get('/api/me').set('Cookie', cookie).expect(401);
+  });
+
+  it('signs out everywhere: every session of the person ends', async () => {
+    const phone = await login(LUKAS);
+    const laptop = await login(LUKAS);
+    const res = await request(app).post('/api/sessions/sign-out-everywhere').set('Cookie', phone).expect(200);
+    expect(res.body.revoked).toBeGreaterThanOrEqual(2);
+    await request(app).get('/api/me').set('Cookie', laptop).expect(401);
+    await request(app).get('/api/me').set('Cookie', phone).expect(401);
+  });
+});

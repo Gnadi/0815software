@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { noopPlatform, OfferFetchError, type InvoicedLine, type PlatformHooks } from '../server/platform.js';
 import type { BillRow, MatchLineVerdict, MatchVerdict } from '../shared/types.js';
@@ -30,9 +30,9 @@ const seller: SellerConfig = {
   iban: 'AT61 1904 3002 3457 3201',
   bic: 'GIBAATWWXXX',
 };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ADMIN = as('manage', 'admin');
-const CLERK = as('edit', 'buchhaltung@example.com');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ADMIN = '';
+let CLERK = '';
 
 let db: Database.Database;
 let app: Express;
@@ -94,6 +94,8 @@ beforeEach(async () => {
   lineAnswer = [];
   released = [];
   app = createApp({ db, auth, seller, platform: procurement });
+  ADMIN = as('manage', 'admin');
+  CLERK = as('edit', 'buchhaltung@example.com');
   creditor = (await request(app).post('/api/creditors').set('Cookie', ADMIN).send({ name: 'Widget GmbH', iban: 'AT96 2011 1822 0212 0077' }).expect(201)).body.id;
 });
 
@@ -154,7 +156,7 @@ describe('the payment run', () => {
   });
 
   it('without MOD-06 nothing is asked and nothing held', async () => {
-    const standalone = createApp({ db: openDb(':memory:'), auth, seller });
+    const standalone = createApp({ db, auth, seller });
     const c = (await request(standalone).post('/api/creditors').set('Cookie', ADMIN).send({ name: 'W', iban: 'AT96 2011 1822 0212 0077' }).expect(201)).body.id;
     const b = (await request(standalone).post('/api/bills').set('Cookie', ADMIN).send({ creditor_id: c, reference: 'R', amount_cents: 1000, net_cents: 900, po_number: 'PO-X', due_date: '2026-11-30' }).expect(201)).body as BillRow;
     expect(b.match.state).toBe('not_checked');

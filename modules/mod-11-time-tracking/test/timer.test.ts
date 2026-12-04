@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { approveTimesheet, createEmployee, createProject, createTask, deleteEmployee, deleteProject, deleteTask, submitTimesheet } from '../server/tracking.js';
 import { localOf, nextLocalMidnight, runningTimer, startTimer, stopTimer } from '../server/timer.js';
 import type { RunningTimer, TimerStopResult } from '../shared/types.js';
@@ -20,9 +20,9 @@ import type { RunningTimer, TimerStopResult } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@example.com');
-const OFFICE = as('manage', 'office@example.com');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let OFFICE = '';
 const at = (iso: string) => Date.parse(iso);
 
 let db: Database.Database;
@@ -39,6 +39,8 @@ beforeEach(() => {
   project = createProject(db, { name: 'Website', client: 'ACME', billableDefault: true, rateCents: 9000, active: true });
   task = createTask(db, project, 'Design');
   app = createApp({ db, auth });
+  ANNA = as('edit', 'anna@example.com');
+  OFFICE = as('manage', 'office@example.com');
 });
 
 const start = (employeeId: number, iso: string, extra: Partial<{ taskId: number | null; note: string | null }> = {}) =>

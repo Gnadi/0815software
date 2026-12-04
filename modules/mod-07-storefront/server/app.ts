@@ -15,6 +15,7 @@ import {
   checkCredentials,
   clearedCookie,
   createToken,
+  openLedger,
   requireAuth,
   sessionCookie,
   type AuthConfig,
@@ -169,6 +170,8 @@ export interface AppOptions {
 
 export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, serviceToken, orderNotifyRecipients = [] }: AppOptions): express.Express {
   const app = express();
+  // Every admin session is a row too, so signing out can end it (auth.ts).
+  const ledger = openLedger(db);
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -346,7 +349,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res.status(401).json({ error: 'Invalid credentials' });
       return;
     }
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, ledger)));
     res.json({ ok: true, username: auth.username });
   });
 
@@ -396,7 +399,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
-  app.use('/api/admin', requireAuth(auth, hardening?.corsOrigins ?? []));
+  app.use('/api/admin', requireAuth(auth, ledger, hardening?.corsOrigins ?? []));
 
   // Who an admin write names (rule 4). The shop has one staff login, so the
   // person is its username — the session proves nothing more specific.
@@ -408,8 +411,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   };
 
   app.post('/api/admin/logout', (_req, res) => {
+    // Revoked, not only cleared: a copy of this cookie is worth nothing afterwards.
+    ledger.revoke(res.locals.sessionId as string);
     res.setHeader('Set-Cookie', clearedCookie());
     res.json({ ok: true });
+  });
+
+  // Sign the shop's admin out on every device — a phone left behind.
+  app.post('/api/admin/sessions/sign-out-everywhere', (_req, res) => {
+    const revoked = ledger.revokeSubject(auth.username);
+    audit('sessions.revoked', `admin:${auth.username}`);
+    res.setHeader('Set-Cookie', clearedCookie());
+    res.json({ revoked });
   });
 
   app.get('/api/admin/me', (_req, res) => {

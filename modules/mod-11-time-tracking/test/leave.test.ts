@@ -6,7 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * Absences (server/leave.ts): what a request costs and what is left are
@@ -24,11 +24,11 @@ let app: Express;
 let anna: number;
 let bob: number;
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@0815software.example');
-const BOB = as('edit', 'bob@0815software.example');
-const BOSS = as('manage', 'david@0815software.example');
-const ADMIN = as('manage', 'admin');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let BOB = '';
+let BOSS = '';
+let ADMIN = '';
 
 const ask = (cookie: string, values: Record<string, unknown>) => request(app).post('/api/leave/requests').set('Cookie', cookie).send(values);
 const grant = (employeeId: number, year: number, days: number, kind = 'allowance') =>
@@ -45,6 +45,10 @@ beforeEach(async () => {
   anna = id('anna@0815software.example');
   bob = id('bob@0815software.example');
   app = createApp({ db, auth });
+  ANNA = as('edit', 'anna@0815software.example');
+  BOB = as('edit', 'bob@0815software.example');
+  BOSS = as('manage', 'david@0815software.example');
+  ADMIN = as('manage', 'admin');
   await grant(anna, 2026, 25).expect(201);
   await grant(anna, 2030, 25).expect(201);
 });

@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { requiredTiers } from '../server/approval-config.js';
 import { EXPORT_PROFILES } from '../server/export-profiles.js';
 import { computeTotalCents } from '../shared/money.js';
@@ -242,7 +242,7 @@ describe('approval order is strictly enforced', () => {
 
 describe('four eyes: approvals by PS-01 identities', () => {
   const as = (actor: string, access: 'edit' | 'manage' = 'manage') =>
-    `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
+    `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 
   async function submittedBy(actor: string, totalCents: number): Promise<PoDetail> {
     const po = await createPo(linesTotalling(totalCents));

@@ -7,7 +7,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { dailyTarget } from '../server/schedules.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { FlexDay, WorkSchedule } from '../shared/types.js';
 
 /**
@@ -26,10 +26,10 @@ let app: Express;
 let anna: number;
 let project: number;
 
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@0815software.example');
-const BOB = as('edit', 'bob@0815software.example');
-const ADMIN = as('manage', 'admin');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let BOB = '';
+let ADMIN = '';
 
 const schedule = (values: Record<string, unknown>, employeeId = anna) =>
   request(app).post(`/api/employees/${employeeId}/schedules`).set('Cookie', ADMIN).send(values);
@@ -52,6 +52,9 @@ beforeEach(async () => {
   anna = (db.prepare("SELECT id FROM employees WHERE email = 'anna@0815software.example'").get() as { id: number }).id;
   project = (db.prepare('SELECT id FROM projects ORDER BY id LIMIT 1').get() as { id: number }).id;
   app = createApp({ db, auth });
+  ANNA = as('edit', 'anna@0815software.example');
+  BOB = as('edit', 'bob@0815software.example');
+  ADMIN = as('manage', 'admin');
   // 40 h, Monday to Friday, from Monday 4 March 2030.
   await schedule({ valid_from: '2030-03-04', weekly_minutes: 2400, work_days: '12345' }).expect(201);
 });

@@ -7,7 +7,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { buildPlatform, noopPlatform } from '../server/platform.js';
 import { TRANSFER_VERSION, transferLineNet, transferTotals, type DocumentTransfer } from '../shared/transfer.js';
@@ -21,7 +21,9 @@ import { TRANSFER_VERSION, transferLineNet, transferTotals, type DocumentTransfe
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 's', ttlHours: 1, secureCookie: false };
 const seller: SellerConfig = { name: 'Muster GmbH', addressLines: ['Lassallestraße 5', '1020 Wien'], vatId: 'ATU12345678', iban: 'AT611904300234573201', bic: 'BKAUATWW' };
 const TOKEN = 'machine-token';
-const as = (access: AccessLevel) => `${COOKIE_NAME}=${createToken(auth, `${access}@example`, Date.now(), access)}`;
+/** The database of the app under test, where its sessions live. */
+let db: ReturnType<typeof openDb>;
+const as = (access: AccessLevel) => `${COOKIE_NAME}=${openSessions(db, auth).create(`${access}@example`, access)}`;
 
 /** A delivery note as MOD-17 puts it on the wire: 3 of 4 desks, 10 % off. */
 function delivery(reference = 'LS-2026-0001', kind: DocumentTransfer['origin']['kind'] = 'delivery'): DocumentTransfer {
@@ -82,7 +84,7 @@ function appWith(db: Database.Database): Express {
 
 describe('POST /api/invoices/import-delivery-note', () => {
   it('bills exactly what was delivered, once, and tells MOD-17', async () => {
-    const db = openDb(':memory:');
+    db = openDb(':memory:');
     const app = appWith(db);
     const first = await request(app).post('/api/invoices/import-delivery-note').set('Cookie', as('edit')).send({ delivery_note_number: 'LS-2026-0001' }).expect(201);
     // Discounted lines are folded to their exact net, as for an offer: 3 × 389.00 − 10 % = 1050.30.
@@ -100,7 +102,7 @@ describe('POST /api/invoices/import-delivery-note', () => {
   });
 
   it('refuses what is not a delivery note, an unknown one, and a viewer', async () => {
-    const app = appWith(openDb(':memory:'));
+    const app = appWith((db = openDb(':memory:')));
     const offer = await request(app).post('/api/invoices/import-delivery-note').set('Cookie', as('edit')).send({ delivery_note_number: 'AN-2026-0007' }).expect(422);
     expect(offer.body.error).toMatch(/Expected a delivery note/);
     await request(app).post('/api/invoices/import-delivery-note').set('Cookie', as('edit')).send({ delivery_note_number: 'LS-1999-0001' }).expect(404);
@@ -111,7 +113,7 @@ describe('POST /api/invoices/import-delivery-note', () => {
 
   it('the offer route refuses a delivery, so each source bills only its own kind', async () => {
     const app = createApp({
-      db: openDb(':memory:'),
+      db: (db = openDb(':memory:')),
       auth,
       seller,
       platform: { ...noopPlatform, fetchOffer: async () => delivery() },
@@ -121,7 +123,7 @@ describe('POST /api/invoices/import-delivery-note', () => {
   });
 
   it('says plainly when no order source is configured', async () => {
-    const app = createApp({ db: openDb(':memory:'), auth, seller });
+    const app = createApp({ db: (db = openDb(':memory:')), auth, seller });
     await request(app).post('/api/invoices/import-delivery-note').set('Cookie', as('edit')).send({ delivery_note_number: 'LS-2026-0001' }).expect(501);
   });
 });

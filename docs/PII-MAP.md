@@ -92,6 +92,12 @@ accounting records (§ 132 BAO: seven years) and block deleting the employee;
 after that period, delete the person's expense rows and pictures (no route
 yet), and the bank-account history with them.
 
+**Sessions in every module.** Each module's `sessions` table holds who is
+signed in (the PS-01 email, or the local admin; MOD-01/09 a customer or user
+id), when, and when last seen — plus, for an SSO login, the person's PS-01
+token, encrypted under `SESSION_SECRET`. Rows go once the session expires
+(at most `SESSION_TTL_HOURS`), signed out or not.
+
 **The installed shells (MOD-15, MOD-16).** To open without a connection, a shell
 keeps the signed-in name, the module catalogue and the arrangement of its
 boards in the browser — no figures and no records. Signing out of a shell

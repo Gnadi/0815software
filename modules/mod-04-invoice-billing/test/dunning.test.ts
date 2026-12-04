@@ -5,7 +5,7 @@ import type { Express } from 'express';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { noopPlatform, type DunningNoticeInfo } from '../server/platform.js';
 import { addDays, todayIso } from '../server/invoices.js';
@@ -38,7 +38,7 @@ let db: Database.Database;
 let app: Express;
 let sent: DunningNoticeInfo[];
 
-const as = (access: AccessLevel) => `${COOKIE_NAME}=${createToken(auth, `${access}@example`, Date.now(), access)}`;
+const as = (access: AccessLevel) => `${COOKIE_NAME}=${openSessions(db, auth).create(`${access}@example`, access)}`;
 const today = todayIso();
 
 beforeEach(() => {

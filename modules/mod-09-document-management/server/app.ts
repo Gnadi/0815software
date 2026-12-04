@@ -8,6 +8,7 @@ import {
   clearedCookie,
   COOKIE_NAME,
   createToken,
+  openLedger,
   dummyPasswordHash,
   hashPassword,
   parseCookies,
@@ -171,11 +172,13 @@ export function createApp({
   // string and Content-Type header. Exceeding the limit yields 413.
   const rawUpload: RequestHandler = express.raw({ type: () => true, limit: maxUploadBytes });
 
+  // Every session is a row too, so signing out can end it (auth.ts).
+  const ledger = openLedger(db);
   const userById = db.prepare('SELECT * FROM users WHERE id = ?');
   const userByUsername = db.prepare('SELECT * FROM users WHERE username = ?');
 
   const issueSession = (res: Response, user: UserRow): void => {
-    const token = createToken(session, { userId: user.id, tokenVersion: user.token_version });
+    const token = createToken(session, ledger, { userId: user.id, tokenVersion: user.token_version });
     res.setHeader('Set-Cookie', sessionCookie(session, token));
   };
 
@@ -328,13 +331,14 @@ export function createApp({
     const claims = token ? verifyToken(session, token) : null;
     if (claims) {
       const user = userById.get(claims.userId) as UserRow | undefined;
-      if (user && user.token_version === claims.tokenVersion) {
+      if (user && user.token_version === claims.tokenVersion && ledger.isLive(claims.sessionId)) {
         // A write another site's page made with this cookie (auth.ts).
         if (crossSiteWrite(req, hardening?.corsOrigins ?? [])) {
           res.status(403).json({ error: 'Cross-site request refused' });
           return;
         }
         res.locals.user = user;
+        res.locals.sessionId = claims.sessionId;
         next();
         return;
       }
@@ -343,13 +347,37 @@ export function createApp({
   });
 
   app.post('/api/logout', (_req, res) => {
+    // Revoked, not only cleared: a copy of this cookie is worth nothing afterwards.
+    ledger.revoke(res.locals.sessionId as string);
     res.setHeader('Set-Cookie', clearedCookie());
     res.json({ ok: true });
+  });
+
+  // Sign out on every device: the token version every session carries moves
+  // on, as a password change does, so none of them verifies any more.
+  app.post('/api/sessions/sign-out-everywhere', (_req, res) => {
+    const user = me(res);
+    db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(user.id);
+    const revoked = ledger.revokeSubject(String(user.id));
+    void platform.audit({ actor: `user:${user.id}`, action: 'sessions.revoked', resource: `user:${user.id}` });
+    res.setHeader('Set-Cookie', clearedCookie());
+    res.json({ revoked });
   });
 
   const requireAdmin = (res: Response): void => {
     if (me(res).role !== 'admin') throw new DomainError(403, 'Admin role required');
   };
+
+  // An admin ends another person's sessions — someone who left, a lost laptop.
+  app.post('/api/users/:id/sessions/revoke', (req, res) => {
+    requireAdmin(res);
+    const target = userById.get(Number(req.params.id)) as UserRow | undefined;
+    if (!target) throw new DomainError(404, 'User not found');
+    db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(target.id);
+    const revoked = ledger.revokeSubject(String(target.id));
+    void platform.audit({ actor: `user:${me(res).id}`, action: 'sessions.revoked', resource: `user:${target.id}` });
+    res.json({ revoked });
+  });
 
   /** A document's detail with its retention, history and links. */
   const detailOf = (user: AuthUser, id: number, base: BaseDetail = documentDetail(db, user, id)): DocumentDetail => ({

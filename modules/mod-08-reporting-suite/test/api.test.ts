@@ -12,7 +12,7 @@ import { seedSourceDb, seedMeta } from '../server/seed.js';
 import { computePivot } from '../server/pivot.js';
 import { renderChartSvg } from '../server/charts.js';
 import { checkReportSql } from '../server/query-policy.js';
-import { COOKIE_NAME, createToken } from '../server/auth.js';
+import { COOKIE_NAME, openSessions } from '../server/auth.js';
 import { createEmbedToken } from '../server/tokens.js';
 import { tick } from '../server/scheduler.js';
 import type { AuthConfig } from '../server/auth.js';
@@ -387,7 +387,7 @@ describe('chart embeds', () => {
   });
 
   it('mints no embed URL below edit — a reader may see the chart, not publish it', async () => {
-    const as = (access: 'view' | 'edit') => `${COOKIE_NAME}=${createToken(auth, 'ada@example', Date.now(), access)}`;
+    const as = (access: 'view' | 'edit') => `${COOKIE_NAME}=${openSessions(db, auth).create('ada@example', access)}`;
     await request(app).get(`/api/charts/${chartA}/svg`).set('Cookie', as('view')).expect(200);
     const refused = await request(app).get(`/api/charts/${chartA}/embed`).set('Cookie', as('view')).expect(403);
     expect(refused.body.token).toBeUndefined();

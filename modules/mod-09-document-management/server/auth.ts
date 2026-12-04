@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
+import type Database from 'better-sqlite3';
 import type { Request } from 'express';
 
 export interface SessionConfig {
@@ -57,9 +58,11 @@ export function dummyPasswordHash(): Promise<string> {
 }
 
 // ── Stateless HMAC-signed session token ────────────────────────────────
-// Token: "<userId>.<tokenVersion>.<expiryMillis>.<hmac('session.' + payload)>".
+// Token: "<userId>.<tokenVersion>.<expiryMillis>.<session id>.<hmac('session.' + payload)>".
 // The token version is stored per user and bumped on password change,
-// which invalidates every previously issued token for that account.
+// which invalidates every previously issued token for that account — that is
+// also what "sign out everywhere" does. The session id names a row in the
+// ledger below, which is what signing out revokes.
 
 // MACed in the `session.` domain: SESSION_SECRET signs other things too, and
 // only a domain of its own keeps any of them from also being a valid session
@@ -71,10 +74,20 @@ function sign(payload: string, secret: string): string {
 export interface SessionClaims {
   userId: number;
   tokenVersion: number;
+  /** The ledger row (`openLedger`) this session is. */
+  sessionId: string;
 }
 
-export function createToken(config: SessionConfig, claims: SessionClaims, now = Date.now()): string {
-  const payload = `${claims.userId}.${claims.tokenVersion}.${now + config.ttlHours * 3600_000}`;
+/** Open a session in the ledger and sign a token naming it. */
+export function createToken(
+  config: SessionConfig,
+  ledger: SessionLedger,
+  claims: Omit<SessionClaims, 'sessionId'>,
+  now = Date.now(),
+): string {
+  const expiry = now + config.ttlHours * 3600_000;
+  const sessionId = ledger.open(String(claims.userId), expiry, now);
+  const payload = `${claims.userId}.${claims.tokenVersion}.${expiry}.${sessionId}`;
   return `${payload}.${sign(payload, config.secret)}`;
 }
 
@@ -84,13 +97,14 @@ export function verifyToken(
   now = Date.now(),
 ): SessionClaims | null {
   const parts = token.split('.');
-  if (parts.length !== 4) return null;
-  const [id, version, expiry, mac] = parts as [string, string, string, string];
+  if (parts.length !== 5) return null;
+  const [id, version, expiry, sessionId, mac] = parts as [string, string, string, string, string];
   if (!/^\d+$/.test(id) || !/^\d+$/.test(version) || !/^\d+$/.test(expiry)) return null;
+  if (!/^[A-Za-z0-9_-]{22}$/.test(sessionId)) return null;
   if (Number(expiry) < now) return null;
-  const expected = sign(`${id}.${version}.${expiry}`, config.secret);
+  const expected = sign(`${id}.${version}.${expiry}.${sessionId}`, config.secret);
   if (!safeEqual(Buffer.from(mac), Buffer.from(expected))) return null;
-  return { userId: Number(id), tokenVersion: Number(version) };
+  return { userId: Number(id), tokenVersion: Number(version), sessionId };
 }
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -132,6 +146,64 @@ export function crossSiteWrite(
   }
   const site = req.headers['sec-fetch-site'];
   return typeof site === 'string' && site !== 'same-origin';
+}
+
+// ── Session ledger ─────────────────────────────────────────────────────
+//
+// A signed token alone cannot be taken back: signing out only cleared the
+// cookie, so a copy of it stayed good for the whole SESSION_TTL_HOURS. Each
+// session is therefore also a row here, the token names it, and a request
+// whose row is missing or revoked is a 401. Expired rows are pruned.
+
+export interface SessionLedger {
+  /** Record a new session for `subject`; its id, to sign into the token. */
+  open(subject: string, expiresAt: number, now?: number): string;
+  /** Is this session still live — known, not revoked, not expired? */
+  isLive(id: string, now?: number): boolean;
+  /** End one session (signing out). */
+  revoke(id: string, now?: number): void;
+  /** End every session of one subject; how many were live. */
+  revokeSubject(subject: string, now?: number): number;
+}
+
+const LEDGER_PRUNE_INTERVAL_MS = 60_000;
+
+export function openLedger(db: Database.Database): SessionLedger {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id          TEXT PRIMARY KEY,
+      subject     TEXT NOT NULL,
+      created_at  INTEGER NOT NULL,
+      expires_at  INTEGER NOT NULL,
+      revoked_at  INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_subject ON sessions (subject);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions (expires_at);
+  `);
+  const live = db.prepare('SELECT 1 FROM sessions WHERE id = ? AND revoked_at IS NULL AND expires_at >= ?');
+  let prunedAt = -Infinity;
+  return {
+    open(subject, expiresAt, now = Date.now()) {
+      if (now - prunedAt >= LEDGER_PRUNE_INTERVAL_MS) {
+        prunedAt = now;
+        db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(now);
+      }
+      const id = randomBytes(16).toString('base64url');
+      db.prepare('INSERT INTO sessions (id, subject, created_at, expires_at) VALUES (?, ?, ?, ?)').run(id, subject, now, expiresAt);
+      return id;
+    },
+    isLive(id, now = Date.now()) {
+      return live.get(id, now) !== undefined;
+    },
+    revoke(id, now = Date.now()) {
+      db.prepare('UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL').run(now, id);
+    },
+    revokeSubject(subject, now = Date.now()) {
+      return db
+        .prepare('UPDATE sessions SET revoked_at = ? WHERE subject = ? AND revoked_at IS NULL AND expires_at >= ?')
+        .run(now, subject, now).changes;
+    },
+  };
 }
 
 // ── Cookie helpers ─────────────────────────────────────────────────────

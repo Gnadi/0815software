@@ -6,10 +6,14 @@ import {
   actorOf,
   checkCredentials,
   clearedCookie,
-  createToken,
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  endSession,
+  openSessions,
+  revokeCookie,
+  sessionRoutes,
+  type SessionCheck,
 } from './auth.js';
 import {
   addWidget,
@@ -67,6 +71,12 @@ export interface AppOptions {
   platform?: PlatformHooks;
   verifyLogin?: LoginVerifier;
   /**
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
    * Which credentials this deployment accepts, served as-is from
    * GET /api/auth-mode. Defaults to this module's own — the standalone case.
    *
@@ -115,7 +125,7 @@ export function createApp({
   sessions,
   staticDir,
   platform = noopPlatform,
-  verifyLogin = nullVerifier,
+  verifyLogin = nullVerifier, checkSession = null,
   loginMode = LOCAL_LOGIN,
   grants = createGrants({ sso: loginMode.sso, ttlMs: auth.ttlHours * 3600_000 }),
   serviceToken,
@@ -124,7 +134,10 @@ export function createApp({
   notification = null,
 }: AppOptions): express.Express {
   const app = express();
-  const handoff = shellOrigins.length > 0 ? createHandoff(auth) : null;
+  // This module's own sign-ins are rows in its database, so they can be ended
+  // (auth.ts); `sessions` are the ones it holds in OTHER modules for people.
+  const logins = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(logins) : null;
 
   if (hardening) {
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
@@ -222,7 +235,7 @@ export function createApp({
 
     // The shell signs the person out here too (handoff.ts: signOutResponse).
     app.get('/session/logout', (req, res) => {
-      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie());
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(logins, req.headers.cookie, 'shell sign-out'));
       res.status(out.status).set(out.headers).send(out.body);
     });
   }
@@ -247,13 +260,13 @@ export function createApp({
     // their authority rather than a borrowed admin account. Standalone there is
     // no such token and the feed is simply empty.
     if (verdict?.ok && verdict.identityToken) sessions.rememberIdentity(actor, verdict.identityToken);
-    // The level rides in the token next to the actor: the local admin manages,
+    // The level rides in the session next to the actor: the local admin manages,
     // a PS-01 identity gets what its module permissions grant.
     const access = verdict !== null && verdict.ok ? verdict.access : 'manage';
     // And what they may do everywhere else, for the panes and actions that sign
     // them into other modules (grants.ts).
     if (verdict?.ok) grants.remember(actor, verdict.permissions);
-    res.setHeader('Set-Cookie', sessionCookie(auth, createToken(auth, actor, Date.now(), access)));
+    res.setHeader('Set-Cookie', sessionCookie(auth, logins.create(actor, access, verdict?.ok ? { kind: 'token', token: verdict.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(verdict?.ok && verdict.recoveryCodes ? { recovery_codes: verdict.recoveryCodes } : {}) });
   });
 
@@ -261,7 +274,9 @@ export function createApp({
   // Writes from pages of another origin are refused there (auth.ts:
   // crossSiteWrite); the shells and the operator's CORS allow-list are the
   // exceptions.
-  app.use('/api', requireAuth(auth, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  app.use('/api', requireAuth(logins, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(logins));
 
   // The person's account, notifications and what waits for them (server/account.ts).
   // The PS-01 token is the one `sessions` already holds for the activity feed.
@@ -292,7 +307,7 @@ export function createApp({
     // board could act as them, and the board is no longer theirs to act on.
     sessions.forget(actorOf(res, auth));
     grants.forget(actorOf(res, auth));
-    res.setHeader('Set-Cookie', clearedCookie());
+    endSession(logins, res);
     res.json({ ok: true });
   });
 

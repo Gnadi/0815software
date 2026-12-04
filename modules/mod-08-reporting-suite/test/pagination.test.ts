@@ -4,7 +4,7 @@ import Database from 'better-sqlite3';
 import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * The reports list and the run history page with ?limit=&offset=
@@ -13,7 +13,7 @@ import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const viewer = `${COOKIE_NAME}=${createToken(auth, 'v@example', Date.now(), 'view')}`;
+let viewer = '';
 let app: Express;
 
 // 120 reports, named in pairs (the tie the id breaks), every fourth one about
@@ -29,6 +29,7 @@ beforeAll(() => {
   );
   for (let i = 1; i <= 260; i += 1) run.run(i % 2 === 0 ? 1 : 2);
   app = createApp({ db, sourceDb: new Database(':memory:'), auth, exportsDir: '/nonexistent' });
+  viewer = `${COOKIE_NAME}=${openSessions(db, auth).create('v@example', 'view')}`;
 });
 
 const get = (path: string) => request(app).get(path).set('Cookie', viewer);

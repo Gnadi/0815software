@@ -6,7 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { getEmployee, getProject, listEmployees, listProjects } from '../server/tracking.js';
 import { portfolio, progress } from '../server/planning.js';
 
@@ -19,10 +19,10 @@ import { portfolio, progress } from '../server/planning.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'pw', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${createToken(auth, actor, Date.now(), access)}`;
-const ANNA = as('edit', 'anna@0815software.example');
-const BOB = as('edit', 'bob@0815software.example');
-const BOSS = as('manage', 'david@0815software.example');
+const as = (access: AccessLevel, actor: string) => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
+let ANNA = '';
+let BOB = '';
+let BOSS = '';
 const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('a photographed receipt')]);
 let db: Database.Database;
 let app: Express;
@@ -45,6 +45,9 @@ beforeAll(async () => {
   );
   for (let i = 1; i <= 120; i += 1) leave.run(i % 4 === 0 ? bob : anna, i % 2 ? 'sick' : 'vacation', i % 3 === 0 ? 'requested' : 'approved');
   app = createApp({ db, auth });
+  ANNA = as('edit', 'anna@0815software.example');
+  BOB = as('edit', 'bob@0815software.example');
+  BOSS = as('manage', 'david@0815software.example');
   // 70 receipts of Anna's; 12 of them claimed in 4 claims.
   const receipts: number[] = [];
   for (let i = 1; i <= 70; i += 1) {

@@ -407,3 +407,33 @@ describe('a write from another site’s page', () => {
     await request(app).post('/api/logout').set('Cookie', await login(MARA)).expect(200);
   });
 });
+
+describe('ending sessions', () => {
+  it('signing out revokes the session: the same cookie, replayed, is a 401', async () => {
+    const cookie = await login(THEO);
+    await request(app).get('/api/me').set('Cookie', cookie).expect(200);
+    await request(app).post('/api/logout').set('Cookie', cookie).expect(200);
+    await request(app).get('/api/me').set('Cookie', cookie).expect(401);
+  });
+
+  it('signs out everywhere: every session of the person ends', async () => {
+    const phone = await login(THEO);
+    const laptop = await login(THEO);
+    const res = await request(app).post('/api/sessions/sign-out-everywhere').set('Cookie', phone).expect(200);
+    expect(res.body.revoked).toBeGreaterThanOrEqual(2);
+    await request(app).get('/api/me').set('Cookie', laptop).expect(401);
+    await request(app).get('/api/me').set('Cookie', phone).expect(401);
+  });
+});
+
+describe('an admin ends another person’s sessions', () => {
+  it('ends them, and nobody but an admin may', async () => {
+    const theo = await login(THEO);
+    const theoId = ((await request(app).get('/api/me').set('Cookie', theo).expect(200)).body as { user: { id: number } }).user.id;
+    await request(app).post(`/api/users/${theoId}/sessions/revoke`).set('Cookie', await login(MARA)).expect(403);
+    await request(app).get('/api/me').set('Cookie', theo).expect(200);
+    await request(app).post(`/api/users/${theoId}/sessions/revoke`).set('Cookie', await login(ADMIN)).expect(200);
+    await request(app).get('/api/me').set('Cookie', theo).expect(401);
+    await request(app).post('/api/users/99999/sessions/revoke').set('Cookie', await login(ADMIN)).expect(404);
+  });
+});

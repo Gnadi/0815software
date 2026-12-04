@@ -5,7 +5,7 @@ import type { Express } from 'express';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { listDeals } from '../server/deals.js';
-import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 
 /**
  * Companies, contacts, deals, the activity log and follow-ups page with
@@ -14,7 +14,7 @@ import { COOKIE_NAME, createToken, type AuthConfig } from '../server/auth.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
-const viewer = `${COOKIE_NAME}=${encodeURIComponent(createToken(auth, 'v@example', Date.now(), 'view'))}`;
+let viewer = '';
 let db: Database.Database;
 let app: Express;
 
@@ -33,6 +33,7 @@ beforeAll(() => {
   const activity = db.prepare("INSERT INTO activities (type, subject, contact_id, due_date, created_at) VALUES ('call', ?, 1, ?, ?)");
   for (let i = 1; i <= 110; i += 1) activity.run(`Call ${i}`, i % 2 === 0 ? '2020-01-01' : null, at);
   app = createApp({ db, auth });
+  viewer = `${COOKIE_NAME}=${encodeURIComponent(openSessions(db, auth).create('v@example', 'view'))}`;
 });
 
 const get = (path: string) => request(app).get(path).set('Cookie', viewer);
