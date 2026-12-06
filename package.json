@@ -9,20 +9,21 @@
     "preview": "astro preview"
   },
   "dependencies": {
-    "@astrojs/sitemap": "^3.7.4",
-    "@astrojs/vercel": "^11.0.16",
+    "@astrojs/sitemap": "^3.7.7",
+    "@astrojs/vercel": "^12.0.0",
     "@fontsource/instrument-serif": "^5.2.8",
     "@fontsource/inter-tight": "^5.2.7",
     "@fontsource/jetbrains-mono": "^5.2.8",
-    "@tailwindcss/vite": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.5",
     "@vercel/analytics": "^2.0.1",
-    "@vercel/speed-insights": "^2.0.0",
-    "astro": "^7.4.1",
-    "tailwindcss": "^4.3.3"
+    "@vercel/speed-insights": "^2.1.1",
+    "astro": "^7.4.14",
+    "tailwindcss": "^4.3.5"
   },
   "overrides": {
     "@vercel/routing-utils": {
       "path-to-regexp": "6.3.0"
-    }
+    },
+    "tar": "^8.1.3"
   }
 }

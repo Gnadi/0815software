@@ -522,7 +522,7 @@ export function eInvoiceProblems(model: EInvoiceModel, profile: EInvoiceProfile)
 
 /** Drop what XML 1.0 forbids (control characters, lone surrogates, U+FFFE/FFFF). */
 export function xmlClean(raw: string): string {
-  return raw.replace(/[^\u0009\u000A\u000D -퟿-�\u{10000}-\u{10FFFF}]/gu, '');
+  return raw.replace(/[^\u0009\u000A\u000D\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, '');
 }
 
 /** Escape text content and attribute values for XML 1.0. Drops what XML 1.0 forbids. */
