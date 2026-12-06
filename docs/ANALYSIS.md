@@ -9,7 +9,7 @@ software (CRUD apps, dashboards, storefronts, internal tools) built in 2–6 wee
 MIT-licensed and free — revenue comes from paid implementation, customisation, training,
 and SLAs. "0815" is German slang for "run-of-the-mill," reclaimed as a compliment.
 
-**Stack:** Astro 6 (static + one serverless endpoint), Tailwind v4 design tokens, Vercel,
+**Stack:** Astro 7 (static + one serverless endpoint), Tailwind v4 design tokens, Vercel,
 Resend contact form, client-side EN/DE i18n. Landing page with 7 sections plus ~19
 subpages (module catalogue, roadmap, persona pages, legal).
 
