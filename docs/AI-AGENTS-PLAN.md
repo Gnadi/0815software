@@ -484,3 +484,34 @@ Regel 7 verlangt mehr.
    macht es so), standardmäßig aus?
 4. **Browser**: zuerst nur „Web lesen“ ohne Browser (Phase 3), der
    sichtbare Browser danach (Phase 4)? Details in `AI-AGENTS-BROWSER.md` § 6.
+
+## 16. Entwickler-Agenten — eingeordnet, nicht geplant
+
+Frage der Fachseite: soll es Agenten geben, die **Software entwickeln**?
+Bisher ist das **nicht** geplant. Einordnung:
+
+- Ein Agent, der Code schreibt, braucht mehr als ein Modell: eine
+  abgeschottete Umgebung, in der Code **ausgeführt** wird, ein Repository,
+  Build-Werkzeuge, Paket-Downloads (Lieferkettenrisiko), eine Vorschau-
+  Umgebung, Review und einen kontrollierten Weg in den Betrieb. Das ist ein
+  eigenes Produkt — genau das, was Claude Code, OpenAI Codex oder der
+  GitHub-Copilot-Coding-Agent sind. Es nachzubauen wären Monate, gegen
+  spezialisierte Anbieter.
+- **Empfehlung: nicht selbst bauen, sondern andocken.**
+  1. Entwickelt wird mit einem Coding-Agenten, den der Kunde oder sein
+     Dienstleister ohnehin nutzt. Das 0815-Repo ist dafür gebaut (CLAUDE.md,
+     Copy-ins, Drift- und Registry-Tests, `new-module.mjs`; siehe
+     ODOO-GAP-ANALYSIS § 4).
+  2. MOD-18 kann den Auftrag **übergeben**: über einen freigegebenen
+     MCP-Konnektor (z. B. den offiziellen GitHub-MCP-Server: Issue anlegen
+     und dem Coding-Agenten zuweisen) — als Vorschlag mit Freigabe, wie jede
+     Schreibaktion.
+  3. MOD-18 **prüft das Ergebnis**: der Prüf-Agent öffnet die Vorschau im
+     Browser und legt das Prüfprotokoll ab (AI-AGENTS-BROWSER § 4a).
+  4. Übernommen in den Betrieb wird nur nach menschlicher Abnahme.
+- So entsteht der Ablauf „beauftragen → entwickeln lassen → im Browser
+  prüfen → Bericht“, ohne dass 0815 fremden Code ausführt (Grundsatz 7).
+
+Offen: Soll die Übergabe an einen Coding-Agenten (Schritt 2) in den Plan
+aufgenommen werden — und mit welchem Dienst arbeitet der Kunde bzw. sein
+Dienstleister?

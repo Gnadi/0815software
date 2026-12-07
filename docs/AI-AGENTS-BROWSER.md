@@ -1,7 +1,10 @@
 # KI-Agenten — ein Browser, den der Agent bedient und den man sieht
 
-Status: **Recherche und Einordnung, nicht umgesetzt.** Stand 07.12.2026.
-Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12 und Phase 4).
+Status: **Recherche und Einordnung, nicht umgesetzt — Fassung 2.** Stand
+07.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
+und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**,
+**nur zusehen, nicht übernehmen**, zwei Einsatzzwecke — **Recherche** und
+**prüfen, ob eine entwickelte Umsetzung funktioniert**.
 
 ## 1. Die Frage
 
@@ -18,11 +21,14 @@ zur früheren Entscheidung „keine Bildschirmsteuerung in 0815“?
   **abgeschotteter Browser fürs offene Web** ist enger: eine
   Chromium-Instanz pro Lauf, ohne Zugang ins Firmennetz, ohne gespeicherte
   Passwörter, mit Liste erlaubter Websites. Das lässt sich kontrollieren.
-- **Sinnvoll für Recherche und Webportale ohne Schnittstelle**: Förder-
-  programme und Ausschreibungen durchsuchen (passt zu MOD-14), Preise und
-  Lieferzeiten bei Lieferanten nachsehen, öffentliche Register lesen,
-  Wettbewerber beobachten, Daten aus einem Portal holen, in das sich die
-  Person vorher selbst einloggt.
+- **Zwei Einsatzzwecke** (Entscheidung Fachseite):
+  - **Recherche**: Förderprogramme und Ausschreibungen durchsuchen (passt
+    zu MOD-14), Preise und Lieferzeiten bei Lieferanten nachsehen,
+    öffentliche Register lesen, Wettbewerber beobachten.
+  - **Umsetzung prüfen**: lässt der Kunde etwas entwickeln (eine
+    Anpassung, eine Webseite, ein eigenes Modul), öffnet ein Prüf-Agent die
+    Vorschau, geht die vereinbarten Schritte durch und legt einen Bericht
+    mit Bildschirmfotos ab: was funktioniert, was nicht (§ 4a).
 - **Nicht sinnvoll als unbeaufsichtigter Automat**, der kauft, bestellt
   oder Formulare abschickt. Browser-Agenten sind noch unzuverlässig (in
   OSWorld 2.0 schafft das beste System 20,6 % der langen Aufgaben
@@ -129,11 +135,12 @@ Container — nicht im Modul:
   einstellbar.
 - PS-13 kennt keine Agenten und kein MOD-18 (Abhängigkeitsrichtung), nur
   Sitzungen, Aufrufer und Regeln. Andere Module könnten ihn später nutzen.
-- Bauweise: Chromium + **Playwright MCP** im Container als Steuerung
-  (Snapshots, jedes Modell), davor ein schlanker PS-13-Teil in Node für
-  Anmeldung, Sitzungen, Website-Liste, Protokoll und Live-Bild (DevTools-
-  Screencast). Alternative: Steel als fertiger Unterbau — prüfen, ob seine
-  Sitzungs-API und Live-Ansicht ohne eigene Anpassungen passen.
+- Bauweise (entschieden): Chromium + **Playwright MCP** im Container als
+  Steuerung (Snapshots, jedes Modell), davor ein schlanker PS-13-Teil in
+  Node für Anmeldung, Sitzungen, Website-Liste, Bestätigungen, Protokoll
+  und das Live-Bild (DevTools-Screencast). Steel wird nicht gebraucht — es
+  bringt vor allem Übernahme und dauerhafte Profile, die hier nicht gewollt
+  sind.
 
 **Werkzeuge für den Agenten** (über PS-13):
 
@@ -143,22 +150,58 @@ Container — nicht im Modul:
 | `browser_click(ref)`, `browser_type(ref, text)`, `browser_select(ref, value)` | bedienen — erlaubt, solange nichts abgeschickt wird |
 | Formular absenden, Download, Datei hochladen, alles mit Zahlung | **hält an und fragt die Person** in der Live-Ansicht |
 
-**Live-Ansicht in MOD-18** — im Lauf ein Feld „Bildschirm“:
+**Live-Ansicht in MOD-18** — im Lauf ein Feld „Bildschirm“, **nur zum
+Zusehen** (Entscheidung Fachseite: der Kunde schaut zu, er bedient den
+Browser nicht selbst):
 
-- zeigt den Browser live (Screencast), daneben, was der Agent gerade tut
-  und warum;
-- Knöpfe **Anhalten**, **Übernehmen** (die Person klickt und tippt selbst,
-  z. B. für eine Anmeldung oder ein Captcha), **Zurückgeben**, **Abbrechen**;
-- Bestätigungen („Formular an lieferant.at absenden?“) erscheinen hier;
+- zeigt den Browser live (DevTools-Screencast, nur Bilder hinaus, keine
+  Eingaben hinein), daneben, was der Agent gerade tut und warum;
+- Knöpfe **Anhalten**, **Fortsetzen**, **Abbrechen**;
+- Bestätigungen („Formular an lieferant.at absenden?“) erscheinen hier als
+  Ja/Nein — die Person entscheidet, der Agent führt aus;
 - ein geplanter Lauf ohne zusehende Person hält bei einer Bestätigung an
   und meldet sich (PS-03), statt weiterzumachen.
+
+Folgen von „nur zusehen“: keine Übernahme heißt **keine Anmeldung durch
+die Person** und keine Captchas. Der Browser kommt damit auf öffentliche
+Seiten und auf Vorschauen mit **Testzugängen** (§ 4a). Das macht ihn
+einfacher (keine Eingaben weiterleiten) und sicherer (keine echten
+Sitzungen der Person im Agenten-Browser). Übernahme bleibt als spätere
+Erweiterung möglich.
+
+### 4a. Umsetzung prüfen
+
+Ein **Prüf-Agent** ist ein normaler Agent mit dem Konnektor „Browser“ für
+genau eine Vorschau-Adresse:
+
+- **Eingabe**: Vorschau-Adresse, Prüfschritte in Alltagssprache („Als
+  Testkunde anmelden, Angebot anlegen, PDF öffnen — Summe muss 1.234,00 €
+  sein“), optional Testzugang.
+- **Ablauf**: der Agent geht die Schritte im Browser durch; die Person
+  sieht live zu. Jeder Schritt bekommt *bestanden / nicht bestanden / nicht
+  prüfbar* mit Bildschirmfoto.
+- **Ergebnis**: ein Bericht in der Ablage von MOD-18 (Prüfprotokoll mit
+  Fotos), wiederholbar nach jeder neuen Fassung — die Berichtsreihe zeigt,
+  was sich geändert hat.
+- **Netz**: Vorschauen liegen oft im Firmennetz. Die Freigabe des
+  Konnektors nennt die Vorschau-Adresse ausdrücklich; nur diese Adresse
+  darf PS-13 dann zusätzlich erreichen (`EGRESS_ALLOW_HOSTS` des Dienstes),
+  sonst bleibt das Firmennetz gesperrt.
+- **Grenze**: ein Prüf-Agent ersetzt keine automatisierten Tests im Code
+  (bei 0815 Vitest-Suiten); er prüft, was ein Mensch beim Abnehmen prüfen
+  würde.
+
+Wer die Software entwickelt, ist eine eigene Frage — siehe
+AI-AGENTS-PLAN § 16 (Entwickler-Agenten).
 
 ### Regeln (im Gateway, nicht im Prompt)
 
 1. **Browser ist ein Konnektor** und braucht eine Freigabe mit **Liste
    erlaubter Websites**. Navigation außerhalb wird abgelehnt.
-2. **Keine gespeicherten Passwörter.** Anmelden tut die Person selbst per
-   Übernahme; Cookies verschwinden mit dem Lauf.
+2. **Keine Passwörter echter Konten.** Einzige Ausnahme: **Testzugänge**
+   einer Vorschau-Umgebung, verschlüsselt in PS-05, nur für deren Adresse
+   gültig, mit dem Konnektor freigegeben (§ 4a). Cookies verschwinden mit
+   dem Lauf.
 3. **Private Daten + Web im selben Lauf** nur, wenn die Freigabe das
    ausdrücklich erlaubt; dann darf der Browser **nur** die Websites der
    Liste aufrufen — keine Adresse, die der Agent selbst zusammensetzt
@@ -180,11 +223,34 @@ Container — nicht im Modul:
 - Betrieb: ein zusätzlicher Container mit 2–4 GB RAM; jedes Modell mit
   Werkzeugen genügt, Bildmodelle sind optional.
 
-## 6. Zu entscheiden
+## 6. Entscheidungen
 
-1. **Stufe 1 zuerst?** Empfehlung ja — sie liefert den Großteil des Nutzens
-   für einen Bruchteil des Risikos.
-2. **Suchschnittstelle** für `web_search`: welche (z. B. eine europäische)?
-   Kostet je Anfrage, Schlüssel trägt der Admin ein.
-3. **Steel als Unterbau** oder eigener schlanker Dienst mit Playwright MCP?
-   Entscheidung nach einem Probeaufbau.
+| Frage | Entscheidung (Fachseite) |
+| --- | --- |
+| Reihenfolge | Erst „Web lesen“ ohne Browser, dann der sichtbare Browser. |
+| Zweck | Recherche **und** Prüfen, ob eine entwickelte Umsetzung funktioniert. |
+| Unterbau | **Playwright MCP** zuerst; Steel nicht nötig. |
+| Live-Ansicht | **Nur zusehen**, kein Übernehmen; Anhalten, Abbrechen und Bestätigungen per Knopf. |
+
+### Noch offen: Suchschnittstelle
+
+Playwright MCP ersetzt sie **nicht**. Der Browser öffnet Seiten, deren
+Adresse er kennt; um Seiten zu *finden*, braucht `web_search` eine
+Such-API. Über die Website einer Suchmaschine im Browser zu suchen geht
+technisch, scheitert aber an Bot-Sperren und Captchas (die ohne Übernahme
+niemand lösen kann) und verstößt meist gegen deren Nutzungsbedingungen.
+
+Angebote für Agenten 2026 (Vergleiche, meist von Anbietern selbst):
+Brave Search API (eigener Index, nicht von Google abhängig), Tavily
+(1 000 Anfragen/Monat gratis, dann rund 8 $ je 1 000), Exa, Parallel u. a.;
+die Trefferqualität schwankt je Anbieter stark
+([Eden AI](https://www.edenai.co/post/best-web-search-apis-for-ai-agents),
+[Dupple](https://dupple.com/learn/best-search-apis-for-ai-agents.md),
+[Parallel BrowseComp](https://parallel.ai/articles/best-ai-search-for-agents),
+[Brave](https://brave.com/learn/best-search-api-2026)).
+
+Empfehlung: `web_search` **anbieterneutral** bauen (eine schmale
+Schnittstelle, ein Adapter je Anbieter, der Admin wählt und trägt den
+Schlüssel ein), mit einem Anbieter beginnen. Ohne Schlüssel gibt es nur
+`web_read` mit Adressen, die die Person oder der Bericht nennt. Für
+„Umsetzung prüfen“ ist keine Suche nötig.
