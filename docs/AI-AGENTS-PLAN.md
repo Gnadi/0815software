@@ -316,6 +316,15 @@ Zeilenregeln in `server/ownership.ts`: einen Agenten ändert nur seine
 Erstellerin bzw. sein Ersteller oder `manage`; eine Ausführung gehört der
 Person, für die sie läuft; Läufe sind nie änderbar, nur abbrechbar.
 
+### Läufe im Hintergrund
+
+Ein Lauf blockiert nie die Oberfläche oder die anderen Module: Starten
+antwortet sofort, die Schleife läuft in einem eigenen Arbeitsprozess von
+MOD-18 mit Höchstzahl paralleler Läufe, Aufrufe an Module sind je Lauf
+gebremst, und was eine Person braucht (Bestätigung, Anmeldung) erfährt sie
+über Badge, Shell und PS-03 dort, wo sie gerade arbeitet. Details in
+[`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) § 4c.
+
 ### Zeitpläne
 
 Einmalig, Cron mit Zeitzone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`),

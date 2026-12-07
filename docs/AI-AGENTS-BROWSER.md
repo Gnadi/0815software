@@ -1,12 +1,14 @@
 # KI-Agenten — ein Browser, den der Agent bedient und den man sieht
 
-Status: **Recherche und Einordnung, nicht umgesetzt — Fassung 3.** Stand
+Status: **Recherche und Einordnung, nicht umgesetzt — Fassung 4.** Stand
 07.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
 und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**;
 zwei Einsatzzwecke — **Recherche** und **prüfen, ob eine entwickelte
 Umsetzung funktioniert**; der Agent bedient den Browser selbst, **Menschen
 greifen nur ein, wo es nötig ist — vor allem zum Anmelden** (§ 4b); Suche
-anbieterneutral, **zuerst Brave**.
+anbieterneutral, **zuerst Brave**; **alles läuft nebenbei** — während ein
+Agent im Browser arbeitet, bleibt 0815 mit allen Modulen voll benutzbar
+(§ 4c).
 
 ## 1. Die Frage
 
@@ -248,11 +250,11 @@ Agent arbeitet ─► Anmeldung erkannt ─► Lauf hält an, Agent eingefroren
 - „Übernehmen“ kann die Person auch von sich aus drücken, wenn der Agent
   hängt — dieselben Regeln.
 
-**Wer übernehmen darf:** grundsätzlich **nur die Person, für die der Lauf
-läuft** — sie meldet sich mit *ihrem* Konto an, also handelt der Agent
-danach in ihrem Namen. Für **Firmenkonten** (ein gemeinsamer Zugang zum
-Lieferantenportal) kann die Konnektor-Freigabe eine Gruppe nennen, die
-übernehmen darf. `manage` darf nicht für andere übernehmen.
+**Wer übernehmen darf:** **nur die Person, für die der Lauf läuft**
+(Entscheidung Fachseite) — sie meldet sich mit *ihrem* Konto an, also
+handelt der Agent danach in ihrem Namen. Das gilt auch für gemeinsame
+Firmenzugänge: angemeldet wird immer von der Person des Laufs, niemand
+übernimmt für jemand anderen, auch `manage` nicht.
 
 **Schutz vor Phishing über den Agenten** — das größte neue Risiko: eine
 präparierte Seite könnte den Agenten auf eine *nachgemachte* Anmeldeseite
@@ -272,7 +274,8 @@ Ein Agent, der jeden Montag im Lieferantenportal nachsieht, soll nicht
 jeden Montag eine Anmeldung brauchen.
 
 - Nach der Übernahme fragt der „Bildschirm“: **„Anmeldung für spätere Läufe
-  dieses Agenten merken?“** (Standard: nein).
+  dieses Agenten merken?“** (Standard: nein; Höchstdauer 30 Tage —
+  entschieden).
 - Gemerkt werden die Cookies der Website (Storage State) — **nie das
   Passwort**. Verschlüsselt in PS-05, gebunden an **Person + Agent +
   Website**, mit Ablaufdatum (höchstens 30 Tage, oder früher, wenn die
@@ -291,6 +294,62 @@ jeden Montag eine Anmeldung brauchen.
   nicht. Das prüft der Kunde je Website bei der Freigabe.
 - Der Passwortmanager der Person füllt im Agenten-Browser nichts aus (es ist
   nicht ihr Browser); Einfügen aus der Zwischenablage geht.
+
+### 4c. Läuft nebenbei — 0815 bleibt voll benutzbar
+
+Anforderung der Fachseite: während ein Agent im Browser arbeitet (auch
+mehrere gleichzeitig, auch während jemand zusieht oder sich anmeldet),
+arbeiten alle Personen in allen Modulen ungestört weiter. Das wird an vier
+Stellen sichergestellt:
+
+**1. Der Browser läuft getrennt.** PS-13 ist ein eigener Container mit
+**festen Ressourcengrenzen** (Arbeitsspeicher, CPU, Prozesse — in
+`deploy/docker-compose.yml` bzw. `provision.mjs` gesetzt, z. B. 4 GB,
+2 CPUs). Ein hängender oder speicherhungriger Chromium kann damit nur PS-13
+ausbremsen, nie ein Modul. Höchstzahl gleichzeitiger Browser-Sitzungen
+einstellbar (Standard 2); weitere Läufe **warten in einer Schlange** und
+zeigen „wartet auf freien Browser“. Bei Bedarf läuft PS-13 auf einem
+eigenen Rechner — es ist nur eine Adresse (`BROWSER_URL`).
+
+**2. Läufe laufen im Hintergrund, nicht in einer Anfrage.** „Jetzt
+ausführen“ antwortet sofort (202 mit Lauf-Nummer); die Schleife aus
+Modellaufrufen und Werkzeugen läuft in einem **eigenen Arbeitsprozess**
+von MOD-18 (Node `worker_threads`/Kindprozess, keine neue Abhängigkeit) mit
+Höchstzahl paralleler Läufe. Die Oberfläche von MOD-18 bleibt dadurch
+flüssig, auch wenn zehn Agenten gleichzeitig arbeiten. SQLite im WAL-Modus
+(wie alle Module) mit kurzen Schreibtransaktionen.
+
+**3. Agenten schonen die Module.** Ein Agent ruft die Module über ihre
+MCP-Endpunkte auf wie ein Mensch über die Oberfläche — mit einer
+**Bremse je Lauf und je Modul** (Aufrufe pro Sekunde, Antwortgröße). Ein
+Agent, der hundert Rechnungen liest, darf das, aber gestreckt; Menschen
+haben Vorrang, weil ihre Anfragen nie hinter einer Agenten-Schlange stehen.
+
+**4. Zusehen blockiert nichts.**
+
+- Der „Bildschirm“ ist kein Vollbild-Dialog: er lässt sich **in ein eigenes
+  Fenster lösen** (Browserfenster bzw. Fenster der installierten App) oder
+  als **kleine Vorschau** in der Ecke mitlaufen, während man in MOD-18
+  weiterarbeitet.
+- In **MOD-16 Mosaic** liegt MOD-18 als eigene Kachel neben den anderen
+  Modulen — Agent zusehen links, Rechnungen bearbeiten rechts. In **MOD-15
+  Workspace** zeigt ein Widget „Laufende Agenten“ mit Status.
+- Das Live-Bild wird **nur gesendet, wenn jemand zusieht**, gedrosselt
+  (wenige Bilder pro Sekunde, komprimiert); niemand sieht zu → keine Bilder,
+  keine Last.
+- Braucht ein Agent die Person (Anmeldung, Bestätigung), erfährt sie es
+  **wo sie gerade arbeitet**: Hinweis im App-Badge und in der Shell, Push
+  bzw. Mail über PS-03 (NOTIFICATIONS-PLAN) — sie muss nicht in MOD-18
+  warten. Ein Klick öffnet den „Bildschirm“ direkt beim wartenden Lauf.
+- Die Sitzung der Person in 0815 und die Browser-Sitzung des Agenten sind
+  getrennt: abmelden aus 0815 oder ein Modul neu laden stört den Lauf nicht.
+
+**Abnahme**: ein Lasttest im Demo-Stack (`deploy/smoke-stack.mjs` als
+Ausgangspunkt) — zwei Browser-Läufe und fünf Agenten-Läufe gleichzeitig,
+dabei werden Seiten und API-Aufrufe aller Module gemessen; die Antwortzeiten
+dürfen sich gegenüber dem Leerlauf nur in einer festgelegten Grenze
+verschlechtern. Kein CI-Test (zu schwankend), aber Pflicht vor jeder
+Freigabe von PS-13.
 
 ### Regeln (im Gateway, nicht im Prompt)
 
@@ -335,6 +394,9 @@ jeden Montag eine Anmeldung brauchen.
 | Unterbau | **Playwright MCP** zuerst; Steel nicht nötig. |
 | Live-Ansicht | Der Agent bedient den Browser; die Person sieht zu, bestätigt per Knopf und **übernimmt, wo nötig — vor allem zum Anmelden** (§ 4b). |
 | Websuche | **Anbieterneutral**, zuerst **Brave Search API**. |
+| Gemerkte Anmeldungen | Höchstens **30 Tage**. |
+| Wer übernimmt | **Nur die Person, für die der Lauf läuft** — auch bei Firmenzugängen. |
+| Nebenbei | Browser-Läufe dürfen 0815 nie ausbremsen; alle Module bleiben voll benutzbar (§ 4c). |
 
 ### Zur Websuche
 
@@ -347,10 +409,3 @@ Vergleiche 2026: [Eden AI](https://www.edenai.co/post/best-web-search-apis-for-a
 [Parallel BrowseComp](https://parallel.ai/articles/best-ai-search-for-agents),
 [Brave](https://brave.com/learn/best-search-api-2026) — Brave hat einen
 eigenen, von Google unabhängigen Index.
-
-### Noch offen
-
-1. **Gemerkte Anmeldungen**: 30 Tage Höchstdauer passend, oder kürzer?
-2. **Firmenkonten**: soll die Übernahme für gemeinsame Zugänge an eine
-   Gruppe gehen dürfen (wie oben vorgeschlagen), oder immer nur an die
-   Person des Laufs?
