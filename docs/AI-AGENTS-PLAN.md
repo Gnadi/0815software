@@ -512,6 +512,19 @@ Bisher ist das **nicht** geplant. Einordnung:
 - So entsteht der Ablauf „beauftragen → entwickeln lassen → im Browser
   prüfen → Bericht“, ohne dass 0815 fremden Code ausführt (Grundsatz 7).
 
-Offen: Soll die Übergabe an einen Coding-Agenten (Schritt 2) in den Plan
-aufgenommen werden — und mit welchem Dienst arbeitet der Kunde bzw. sein
-Dienstleister?
+**Entscheidung Fachseite: vorerst weggelassen.**
+
+**Und „ein neues Modul generieren“?** `scripts/new-module.mjs` erzeugt ein
+**Gerüst**: die Copy-ins (Anmeldung, Zugriffsstufen, Härtung, Tests), einen
+Registry-Eintrag und eine **Beispiel-Fachlichkeit**, die ausdrücklich
+ersetzt werden muss. Der Generator prüft vorher, ob das Thema nicht schon
+zu einem Modul gehört. Was danach kommt — die eigentliche Fachlichkeit,
+`server/access.ts`, README mit Invarianten, Tests — ist Programmierarbeit.
+Ein Agent in MOD-18 könnte den Generator also aufrufen, hätte danach aber
+nur das Beispiel-Modul; „ein Modul generieren“ heißt in Wahrheit „ein Modul
+entwickeln“, also genau der Coding-Agent von oben, mit Code-Ausführung,
+Build, Vorschau und Review. Dazu kommt: ein neues Modul ist ein eigener
+Dienst im Stack des Kunden (Container, Port, Registry, Backups) — das
+einzuspielen ist Betrieb, nicht Bedienung. **Deshalb nicht in MOD-18.**
+Der realistische Weg bleibt: ein Coding-Agent entwickelt gegen dieses Repo
+(dafür ist der Generator gebaut), MOD-18 prüft das Ergebnis im Browser.

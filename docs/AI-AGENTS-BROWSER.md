@@ -1,10 +1,12 @@
 # KI-Agenten — ein Browser, den der Agent bedient und den man sieht
 
-Status: **Recherche und Einordnung, nicht umgesetzt — Fassung 2.** Stand
+Status: **Recherche und Einordnung, nicht umgesetzt — Fassung 3.** Stand
 07.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
-und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**,
-**nur zusehen, nicht übernehmen**, zwei Einsatzzwecke — **Recherche** und
-**prüfen, ob eine entwickelte Umsetzung funktioniert**.
+und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**;
+zwei Einsatzzwecke — **Recherche** und **prüfen, ob eine entwickelte
+Umsetzung funktioniert**; der Agent bedient den Browser selbst, **Menschen
+greifen nur ein, wo es nötig ist — vor allem zum Anmelden** (§ 4b); Suche
+anbieterneutral, **zuerst Brave**.
 
 ## 1. Die Frage
 
@@ -109,8 +111,10 @@ den Selbstbetrieb ([Browserless vs. Browserbase](https://www.browserless.io/blog
 
 Zwei Werkzeuge, als **Konnektor „Web“** mit Freigabe wie jeder andere:
 
-- `web_search(query)` — über eine konfigurierte Suchschnittstelle (der
-  Admin trägt Anbieter und Schlüssel ein; ohne: Werkzeug fehlt).
+- `web_search(query)` — anbieterneutral: eine schmale Schnittstelle in
+  PS-05, ein Adapter je Anbieter, **zuerst Brave Search API**; der Admin
+  trägt Anbieter und Schlüssel ein (ohne: Werkzeug fehlt). Kosten je Anfrage
+  zählen ins Kontingent des Konnektors.
 - `web_read(url)` — Seite abrufen, Hauptinhalt als Text, Größe begrenzt;
   über PS-05 mit der vorhandenen Egress-Prüfung (keine privaten Adressen).
 - Freigabe legt fest: erlaubte Websites (Liste oder „alle öffentlichen“),
@@ -135,12 +139,17 @@ Container — nicht im Modul:
   einstellbar.
 - PS-13 kennt keine Agenten und kein MOD-18 (Abhängigkeitsrichtung), nur
   Sitzungen, Aufrufer und Regeln. Andere Module könnten ihn später nutzen.
-- Bauweise (entschieden): Chromium + **Playwright MCP** im Container als
-  Steuerung (Snapshots, jedes Modell), davor ein schlanker PS-13-Teil in
-  Node für Anmeldung, Sitzungen, Website-Liste, Bestätigungen, Protokoll
-  und das Live-Bild (DevTools-Screencast). Steel wird nicht gebraucht — es
-  bringt vor allem Übernahme und dauerhafte Profile, die hier nicht gewollt
-  sind.
+- Bauweise (entschieden): PS-13 startet je Lauf einen Chromium;
+  **Playwright MCP** hängt sich über das DevTools-Protokoll an
+  (`--cdp-endpoint`) und steuert ihn für den Agenten (Snapshots, jedes
+  Modell). PS-13 selbst (schlank, Node) hängt sich ebenfalls an — für das
+  Live-Bild (Screencast), die **Eingaben der Person bei einer Übernahme**
+  (`Input.dispatch…`), Website-Liste, Bestätigungen, Protokoll. Alle
+  Werkzeug-Aufrufe des Agenten gehen durch PS-13, das sie während einer
+  Übernahme anhält. Gespeicherte Anmeldungen lädt PS-13 als Storage State
+  in den neuen Browser (§ 4b). Steel wird nicht gebraucht
+  ([Playwright MCP Optionen](https://playwright.dev/mcp/configuration/options),
+  [Storage & Authentication](https://playwright.dev/mcp/tools/storage)).
 
 **Werkzeuge für den Agenten** (über PS-13):
 
@@ -150,24 +159,20 @@ Container — nicht im Modul:
 | `browser_click(ref)`, `browser_type(ref, text)`, `browser_select(ref, value)` | bedienen — erlaubt, solange nichts abgeschickt wird |
 | Formular absenden, Download, Datei hochladen, alles mit Zahlung | **hält an und fragt die Person** in der Live-Ansicht |
 
-**Live-Ansicht in MOD-18** — im Lauf ein Feld „Bildschirm“, **nur zum
-Zusehen** (Entscheidung Fachseite: der Kunde schaut zu, er bedient den
-Browser nicht selbst):
+**Live-Ansicht in MOD-18** — im Lauf ein Feld „Bildschirm“. Der Agent
+bedient den Browser; die Person sieht zu und **greift nur ein, wenn es
+nötig ist**:
 
-- zeigt den Browser live (DevTools-Screencast, nur Bilder hinaus, keine
-  Eingaben hinein), daneben, was der Agent gerade tut und warum;
+- zeigt den Browser live (DevTools-Screencast), daneben, was der Agent
+  gerade tut und warum;
 - Knöpfe **Anhalten**, **Fortsetzen**, **Abbrechen**;
 - Bestätigungen („Formular an lieferant.at absenden?“) erscheinen hier als
   Ja/Nein — die Person entscheidet, der Agent führt aus;
-- ein geplanter Lauf ohne zusehende Person hält bei einer Bestätigung an
-  und meldet sich (PS-03), statt weiterzumachen.
-
-Folgen von „nur zusehen“: keine Übernahme heißt **keine Anmeldung durch
-die Person** und keine Captchas. Der Browser kommt damit auf öffentliche
-Seiten und auf Vorschauen mit **Testzugängen** (§ 4a). Das macht ihn
-einfacher (keine Eingaben weiterleiten) und sicherer (keine echten
-Sitzungen der Person im Agenten-Browser). Übernahme bleibt als spätere
-Erweiterung möglich.
+- braucht der Agent eine **Anmeldung**, ein **Captcha** oder einen
+  **zweiten Faktor**, hält er an und bittet die Person, kurz zu übernehmen
+  (§ 4b); danach gibt sie zurück und er macht weiter;
+- ein Lauf ohne zusehende Person hält an und meldet sich (PS-03), statt
+  weiterzumachen.
 
 ### 4a. Umsetzung prüfen
 
@@ -194,14 +199,110 @@ genau eine Vorschau-Adresse:
 Wer die Software entwickelt, ist eine eigene Frage — siehe
 AI-AGENTS-PLAN § 16 (Entwickler-Agenten).
 
+### 4b. Anmelden: der Agent erkennt es, ein Mensch loggt sich ein
+
+Viele Seiten brauchen einen Zugang (Lieferantenportale, Förderportale,
+Fachdatenbanken, Kundenportale). Der Agent soll dort arbeiten, **ohne je
+ein Passwort zu kennen**. Vorbild ist der „Takeover“ von OpenAIs
+Browser-Agenten: bei einer Anmeldung hält der Agent an und bittet die
+Person, den Browser zu übernehmen; **während sie ihn bedient, werden keine
+Bildschirmfotos gemacht**, Passwörter werden nicht erfasst; danach macht der
+Agent weiter ([OpenAI Help](https://help.openai.com/en/articles/11752874-chatgpt-agent)).
+
+**Erkennen — doppelt, nicht nur durch das Modell:**
+
+- Das Modell meldet es selbst (`browser_request_help(reason: "login" |
+  "captcha" | "second_factor" | "stuck")`), wenn es eine Anmeldeseite sieht.
+- **PS-13 erkennt es unabhängig vom Modell** und hält den Agenten an:
+  ein Passwortfeld im Snapshot, ein Feld für Einmalcodes
+  (`autocomplete="one-time-code"`), ein Captcha-Rahmen (reCAPTCHA,
+  hCaptcha, Turnstile), eine Weiterleitung zu einem bekannten Anmeldedienst
+  (`login.microsoftonline.com`, `accounts.google.com` …), HTTP 401.
+- **Der Agent kann nie in ein Passwort- oder Einmalcode-Feld tippen** —
+  PS-13 lehnt `browser_type` dort ab. Auch ein manipulierter Agent kommt so
+  nicht an Zugangsdaten und kann keine eingeben, die er irgendwo gelesen hat.
+
+**Ablauf:**
+
+```
+Agent arbeitet ─► Anmeldung erkannt ─► Lauf hält an, Agent eingefroren
+                                         │
+               Person sieht zu?  ── ja ──┤ Hinweis im „Bildschirm“
+                                  nein ──┤ Push/Mail über PS-03: „Agent X wartet
+                                         │ auf deine Anmeldung bei portal.at“
+                                         ▼
+                        Person klickt „Übernehmen“ → bedient den Browser selbst
+                        (Anmeldung, zweiter Faktor, Captcha)
+                                         ▼
+                        „Zurückgeben“ → Agent bekommt einen neuen Snapshot und
+                        macht weiter, jetzt angemeldet
+```
+
+- Wartet niemand innerhalb der eingestellten Zeit (Standard 30 Minuten),
+  wird der Lauf **pausiert** (nicht abgebrochen) und kann später
+  fortgesetzt werden, solange der Browser noch lebt (Höchstdauer der
+  Sitzung), sonst neu gestartet.
+- **Während der Übernahme** sieht der Agent nichts: keine Snapshots, keine
+  Bildschirmfotos, keine Werkzeug-Aufrufe; das Live-Bild geht nur an die
+  Person; Tastatureingaben werden weder protokolliert noch gespeichert.
+- „Übernehmen“ kann die Person auch von sich aus drücken, wenn der Agent
+  hängt — dieselben Regeln.
+
+**Wer übernehmen darf:** grundsätzlich **nur die Person, für die der Lauf
+läuft** — sie meldet sich mit *ihrem* Konto an, also handelt der Agent
+danach in ihrem Namen. Für **Firmenkonten** (ein gemeinsamer Zugang zum
+Lieferantenportal) kann die Konnektor-Freigabe eine Gruppe nennen, die
+übernehmen darf. `manage` darf nicht für andere übernehmen.
+
+**Schutz vor Phishing über den Agenten** — das größte neue Risiko: eine
+präparierte Seite könnte den Agenten auf eine *nachgemachte* Anmeldeseite
+lenken und dann die Person bitten, sich dort anzumelden.
+
+- Übernahme zur Anmeldung **nur auf Websites der freigegebenen Liste**,
+  genauer Hostname; außerhalb verweigert PS-13 die Übergabe und sagt warum.
+- Der „Bildschirm“ zeigt beim Übernehmen groß die **echte Adresse** und ob
+  sie freigegeben ist („Sie melden sich an bei **portal.lieferant.at** ✓
+  freigegeben“) — die Adresse kommt von PS-13, nicht vom Agenten.
+- Anmeldedienste wie Microsoft oder Google stehen als eigene Einträge auf
+  der Liste, wenn ein Portal über sie anmeldet.
+
+**Anmeldung merken — für geplante Läufe:**
+
+Ein Agent, der jeden Montag im Lieferantenportal nachsieht, soll nicht
+jeden Montag eine Anmeldung brauchen.
+
+- Nach der Übernahme fragt der „Bildschirm“: **„Anmeldung für spätere Läufe
+  dieses Agenten merken?“** (Standard: nein).
+- Gemerkt werden die Cookies der Website (Storage State) — **nie das
+  Passwort**. Verschlüsselt in PS-05, gebunden an **Person + Agent +
+  Website**, mit Ablaufdatum (höchstens 30 Tage, oder früher, wenn die
+  Website die Sitzung beendet).
+- Unter **„Meine KI-Apps → Gespeicherte Anmeldungen“** sieht jede Person,
+  welche Agenten bei welchen Websites angemeldet sind, und kann jede
+  Anmeldung löschen. Verlässt jemand das Unternehmen, werden seine
+  gespeicherten Anmeldungen gelöscht.
+- Ist die gemerkte Anmeldung abgelaufen, erkennt PS-13 die Anmeldeseite
+  wieder (siehe oben) und bittet erneut um Übernahme.
+
+**Grenzen, die bleiben:**
+
+- Manche Websites verbieten automatisierte Nutzung in ihren Bedingungen
+  oder sperren Browser in Rechenzentren — dann hilft auch eine Anmeldung
+  nicht. Das prüft der Kunde je Website bei der Freigabe.
+- Der Passwortmanager der Person füllt im Agenten-Browser nichts aus (es ist
+  nicht ihr Browser); Einfügen aus der Zwischenablage geht.
+
 ### Regeln (im Gateway, nicht im Prompt)
 
 1. **Browser ist ein Konnektor** und braucht eine Freigabe mit **Liste
    erlaubter Websites**. Navigation außerhalb wird abgelehnt.
-2. **Keine Passwörter echter Konten.** Einzige Ausnahme: **Testzugänge**
-   einer Vorschau-Umgebung, verschlüsselt in PS-05, nur für deren Adresse
-   gültig, mit dem Konnektor freigegeben (§ 4a). Cookies verschwinden mit
-   dem Lauf.
+2. **Der Agent kennt keine Passwörter echter Konten** und kann nicht in
+   Passwort- oder Einmalcode-Felder tippen. Angemeldet wird durch einen
+   Menschen per Übernahme, nur auf freigegebenen Websites (§ 4b). Einzige
+   Ausnahme: **Testzugänge** einer Vorschau-Umgebung, verschlüsselt in
+   PS-05, nur für deren Adresse gültig, mit dem Konnektor freigegeben
+   (§ 4a). Cookies verschwinden mit dem Lauf, außer die Person lässt die
+   Anmeldung ausdrücklich merken.
 3. **Private Daten + Web im selben Lauf** nur, wenn die Freigabe das
    ausdrücklich erlaubt; dann darf der Browser **nur** die Websites der
    Liste aufrufen — keine Adresse, die der Agent selbst zusammensetzt
@@ -217,9 +318,11 @@ AI-AGENTS-PLAN § 16 (Entwickler-Agenten).
 ## 5. Kosten und Aufwand
 
 - Stufe 1: rund **1 Woche** (zwei Werkzeuge, Freigabe, Tests).
-- Stufe 2: rund **3–4 Wochen** (PS-13, Live-Ansicht, Übernahme,
-  Bestätigungen, Abschottung, Tests gegen lokale Testseiten mit
-  eingebauten Injection-Versuchen).
+- Stufe 2: rund **4–5 Wochen** (PS-13, Live-Ansicht, Bestätigungen,
+  Abschottung; **Anmelden per Übernahme** mit Erkennung, Benachrichtigung,
+  Phishing-Schutz und gemerkten Anmeldungen rund 1–1,5 Wochen davon; Tests
+  gegen lokale Testseiten mit Anmeldeformular, Captcha-Attrappe, falscher
+  Anmeldeseite und eingebauten Injection-Versuchen).
 - Betrieb: ein zusätzlicher Container mit 2–4 GB RAM; jedes Modell mit
   Werkzeugen genügt, Bildmodelle sind optional.
 
@@ -230,27 +333,24 @@ AI-AGENTS-PLAN § 16 (Entwickler-Agenten).
 | Reihenfolge | Erst „Web lesen“ ohne Browser, dann der sichtbare Browser. |
 | Zweck | Recherche **und** Prüfen, ob eine entwickelte Umsetzung funktioniert. |
 | Unterbau | **Playwright MCP** zuerst; Steel nicht nötig. |
-| Live-Ansicht | **Nur zusehen**, kein Übernehmen; Anhalten, Abbrechen und Bestätigungen per Knopf. |
+| Live-Ansicht | Der Agent bedient den Browser; die Person sieht zu, bestätigt per Knopf und **übernimmt, wo nötig — vor allem zum Anmelden** (§ 4b). |
+| Websuche | **Anbieterneutral**, zuerst **Brave Search API**. |
 
-### Noch offen: Suchschnittstelle
+### Zur Websuche
 
-Playwright MCP ersetzt sie **nicht**. Der Browser öffnet Seiten, deren
+Playwright MCP ersetzt die Such-API nicht: der Browser öffnet Seiten, deren
 Adresse er kennt; um Seiten zu *finden*, braucht `web_search` eine
-Such-API. Über die Website einer Suchmaschine im Browser zu suchen geht
-technisch, scheitert aber an Bot-Sperren und Captchas (die ohne Übernahme
-niemand lösen kann) und verstößt meist gegen deren Nutzungsbedingungen.
-
-Angebote für Agenten 2026 (Vergleiche, meist von Anbietern selbst):
-Brave Search API (eigener Index, nicht von Google abhängig), Tavily
-(1 000 Anfragen/Monat gratis, dann rund 8 $ je 1 000), Exa, Parallel u. a.;
-die Trefferqualität schwankt je Anbieter stark
-([Eden AI](https://www.edenai.co/post/best-web-search-apis-for-ai-agents),
+Such-API. Über die Website einer Suchmaschine zu suchen scheitert an
+Bot-Sperren und verstößt meist gegen deren Nutzungsbedingungen.
+Vergleiche 2026: [Eden AI](https://www.edenai.co/post/best-web-search-apis-for-ai-agents),
 [Dupple](https://dupple.com/learn/best-search-apis-for-ai-agents.md),
 [Parallel BrowseComp](https://parallel.ai/articles/best-ai-search-for-agents),
-[Brave](https://brave.com/learn/best-search-api-2026)).
+[Brave](https://brave.com/learn/best-search-api-2026) — Brave hat einen
+eigenen, von Google unabhängigen Index.
 
-Empfehlung: `web_search` **anbieterneutral** bauen (eine schmale
-Schnittstelle, ein Adapter je Anbieter, der Admin wählt und trägt den
-Schlüssel ein), mit einem Anbieter beginnen. Ohne Schlüssel gibt es nur
-`web_read` mit Adressen, die die Person oder der Bericht nennt. Für
-„Umsetzung prüfen“ ist keine Suche nötig.
+### Noch offen
+
+1. **Gemerkte Anmeldungen**: 30 Tage Höchstdauer passend, oder kürzer?
+2. **Firmenkonten**: soll die Übernahme für gemeinsame Zugänge an eine
+   Gruppe gehen dürfen (wie oben vorgeschlagen), oder immer nur an die
+   Person des Laufs?
