@@ -1,16 +1,19 @@
 # KI-Agenten (MOD-18) — Plan
 
-Status: **Plan, nicht umgesetzt — Fassung 3.** Grundlage ist die Recherche
-in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Entscheidungen der
-Fachseite in Abschnitt 13, noch offene Fragen in Abschnitt 14.
+Status: **Plan, nicht umgesetzt — Fassung 4.** Grundlage ist die Recherche
+in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
+**angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
+der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut
+0815software nicht. Die 0815-Module erreichen Agenten über den
+**0815-MCP-Server** ([`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md)).
+Entscheidungen in Abschnitt 14, Offenes in Abschnitt 15.
 
 ## 1. Worum es geht
 
 Ein Modul, in dem ein Unternehmen **KI-Agenten** einrichtet und ihnen
 **Aufträge** gibt — einmalig, nach Zeitplan oder auf Knopfdruck. Agenten
-greifen über **Konnektoren** auf die 0815-Module und auf die übrige Software
-des Kunden zu: Microsoft 365, BMD, SAP und was sonst im Haus läuft.
-Eingerichtet wird ein Agent in einem **Interview** mit einem
+greifen über **Konnektoren** auf die 0815-Module und auf **Microsoft 365**
+zu. Eingerichtet wird ein Agent in einem **Interview** mit einem
 Einrichtungs-Agenten.
 
 - **Konnektoren** sind unternehmensweit und **immer freigabepflichtig**.
@@ -21,11 +24,31 @@ Beispiele, an denen sich der Umfang misst:
 
 - „Jeden Arbeitstag 7:30: Was ist seit gestern in Support, Beschaffung und
   meinem Outlook liegen geblieben? Drei Sätze, an mich.“ (0815 + M365)
-- „Am 5. jedes Monats: Vergleiche die offenen Posten in BMD mit den
-  Mahnungen in der Fakturierung und schlage Mahntexte vor.“ (BMD lesen,
-  Vorschlag in MOD-04)
-- „Wenn in SAP Business One ein Artikel unter Mindestbestand fällt, entwirf
-  eine Bestellung in der Beschaffung.“ (SAP lesen, Vorschlag in MOD-06)
+- „Am 5. jedes Monats: Fasse die überfälligen Rechnungen zusammen und
+  entwirf für jede eine Erinnerungsmail in meinem Outlook.“ (MOD-04 lesen,
+  Entwurf in M365)
+- „Wenn ein Artikel unter Mindestbestand fällt, entwirf eine Bestellung in
+  der Beschaffung.“ (MOD-03 lesen, Vorschlag in MOD-06)
+
+### Was bewusst nicht gebaut wird
+
+- **Eigene Adapter für BMD, SAP, DATEV, RZL.** Keiner dieser Hersteller
+  liefert einen MCP-Server; ein Adapter je System wären Wochen Arbeit plus
+  Pflege bei jedem Versionswechsel, abhängig von Lizenz und Version beim
+  Kunden. Bei einem 0815-Kunden liegen die Geschäftsdaten ohnehin in den
+  Modulen; BMD bekommt sie heute schon als Import aus MOD-04. Wer trotzdem
+  einen MCP-Server für so ein System hat (von einem Partner gekauft, oder
+  SAP S/4 über die Integration Suite), bindet ihn als **allgemeinen
+  MCP-Konnektor** an — ohne Code von uns, mit derselben Freigabe.
+- **Bildschirmsteuerung („Computer Use“).** Ein Agent, der die Oberfläche
+  einer anderen Software bedient, lässt sich nicht auf „nur lesen“ oder
+  „nur Vorschlag“ beschränken, braucht pro Kunde einen Windows-Rechner mit
+  der Software und angemeldetem Benutzer, ist langsam, teuer, bricht bei
+  jedem Oberflächen-Update und funktioniert nur mit wenigen großen
+  Modellen. Wo ein Mensch daneben sitzt, leisten das die Assistenten der
+  Anbieter auf dem eigenen Rechner — und die erreichen 0815 dann über den
+  0815-MCP-Server. MOD-18 ist das Gegenstück: geplant, freigegeben,
+  nachvollziehbar.
 
 ## 2. Zwei Ebenen: Agent und Konnektor
 
@@ -39,7 +62,8 @@ Agent       was getan wird: Ziel, Anweisung, Zeitplan, Modell, erlaubte Aktionen
 Konnektor   womit: ein System, seine freigegebenen Aktionen, wie man sich anmeldet
   │ Zugangsdaten und Werkzeugdefinitionen liegen hier, nie im Agenten
   ▼
-PS-05 (Gateway)  →  MCP-Server · eigener Adapter (BMD, SAP B1 …) · REST/OData · 0815-Modul-API
+PS-05 (Gateway)  →  Microsoft 365 (Work IQ oder Graph) · jeder freigegebene entfernte MCP-Server
+0815-Module      →  0815-MCP-Server (MCP-SERVER-PLAN.md), mit Delegation
 ```
 
 - Ein Konnektor kennt keinen Agenten. Ein Agent enthält keine Zugangsdaten
@@ -74,9 +98,9 @@ MOD-08 berichtet. Die KI-Funktionen in anderen Modulen bleiben dort.
    und deshalb sieht das Modell nur die *freigegebene* Beschreibung einer
    Aktion, nicht die, die ein Server gerade liefert.
 6. **Zugangsdaten nie in den Chat**, auch nicht im Interview.
-7. **Kein fremder Code auf unserem Server.** Lokale MCP-Programme
-   („npx …“) werden nicht ausgeführt; angebunden werden entfernte
-   MCP-Server, eigene Adapter und HTTP-APIs.
+7. **Kein fremder Code auf unserem Server, keine Bildschirmsteuerung.**
+   Lokale MCP-Programme („npx …“) werden nicht ausgeführt; angebunden
+   werden Microsoft 365 und entfernte MCP-Server.
 8. **Kein stilles Ersatzmodell.** Fehlt das Modell, scheitert der Lauf laut.
 9. **Abgeleitet, nicht gespeichert; Geld in Cent; Historie anhängend**
    (CLAUDE.md Regel 3) — Kosten, Kontingente, nächster Lauf, Zustand.
@@ -84,44 +108,43 @@ MOD-08 berichtet. Die KI-Funktionen in anderen Modulen bleiben dort.
     Leistungsbewertung): das wäre Hochrisiko-KI nach AI Act Anhang III.
     Das Interview lehnt solche Ziele ab; die Grenze steht im README.
 
-## 5. Konnektoren: drei Wege
+## 5. Konnektoren
 
-Die Recherche zeigt: die Cloud-Anbieter liefern MCP-Server, die
-österreichischen Kernsysteme nicht. Deshalb drei Arten, die in der
-Oberfläche gleich aussehen:
-
-| Weg | Wofür | Aktionen kommen aus | Umsetzung |
+| Art | Wofür | Aktionen kommen aus | Umsetzung |
 | --- | --- | --- | --- |
-| **Entfernter MCP-Server** | M365 (Work IQ), Business Central online, Google Workspace, HubSpot, Atlassian, Notion, Stripe, Shopify, SAP S/4 über das Integration-Suite-Gateway des Kunden, kommerzielle Server (z. B. für BMD, SAP B1) | `tools/list` des Servers, vom Admin ausgewählt | MCP-Client in PS-05, Spezifikation **2026-07-28**, Streamable HTTP, OAuth 2.1 |
-| **Eigener Adapter** | **BMD NTCS**, **SAP Business One**, DATEV, RZL, später weitere ohne MCP-Server | von uns ausgeliefertes, getestetes Aktionspaket | Code in PS-05, je System ein Adapter, wie heute `imap` |
-| **REST / OData aus Beschreibung** | jede Software mit HTTP-API (Branchensoftware, Eigenentwicklungen) | OpenAPI- oder OData-Metadaten hochladen, Operationen auswählen | PS-05-Proxy (gibt es) |
-| **0815-Modul** (eingebaut) | MOD-01 … MOD-17 | fest: Zusammenfassung, Report-Sichten, Suche, Dokumente, Vorschläge | Modul-API mit Delegation (§ 8) |
+| **0815-Module** (eingebaut) | MOD-01 … MOD-17 | die Werkzeuge des **0815-MCP-Servers** — dieselben, die Claude oder Copilot des Kunden sehen | MOD-18 ist ein MCP-Client wie jeder andere, angemeldet per Delegation (§ 8); keine Freigabe nötig, die Rechte setzt das Modul selbst durch |
+| **Microsoft 365** | Mail, Kalender, Dateien, Teams, Personen | Vorlage mit geprüfter Aktionsauswahl | **Work IQ** (MCP, offiziell) oder **Graph** (PS-05 `microsoft`, OAuth) — je nach Lizenzlage des Kunden, beide vorbereitet |
+| **Allgemeiner MCP-Server** | alles, was der Kunde selbst mitbringt: Business Central, Google Workspace, HubSpot, ein gekaufter BMD- oder SAP-MCP-Server, das S/4-Gateway der Integration Suite | `tools/list` des Servers, vom Admin einzeln ausgewählt | MCP-Client in PS-05, Spezifikation **2026-07-28**, Streamable HTTP, OAuth 2.1 |
 
-### Erste Adapter und Vorlagen
+Wir liefern **eine** gründlich getestete Vorlage (M365) und den allgemeinen
+Weg. Weitere Vorlagen (Adresse und empfohlene Aktionsauswahl vorausgefüllt)
+sind reine Daten und können ohne Release dazukommen; getestet und gepflegt
+wird nur M365.
 
-| System | Weg | Lesen | Schreiben (als Vorschlag) |
-| --- | --- | --- | --- |
-| **Microsoft 365** | Vorlage „Work IQ“ (MCP) **und** Vorlage „Graph“ (PS-05 `microsoft`, OAuth) — welche, entscheidet die Lizenzlage beim Kunden | Mails, Kalender, Dateien, Teams, Personen | Mailentwurf, Termin, Datei ablegen |
-| **BMD NTCS** | Adapter: Webservice (SOAP) zum Lesen, soweit lizenziert; Importdatei zum Schreiben — baut auf dem BMD-Export von MOD-04 auf | Offene Posten, Konten, Buchungen | Buchungsimport-Datei (wird nie selbst eingespielt, nur bereitgestellt bzw. nach Freigabe übergeben) |
-| **SAP Business One** | Adapter über den **Service Layer** (OData) | Artikel, Bestände, Belege, Geschäftspartner | Entwurfsbelege (Draft-Dokumente in B1) |
-| **SAP S/4HANA** | entfernter MCP-Server über das **MCP Gateway der Integration Suite** des Kunden | was der Kunde dort veröffentlicht | dito |
-| **Business Central** online | Vorlage MCP | Standard-APIs | Entwürfe |
-| **Google Workspace** | Vorlage MCP | Gmail, Drive, Kalender | Entwürfe |
-| DATEV | Adapter EXTF/DATEVconnect | später (DATEV Österreich endet 2028) | — |
+### Microsoft 365 im Detail
 
-„Vorlage“ heißt: Adresse, Anmeldeart und eine empfohlene, von uns geprüfte
-Aktionsauswahl sind vorausgefüllt. Freigeben muss der Kunde trotzdem.
+| Lesen | Schreiben (immer als Vorschlag bzw. Entwurf) |
+| --- | --- |
+| Mails suchen und lesen, Kalender, freie Zeiten, Dateien in OneDrive/SharePoint suchen und lesen, Teams-Nachrichten, Personen im Unternehmen | **Mailentwurf** im eigenen Postfach (nicht senden), Termin-Vorschlag, Datei ablegen, Teams-Nachricht an sich selbst |
+
+- **Anmeldung pro Person**: jede Person verbindet ihr eigenes Microsoft-
+  Konto; Microsoft setzt durch, was sie sehen darf. Ein Mailentwurf liegt
+  in ihrem Postfach, gesendet wird er von ihr.
+- **Work IQ oder Graph**: Work IQ ist ein Endpunkt mit Microsofts eigener
+  Suche, Abrechnung nach Verbrauch, Lizenzlage widersprüchlich dokumentiert.
+  Graph ist lizenzfrei und vorhersehbar, aber mehr Eigenarbeit. Der Admin
+  wählt bei der Einrichtung; der Agent merkt keinen Unterschied, weil beide
+  dieselben Aktionsnamen bekommen (`m365.mail_search`, `m365.mail_draft` …).
+- Getestet gegen einen Test-Tenant (Business Premium, mit und ohne Copilot)
+  und gegen aufgezeichnete Antworten in CI.
 
 ### Anmeldung: pro Person oder Firmenzugang
 
-- **Pro Person (bevorzugt)** — wo das System OAuth kann (M365, Google,
-  HubSpot, Atlassian …): der Konnektor wird einmal freigegeben, jede Person
-  verbindet ihr **eigenes** Konto. Der Agent sieht dort genau, was die
-  Person sieht; das Zielsystem setzt die Rechte durch.
-- **Firmenzugang** — wo es nur einen technischen Benutzer gibt (BMD-
-  Webservice, SAP-B1-Service-Layer-Benutzer): dann legt die Freigabe fest,
-  **wer** den Konnektor nutzen darf (alle / Gruppen / Personen) und welche
-  Aktionen. Das Protokoll nennt trotzdem die Person, für die der Lauf war.
+- **Pro Person (Standard)** — M365 und jeder MCP-Server mit OAuth: einmal
+  freigegeben, jede Person verbindet ihr **eigenes** Konto.
+- **Firmenzugang** — nur wo ein MCP-Server keinen persönlichen Zugang kennt:
+  dann legt die Freigabe fest, **wer** den Konnektor nutzen darf (alle /
+  Gruppen / Personen). Das Protokoll nennt die Person, für die der Lauf war.
 
 ### Kosten und Kontingente
 
@@ -138,7 +161,7 @@ Ablauf, angelehnt an ChatGPT Enterprise und Claude Enterprise (Recherche §5):
 Anfrage ──► Entwurf ──► Test ──► Freigabe ──► aktiv
  (jede/r,     (manage:    (manage:   (Freigebende/r,   │
   auch aus    Adresse,    Testaufruf  ≠ wer eingerichtet │ Änderung am Server erkannt
-  Interview)  Anmeldung,  je Aktion)  hat, s. § 14)      ▼
+  Interview)  Anmeldung,  je Aktion)  hat, s. § 15)      ▼
               Aktionen)                            gesperrt ──► neue Version ──► Freigabe
 ```
 
@@ -165,7 +188,7 @@ Anfrage ──► Entwurf ──► Test ──► Freigabe ──► aktiv
 | Sichtbarkeit | Wer sieht und nutzt | Freigabe |
 | --- | --- | --- |
 | **privat** (Standard) | nur die Person | keine |
-| **veröffentlicht** | alle mit `view` im Modul, im Katalog „Agenten der Firma“ | nein — die Person entscheidet (Entscheidung Fachseite); `manage` kann zurückziehen; optional je Installation „Veröffentlichen braucht Freigabe“ einschaltbar, wie bei Microsoft (§ 14) |
+| **veröffentlicht** | alle mit `view` im Modul, im Katalog „Agenten der Firma“ | nein — die Person entscheidet (Entscheidung Fachseite); `manage` kann zurückziehen; optional je Installation „Veröffentlichen braucht Freigabe“ einschaltbar, wie bei Microsoft (§ 15) |
 
 Ein **veröffentlichter Agent ist eine Vorlage**: wer ihn nutzt, bekommt
 eine eigene Ausführung mit eigenem Zeitplan, **eigenen Rechten** und
@@ -183,9 +206,10 @@ Agenten-Sichtbarkeit ist Organisation.
 Ein geplanter Lauf um 7:30 hat keine Sitzung.
 
 - **0815-Module**: PS-01 stellt beim Speichern eine **Delegation** aus —
-  widerrufbar, nur die genannten Module, höchstens `view`, eigene HMAC-
-  Domäne `delegation.` (`mac-domains.test.ts`). Vor jeder Aktion wird die
-  aktuelle Stufe erneut geprüft.
+  widerrufbar, nur die genannten Module, eigene HMAC-Domäne `delegation.`
+  (`mac-domains.test.ts`). Der 0815-MCP-Server nimmt sie an wie ein
+  OAuth-Token (Audience `mcp`, MCP-SERVER-PLAN § 6) und prüft vor jedem
+  Werkzeug die aktuelle Stufe.
 - **Konnektoren mit Anmeldung pro Person**: das Refresh-Token der Person
   liegt verschlüsselt in PS-05; widerruft sie die Verbindung oder sperrt
   die IT das Konto, scheitert der Lauf mit Grund.
@@ -243,11 +267,12 @@ Antwort (`response_schema`), kein Mock-Rückfall bei benanntem Modell.
    Sperre bei Abweichung, Durchsetzung bei jedem Aufruf.
 3. **Verbindungen pro Person** zu einem Konnektor (OAuth, Refresh-Token
    verschlüsselt) neben dem Firmenzugang.
-4. **Adapter** `bmd` und `sap-b1` (danach `datev`) nach dem Muster `imap`.
+4. **Microsoft 365**: Vorlage für Work IQ (MCP) und Aktionspaket über den
+   vorhandenen Anbieter `microsoft` (Graph), mit gemeinsamen Aktionsnamen.
 5. **Maschinen-Aufrufer mit Scope je Konnektor** (`connector:<id>`); heute
    darf nur der Admin den Proxy nutzen.
 6. **Egress** wie heute: private Adressen nur über `EGRESS_ALLOW_HOSTS` —
-   BMD und SAP B1 stehen fast immer im Firmennetz.
+   für einen MCP-Server im Firmennetz trägt die IT ihn dort ein.
 7. **Aufrufprotokoll**: wer, für welchen Lauf, welche Aktion, Dauer,
    Ergebnis-Größe — nicht der Inhalt.
 
@@ -343,7 +368,7 @@ Ohne `AI_URL` läuft MOD-18 mit dem Mock-Modell (entschieden), ohne
   Karte: Ziel in einem Satz, Modell, Zeitplan und nächster Lauf, letzter
   Status, Monatskosten, benutzte Konnektoren als Abzeichen (rot, wenn einer
   gesperrt ist). „Neuer Agent“ → Interview. Im Katalog: „Für mich nutzen“.
-- **Konnektoren** — Karte: System, Weg (MCP / Adapter / REST / 0815),
+- **Konnektoren** — Karte: System, Weg (0815 / M365 / MCP),
   Zustand (aktiv · Änderung wartet auf Prüfung · Fehler · Entwurf), Version
   und wer sie wann freigegeben hat, Aktionen (davon schreibend), Anmeldung
   (pro Person — „mein Konto verbinden“ — oder Firmenzugang), **welche
@@ -358,19 +383,21 @@ Ohne `AI_URL` läuft MOD-18 mit dem Mock-Modell (entschieden), ohne
 
 ## 13. Phasen
 
+Der **0815-MCP-Server kommt zuerst** (eigener Plan): er nützt sofort jedem
+Kunden mit Claude, ChatGPT oder Copilot, auch ohne MOD-18, und MOD-18
+braucht ihn für die 0815-Konnektoren.
+
 | Phase | Inhalt | Grob |
 | --- | --- | --- |
+| A | **0815-MCP-Server** — siehe [`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md) | dort |
 | 0 | **PS-04**: Modell-Verbindungen, `openai-compatible`, freigegebene Modelle, Werkzeug-Aufrufe, `response_schema`, kein Mock-Rückfall | 1–1,5 Wo |
-| 1 | **MOD-18 Kern**: Agenten privat/veröffentlicht mit eigener Ausführung, Interview mit Probelauf, Zeitpläne, Läufe, Kosten, eingebaute 0815-Konnektoren mit PS-01-Delegation, Übersichten | 3 Wo |
-| 2 | **Konnektor-Gateway in PS-05**: Versionen mit Hash, Freigabe-Ablauf, MCP-Client (2026-07-28, OAuth 2.1, CIMD), Anmeldung pro Person; Vorlagen **M365** (Work IQ und Graph), Business Central, Google Workspace | 3 Wo |
-| 3 | **Eigene Adapter**: **BMD** (Webservice + Importdatei), **SAP Business One** (Service Layer); REST/OData aus Beschreibung; S/4 über das Kunden-Gateway | 3 Wo |
-| 4 | Vorschläge mit Freigabe in den Zielmodulen, Ereignis-Auslöser (PS-02), Push/Badge, DATEV | 2 Wo |
-| später | 0815software selbst als MCP-Server (damit Copilot/Claude des Kunden die Module nutzen können); Import aus der öffentlichen MCP Registry als Vorschlagsliste | — |
+| 1 | **MOD-18 Kern**: Agenten privat/veröffentlicht mit eigener Ausführung, Interview mit Probelauf, Zeitpläne, Läufe, Kosten, 0815-Konnektoren über den 0815-MCP-Server mit Delegation, Übersichten | 2,5 Wo |
+| 2 | **Konnektor-Gateway in PS-05**: Versionen mit Hash, Freigabe-Ablauf, allgemeiner MCP-Client (2026-07-28, OAuth 2.1, CIMD), Anmeldung pro Person; **Microsoft 365** (Work IQ und Graph) | 3 Wo |
+| 3 | Vorschläge mit Freigabe in den Zielmodulen, Ereignis-Auslöser (PS-02), Push/Badge | 2 Wo |
 
-Phase 2 und 3 brauchen je **einen Testzugang**: einen M365-Tenant
-(Business Premium, mit und ohne Copilot), eine BMD-NTCS-Installation mit
-Webservice-Lizenz, eine SAP-B1-Instanz mit Service Layer. Ohne sie gibt es
-nur Tests gegen aufgezeichnete Antworten — CLAUDE.md Regel 7 verlangt mehr.
+Für Phase 2 braucht es einen **M365-Test-Tenant** (Business Premium, mit und
+ohne Copilot-Lizenz); ohne ihn nur aufgezeichnete Antworten — CLAUDE.md
+Regel 7 verlangt mehr.
 
 ## 14. Entscheidungen
 
@@ -380,23 +407,21 @@ nur Tests gegen aufgezeichnete Antworten — CLAUDE.md Regel 7 verlangt mehr.
 | Womit beginnen | Agenten selbst einrichten per Interview, Konnektoren, Übersichten. |
 | Ebenen | Agent und Konnektor getrennt, Agent → Konnektor. |
 | Oberfläche | „KI-Agenten“ |
-| Systeme | Auf möglichst viel vorbereitet; M365, BMD und SAP sind sicher dabei. |
+| Systeme | **Nur Microsoft 365** wird angebunden und gepflegt; alles andere über den allgemeinen MCP-Konnektor, den der Kunde selbst befüllt. |
+| Andere Richtung | 0815software stellt **selbst einen MCP-Server** bereit (eigener Plan). |
+| Bildschirmsteuerung | Nicht in 0815. |
 | Konnektoren | Unternehmensweit, Freigabe Pflicht. |
 | Agenten | Unternehmensweit veröffentlicht und privat; die Person entscheidet über die Veröffentlichung. |
 | Ohne PS-04 | Nur Mock-Modell. |
 
 ## 15. Noch offen
 
-1. **Welches SAP?** Business One (eigener Adapter, Phase 3) oder S/4HANA
-   (Integration Suite des Kunden, Lizenzfrage mit SAP)? Oder beides?
-2. **BMD-Zugang**: Hat der erste Kunde die Webservice-Lizenz? Gibt es einen
-   BMD-Partner, über den wir Zugang und Doku bekommen?
-3. **M365-Lizenz**: Hat der erste Kunde Copilot-Lizenzen? Davon hängt ab, ob
-   Work IQ nutzbar ist oder Graph der Hauptweg wird.
-4. **Wer gibt Konnektoren frei?** Empfehlung: jemand mit `manage`, aber
+1. **M365-Lizenz**: Hat der erste Kunde Copilot-Lizenzen? Davon hängt ab, ob
+   Work IQ oder Graph der Hauptweg wird (vorbereitet werden beide).
+2. **Wer gibt Konnektoren frei?** Empfehlung: jemand mit `manage`, aber
    **nicht dieselbe Person, die ihn eingerichtet hat**, sobald er
    schreibende Aktionen enthält (vier Augen). Bei sehr kleinen Firmen mit
    nur einer Admin-Person abschaltbar.
-5. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
+3. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
    eine Einstellung „Veröffentlichen braucht Freigabe“ geben (Microsoft
    macht es so), standardmäßig aus?

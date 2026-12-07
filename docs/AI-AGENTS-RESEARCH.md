@@ -1,6 +1,11 @@
 # KI-Agenten — Recherche: Konnektoren, MCP-Server, Freigaben
 
 Stand: **07.12.2026.** Grundlage für [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md).
+
+> **Nachtrag:** Abschnitt 8 ist durch die Entscheidung vom 07.12.2026
+> überholt — eigene Adapter für BMD, SAP und DATEV werden **nicht** gebaut;
+> angebunden wird nur Microsoft 365, alles andere über den allgemeinen
+> MCP-Konnektor. Die Befunde zu den Systemen bleiben gültig.
 Viele Quellen zu MCP sind Anbieter-Blogs mit Eigeninteresse; wo nur solche
 vorliegen, steht das dabei. Herstellerangaben (Microsoft Learn, Google for
 Developers, SAP Developers, modelcontextprotocol.io) haben Vorrang. Vor der
