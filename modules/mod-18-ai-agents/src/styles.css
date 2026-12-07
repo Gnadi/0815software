@@ -963,3 +963,9 @@ select.field__input {
   max-width: 720px;
   margin-bottom: 12px;
 }
+
+/* "Meine KI-Apps" (components/StackApps.tsx) */
+.plain-list { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 8px; }
+.inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 24px; }
+.inline-form .field__input { flex: 1 1 220px; }
+.stack-apps { margin-bottom: 56px; }

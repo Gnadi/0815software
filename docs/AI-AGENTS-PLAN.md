@@ -7,7 +7,9 @@ MOD-18-Kern (Agenten privat/veröffentlicht mit eigener Ausführung,
 Versionen, Zeitpläne mit Zeitzone, Läufe mit Schritten und Kosten, Budget,
 Berichte mit Ablage und Teilen, MCP-Werkzeuge), die Delegation über PS-01
 die 0815-Module als Aktionen (lesend, über deren MCP-Server) und das
-Interview mit Probelauf. Es folgt die MCP-Sammeladresse. Grundlage ist die Recherche
+Interview mit Probelauf, die MCP-Sammeladresse `/mcp/stack` mit OAuth über
+PS-01 und „Meine KI-Apps“. Damit ist Phase 1 gebaut; es folgt Phase 2
+(PS-05 und Microsoft 365). Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
 der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut

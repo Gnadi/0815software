@@ -43,6 +43,15 @@ export interface ServerConfig {
    * in that module, and PS-01 to delegate (server/connectors.ts).
    */
   modules: { slug: string; label: string; url: string }[];
+  /**
+   * MCP_PUBLIC_URL: the stack's one MCP address as AI apps reach it
+   * (server/stack.ts), e.g. https://agents.example.com/mcp/stack. PS-01
+   * issues tokens for exactly this value (its OAUTH_RESOURCES), so it must
+   * match byte for byte. Unset: the address answers 404.
+   */
+  mcpPublicUrl?: string;
+  /** IDENTITY_PUBLIC_URL: PS-01 as a browser reaches it — the sign-in an AI app sends people to. */
+  identityPublicUrl?: string;
 }
 
 /**
@@ -112,6 +121,19 @@ function moduleLinks(env: NodeJS.ProcessEnv): { slug: string; label: string; url
     });
 }
 
+/** An absolute http(s) URL without query or fragment, or nothing; anything else refuses to start. */
+function publicUrl(name: string, raw: string | undefined): string | undefined {
+  if (raw === undefined || raw.trim() === '') return undefined;
+  let url: URL;
+  try {
+    url = new URL(raw.trim());
+  } catch {
+    throw new Error(`${name} must be an absolute URL — got ${JSON.stringify(raw)}`);
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.search || url.hash) throw new Error(`${name} must be a plain http or https URL`);
+  return raw.trim();
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
@@ -137,6 +159,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     retentionDays: numberFromEnv('RUN_RETENTION_DAYS', env.RUN_RETENTION_DAYS, 90, 1, 3650),
     maxParallelRuns: numberFromEnv('AGENT_MAX_PARALLEL_RUNS', env.AGENT_MAX_PARALLEL_RUNS, 2, 1, 20),
     modules: moduleLinks(env),
+    mcpPublicUrl: publicUrl('MCP_PUBLIC_URL', env.MCP_PUBLIC_URL),
+    identityPublicUrl: publicUrl('IDENTITY_PUBLIC_URL', env.IDENTITY_PUBLIC_URL),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       // PS-03, for notifications to people (server/people.ts).

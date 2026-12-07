@@ -162,6 +162,8 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
 | `NOTIFICATION_URL` | — | PS-03: tell people about failed runs and new reports |
 | `INVENTORY_URL` · `INVOICING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
+| `MCP_PUBLIC_URL` | — | the stack's one MCP address as AI apps reach it (`…/mcp/stack`); PS-01 must list the same value in `OAUTH_RESOURCES`. Unset → `/mcp/stack` answers 404 |
+| `IDENTITY_PUBLIC_URL` | `IDENTITY_URL` | PS-01 as a browser reaches it: where an AI app sends people to sign in |
 
 ## API
 
@@ -183,6 +185,12 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
 | `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |
 | `DELETE /api/reports/:id` | view | delete (owner, or `manage`) |
+| `GET /api/stack` | view | the stack address: `endpoint`, whether it answers and why not (`blockers`), offered modules, allowed apps; apps that tried (`manage` only) |
+| `PUT /api/stack/settings` | manage | `{modules?: [slug] \| null, apps?: [{client_id, name}]}` — which modules are offered, which AI apps may connect |
+| `GET /api/stack/connections` · `/all` | view · manage | "Meine KI-Apps": the caller's connected apps; everyone's (`manage`) |
+| `POST /api/stack/connections/:id/disconnect` | view | "Trennen": your own connection, or anyone's with `manage` (`server/stack.ts: mayDisconnect`) |
+| `POST /mcp/stack` | OAuth (PS-01) | the stack's one MCP address — see below |
+| `GET /.well-known/oauth-protected-resource/mcp/stack` | public | RFC 9728 metadata: this address and PS-01 as its authorization server |
 | `GET /api/inbox` | machine token | failed runs and newer versions waiting for one person |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
 
@@ -208,6 +216,35 @@ with the person's own session. See [`server/mcp.ts`](server/mcp.ts) and
 Starting runs and changing agents stay on the screen, where the person sees
 cost and schedule.
 
+## One address for the stack — `POST /mcp/stack`
+
+A person connects Claude or ChatGPT **once** and reaches every module the
+admin offers (docs/MCP-SERVER-PLAN.md § 4). The app signs the person in at
+PS-01 (OAuth 2.1, PKCE, Client ID Metadata Document, consent page) and
+gets a token for exactly `MCP_PUBLIC_URL`. On every request MOD-18 asks PS-01
+whose token it is and what the person holds now, then calls each module's
+own `/mcp` with a PS-01 delegation for that person — the module lists and
+answers only what the person may see there, and a module whose admin
+switched its server off offers nothing. Reading only; a module that is down
+loses its own tools and nothing else. Module tools keep their names (a name
+two modules use gets the module's slug in front); three tools are its own:
+
+| Tool | What it does |
+| --- | --- |
+| `whats_waiting` | Every offered module's inbox for the person, at their level there (`GET /api/inbox`, `PEER_TOKEN`) |
+| `search` | One search term through every tool that declares the role `search` (`_meta["stack/roles"]`) |
+| `customer_overview` | A customer's name through every tool that declares the role `customer` |
+
+Only the admin (`manage`) decides: the module's MCP switch turns the
+address on, **ERLAUBTE KI-APPS** lists the apps that may connect (an app not
+on it gets 403 and is shown under "Haben es versucht", to allow with one
+click), **ANGEBOTENE MODULE** what is offered. Every change goes to the
+append-only `stack_settings_history` and PS-07. Each call is logged like a
+key's (`mcp_calls`, key `oauth:<connection>`, the app's name) without its
+arguments or answer. Everyone sees and ends their own connections under
+**Meine KI-Apps**; the admin sees and ends anyone's.
+Pinned in `test/stack.test.ts`; PS-01's half in its `test/authorization.test.ts`.
+
 ## Why a module of its own
 
 PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindungen, aber nicht, wer was freigegeben hat und welche Agenten was dürfen. Agenten, die Personen gehören, Freigaben, Zeitpläne, Läufe und Berichte gehören keinem bestehenden Modul; MOD-11s Aufgaben sind die To-dos einer Person, keine Läufe auf einem Modell. MOD-08 berichtet über Daten, es führt keine Aufträge aus.
@@ -219,6 +256,11 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
   at validation.
 - **No writes yet.** Agents read and report. Actions that change data come
   with proposals a person approves (plan phase 3), never directly.
+- **No personal keys at the stack address.** It takes PS-01 OAuth tokens
+  only; a personal key still works at the module's own `/mcp`. Apps without
+  Client ID Metadata Documents (Copilot Studio's manual OAuth) use those.
+- **Customers by name, not yet by PS-11 id.** `customer_overview` asks the
+  modules for the name; matching on the master record follows with PS-11.
 - **No actions without PS-01.** The 0815 modules are reached only through a
   delegation, so a standalone install has the demo model and no actions.
   Microsoft 365 and websites follow (PS-05, plan phases 2–4).

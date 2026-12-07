@@ -1,7 +1,10 @@
 # 0815software als MCP-Server — Recherche und Plan
 
 Status: **Phase M1 umgesetzt** (MOD-03, 04, 10, 11, 12, 13; Vertrag in
-[`MCP-CONTRACT.md`](./MCP-CONTRACT.md)), M2–M4 offen — **Fassung 2.** Stand 07.12.2026. Gehört zu
+[`MCP-CONTRACT.md`](./MCP-CONTRACT.md)); von **M2** stehen die eine Adresse
+in MOD-18 (`/mcp/stack` mit `whats_waiting`, `search`, `customer_overview`,
+„Meine KI-Apps“, erlaubte KI-Apps) und OAuth 2.1 in PS-01 (PKCE, CIMD,
+Zustimmung, Audience); offen sind die Lesewerkzeuge der übrigen Module und M3–M4 — **Fassung 2.** Stand 07.12.2026. Gehört zu
 [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort Phase A). Seit Fassung 2:
 die **eine Adresse für den ganzen Stack stellt MOD-18 „KI-Agenten“
 bereit**, nicht MOD-15; eingeschaltet wird **in der Oberfläche**.

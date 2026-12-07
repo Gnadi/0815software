@@ -102,4 +102,29 @@ export const api = {
     request<{ report: Report }>(`/api/reports/${id}/share`, send('POST', { visibility, shared_with })),
   keep: (id: number, kept: boolean) => request<{ report: Report }>(`/api/reports/${id}/keep`, send('POST', { kept })),
   deleteReport: (id: number) => request<{ ok: true }>(`/api/reports/${id}`, send('DELETE')),
+
+  // The stack's one MCP address (server/stack.ts).
+  stack: () => request<StackScreen>('/api/stack'),
+  stackSettings: (change: { modules?: string[] | null; apps?: { client_id: string; name: string }[] }) =>
+    request<unknown>('/api/stack/settings', send('PUT', change)),
+  connections: (all = false) => request<{ connections: Connection[] }>(`/api/stack/connections${all ? '/all' : ''}`),
+  disconnect: (id: string) => request<{ ok: true }>(`/api/stack/connections/${encodeURIComponent(id)}/disconnect`, send('POST')),
 };
+
+export interface StackScreen {
+  endpoint: string | null;
+  available: boolean;
+  blockers: string[];
+  modules: { slug: string; label: string; offered: boolean }[];
+  apps: { client_id: string; name: string; added_by: string; added_at: string }[];
+  requests: { client_id: string; client_name: string; last_at: string; attempts: number; last_person: string }[];
+}
+
+export interface Connection {
+  id: string;
+  email: string;
+  client_id: string;
+  client_name: string;
+  created_at: string;
+  last_used_at: string | null;
+}

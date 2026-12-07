@@ -1395,6 +1395,7 @@
         "ps-01-identity": [
           "delegation",
           "directory",
+          "grants",
           "login"
         ],
         "ps-03-notification-hub": [
@@ -1414,7 +1415,9 @@
           "MCP_ALLOWED",
           "AGENT_TICK_SECONDS",
           "AGENT_MAX_PARALLEL_RUNS",
-          "RUN_RETENTION_DAYS"
+          "RUN_RETENTION_DAYS",
+          "MCP_PUBLIC_URL",
+          "IDENTITY_PUBLIC_URL"
         ],
         "secrets": [
           "ADMIN_PASSWORD",

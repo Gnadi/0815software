@@ -42,23 +42,27 @@ export interface CatalogueEntry {
 
 export const ACTION_NAME = /^([a-z0-9][a-z0-9-]*)\.([a-z0-9_]+)$/;
 
-type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal?: AbortSignal }) => Promise<{
+export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
   json(): Promise<unknown>;
 }>;
 
-interface McpTool {
+/** A tool as a module's tools/list names it. */
+export interface McpTool {
   name: string;
   title?: string;
   description?: string;
   inputSchema?: Record<string, unknown>;
+  outputSchema?: Record<string, unknown>;
+  annotations?: Record<string, unknown>;
+  _meta?: Record<string, unknown>;
 }
 
 /** What a module's MCP endpoint answered, or why it did not. */
-class ModuleError extends Error {}
+export class ModuleError extends Error {}
 
-async function rpc(fetchImpl: FetchLike, link: ModuleLink, token: string, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function rpc(fetchImpl: FetchLike, link: ModuleLink, token: string, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
   let response;
   try {
     response = await fetchImpl(`${link.url.replace(/\/$/, '')}/mcp`, {
@@ -86,14 +90,14 @@ function storeKey(secret: string): Buffer {
   return createHash('sha256').update(`delegation-store.${secret}`).digest();
 }
 
-function seal(text: string, secret: string): string {
+export function seal(text: string, secret: string): string {
   const iv = randomBytes(12);
   const cipher = createCipheriv('aes-256-gcm', storeKey(secret), iv);
   const body = Buffer.concat([cipher.update(text, 'utf8'), cipher.final()]);
   return [iv, cipher.getAuthTag(), body].map((b) => b.toString('base64url')).join('.');
 }
 
-function unseal(sealed: string, secret: string): string | null {
+export function unseal(sealed: string, secret: string): string | null {
   try {
     const [iv, tag, body] = sealed.split('.').map((part) => Buffer.from(part, 'base64url')) as [Buffer, Buffer, Buffer];
     const decipher = createDecipheriv('aes-256-gcm', storeKey(secret), iv);

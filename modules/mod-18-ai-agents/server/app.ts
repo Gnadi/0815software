@@ -48,6 +48,7 @@ import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
 import { mountMcp } from './mcp.js';
+import { mountStack, type StackOptions } from './stack.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
@@ -121,9 +122,11 @@ export interface AppOptions {
   connectors?: Connectors | null;
   /** The background runner; built here from the gateway when not given. */
   runner?: Runner;
+  /** The stack's one MCP address (server/stack.ts); without it /mcp/stack answers 404. */
+  stack?: Omit<StackOptions, 'db' | 'allowed' | 'audit' | 'ownInbox'> | null;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors = null, runner: givenRunner }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors = null, runner: givenRunner, stack = null }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -300,6 +303,22 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
+  // The stack's one address (server/stack.ts): its own OAuth check, screen routes behind the gate.
+  mountStack(app, {
+    modules: [],
+    publicUrl: null,
+    authorizationServer: null,
+    org: null,
+    verify: null,
+    grants: null,
+    delegator: null,
+    secret: auth.secret,
+    ...stack,
+    db,
+    allowed: mcpAllowed,
+    audit: (e) => platform.audit(e),
+    ownInbox: { slug: INBOX_MODULE, label: 'KI-Agenten', collect: (person, level) => collectInbox(db, person, level) },
+  });
 
   app.post('/api/logout', (_req, res) => {
     endSession(sessions, res);

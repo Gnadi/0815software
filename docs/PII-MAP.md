@@ -175,6 +175,19 @@ module itself:
 When a person leaves, disabling them in PS-01 revokes their keys at the next
 check; without PS-01 an admin revokes them in the AI apps screen.
 
+**The stack's one address (MOD-18 `/mcp/stack`).** The same applies to every
+module it offers. Kept besides:
+
+| Where | What | How long |
+| --- | --- | --- |
+| PS-01 `oauth_grants` | which person connected which AI app (its client id and name) to which address, when, when last used | until "Trennen" or the person's erasure; ended ones stay as history |
+| PS-01 `oauth_codes` · `oauth_tokens` | codes and tokens, only as MACs | a code a few minutes, a token until it expires (1 h / 30 days) |
+| MOD-18 `stack_app_requests` | apps the admin has not allowed that tried, and the last person who tried | until the admin allows the app |
+| MOD-18 `stack_delegations` | the delegation a person's connections read the modules with, sealed (AES-GCM under `SESSION_SECRET`) | renewed daily; ends with the person in PS-01 |
+| MOD-18 `stack_settings_history` | who allowed which app and offered which module | append-only |
+
+A disabled person's tokens stop at once: PS-01 is asked on every request.
+
 ## Subject access & portability (Art. 15 / 20)
 
 "Send me everything you hold about me" arrives with a one-month deadline, and

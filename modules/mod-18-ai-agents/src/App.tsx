@@ -6,6 +6,7 @@ import { AgentForm, type Draft } from './components/AgentForm';
 import { InterviewView } from './components/InterviewView';
 import { CatalogueView, MyAgentsView } from './components/AgentsView';
 import { AiApps } from './components/AiApps';
+import { StackApps } from './components/StackApps';
 import { Login } from './components/Login';
 import { ReportDetailView, ReportsView } from './components/ReportsView';
 import { RunDetailView, RunsView } from './components/RunsView';
@@ -110,7 +111,12 @@ export function App() {
           )}
           {view.name === 'reports' && <ReportsView open={(id) => setView({ name: 'report', id })} onAuthLost={onAuthLost} />}
           {view.name === 'report' && <ReportDetailView key={view.id} id={view.id} me={me.username} back={() => setView({ name: 'reports' })} onAuthLost={onAuthLost} />}
-          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && (
+            <>
+              <StackApps onAuthLost={onAuthLost} />
+              <AiApps onAuthLost={onAuthLost} />
+            </>
+          )}
         </main>
       </div>
     </AccessProvider>

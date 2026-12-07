@@ -1,5 +1,6 @@
 import { compileAccessPolicy, type AccessRule } from '@0815software/platform-clients';
 import { MCP_ACCESS_RULES } from './mcp.js';
+import { STACK_ACCESS_RULES } from './stack.js';
 
 /**
  * Who may do what in this module — the one file to read, and the one to change.
@@ -44,6 +45,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/agents/:id/withdraw', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): own keys for everyone, switching on for the admin.
   ...MCP_ACCESS_RULES,
+  // The stack's one MCP address (server/stack.ts): "Meine KI-Apps" for
+  // everyone, offering modules and allowing apps for the admin.
+  ...STACK_ACCESS_RULES,
 ];
 
 export const accessPolicy = compileAccessPolicy(ACCESS_RULES);
