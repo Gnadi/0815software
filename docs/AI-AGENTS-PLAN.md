@@ -445,7 +445,7 @@ braucht ihn für die 0815-Konnektoren.
 | 1 | **MOD-18 Kern**: Agenten privat/veröffentlicht mit eigener Ausführung, Interview mit Probelauf, Zeitpläne, Läufe, Kosten, 0815-Konnektoren über den 0815-MCP-Server mit Delegation, Übersichten, **Berichte und Ablage**, **MCP-Sammeladresse** (MCP-Plan M2) mit „Meine KI-Apps“ | 4,5 Wo |
 | 2 | **Konnektor-Gateway in PS-05**: Versionen mit Hash, Freigabe-Ablauf, allgemeiner MCP-Client (2026-07-28, OAuth 2.1, CIMD), Anmeldung pro Person; **Microsoft 365** (Work IQ und Graph) | 3 Wo |
 | 3 | Vorschläge mit Freigabe in den Zielmodulen, Ereignis-Auslöser (PS-02), Push/Badge; Konnektor **„Web“** (`web_search`, `web_read`, ohne Browser) | 3 Wo |
-| 4 | **Browser mit Live-Ansicht**: Dienst PS-13 „Browser“ (abgeschotteter Chromium), Übernahme, Bestätigungen — siehe [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) | 3–4 Wo |
+| 4 | **Browser mit Live-Ansicht**: Dienst PS-13 „Browser“ (abgeschotteter Chromium), Anmelden per Übernahme, gemerkte Anmeldungen, Bestätigungen — siehe [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) | 4–5 Wo |
 
 Die MCP-Sammeladresse (MCP-Plan Phase M2) und die Berichte gehören zu
 Phase 1, weil sie das Grundgerüst von MOD-18 brauchen.
