@@ -1,6 +1,7 @@
 # 0815software als MCP-Server — Recherche und Plan
 
-Status: **Plan, nicht umgesetzt — Fassung 2.** Stand 07.12.2026. Gehört zu
+Status: **Phase M1 umgesetzt** (MOD-03, 04, 10, 11, 12, 13; Vertrag in
+[`MCP-CONTRACT.md`](./MCP-CONTRACT.md)), M2–M4 offen — **Fassung 2.** Stand 07.12.2026. Gehört zu
 [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort Phase A). Seit Fassung 2:
 die **eine Adresse für den ganzen Stack stellt MOD-18 „KI-Agenten“
 bereit**, nicht MOD-15; eingeschaltet wird **in der Oberfläche**.

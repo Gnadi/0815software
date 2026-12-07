@@ -11,6 +11,7 @@ import { ContactDetailView } from './components/ContactDetail';
 import { CompaniesView } from './components/CompaniesView';
 import { CompanyDetailView } from './components/CompanyDetail';
 import { FollowUpsView } from './components/FollowUpsView';
+import { AiApps } from './components/AiApps';
 
 export type View =
   | { name: 'dashboard' }
@@ -20,7 +21,8 @@ export type View =
   | { name: 'contact'; id: number }
   | { name: 'companies' }
   | { name: 'company'; id: number }
-  | { name: 'followups' };
+  | { name: 'followups' }
+  | { name: 'ai' };
 
 const NAV: { view: View; label: string }[] = [
   { view: { name: 'dashboard' }, label: 'Dashboard' },
@@ -28,6 +30,7 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'contacts' }, label: 'Contacts' },
   { view: { name: 'companies' }, label: 'Companies' },
   { view: { name: 'followups' }, label: 'Follow-ups' },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 export function App() {
@@ -154,6 +157,7 @@ export function App() {
               onAuthLost={onAuthLost}
             />
           )}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

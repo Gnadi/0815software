@@ -296,7 +296,8 @@
         "optional": [
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -417,7 +418,8 @@
           "SELLER_TAX_NUMBER",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -729,7 +731,8 @@
           "BUSINESS_TIMEZONE",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -781,7 +784,8 @@
           "REMINDER_TICK_SECONDS",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -854,7 +858,8 @@
           "ATTACHMENT_MAX_BYTES",
           "ATTACHMENTS_PER_MESSAGE",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -918,7 +923,8 @@
           "SELLER_REFRESH_MS",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",

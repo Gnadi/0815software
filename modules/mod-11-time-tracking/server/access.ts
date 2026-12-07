@@ -1,4 +1,5 @@
 import { compileAccessPolicy, type AccessRule } from '@0815software/platform-clients';
+import { MCP_ACCESS_RULES } from './mcp.js';
 
 /**
  * Who may do what in this module — the one file to read, and the one to change.
@@ -84,6 +85,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/expenses/claims/:id/paid', access: 'manage' },
   { method: 'GET', path: '/api/expenses/export.csv', access: 'manage' },
   { method: 'GET', path: '/api/expenses/handover', access: 'manage' },
+  // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,
+  // switching MCP on and seeing everyone's keys and calls is the admin's.
+  ...MCP_ACCESS_RULES,
 ];
 
 export const accessPolicy = compileAccessPolicy(ACCESS_RULES);

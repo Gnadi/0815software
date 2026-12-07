@@ -132,6 +132,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `SESSION_SECRET`    | `dev-secret-change-me` | HMAC key for the session cookie          |
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                         |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS                  |
+| `MCP_ALLOWED`       | `true`                 | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -329,6 +330,28 @@ number `PO-…/WE-n`), naming the person who received the goods. One positive
 `receipt` movement per product with the receipt number as reference; this
 module's own purchase orders are not touched — MOD-06 keeps that PO's
 progress.
+
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable). Each tool calls an existing route with
+the person's own session, so it can never do more than they can in the
+screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `stock_find` | Products by SKU or name with on hand, reserved, available, low | `GET /api/stock` | `view` | read |
+| `stock_low` | Products at or below their reorder point | `GET /api/stock` | `view` | read |
+| `stock_check` | One product's stock per warehouse | `GET /api/products/:id` | `view` | read |
+| `stock_movements` | One product's ledger, newest first | `GET /api/products/:id/movements` | `view` | read |
+
+Not offered: bookings, transfers, receipts, purchase orders, CSV export —
+they change the ledger or hand out bulk data, and stay in the screen.
 
 ## License
 

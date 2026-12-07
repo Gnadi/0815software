@@ -90,6 +90,7 @@ default. See [`.env.example`](./.env.example). The important ones:
 | `PUBLIC_BASE_URL` | `http://localhost:<PORT>`   | Base for the composed acceptance link          |
 | `SELLER_*`        | 0815software GmbH placeholders | Letterhead identity printed on the PDF      |
 | `BUSINESS_TIMEZONE` | `Europe/Berlin`           | Zone "today" is read in: sent date, expiry, the year a number counts in. An unknown zone stops the start |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 ---
 
@@ -290,6 +291,26 @@ terminator and set `COOKIE_SECURE=true`. Point `DATABASE_PATH` at a
 persistent volume and set a strong `SESSION_SECRET`, `ADMIN_PASSWORD` and
 `PUBLIC_BASE_URL`. Everything is process-local — a single instance backed
 by one SQLite file. No external dependencies to provision.
+
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable). Each tool calls an existing route with
+the person's own session, so it can never do more than they can in the
+screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `offers_find` | Offers by number, title or customer, optionally one status | `GET /api/offers` | `view` | read |
+| `offers_get` | One offer with lines, terms, revisions and history | `GET /api/offers/:id` | `view` | read |
+
+Not offered: sending, accepting, rejecting, withdrawing. The public link
+token of an offer is never returned — it opens the offer to anyone.
 
 ## License
 

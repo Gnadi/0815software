@@ -217,6 +217,7 @@ Copy `.env.example` to `.env` (every value has a local-dev default):
 | `SESSION_TTL_HOURS`| `12`                  | Session lifetime.                         |
 | `COOKIE_SECURE`    | `false`               | Set `true` behind HTTPS.                  |
 | `BUSINESS_TIMEZONE`| `Europe/Berlin`       | Zone "today" is read in (follow-ups due / overdue); an unknown zone stops the start. |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 Auth is a single admin, exactly as in MOD-03/04/06: credentials from env
 vars, a stateless HMAC-signed session token in an `HttpOnly` cookie. No
@@ -274,6 +275,29 @@ grow:
 - import wizards or deduplication.
 
 If you need one of those, fork it — the code is yours under MIT.
+
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable). Each tool calls an existing route with
+the person's own session, so it can never do more than they can in the
+screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `crm_find_companies` | Companies by name or domain | `GET /api/companies` | `view` | read |
+| `crm_find_contacts` | Contacts by name, email or phone, optionally of one company | `GET /api/contacts` | `view` | read |
+| `crm_find_deals` | Deals by title or company, optionally one stage | `GET /api/deals` | `view` | read |
+| `crm_get_deal` | One deal with owner, stage history and activities | `GET /api/deals/:id` | `view` | read |
+| `crm_followups_due` | Open follow-ups, soonest due first | `GET /api/followups` | `view` | read |
+
+Not offered: handing a deal to someone else, deleting, the CSV export.
+Activity bodies are marked `source: "external"` — customers may have written them.
 
 ## License
 

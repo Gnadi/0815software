@@ -335,6 +335,8 @@ export interface PlatformHooks {
   creditNoteIssued?(info: CreditNoteInfo): Promise<void>;
   /** An issued invoice was cancelled — recorded on the audit trail (PS-07). */
   invoiceCancelled?(info: InvoiceCancelledInfo): Promise<void>;
+  /** A change to the MCP settings or keys (server/mcp.ts) — recorded on the audit trail (PS-07). */
+  mcpEvent?(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void>;
   /** A payment was entered by hand — recorded on the audit trail (PS-07). */
   paymentRecorded?(info: PaymentRecordedInfo): Promise<void>;
   /** A manager paid a held bill anyway — recorded on the audit trail (PS-07). */
@@ -765,6 +767,14 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
     },
 
+    async mcpEvent(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record(info);
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
     async invoiceCancelled(info: InvoiceCancelledInfo): Promise<void> {
       if (!audit) return;
       try {

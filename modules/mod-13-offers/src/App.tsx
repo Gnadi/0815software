@@ -8,13 +8,15 @@ import { OfferDetail } from './components/OfferDetail';
 import { OfferEditor } from './components/OfferEditor';
 import { OffersView } from './components/OffersView';
 import { PublicOffer } from './components/PublicOffer';
+import { AiApps } from './components/AiApps';
 
 export type View =
   | { name: 'dashboard' }
   | { name: 'offers'; status?: string }
   | { name: 'offer'; id: number }
   | { name: 'editor'; id: number | null }
-  | { name: 'customers' };
+  | { name: 'customers' }
+  | { name: 'ai' };
 
 /**
  * The staff view a path asks for, or the dashboard when it asks for nothing.
@@ -45,6 +47,7 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'dashboard' }, label: 'Dashboard' },
   { view: { name: 'offers' }, label: 'Offers' },
   { view: { name: 'customers' }, label: 'Customers' },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 /**
@@ -163,6 +166,7 @@ function AdminApp() {
             />
           )}
           {view.name === 'customers' && <CustomersView onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

@@ -66,6 +66,8 @@ export interface MailboxApi {
 
 export interface PlatformHooks {
   ticketCreated(info: TicketCreatedInfo): Promise<void>;
+  /** A change to the MCP settings or keys (server/mcp.ts) — recorded on the audit trail (PS-07). */
+  mcpEvent?(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void>;
   suggestReply(info: SuggestReplyInfo): Promise<string | null>;
   /** True when PS-03 is wired — the settings screen says so. */
   notificationConfigured?: boolean;
@@ -103,6 +105,14 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   return {
     notificationConfigured: notify !== null,
 
+    async mcpEvent(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record(info);
+      } catch (err) {
+        console.warn('[mod-12] audit failed:', err);
+      }
+    },
     async ticketCreated(info: TicketCreatedInfo): Promise<void> {
       const tasks: Promise<unknown>[] = [];
       if (notify && info.requesterEmail) {

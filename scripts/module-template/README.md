@@ -71,6 +71,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `SESSION_SECRET` | dev default | session HMAC key — **required** in production |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
 | `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
@@ -92,6 +93,19 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 ## Scripts
 
 `dev:api`, `dev:web`, `seed`, `build`, `start`, `backup`, `test`.
+
+## MCP tools
+
+AI assistants reach this module at `POST /mcp` once the admin switches it on
+in the **AI apps** screen (off by default; `MCP_ALLOWED=false` forbids it),
+with a personal key the admin allows. Each tool is an existing route, called
+with the person's own session. See [`server/mcp.ts`](server/mcp.ts) and
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `items_find` | The items, newest first | `GET /api/items` | `view` | read |
+| `items_get` | One item with its history | `GET /api/items/:id` | `view` | read |
 
 ## Why a module of its own
 

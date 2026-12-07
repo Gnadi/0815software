@@ -1,4 +1,5 @@
 import { compileAccessPolicy, type AccessRule } from '@0815software/platform-clients';
+import { MCP_ACCESS_RULES } from './mcp.js';
 
 /**
  * Who may do what in this module — the one file to read, and the one to change.
@@ -60,6 +61,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Whether supplier invoices may be sent to an outside model to be read is
   // a data-protection decision, not daily work.
   { method: 'PUT', path: '/api/settings/bill-reading', access: 'manage' },
+  // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,
+  // switching MCP on and seeing everyone's keys and calls is the admin's.
+  ...MCP_ACCESS_RULES,
 ];
 
 export const accessPolicy = compileAccessPolicy(ACCESS_RULES);

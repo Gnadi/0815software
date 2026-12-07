@@ -295,6 +295,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `PEER_TOKEN` | The stack-wide token modules present to each other (summary, inbox, transfers, shell handoff); never sent to a service. Unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
 | `REMINDER_TICK_SECONDS` | `300`              | How often the reminder tick looks for what is due (30–86400) |
 | `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in until a time zone is saved in Settings; an unknown zone stops the start |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -547,6 +548,29 @@ these, that's commissioned work — exactly the kind 0815software does:
   systems (feed BILLING into MOD-04, PAYROLL into your payroll, approved
   expense claims into payroll or to MOD-04 as bills); it does not produce
   invoices, payslips or bank files itself.
+
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable). Each tool calls an existing route with
+the person's own session, so it can never do more than they can in the
+screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `time_my_week` | The caller's week, last week, timer, flexitime and open tasks | `GET /api/my-overview` | `view` | read |
+| `time_find_projects` | Projects time can be booked on | `GET /api/projects` | `view` | read |
+| `leave_my_balance` | The caller's leave days for a year | `GET /api/leave/balance` | `view` | read |
+| `leave_team_calendar` | Who is away on which day of a month, with holidays | `GET /api/leave/calendar` | `view` | read |
+
+Not offered: submitting or approving a week, approving leave, expenses —
+the person's or the manager's decision. The routes show each person what
+the screen shows them (sick leave as "absent" where they may not see why).
 
 ## License
 

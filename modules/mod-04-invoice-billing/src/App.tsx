@@ -15,6 +15,7 @@ import { InvoicesView } from './components/InvoicesView';
 import { Login } from './components/Login';
 import { PaymentRunDetailView, PaymentRunsView } from './components/PaymentRunsView';
 import { RecurringView } from './components/RecurringView';
+import { AiApps } from './components/AiApps';
 
 export type View =
   | { name: 'invoices'; status?: string }
@@ -30,7 +31,8 @@ export type View =
   | { name: 'exports' }
   | { name: 'dunning' }
   | { name: 'recurring' }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'ai' };
 
 const NAV: { view: View; label: string }[] = [
   { view: { name: 'invoices' }, label: 'Invoices' },
@@ -51,6 +53,8 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'exports' }, label: 'Exports' },
   // The admin's: the seller (letterhead, e-invoice data) and the DATEV / BMD settings.
   { view: { name: 'settings' }, label: 'Settings' },
+  // Connect an AI assistant over MCP (server/mcp.ts).
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 /**
@@ -224,6 +228,7 @@ export function App() {
               onAuthLost={onAuthLost}
             />
           )}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

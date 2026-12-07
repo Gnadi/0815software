@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { Express } from 'express';
 import { createApp } from '../server/app.js';
-import type { AuthConfig } from '../server/auth.js';
+import type { AuthConfig, SessionCheck } from '../server/auth.js';
 import { seed } from '../server/seed.js';
 
 /**
@@ -19,6 +19,9 @@ export interface HandoffAppOptions {
   auth: AuthConfig;
   serviceToken?: string;
   shellOrigins?: string[];
+  /** The MCP suite (test/mcp.test.ts): the operator's brake, and a stand-in for PS-01. */
+  mcpAllowed?: boolean;
+  checkSession?: SessionCheck | null;
 }
 
 export function buildApp(options: HandoffAppOptions): Express {
@@ -29,3 +32,6 @@ export function buildApp(options: HandoffAppOptions): Express {
 export async function seedForUpgrade(db: Database.Database, _workDir: string): Promise<void> {
   seed(db);
 }
+
+/** Whose key test/mcp.test.ts calls each tool's example with — anyone: stock is the same for everybody. */
+export const mcpActor = 'boss@example';

@@ -49,6 +49,7 @@ const usingPlatformSeller = await applySeller(config.seller, () => platform.fetc
 startSellerRefresh(config.seller, () => platform.fetchSelf(), config.sellerRefreshMs);
 
 const app = createApp({
+  mcpAllowed: config.mcpAllowed,
   db,
   hardening: hardeningFromEnv(),
   auth: config.auth,

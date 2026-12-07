@@ -47,7 +47,10 @@ import {
 } from './purchase-orders.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
-import { MODULE_SLUG as INBOX_MODULE } from './access.js';
+import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
+import { mountMcp } from './mcp.js';
+import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
+import { COOKIE_NAME } from './auth.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
 
@@ -168,9 +171,11 @@ export interface AppOptions {
    * GET /api/auth-mode. Defaults to this module's own — the standalone case.
    */
   loginMode?: LoginMode;
+  /** MCP_ALLOWED (server/mcp.ts). Default true: the admin decides in the screen. */
+  mcpAllowed?: boolean;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -457,6 +462,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
+  // screen routes under /api/mcp sit behind the gate above.
+  mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
 
   app.post('/api/logout', (_req, res) => {
     endSession(sessions, res);

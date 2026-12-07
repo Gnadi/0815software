@@ -14,8 +14,9 @@ import { Login } from './components/Login';
 import { ProjectsView } from './components/ProjectsView';
 import { SummaryView } from './components/SummaryView';
 import { TimesheetsView } from './components/TimesheetsView';
+import { AiApps } from './components/AiApps';
 
-export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export';
+export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export' | 'ai';
 
 const NAV: { view: View; label: string }[] = [
   { view: 'my-area', label: 'My Area' },
@@ -29,6 +30,7 @@ const NAV: { view: View; label: string }[] = [
   { view: 'export', label: 'Export' },
   { view: 'projects', label: 'Projects' },
   { view: 'employees', label: 'Employees' },
+  { view: 'ai', label: 'AI apps' },
 ];
 
 const ME_KEY = 'mod11.me';
@@ -144,6 +146,7 @@ export function App() {
           {view === 'export' && <ExportView onAuthLost={onAuthLost} />}
           {view === 'projects' && <ProjectsView onAuthLost={onAuthLost} />}
           {view === 'employees' && <EmployeesView onAuthLost={onAuthLost} />}
+          {view === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

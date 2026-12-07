@@ -384,7 +384,10 @@ describe('a write from another site’s page', () => {
 
 describe('server/access.ts', () => {
   it('names only routes this module actually has', () => {
-    const app = readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8');
+    // The AI-apps screen routes are mounted from server/mcp.ts, where a module carries it.
+    const mcpFile = new URL('../server/mcp.ts', import.meta.url);
+    const app =
+      readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8') + (existsSync(mcpFile) ? readFileSync(mcpFile, 'utf8') : '');
     // A shell mounts its account routes from server/account.ts, under /api.
     const accountFile = new URL('../server/account.ts', import.meta.url);
     // The session routes every module shares are mounted from server/auth.ts.

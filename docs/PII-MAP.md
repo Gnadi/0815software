@@ -137,6 +137,25 @@ Rotate `EXPORTS_DIR` by your retention period, and prefer reports over a
 module's published `report_*` views (`SOURCE_VIEWS_ONLY`), which expose what
 that module chose to publish rather than its whole schema.
 
+## Over MCP to AI apps
+
+Where the admin switches a module's MCP server on
+([`MCP-CONTRACT.md`](./MCP-CONTRACT.md)), what a tool returns leaves the stack
+for the **model provider of the assistant the person connected** (Microsoft,
+Anthropic, OpenAI…) — the customer's decision, made with the switch; the
+confirmation says so. Tools return only what their list needs: no private
+employee data, no bank details of people, no public link tokens. Kept in the
+module itself:
+
+| Table | What | How long |
+| --- | --- | --- |
+| `mcp_keys` | who holds a key, its label, scope, dates — the key only as a MAC | until deleted with the database; revoked keys stay as history |
+| `mcp_calls` | who called which tool when, via which client, status, duration — **no arguments, no answers** | 90 days |
+| `mcp_settings_history` | who switched what on or off | append-only |
+
+When a person leaves, disabling them in PS-01 revokes their keys at the next
+check; without PS-01 an admin revokes them in the AI apps screen.
+
 ## Subject access & portability (Art. 15 / 20)
 
 "Send me everything you hold about me" arrives with a one-month deadline, and
