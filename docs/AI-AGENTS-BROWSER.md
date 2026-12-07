@@ -119,8 +119,15 @@ Zwei Werkzeuge, als **Konnektor „Web“** mit Freigabe wie jeder andere:
   zählen ins Kontingent des Konnektors.
 - `web_read(url)` — Seite abrufen, Hauptinhalt als Text, Größe begrenzt;
   über PS-05 mit der vorhandenen Egress-Prüfung (keine privaten Adressen).
-- Freigabe legt fest: erlaubte Websites (Liste oder „alle öffentlichen“),
-  ob Agenten mit Personendaten im selben Lauf das Web lesen dürfen.
+- Der Admin gibt einmal frei und wählt dabei **eine Regel, nicht jede
+  Website** (Entscheidung Fachseite — Recherche heißt, Seiten zu finden,
+  die vorher niemand kannte):
+  - **„alle öffentlichen Websites“** (für Recherche gedacht), optional mit
+    **Sperrliste** (z. B. Glücksspiel), oder eine **Liste erlaubter
+    Websites**;
+  - ob Agenten mit Firmendaten (0815, M365) im selben Lauf das Web lesen
+    dürfen — dann gilt für diesen Lauf **nur die Liste** (Regel 3 unten).
+- Dieselbe Regel gilt für den Browser-Konnektor (Stufe 2).
 
 Das deckt den Großteil der Recherche ab, braucht keinen Browser, keine
 neue Infrastruktur und funktioniert mit jedem Modell.
@@ -260,11 +267,22 @@ Firmenzugänge: angemeldet wird immer von der Person des Laufs, niemand
 präparierte Seite könnte den Agenten auf eine *nachgemachte* Anmeldeseite
 lenken und dann die Person bitten, sich dort anzumelden.
 
-- Übernahme zur Anmeldung **nur auf Websites der freigegebenen Liste**,
-  genauer Hostname; außerhalb verweigert PS-13 die Übergabe und sagt warum.
+- Übernahme zur Anmeldung standardmäßig **nur auf Websites der
+  Anmelde-Liste des Admins**, genauer Hostname; außerhalb verweigert PS-13
+  die Übergabe und sagt warum. Auch bei „alle öffentlichen Websites“ gilt
+  zum Anmelden diese Liste — lesen darf der Agent überall, anmelden nicht.
+- Der Admin kann **„Personen bestätigen neue Anmelde-Websites selbst“**
+  einschalten (Standard: **aus** — entschieden). Dann zeigt PS-13 bei einer
+  unbekannten Website groß die echte Adresse und eine Warnung („Diese
+  Website steht nicht auf der Liste. Melden Sie sich nur an, wenn Sie
+  sicher sind, dass das die richtige Seite ist.“); bestätigt die Person,
+  gilt die Website **für sie** als Anmelde-Website. Jede solche Bestätigung
+  steht im Protokoll und als Hinweis beim Admin, der die Website sperren
+  oder für alle auf die Liste setzen kann.
 - Der „Bildschirm“ zeigt beim Übernehmen groß die **echte Adresse** und ob
   sie freigegeben ist („Sie melden sich an bei **portal.lieferant.at** ✓
-  freigegeben“) — die Adresse kommt von PS-13, nicht vom Agenten.
+  freigegeben“ bzw. „⚠ nicht auf der Liste“) — die Adresse kommt von
+  PS-13, nicht vom Agenten.
 - Anmeldedienste wie Microsoft oder Google stehen als eigene Einträge auf
   der Liste, wenn ein Portal über sie anmeldet.
 
@@ -354,7 +372,10 @@ Freigabe von PS-13.
 ### Regeln (im Gateway, nicht im Prompt)
 
 1. **Browser ist ein Konnektor** und braucht eine Freigabe **durch den
-   Admin** mit **Liste erlaubter Websites**; nur er ändert die Liste. Navigation außerhalb wird abgelehnt.
+   Admin**. Er wählt die Regel — „alle öffentlichen Websites“ mit
+   Sperrliste oder eine Liste — und pflegt Liste, Sperrliste und
+   Anmelde-Liste; nur er ändert sie. Navigation außerhalb der Regel wird
+   abgelehnt.
 2. **Der Agent kennt keine Passwörter echter Konten** und kann nicht in
    Passwort- oder Einmalcode-Felder tippen. Angemeldet wird durch einen
    Menschen per Übernahme, nur auf freigegebenen Websites (§ 4b). Einzige
@@ -364,7 +385,7 @@ Freigabe von PS-13.
    Anmeldung ausdrücklich merken.
 3. **Private Daten + Web im selben Lauf** nur, wenn die Freigabe das
    ausdrücklich erlaubt; dann darf der Browser **nur** die Websites der
-   Liste aufrufen — keine Adresse, die der Agent selbst zusammensetzt
+   Liste aufrufen, **auch wenn sonst „alle öffentlichen“ gilt** — keine Adresse, die der Agent selbst zusammensetzt
    (sonst kann eine Seite ihn dazu bringen, Daten im Link wegzuschicken).
 4. **Absenden, Hochladen, Bezahlen** immer nur nach Bestätigung durch einen
    Menschen in der Live-Ansicht.
@@ -395,6 +416,8 @@ Freigabe von PS-13.
 | Live-Ansicht | Der Agent bedient den Browser; die Person sieht zu, bestätigt per Knopf und **übernimmt, wo nötig — vor allem zum Anmelden** (§ 4b). |
 | Websuche | **Anbieterneutral**, zuerst **Brave Search API**. |
 | Gemerkte Anmeldungen | Höchstens **30 Tage**. |
+| Welche Websites | Der Admin gibt einmal mit einer **Regel** frei: „alle öffentlichen Websites“ (mit Sperrliste) für Recherche oder eine Liste. Streng bleibt es nur bei **Firmendaten im selben Lauf** (nur Liste) und beim **Anmelden** (Anmelde-Liste). |
+| Neue Anmelde-Websites | Der Admin kann erlauben, dass Personen sie selbst bestätigen — **Standard aus**; jede Bestätigung sieht der Admin und kann sperren. |
 | Wer übernimmt | **Nur die Person, für die der Lauf läuft** — auch bei Firmenzugängen. |
 | Nebenbei | Browser-Läufe dürfen 0815 nie ausbremsen; alle Module bleiben voll benutzbar (§ 4c). |
 

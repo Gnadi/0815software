@@ -499,6 +499,7 @@ Regel 7 verlangt mehr.
 | Browser | Gewünscht: ein Browser, den der Agent bedient und den man live sieht — eingeordnet in `AI-AGENTS-BROWSER.md`, als letzte Stufe. |
 | Konnektoren | Unternehmensweit, Freigabe Pflicht. |
 | Wer gibt frei | **Nur der Admin** (`manage`) — bei Konnektoren und beim MCP-Server; alle anderen fragen an. Keine Vier-Augen-Regel. |
+| Websites bei Web und Browser | Der Admin gibt mit einer **Regel** frei, nicht Website für Website: „alle öffentlichen“ (mit Sperrliste) für Recherche oder eine Liste; nur Liste bei Firmendaten im selben Lauf und zum Anmelden; Selbst-Bestätigen neuer Anmelde-Websites einschaltbar, Standard aus (AI-AGENTS-BROWSER § 4, § 4b). |
 | Agenten | Unternehmensweit veröffentlicht und privat; die Person entscheidet über die Veröffentlichung. |
 | Ohne PS-04 | Nur Mock-Modell (als Demo gekennzeichnet). |
 | MCP-Adresse | Liegt in MOD-18, nicht in MOD-15; eingeschaltet in der Oberfläche, Notbremse `MCP_ALLOWED=false` (MCP-SERVER-PLAN § 13). |
