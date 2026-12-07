@@ -1,8 +1,10 @@
 # 0815software als MCP-Server — Recherche und Plan
 
-Status: **Plan, nicht umgesetzt.** Stand 07.12.2026. Gehört zu
-[`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort Phase A) und wird **vor**
-MOD-18 gebaut.
+Status: **Plan, nicht umgesetzt — Fassung 2.** Stand 07.12.2026. Gehört zu
+[`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort Phase A). Seit Fassung 2:
+die **eine Adresse für den ganzen Stack stellt MOD-18 „KI-Agenten“
+bereit**, nicht MOD-15; eingeschaltet wird **in der Oberfläche**.
+Entscheidungen in Abschnitt 13.
 
 ## 1. Worum es geht
 
@@ -133,9 +135,9 @@ Umsetzung jeweils gegen die Herstellerdoku prüfen.
 Claude · ChatGPT · Copilot Studio · MOD-18
         │ ein Endpunkt pro Stack, OAuth über PS-01
         ▼
-MOD-15 Workspace  /mcp   — sammelt die Werkzeuge der Module, filtert nach Stufe,
+MOD-18 KI-Agenten /mcp   — sammelt die Werkzeuge der Module, filtert nach Stufe,
         │                  übergreifende Werkzeuge (was wartet, Suche, Kunde)
-        │ Sitzung der Person je Modul (Handoff, wie Cross-Module-Actions)
+        │ Sitzung der Person je Modul (Handoff, wie MOD-15s Cross-Module-Actions)
         ▼
 jedes Modul  /mcp        — Copy-in server/mcp.ts + eigene server/mcp-tools.ts
         │                  jedes Werkzeug = eine bestehende Route
@@ -148,12 +150,17 @@ server/auth.ts → server/access.ts → Route
   Anmeldung, Auflisten, Aufrufen, Fehlerform) und kommt in `GUARDED` von
   `scripts/new-module.mjs`; was das Modul anbietet, steht in einer eigenen
   `server/mcp-tools.ts` — wie `access.ts` neben `auth.ts`.
-- **Ein Stack bekommt eine Adresse.** Zehn Konnektoren mit zehn Anmeldungen
-  wären für Kunden unbrauchbar. MOD-15 kennt die Module des Stacks schon,
-  hält die PS-01-Rechte der Person und führt heute schon Aktionen „als die
-  Person, die geklickt hat“ aus — es sammelt die Werkzeuge mit Präfix je
-  Modul (`billing_…`, `support_…`). Es bekommt damit keine Fähigkeit eines
-  Moduls, nur eine weitere Tür (Abschnitt 13, Frage 1).
+- **Ein Stack bekommt eine Adresse — in MOD-18.** Zehn Konnektoren mit
+  zehn Anmeldungen wären für Kunden unbrauchbar. Die Sammelstelle sitzt im
+  Modul „KI-Agenten“, weil dort ohnehin alles KI-bezogene liegt (Agenten,
+  Berichte, Freigaben, „Meine KI-Apps“). Läge sie in MOD-15, wäre MOD-15
+  Pflicht für jeden, der KI nutzen will — obwohl es eine Oberfläche für
+  Dashboards ist. So gilt: **wer eine Adresse für alles will, installiert
+  das KI-Modul; wer nur ein Modul hat, verbindet dessen eigenen Endpunkt.**
+  MOD-18 übernimmt dafür das Muster von MOD-15: Liste der Module im Stack
+  (`peers` in der Registry), Rechte der Person aus PS-01, Handoff-Sitzung
+  je Modul. Werkzeuge bekommen ein Präfix je Modul (`billing_…`,
+  `support_…`).
 - Ein Werkzeug in `mcp-tools.ts` beschreibt: Name, Titel (deutsch, für die
   Anzeige), Beschreibung (englisch, für das Modell), Eingabe- und
   Ausgabeschema, die Route (`'GET /api/invoices'`), wie Argumente auf die
@@ -171,7 +178,7 @@ Leitfrage je Werkzeug: *Würde eine Person das einen Kollegen fragen?*
 Ziel: rund **40 Werkzeuge im ganzen Stack**, eine Person sieht typischerweise
 15–25. ✎ = Schreibwerkzeug, vom Admin einzeln einzuschalten, braucht `edit`.
 
-### Übergreifend (MOD-15)
+### Übergreifend (MOD-18)
 
 | Werkzeug | Was | Grundlage |
 | --- | --- | --- |
@@ -180,6 +187,14 @@ Ziel: rund **40 Werkzeuge im ganzen Stack**, eine Person sieht typischerweise
 | `customer_overview` | alles zu einem Kunden: offene Angebote, Aufträge, Rechnungen, Tickets, Zeiten, Deals | PS-11-Kunde + Kundenkontext der Shell |
 
 ### Je Modul
+
+Die Liste ist von der Fachseite so bestätigt. **Jedes Werkzeug wird
+dokumentiert**: im README des Moduls ein Abschnitt „MCP-Werkzeuge“ (Name,
+was es tut, welche Route, welche Stufe, lesen oder Entwurf), dazu die
+Gesamtliste in `docs/MCP-CONTRACT.md` und in der Oberfläche von MOD-18
+unter Einstellungen — mit Schalter je Schreibwerkzeug. Ein Test vergleicht
+README-Abschnitt und `mcp-tools.ts`, damit beides nicht auseinanderläuft
+(wie die Registry-Drift-Suite).
 
 | Modul | Lesen | ✎ Schreiben (nur Entwurf / eigener Eintrag) | Bewusst nicht |
 | --- | --- | --- | --- |
@@ -236,6 +251,13 @@ eine rechtlich wirksame Handlung ist (Rechnung ausstellen, Angebot senden).
 
 ## 7. Einstellungen für `manage`
 
+Eingeschaltet wird **in der Oberfläche** (Entscheidung Fachseite: einfacher
+für KMU ohne IT). Damit das nicht unbemerkt passiert: nur `manage`, mit
+Bestätigungsdialog, der sagt, was nach außen geht; jede Änderung an PS-07
+und als Hinweis an alle mit `manage`. Der **Betreiber** behält eine
+Notbremse: `MCP_ALLOWED=false` in der Konfiguration verbietet das
+Einschalten (Standard: erlaubt).
+
 Angelehnt an Business Central:
 
 - MCP-Server **an/aus** (Standard aus).
@@ -258,7 +280,8 @@ Angelehnt an Business Central:
 
 ## 9. Invarianten (je mit Test)
 
-1. Ohne Einschalten antwortet `/mcp` mit 404 und ändert kein Verhalten.
+1. Ohne Einschalten (oder mit `MCP_ALLOWED=false`) antwortet `/mcp` mit 404
+   und ändert kein Verhalten.
 2. Jedes Werkzeug nennt eine **bestehende Route**; seine Stufe kommt aus
    `access.ts` (`test/mcp.test.ts`, Copy-in, prüft beides — wie
    `access.test.ts` die Regeln).
@@ -278,7 +301,7 @@ Angelehnt an Business Central:
   `initialize`, `tools/list`, `tools/call`, Fehler, Abbruch) — offline in CI.
 - Je Modul `test/mcp-tools.test.ts`: jedes Werkzeug einmal mit `view`, mit
   `edit`, ohne Stufe; Antwort passt zum `outputSchema`.
-- MOD-15: Sammeln, Präfixe, Filter nach Stufe, ein Modul fällt aus → seine
+- MOD-18: Sammeln, Präfixe, Filter nach Stufe, ein Modul fällt aus → seine
   Werkzeuge fehlen, der Rest geht.
 - PS-01: OAuth-Ablauf mit PKCE, CIMD, Zustimmung, Audience, Widerruf.
 - Von Hand vor jeder Freigabe: Claude, Copilot Studio, ChatGPT gegen einen
@@ -291,7 +314,7 @@ Angelehnt an Business Central:
 | Phase | Inhalt | Grob |
 | --- | --- | --- |
 | **M1** | Copy-in `server/mcp.ts` + `test/mcp.test.ts`, persönliche Zugangsschlüssel, **Lesewerkzeuge** für MOD-04, 10, 11, 12, 13; Einstellungen; ausprobiert mit Claude und Copilot Studio | 2 Wo |
-| **M2** | Ein Endpunkt in MOD-15 mit `whats_waiting`, `search`, `customer_overview`; **OAuth 2.1 in PS-01** (→ ChatGPT); Lesewerkzeuge der übrigen Module | 2,5 Wo |
+| **M2** | (setzt das Grundgerüst von MOD-18 voraus) Ein Endpunkt in **MOD-18** mit `whats_waiting`, `search`, `customer_overview`; **OAuth 2.1 in PS-01** (→ ChatGPT); Lesewerkzeuge der übrigen Module | 2,5 Wo |
 | **M3** | **Schreibwerkzeuge** (Entwürfe, eigene Einträge) mit Einzelfreigabe und Audit; MOD-09 eigener Endpunkt; MOD-18 nutzt den Endpunkt per Delegation | 1,5 Wo |
 | **M4** | MCP-Prompts, MCP Apps (Entwurfskarten), Feinschliff der Beschreibungen anhand der Aufgabensammlung | 1 Wo |
 
@@ -300,25 +323,20 @@ Angelehnt an Business Central:
 - `scripts/new-module.mjs`: `server/mcp.ts` und `test/mcp.test.ts` in
   `GUARDED`; die Vorlage in `scripts/module-template/` bekommt eine
   Beispiel-`server/mcp-tools.ts`.
-- `modules/registry.json`: neue optionale Umgebungsvariable `MCP_ENABLED`
-  (oder Einstellung in der Datenbank — siehe Frage 3) je Modul; MOD-15
-  bekommt `MCP_PUBLIC_URL`.
+- `modules/registry.json`: neue optionale Umgebungsvariable `MCP_ALLOWED`
+  je Modul (Notbremse des Betreibers; eingeschaltet wird in der
+  Oberfläche); MOD-18 bekommt `MCP_PUBLIC_URL` und die `peers` des Stacks.
+- Jedes Modul-README: Abschnitt „MCP-Werkzeuge“.
 - `docs/MCP-CONTRACT.md` neben `SHELL-CONTRACT.md` und
   `REPORTING-CONTRACT.md`: was ein Modul anbieten muss, um im Stack per MCP
   erreichbar zu sein.
 - CLAUDE.md: Zeile in „Where things are“.
 
-## 13. Zu entscheiden
+## 13. Entscheidungen
 
-1. **Sammelstelle**: MOD-15 Workspace (Empfehlung — es kennt den Stack und
-   handelt schon heute als die Person) oder ein eigenes kleines Modul nur
-   für MCP? MOD-15 sagt von sich „adds no capability“; das bleibt wahr,
-   aber MCP wäre seine erste Funktion ohne Oberfläche.
-2. **Schreibwerkzeuge der ersten Stufe**: passt die Liste in § 5 — vor allem
-   `billing_draft_invoice`, `offers_draft`, `time_book_entry`,
-   `leave_request`?
-3. **Ein/Aus per Umgebungsvariable oder per Einstellung in der
-   Oberfläche?** Umgebungsvariable ist sicherer (braucht den Betreiber),
-   Einstellung ist bequemer für KMU ohne IT.
-4. **Persönliche Zugangsschlüssel behalten**, wenn OAuth da ist? Empfehlung
-   ja — für einzelne Module ohne PS-01 und für Copilot Studio.
+| Frage | Entscheidung (Fachseite) |
+| --- | --- |
+| Wo liegt die eine Adresse für den Stack? | In **MOD-18 „KI-Agenten“** — nicht in MOD-15, sonst wäre MOD-15 Pflicht. Einzelne Module bleiben über ihren eigenen Endpunkt erreichbar. |
+| Schreibwerkzeuge der ersten Stufe | Liste in § 5 bestätigt; **jedes Werkzeug wird dokumentiert** (Modul-README, `MCP-CONTRACT.md`, Oberfläche). |
+| Einschalten | **In der Oberfläche** durch `manage`, mit Bestätigung und Audit; Notbremse `MCP_ALLOWED=false` für den Betreiber. |
+| Persönliche Zugangsschlüssel | Bleiben auch neben OAuth. |

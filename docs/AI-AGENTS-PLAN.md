@@ -1,11 +1,15 @@
 # KI-Agenten (MOD-18) — Plan
 
-Status: **Plan, nicht umgesetzt — Fassung 4.** Grundlage ist die Recherche
+Status: **Plan, nicht umgesetzt — Fassung 5.** Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
 der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut
 0815software nicht. Die 0815-Module erreichen Agenten über den
 **0815-MCP-Server** ([`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md)).
+Seit Fassung 5 ist MOD-18 **das Zuhause für alles rund um KI**: Agenten,
+ihre **Berichte und Ablage**, die **eine MCP-Adresse** für den ganzen Stack
+und — in einer späteren Stufe — ein **sichtbarer Browser**, den der Agent
+bedient ([`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md)).
 Entscheidungen in Abschnitt 14, Offenes in Abschnitt 15.
 
 ## 1. Worum es geht
@@ -49,6 +53,16 @@ Beispiele, an denen sich der Umfang misst:
   Anbieter auf dem eigenen Rechner — und die erreichen 0815 dann über den
   0815-MCP-Server. MOD-18 ist das Gegenstück: geplant, freigegeben,
   nachvollziehbar.
+
+### Was in MOD-18 zusammenkommt
+
+| Teil | Was | Plan |
+| --- | --- | --- |
+| Agenten | einrichten per Interview, privat oder veröffentlicht, Zeitpläne, Läufe | dieses Dokument |
+| Berichte und Ablage | was Agenten erstellen: Berichte, Tabellen, Dateien — gesammelt, durchsuchbar, teilbar | § 11 |
+| Konnektoren | 0815, Microsoft 365, freigegebene MCP-Server, Web | § 5–6 |
+| MCP-Adresse des Stacks | eine Adresse, über die Copilot, Claude und ChatGPT alle Module erreichen; „Meine KI-Apps“ | [`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md) |
+| Browser mit Live-Ansicht | der Agent bedient eine Website, die Person sieht zu und kann übernehmen | [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) |
 
 ## 2. Zwei Ebenen: Agent und Konnektor
 
@@ -98,9 +112,12 @@ MOD-08 berichtet. Die KI-Funktionen in anderen Modulen bleiben dort.
    und deshalb sieht das Modell nur die *freigegebene* Beschreibung einer
    Aktion, nicht die, die ein Server gerade liefert.
 6. **Zugangsdaten nie in den Chat**, auch nicht im Interview.
-7. **Kein fremder Code auf unserem Server, keine Bildschirmsteuerung.**
-   Lokale MCP-Programme („npx …“) werden nicht ausgeführt; angebunden
-   werden Microsoft 365 und entfernte MCP-Server.
+7. **Kein fremder Code auf unserem Server, keine Steuerung fremder
+   Desktop-Software.** Lokale MCP-Programme („npx …“) werden nicht
+   ausgeführt; angebunden werden Microsoft 365 und entfernte MCP-Server.
+   Der Browser (später) ist kein Widerspruch: ein abgeschotteter Chromium
+   je Lauf, nur fürs freigegebene Web, in einem eigenen Dienst
+   ([`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md)).
 8. **Kein stilles Ersatzmodell.** Fehlt das Modell, scheitert der Lauf laut.
 9. **Abgeleitet, nicht gespeichert; Geld in Cent; Historie anhängend**
    (CLAUDE.md Regel 3) — Kosten, Kontingente, nächster Lauf, Zustand.
@@ -307,6 +324,32 @@ Erinnerungen; höchstens ein Lauf je `(Ausführung, geplanter Zeitpunkt)`;
 verpasste Termine laufen einmal nach, nicht für jeden Termin. Cron-Parser
 selbst geschrieben, Zeitzonen über `Intl`, Sommerzeit getestet.
 
+### Berichte und Ablage
+
+Was ein Agent erstellt, ist nicht nur ein Text im Lauf, sondern ein
+**Bericht** in der Ablage von MOD-18 — der Ort, an dem man die Arbeit der
+Agenten wiederfindet.
+
+- **Ein Bericht** hat Titel, Agent, Lauf, Erstellzeit, Inhalt (Markdown mit
+  Tabellen; Diagramme als SVG, wie MOD-08 sie zeichnet) und Anhänge
+  (CSV, PDF, Dateien aus dem Lauf, in PS-06 oder lokal im Modul).
+- **Je wiederkehrendem Agenten eine Reihe**: der Bericht vom Montag neben
+  dem vom letzten Montag, mit „was hat sich geändert“ (abgeleitet durch
+  Vergleich, nicht gespeichert).
+- **Sichtbarkeit** wie beim Agenten: privat, für benannte Personen, oder
+  für alle mit `view` — die Person entscheidet. Ein Bericht enthält nur,
+  was die Person im Lauf sehen durfte; wer ihn sieht, sieht dieselben
+  Daten. Deshalb fragt „Für alle freigeben“ ausdrücklich nach.
+- **Suche** über Berichte (PS-09, sonst lokal), Filter nach Agent und Zeit.
+- **Weitergeben**: „in MOD-09 ablegen“ (Dokumentenverwaltung mit
+  Aufbewahrungsfristen), „per Mail an mich“, Link; über den MCP-Server
+  kann auch Copilot oder Claude einen Bericht abrufen (`agents_last_result`).
+- Berichte sind **unveränderlich**; ein neuer Lauf erzeugt einen neuen
+  Bericht. Löschen nur durch Eigentümer oder `manage`, mit Audit; die
+  Aufbewahrungsfrist der Läufe gilt nicht für Berichte, die jemand
+  ausdrücklich behalten hat.
+- Shell-Zusammenfassung: „neue Berichte für mich“ als Liste.
+
 ### Datenschutz und Transparenz
 
 - Aktionen mit Personendaten nur für Agenten auf Modellen mit dem Merkmal
@@ -376,8 +419,16 @@ Ohne `AI_URL` läuft MOD-18 mit dem Mock-Modell (entschieden), ohne
 - **Freigaben** (`manage`) — Konnektor-Entwürfe und erkannte Änderungen mit
   Gegenüberstellung alt/neu; *Vorschläge* aus Läufen für alle, die
   freigeben dürfen.
+- **Berichte** — die Ablage: Liste und Reihen je Agent, Suche, Bericht mit
+  Anhängen, „was hat sich geändert“, teilen, in MOD-09 ablegen.
 - **Lauf** — Ergebnis, darunter jeder Schritt mit Aktion, Ein- und Ausgabe,
-  Tokens und Cent.
+  Tokens und Cent; bei Browser-Läufen das Feld **Bildschirm** mit
+  Live-Ansicht, Anhalten, Übernehmen, Bestätigungen (später).
+- **Meine KI-Apps** — verbundene Assistenten (Claude, Copilot, ChatGPT) mit
+  letzter Nutzung und „Trennen“; persönliche Zugangsschlüssel.
+- **Einstellungen** (`manage`) — Modelle (aus PS-04), Budgets,
+  **MCP-Server** ein/aus, Module und Schreibwerkzeuge einzeln, erlaubte
+  KI-Apps (MCP-SERVER-PLAN § 7).
 - Shell-Zusammenfassung: gesperrte Konnektoren und fehlgeschlagene Läufe
   (`bad`), wartende Freigaben, Vorschläge und Anfragen, Budget > 80 % (`warn`).
 
@@ -391,9 +442,13 @@ braucht ihn für die 0815-Konnektoren.
 | --- | --- | --- |
 | A | **0815-MCP-Server** — siehe [`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md) | dort |
 | 0 | **PS-04**: Modell-Verbindungen, `openai-compatible`, freigegebene Modelle, Werkzeug-Aufrufe, `response_schema`, kein Mock-Rückfall | 1–1,5 Wo |
-| 1 | **MOD-18 Kern**: Agenten privat/veröffentlicht mit eigener Ausführung, Interview mit Probelauf, Zeitpläne, Läufe, Kosten, 0815-Konnektoren über den 0815-MCP-Server mit Delegation, Übersichten | 2,5 Wo |
+| 1 | **MOD-18 Kern**: Agenten privat/veröffentlicht mit eigener Ausführung, Interview mit Probelauf, Zeitpläne, Läufe, Kosten, 0815-Konnektoren über den 0815-MCP-Server mit Delegation, Übersichten, **Berichte und Ablage**, **MCP-Sammeladresse** (MCP-Plan M2) mit „Meine KI-Apps“ | 4,5 Wo |
 | 2 | **Konnektor-Gateway in PS-05**: Versionen mit Hash, Freigabe-Ablauf, allgemeiner MCP-Client (2026-07-28, OAuth 2.1, CIMD), Anmeldung pro Person; **Microsoft 365** (Work IQ und Graph) | 3 Wo |
-| 3 | Vorschläge mit Freigabe in den Zielmodulen, Ereignis-Auslöser (PS-02), Push/Badge | 2 Wo |
+| 3 | Vorschläge mit Freigabe in den Zielmodulen, Ereignis-Auslöser (PS-02), Push/Badge; Konnektor **„Web“** (`web_search`, `web_read`, ohne Browser) | 3 Wo |
+| 4 | **Browser mit Live-Ansicht**: Dienst PS-13 „Browser“ (abgeschotteter Chromium), Übernahme, Bestätigungen — siehe [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) | 3–4 Wo |
+
+Die MCP-Sammeladresse (MCP-Plan Phase M2) und die Berichte gehören zu
+Phase 1, weil sie das Grundgerüst von MOD-18 brauchen.
 
 Für Phase 2 braucht es einen **M365-Test-Tenant** (Business Premium, mit und
 ohne Copilot-Lizenz); ohne ihn nur aufgezeichnete Antworten — CLAUDE.md
@@ -409,7 +464,9 @@ Regel 7 verlangt mehr.
 | Oberfläche | „KI-Agenten“ |
 | Systeme | **Nur Microsoft 365** wird angebunden und gepflegt; alles andere über den allgemeinen MCP-Konnektor, den der Kunde selbst befüllt. |
 | Andere Richtung | 0815software stellt **selbst einen MCP-Server** bereit (eigener Plan). |
-| Bildschirmsteuerung | Nicht in 0815. |
+| Bildschirmsteuerung | Keine Steuerung fremder Desktop-Software. |
+| Zuhause für KI | **MOD-18** ist der Ort für Agenten, ihre Berichte, die MCP-Adresse des Stacks und später den Browser. |
+| Browser | Gewünscht: ein Browser, den der Agent bedient und den man live sieht — eingeordnet in `AI-AGENTS-BROWSER.md`, als letzte Stufe. |
 | Konnektoren | Unternehmensweit, Freigabe Pflicht. |
 | Agenten | Unternehmensweit veröffentlicht und privat; die Person entscheidet über die Veröffentlichung. |
 | Ohne PS-04 | Nur Mock-Modell. |
@@ -425,3 +482,5 @@ Regel 7 verlangt mehr.
 3. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
    eine Einstellung „Veröffentlichen braucht Freigabe“ geben (Microsoft
    macht es so), standardmäßig aus?
+4. **Browser**: zuerst nur „Web lesen“ ohne Browser (Phase 3), der
+   sichtbare Browser danach (Phase 4)? Details in `AI-AGENTS-BROWSER.md` § 6.
