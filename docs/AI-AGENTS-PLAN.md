@@ -132,6 +132,8 @@ MOD-08 berichtet. Die KI-Funktionen in anderen Modulen bleiben dort.
 | **0815-Module** (eingebaut) | MOD-01 … MOD-17 | die Werkzeuge des **0815-MCP-Servers** — dieselben, die Claude oder Copilot des Kunden sehen | MOD-18 ist ein MCP-Client wie jeder andere, angemeldet per Delegation (§ 8); keine Freigabe nötig, die Rechte setzt das Modul selbst durch |
 | **Microsoft 365** | Mail, Kalender, Dateien, Teams, Personen | Vorlage mit geprüfter Aktionsauswahl | **Work IQ** (MCP, offiziell) oder **Graph** (PS-05 `microsoft`, OAuth) — je nach Lizenzlage des Kunden, beide vorbereitet |
 | **Allgemeiner MCP-Server** | alles, was der Kunde selbst mitbringt: Business Central, Google Workspace, HubSpot, ein gekaufter BMD- oder SAP-MCP-Server, das S/4-Gateway der Integration Suite | `tools/list` des Servers, vom Admin einzeln ausgewählt | MCP-Client in PS-05, Spezifikation **2026-07-28**, Streamable HTTP, OAuth 2.1 |
+| **Web** (Phase 3) | Recherche im offenen Web ohne Browser | `web_search` (anbieterneutral, zuerst Brave), `web_read` | PS-05, Egress-Prüfung, Liste erlaubter Websites — [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) § 4 Stufe 1 |
+| **Browser** (Phase 4) | Websites bedienen, auch mit Anmeldung; Umsetzung prüfen | `browser_*`-Werkzeuge über PS-13 | eigener Dienst PS-13 (Chromium + Playwright MCP), Live-Ansicht, Übernahme zum Anmelden — [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) § 4 Stufe 2 |
 
 Wir liefern **eine** gründlich getestete Vorlage (M365) und den allgemeinen
 Weg. Weitere Vorlagen (Adresse und empfohlene Aktionsauswahl vorausgefüllt)
@@ -397,22 +399,32 @@ Agenten wiederfindet.
     "required": [],
     "optional": ["ps-01-identity", "ps-02-workflow-engine", "ps-03-notification-hub",
                  "ps-04-ai-platform", "ps-05-integration-hub", "ps-06-file-storage",
-                 "ps-07-audit-log", "ps-09-search"]
+                 "ps-07-audit-log", "ps-09-search", "ps-13-browser"]
   },
+  "peers": ["mod-03-…", "mod-04-…", "… alle Module mit /mcp im Stack"],
   "grants": {
     "ps-04-ai-platform": ["chat", "models:read"],
     "ps-05-integration-hub": ["connectors:manage", "connector:*"],
     "ps-01-identity": ["delegation"],
     "ps-03-notification-hub": ["send"],
-    "ps-07-audit-log": ["events"]
+    "ps-07-audit-log": ["events"],
+    "ps-13-browser": ["sessions"]
   },
-  "env": { "optional": ["AGENT_TICK_SECONDS", "RUN_RETENTION_DAYS"],
+  "env": { "optional": ["AGENT_TICK_SECONDS", "RUN_RETENTION_DAYS", "AGENT_MAX_PARALLEL_RUNS",
+                        "MCP_PUBLIC_URL", "MCP_ALLOWED"],
            "secrets": ["ADMIN_PASSWORD", "SESSION_SECRET"] }
 }
 ```
 
-Ohne `AI_URL` läuft MOD-18 mit dem Mock-Modell (entschieden), ohne
-`INTEGRATION_URL` nur mit den eingebauten 0815-Konnektoren.
+Ohne `AI_URL` läuft MOD-18 mit dem Mock-Modell (entschieden) — sichtbar
+als „Demo-Modell“ gekennzeichnet; Invariante 11 gilt dagegen, wenn PS-04
+angebunden ist und ein gewähltes Modell fehlt: dann `failed`, nie still
+Mock. Ohne `INTEGRATION_URL` nur die eingebauten 0815-Konnektoren, ohne
+`BROWSER_URL` kein Browser-Konnektor (der Konnektor „Web“ braucht nur
+PS-05). Die `*_URL` der Dienste ergeben sich wie bei allen Modulen aus
+`services`; `MCP_PUBLIC_URL` ist die Adresse, die Copilot, Claude und
+ChatGPT erreichen. PS-13 bekommt einen eigenen Registry-Eintrag unter
+`platform/` (Container mit Ressourcengrenzen, nur Internet).
 
 ## 12. Oberfläche „KI-Agenten“
 
@@ -478,7 +490,14 @@ Regel 7 verlangt mehr.
 | Browser | Gewünscht: ein Browser, den der Agent bedient und den man live sieht — eingeordnet in `AI-AGENTS-BROWSER.md`, als letzte Stufe. |
 | Konnektoren | Unternehmensweit, Freigabe Pflicht. |
 | Agenten | Unternehmensweit veröffentlicht und privat; die Person entscheidet über die Veröffentlichung. |
-| Ohne PS-04 | Nur Mock-Modell. |
+| Ohne PS-04 | Nur Mock-Modell (als Demo gekennzeichnet). |
+| MCP-Adresse | Liegt in MOD-18, nicht in MOD-15; eingeschaltet in der Oberfläche, Notbremse `MCP_ALLOWED=false` (MCP-SERVER-PLAN § 13). |
+| Reihenfolge Browser | Erst „Web lesen“ ohne Browser (Phase 3), dann der sichtbare Browser (Phase 4). |
+| Browser-Unterbau | **Playwright MCP** in einem eigenen Dienst PS-13. |
+| Websuche | Anbieterneutral, zuerst **Brave Search API**. |
+| Anmelden im Browser | Der Agent erkennt Anmeldeseiten, ein Mensch übernimmt — **nur die Person, für die der Lauf läuft**; gemerkte Anmeldungen höchstens **30 Tage**. |
+| Nebenbei | Läufe laufen im Hintergrund; 0815 bleibt währenddessen voll benutzbar (AI-AGENTS-BROWSER § 4c). |
+| Entwickler-Agenten | Vorerst weggelassen (§ 16). |
 
 ## 15. Noch offen
 
@@ -491,8 +510,6 @@ Regel 7 verlangt mehr.
 3. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
    eine Einstellung „Veröffentlichen braucht Freigabe“ geben (Microsoft
    macht es so), standardmäßig aus?
-4. **Browser**: zuerst nur „Web lesen“ ohne Browser (Phase 3), der
-   sichtbare Browser danach (Phase 4)? Details in `AI-AGENTS-BROWSER.md` § 6.
 
 ## 16. Entwickler-Agenten — eingeordnet, nicht geplant
 
