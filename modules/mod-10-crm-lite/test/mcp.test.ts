@@ -185,7 +185,8 @@ describe('the endpoint', () => {
   it('needs a valid key', async () => {
     const none = await rpc(s, null, 'initialize').expect(401);
     expect(none.headers['www-authenticate']).toMatch(/^Bearer /);
-    await rpc(s, `${key.slice(0, -1)}A`, 'initialize').expect(401);
+    // One character off. Not a fixed letter: a key that already ends in it would stay valid (1 in 64 runs).
+    await rpc(s, `${key.slice(0, -1)}${key.endsWith('A') ? 'B' : 'A'}`, 'initialize').expect(401);
     await rpc(s, 'mcp.nonsense', 'initialize').expect(401);
   });
 
