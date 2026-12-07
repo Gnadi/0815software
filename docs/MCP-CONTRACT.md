@@ -2,8 +2,10 @@
 
 *How AI assistants — Claude, ChatGPT, Microsoft Copilot through Copilot
 Studio — reach a module. Decided December 2026; plan and research in
-[`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md). Phase M1 is built: personal
-keys and reading tools in MOD-03, 04, 10, 11, 12 and 13.*
+[`MCP-SERVER-PLAN.md`](./MCP-SERVER-PLAN.md). Built: personal keys and
+reading tools in MOD-03, 04, 05, 06, 08, 10, 11, 12, 13, 14 and 17. MOD-09
+signs in its own users and has no levels; it gets an endpoint of its own
+later (plan, M3).*
 
 ## The stance
 

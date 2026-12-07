@@ -100,7 +100,20 @@ function booleanFromEnv(name: string, raw: string | undefined, fallback: boolean
 }
 
 /** Every module slug an action may start with — a connector never takes one of these names. */
-export const MODULE_SLUGS = ['inventory-management', 'invoice-billing', 'crm-lite', 'time-tracking', 'support-tickets', 'offers', 'ai-agents'] as const;
+export const MODULE_SLUGS = [
+  'inventory-management',
+  'invoice-billing',
+  'employee-directory',
+  'procurement-tracker',
+  'reporting-suite',
+  'crm-lite',
+  'time-tracking',
+  'support-tickets',
+  'offers',
+  'subsidies-funds',
+  'orders-delivery',
+  'ai-agents',
+] as const;
 
 /**
  * Named literally, one line each: the registry drift test reads a module's
@@ -114,6 +127,11 @@ function moduleLinks(env: NodeJS.ProcessEnv): { slug: string; label: string; url
     { slug: 'time-tracking', label: 'Zeiterfassung', raw: env.TIME_URL, name: 'TIME_URL' },
     { slug: 'support-tickets', label: 'Support', raw: env.SUPPORT_URL, name: 'SUPPORT_URL' },
     { slug: 'offers', label: 'Angebote', raw: env.OFFERS_URL, name: 'OFFERS_URL' },
+    { slug: 'employee-directory', label: 'Mitarbeiter', raw: env.DIRECTORY_URL, name: 'DIRECTORY_URL' },
+    { slug: 'procurement-tracker', label: 'Einkauf', raw: env.PROCUREMENT_URL, name: 'PROCUREMENT_URL' },
+    { slug: 'reporting-suite', label: 'Berichte', raw: env.REPORTING_URL, name: 'REPORTING_URL' },
+    { slug: 'subsidies-funds', label: 'Förderungen', raw: env.SUBSIDIES_URL, name: 'SUBSIDIES_URL' },
+    { slug: 'orders-delivery', label: 'Aufträge', raw: env.ORDERS_URL, name: 'ORDERS_URL' },
   ];
   return all
     .filter((m) => m.raw !== undefined && m.raw.trim() !== '')

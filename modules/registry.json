@@ -465,7 +465,8 @@
           "BUSINESS_TIMEZONE",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -521,7 +522,8 @@
           "BUSINESS_TIMEZONE",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -627,7 +629,8 @@
           "SHELL_ORIGIN",
           "SOURCE_VIEWS_ONLY",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -984,7 +987,8 @@
           "BUSINESS_TIMEZONE",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -1318,7 +1322,8 @@
           "SELLER_VAT_ID",
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
-          "SESSION_REVALIDATE_GRACE_SECONDS"
+          "SESSION_REVALIDATE_GRACE_SECONDS",
+          "MCP_ALLOWED"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -1389,6 +1394,26 @@
           {
             "id": "mod-13-offers",
             "urlEnv": "OFFERS_URL"
+          },
+          {
+            "id": "mod-05-employee-directory",
+            "urlEnv": "DIRECTORY_URL"
+          },
+          {
+            "id": "mod-06-procurement-tracker",
+            "urlEnv": "PROCUREMENT_URL"
+          },
+          {
+            "id": "mod-08-reporting-suite",
+            "urlEnv": "REPORTING_URL"
+          },
+          {
+            "id": "mod-14-subsidies-funds",
+            "urlEnv": "SUBSIDIES_URL"
+          },
+          {
+            "id": "mod-17-orders-delivery",
+            "urlEnv": "ORDERS_URL"
           }
         ]
       },

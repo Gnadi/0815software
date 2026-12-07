@@ -12,6 +12,7 @@ import { RfqDetailView } from './components/RfqDetail';
 import { RfqEditor } from './components/RfqEditor';
 import { RfqsView } from './components/RfqsView';
 import { SuppliersView } from './components/SuppliersView';
+import { AiApps } from './components/AiApps';
 
 export type View =
   | { name: 'rfqs' }
@@ -22,7 +23,8 @@ export type View =
   | { name: 'po-editor'; id: number | null }
   | { name: 'suppliers' }
   | { name: 'export' }
-  | { name: 'matching' };
+  | { name: 'matching' }
+  | { name: 'ai' };
 
 const NAV: { view: View; label: string }[] = [
   { view: { name: 'rfqs' }, label: 'RFQs' },
@@ -30,6 +32,7 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'suppliers' }, label: 'Suppliers' },
   { view: { name: 'export' }, label: 'ERP Export' },
   { view: { name: 'matching' }, label: 'Matching' },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 export function App() {
@@ -107,6 +110,7 @@ export function App() {
           </div>
         </aside>
         <main className="main">
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
           {view.name === 'rfqs' && (
             <RfqsView
               onOpen={(id) => setView({ name: 'rfq', id })}

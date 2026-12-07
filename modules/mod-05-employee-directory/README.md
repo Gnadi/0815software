@@ -285,6 +285,22 @@ exactly the kind 0815software does:
   offboarded flag is stored; self-service changes are logged by field
   and person (never values), HR's own edits to the directory are not.
 
+## MCP tools
+
+AI assistants reach this module through `/mcp` (docs/MCP-CONTRACT.md) with
+the signed-in person's own level. Every tool is an existing route.
+
+| Tool | Route | Level | Does |
+| --- | --- | --- | --- |
+| `people_find` | `GET /api/employees` | `view` | Search the directory by name, e-mail or job title |
+| `people_get` | `GET /api/employees/:id` | `view` | One person: work contact, manager chain, direct reports |
+| `people_orgchart` | `GET /api/orgchart` | `view` | The reporting lines of current staff as a tree |
+
+Not offered: private data (`/api/employees/:id/private`), profile requests,
+the onboarding checklist, and every write. A directory answer travels further
+than the screen does, so only what the directory already shows everyone goes
+out.
+
 ## License
 
 MIT © 0815software — see [LICENSE](LICENSE).

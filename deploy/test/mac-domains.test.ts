@@ -87,7 +87,7 @@ describe('every HMAC a module computes has a domain of its own', () => {
     const domains = (id: string) => macsIn(join(root, 'modules', id)).map((m) => m.domain).sort();
     expect(domains('mod-03-inventory-management')).toEqual(['handoff', 'mcp-key', 'session']);
     expect(domains('mod-07-storefront')).toEqual(['cart', 'order', 'session']);
-    expect(domains('mod-08-reporting-suite')).toEqual(['embed', 'handoff', 'session']);
+    expect(domains('mod-08-reporting-suite')).toEqual(['embed', 'handoff', 'mcp-key', 'session']);
     expect(domains('mod-09-document-management')).toEqual(['session', 'share-grant']);
     expect(domains('mod-12-support-tickets')).toEqual(['handoff', 'mcp-key', 'session', 'ticket']);
     expect(domains('mod-13-offers')).toEqual(['handoff', 'mcp-key', 'offer', 'session']);

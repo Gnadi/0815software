@@ -9,6 +9,7 @@ import { OnboardingView } from './components/OnboardingView';
 import { OrgChartView } from './components/OrgChartView';
 import { MyProfileView } from './components/MyProfileView';
 import { ProfileRequestsView } from './components/ProfileRequestsView';
+import { AiApps } from './components/AiApps';
 
 export type View =
   | { name: 'directory' }
@@ -17,7 +18,8 @@ export type View =
   | { name: 'departments' }
   | { name: 'onboarding' }
   | { name: 'profile' }
-  | { name: 'requests' };
+  | { name: 'requests' }
+  | { name: 'ai' };
 
 /** `level`: the nav item shows from that level on — the server refuses below it anyway. */
 const NAV: { view: View; label: string; level?: AccessLevel }[] = [
@@ -27,6 +29,7 @@ const NAV: { view: View; label: string; level?: AccessLevel }[] = [
   { view: { name: 'departments' }, label: 'Departments' },
   { view: { name: 'onboarding' }, label: 'Onboarding' },
   { view: { name: 'requests' }, label: 'Change Requests', level: 'edit' },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 const RANK: Record<AccessLevel, number> = { view: 0, edit: 1, manage: 2 };
 
@@ -115,6 +118,7 @@ export function App() {
           {view.name === 'departments' && <DepartmentsView onAuthLost={onAuthLost} />}
           {view.name === 'onboarding' && <OnboardingView onOpen={openEmployee} onAuthLost={onAuthLost} />}
           {view.name === 'profile' && <MyProfileView onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
           {view.name === 'requests' && <ProfileRequestsView ownEmployeeId={ownEmployeeId} onOpen={openEmployee} onAuthLost={onAuthLost} />}
         </main>
       </div>

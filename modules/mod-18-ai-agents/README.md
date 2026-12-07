@@ -167,7 +167,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `AGENT_MAX_PARALLEL_RUNS` | `2` | runs at once; the rest wait queued |
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
 | `NOTIFICATION_URL` | — | PS-03: tell people about failed runs and new reports |
-| `INVENTORY_URL` · `INVOICING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
+| `INVENTORY_URL` · `INVOICING_URL` · `DIRECTORY_URL` · `PROCUREMENT_URL` · `REPORTING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` · `SUBSIDIES_URL` · `ORDERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
 | `MCP_PUBLIC_URL` | — | the stack's one MCP address as AI apps reach it (`…/mcp/stack`); PS-01 must list the same value in `OAUTH_RESOURCES`. Unset → `/mcp/stack` answers 404 |
 | `IDENTITY_PUBLIC_URL` | `IDENTITY_URL` | PS-01 as a browser reaches it: where an AI app sends people to sign in |
 | `INTEGRATION_URL` | — | PS-05, the connector gateway: Microsoft 365 and approved MCP servers as actions (`PLATFORM_SERVICE_TOKEN` granted `connectors`). PS-05 must list this module's origin in `GATEWAY_RETURN_ORIGINS`. Unset → modules only |

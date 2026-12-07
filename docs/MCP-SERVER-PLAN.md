@@ -4,7 +4,10 @@ Status: **Phase M1 umgesetzt** (MOD-03, 04, 10, 11, 12, 13; Vertrag in
 [`MCP-CONTRACT.md`](./MCP-CONTRACT.md)); von **M2** stehen die eine Adresse
 in MOD-18 (`/mcp/stack` mit `whats_waiting`, `search`, `customer_overview`,
 „Meine KI-Apps“, erlaubte KI-Apps) und OAuth 2.1 in PS-01 (PKCE, CIMD,
-Zustimmung, Audience); offen sind die Lesewerkzeuge der übrigen Module und M3–M4 — **Fassung 2.** Stand 07.12.2026. Gehört zu
+Zustimmung, Audience) und die Lesewerkzeuge der übrigen Module mit Ebenen
+(MOD-05, 06, 08, 14, 17 — je ein Abschnitt „MCP tools“ im README; MOD-18
+reicht sie als Aktionen weiter). Offen: MOD-09 (eigene Anmeldung, ohne
+Ebenen — Endpunkt mit eigenem Schlüssel in M3) und M3–M4 — **Fassung 2.** Stand 07.12.2026. Gehört zu
 [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort Phase A). Seit Fassung 2:
 die **eine Adresse für den ganzen Stack stellt MOD-18 „KI-Agenten“
 bereit**, nicht MOD-15; eingeschaltet wird **in der Oberfläche**.
@@ -208,11 +211,11 @@ README-Abschnitt und `mcp-tools.ts`, damit beides nicht auseinanderläuft
 | **MOD-12** Support | `support_find_tickets`, `support_get_ticket` (Verlauf, externe Nachrichten markiert) | `support_add_internal_note` (nur interner Kommentar) | Antwort an Kunden, Status/Priorität/Zuweisung (Phase 2 prüfen) |
 | **MOD-11** Zeit & Abwesenheit | `time_my_week`, `time_find_projects`, `leave_my_balance`, `leave_team_calendar` | `time_book_entry` (`POST /api/entries`, eigene Zeit), `time_timer_start` / `_stop`, `leave_request` (`POST /api/leave/requests` — läuft in die normale Genehmigung) | Woche abgeben, genehmigen, Spesen |
 | **MOD-03** Lager | `stock_check` (Artikel → Bestand je Lager), `stock_low` (unter Mindestbestand), `stock_movements` | — | Buchungen, Umlagerungen |
-| **MOD-06** Beschaffung | `purchasing_find`, `purchasing_get` (Status, Freigaben) | `purchasing_draft_request` (`POST /api/pos`, Entwurf) | einreichen, freigeben, bestellen |
-| **MOD-17** Aufträge | `orders_find`, `orders_get` (Lieferstatus, Lieferscheine) | — | anlegen, stornieren, Lager reservieren |
-| **MOD-05** Mitarbeiter | `people_find` (Name, Rolle, Abteilung, Kontakt), `people_orgchart` | — | private Daten, Onboarding |
-| **MOD-14** Förderungen | `funding_deadlines` (Fristen und offene Nachweise) | — | Übergänge |
-| **MOD-08** Berichte | `reports_list`, `reports_run` (mit Parametern, Ergebnis gekürzt) | — | Berichte anlegen |
+| **MOD-06** Beschaffung | `purchasing_find`, `purchasing_get` (Status, Freigaben, Wareneingang) ✓ | `purchasing_draft_request` (`POST /api/pos`, Entwurf) | einreichen, freigeben, bestellen |
+| **MOD-17** Aufträge | `orders_find`, `orders_get` (Lieferstatus, Lieferscheine, Reservierung) ✓ | — | anlegen, liefern, stornieren, an Rechnung übergeben |
+| **MOD-05** Mitarbeiter | `people_find` (Name, Rolle, Abteilung, Dienstkontakt), `people_get` (Vorgesetztenkette, direkte Berichte), `people_orgchart` ✓ | — | private Daten, Änderungsanträge, Onboarding |
+| **MOD-14** Förderungen | `funding_deadlines` (Fristen und offene Nachweise), `funding_find`, `funding_get` (Tranchen, Auflagen) ✓ | — | Übergänge, Beträge, Tranchen, Nachweise abhaken |
+| **MOD-08** Berichte | `reports_list`, `reports_run` (gespeicherte Berichte mit Parametern, höchstens 200 Zeilen) ✓ | — | freies SQL (`/api/preview`), Berichte anlegen, Exporte |
 | **MOD-09** Dokumente | `documents_search`, `documents_read_text` | — | teilen, löschen, Aufbewahrung |
 | **MOD-18** KI-Agenten | `agents_list`, `agents_last_result` | `agents_run_now` (eigene Ausführung) | einrichten, veröffentlichen |
 

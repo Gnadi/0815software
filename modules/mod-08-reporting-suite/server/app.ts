@@ -253,9 +253,17 @@ export interface AppOptions {
   loginMode?: LoginMode;
   /** The clock relative parameter dates are resolved against (tests inject one). */
   now?: () => number;
+  /** MCP_ALLOWED (server/mcp.ts). Default true: the admin decides in the screen. */
+  mcpAllowed?: boolean;
 }
 
-export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now }: AppOptions): express.Express {
+// AI assistants over MCP (server/mcp.ts); the tools are this module's own.
+import { mountMcp } from './mcp.js';
+import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
+import { accessPolicy as mcpPolicy } from './access.js';
+import { COOKIE_NAME as MCP_COOKIE } from './auth.js';
+
+export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now, mcpAllowed = true }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -500,6 +508,9 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
+  // screen routes under /api/mcp sit behind the gate above.
+  mountMcp(app, { db, sessions, cookieName: MCP_COOKIE, policy: mcpPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
 
   app.post('/api/logout', (_req, res) => {
     endSession(sessions, res);

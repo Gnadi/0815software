@@ -164,8 +164,10 @@ Where the admin switches a module's MCP server on
 for the **model provider of the assistant the person connected** (Microsoft,
 Anthropic, OpenAI…) — the customer's decision, made with the switch; the
 confirmation says so. Tools return only what their list needs: no private
-employee data, no bank details of people, no public link tokens. Kept in the
-module itself:
+employee data, no bank details of people, no public link tokens. MOD-05's
+tools carry what its directory shows every signed-in colleague — name, work
+e-mail and phone, job title, department, manager — never `/private`, profile
+requests or onboarding. Kept in the module itself:
 
 | Table | What | How long |
 | --- | --- | --- |
