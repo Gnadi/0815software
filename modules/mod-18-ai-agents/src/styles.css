@@ -932,3 +932,34 @@ select.field__input {
   width: 24px;
   height: 24px;
 }
+.chat {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  max-width: 720px;
+}
+.chat__msg {
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  max-width: 85%;
+}
+.chat__msg--user {
+  justify-self: end;
+  background: rgba(0, 0, 0, 0.06);
+}
+.chat__msg--assistant {
+  justify-self: start;
+  border: 1px solid var(--line, #ccc);
+}
+.chat__input {
+  flex: 1;
+  font-size: 16px;
+}
+.draft {
+  border: 1px solid var(--line, #ccc);
+  padding: 12px;
+  display: grid;
+  gap: 6px;
+  max-width: 720px;
+  margin-bottom: 12px;
+}

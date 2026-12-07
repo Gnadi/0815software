@@ -4,7 +4,7 @@ import { Can, useCan } from '../access';
 import { api } from '../api';
 import { cents, describeSchedule, Head, makeGuard, StatusBadge, when } from './common';
 
-type Open = (to: { name: 'form'; agent: Agent | null } | { name: 'run'; id: number } | { name: 'report'; id: number }) => void;
+type Open = (to: { name: 'interview' } | { name: 'form'; agent: Agent | null } | { name: 'run'; id: number } | { name: 'report'; id: number }) => void;
 
 /**
  * "Meine Agenten": what runs for me — my executions, with schedule, next and
@@ -36,7 +36,7 @@ export function MyAgentsView({ open, onAuthLost }: { me: string; open: Open; onA
     <section>
       <Head eyebrow="MEINE AGENTEN" title="Meine Agenten">
         <Can level="edit">
-          <button className="btn btn--primary" onClick={() => open({ name: 'form', agent: null })}>
+          <button className="btn btn--primary" onClick={() => open({ name: 'interview' })}>
             NEUER AGENT
           </button>
         </Can>

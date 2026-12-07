@@ -64,6 +64,16 @@ export const api = {
   /** Who is signed in, and what they may do (`view` / `edit` / `manage`). */
   me: () => request<Me>('/api/me'),
 
+  interview: (messages: { role: 'user' | 'assistant'; content: string }[]) =>
+    request<{
+      reply: string;
+      done: boolean;
+      draft: { title: string; goal: string; instructions: string; tools: string[]; default_schedule: Schedule; run_budget_cents: number | null };
+      notes: string[];
+      next_runs: string[];
+      model: { id: number; label: string };
+      first_agent: boolean;
+    }>('/api/interview', send('POST', { messages })),
   actions: () =>
     request<{ available: boolean; actions: { name: string; module: string; module_label: string; title: string; description: string }[]; problems: string[] }>('/api/actions'),
   models: () => request<{ models: ModelChoice[]; demo: boolean }>('/api/models'),

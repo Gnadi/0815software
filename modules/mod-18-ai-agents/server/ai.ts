@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { AiClient, type ModelChatInput, type ModelChatResult } from '@0815software/platform-clients';
 import type { ModelChoice } from '../shared/types.js';
+import { demoInterview } from './demo-interview.js';
 
 /**
  * Where agents get their model: PS-04, where the admin approved the company's
@@ -52,6 +53,11 @@ export const demoGateway: ModelGateway = {
   async chat(input) {
     if (input.model_id !== DEMO_MODEL_ID) throw new ModelError('No AI platform is configured — only the demo model is available');
     const last = input.messages[input.messages.length - 1];
+    if (input.response_schema) {
+      // The interview (server/interview.ts): a fixed script.
+      const json = demoInterview(input.messages);
+      return { id: 0, model_id: DEMO_MODEL_ID, provider: 'mock', model: 'demo', text: JSON.stringify(json), json, tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 0, completion_tokens: 0 }, cost_microcents: 0 };
+    }
     const goal = input.messages.find((m) => m.role === 'user')?.content ?? '';
     const usage = { prompt_tokens: Math.ceil(JSON.stringify(input.messages).length / 4), completion_tokens: 40 };
     if (input.tools?.length && last?.role === 'user') {

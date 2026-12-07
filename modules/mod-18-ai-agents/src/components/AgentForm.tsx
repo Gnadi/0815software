@@ -9,19 +9,34 @@ import { Head } from './common';
  * change makes a new version; people who use a published agent keep theirs
  * until they take the new one.
  */
-export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; onDone: (saved: boolean) => void; onAuthLost: () => void }) {
+/** What the interview proposed: it only fills the form, the person saves it. */
+export type Draft = Pick<AgentDefinition, 'title' | 'goal' | 'instructions' | 'tools' | 'run_budget_cents' | 'default_schedule'>;
+
+export function AgentForm({
+  agent,
+  draft,
+  onDone,
+  onAuthLost,
+}: {
+  agent: Agent | null;
+  draft?: Draft | null;
+  /** Saved or not; with the trial run's id when the person asked for one. */
+  onDone: (result: { saved: boolean; trialRunId?: number }) => void;
+  onAuthLost: () => void;
+}) {
+  const start = agent ?? draft ?? null;
   const [models, setModels] = useState<ModelChoice[]>([]);
   const [demo, setDemo] = useState(false);
-  const [title, setTitle] = useState(agent?.title ?? '');
-  const [goal, setGoal] = useState(agent?.goal ?? '');
-  const [instructions, setInstructions] = useState(agent?.instructions ?? '');
+  const [title, setTitle] = useState(start?.title ?? '');
+  const [goal, setGoal] = useState(start?.goal ?? '');
+  const [instructions, setInstructions] = useState(start?.instructions ?? '');
   const [modelId, setModelId] = useState<number | null>(agent?.model_id ?? null);
-  const [budget, setBudget] = useState(agent?.run_budget_cents === null || agent === null ? '' : String(agent.run_budget_cents / 100));
-  const initial = agent?.default_schedule ?? { kind: 'manual' };
+  const [budget, setBudget] = useState(start?.run_budget_cents == null ? '' : String(start.run_budget_cents / 100));
+  const initial = start?.default_schedule ?? { kind: 'manual' };
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
   const [cron, setCron] = useState(initial.kind === 'cron' ? initial.cron : 'CRON_TZ=Europe/Vienna 45 7 * * 1-5');
   const [once, setOnce] = useState(initial.kind === 'once' ? initial.at.slice(0, 16) : '');
-  const [tools, setTools] = useState<string[]>(agent?.tools ?? []);
+  const [tools, setTools] = useState<string[]>(start?.tools ?? []);
   const [actions, setActions] = useState<Awaited<ReturnType<typeof api.actions>> | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -45,6 +60,8 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
 
   async function save(event: FormEvent) {
     event.preventDefault();
+    // Which button sent it: state set in its onClick would not be read yet here.
+    const trial = ((event.nativeEvent as SubmitEvent).submitter as HTMLElement | null)?.dataset.trial === 'yes';
     setErrors({});
     setError('');
     const schedule: Schedule = kind === 'manual' ? { kind } : kind === 'once' ? { kind, at: once ? new Date(once).toISOString() : '' } : { kind, cron };
@@ -58,9 +75,14 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
       default_schedule: schedule,
     };
     try {
-      if (agent) await api.updateAgent(agent.id, def);
-      else await api.createAgent(def);
-      onDone(true);
+      if (agent) {
+        await api.updateAgent(agent.id, def);
+        return onDone({ saved: true });
+      }
+      const { execution } = await api.createAgent(def);
+      // A trial run: once, now, not on the schedule, and nobody is notified — the person is watching.
+      if (trial) return onDone({ saved: true, trialRunId: (await api.runNow(execution.id, true)).run.id });
+      onDone({ saved: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       if (err instanceof ApiError && err.details.length) setErrors(Object.fromEntries(err.details.map((d) => [d.field, d.message])));
@@ -79,10 +101,11 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
 
   return (
     <section>
-      <button className="backlink mono" onClick={() => onDone(false)}>
+      <button className="backlink mono" onClick={() => onDone({ saved: false })}>
         ← ZURÜCK
       </button>
       <Head eyebrow={agent ? `AGENT ${agent.id} · VERSION ${agent.version}` : 'NEUER AGENT'} title={agent ? agent.title : 'Neuer Agent'} />
+      {draft && !agent && <div className="notice">Entwurf aus dem Gespräch. Gespeichert wird erst, was du hier prüfst und bestätigst.</div>}
       {error && <div className="resource__error mono">{error}</div>}
       {demo && <div className="notice">Keine KI-Plattform verbunden: Agenten laufen mit dem Demo-Modell, das ohne KI eine Beispielantwort schreibt.</div>}
       <form className="form" onSubmit={(e) => void save(e)}>
@@ -163,6 +186,11 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
           <button className="btn btn--primary" type="submit" disabled={title.trim() === '' || goal.trim() === '' || modelId === null}>
             {agent ? 'NEUE VERSION SPEICHERN' : 'AGENT ANLEGEN'}
           </button>
+          {!agent && (
+            <button className="btn" type="submit" data-trial="yes" disabled={title.trim() === '' || goal.trim() === '' || modelId === null}>
+              ANLEGEN &amp; PROBELAUF
+            </button>
+          )}
         </div>
       </form>
     </section>

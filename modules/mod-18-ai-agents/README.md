@@ -96,7 +96,14 @@ phase 2), 7 with proposals (phase 3).
    soon as the list is read. *(connectors: "lists what the modules
    offer…", "runs an action…")*
 9. **Nothing is saved that the person did not confirm in the form** — the
-   API stores exactly the checked definition it was sent. Goals that decide
+   API stores exactly the checked definition it was sent. The interview
+   (`server/interview.ts`) only drafts: PS-04 holds the model's answer to a
+   schema, then actions the person is not offered are dropped and a
+   schedule that does not parse becomes "by hand", each with a note; the
+   draft goes into the form, and "Anlegen & Probelauf" saves it privately and
+   runs it once as a trial (not notified). With the demo model the interview
+   is a fixed script. *(interview: "asks what is open… and saves nothing",
+   "holds the model's proposal…")* Goals that decide
    about people at work (applicants, ratings, dismissals) are refused: that is
    high-risk AI under the AI Act. *(api: "refuses a blank goal…")*
 10. **History is append-only** — versions, agent events, run events, steps
@@ -162,6 +169,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | --- | --- | --- |
 | `POST /api/login` · `GET /api/auth-mode` | public | sign in; which credentials apply |
 | `GET /api/me` | view | who is signed in, and their `access` |
+| `POST /api/interview` | edit | one turn of "Neuer Agent" as a conversation: `{messages, model_id?}` → `{reply, done, draft, notes, next_runs, first_agent}`. Proposes the form, saves nothing |
 | `GET /api/actions` | view | the actions the modules offer the caller now (`available: false` without PS-01 or module URLs), and which modules did not answer |
 | `GET /api/models` | view | the models an agent may use (`demo: true` without PS-04) |
 | `GET /api/agents?scope=mine\|catalogue\|all` · `GET /api/agents/:id` | view | own agents; the catalogue; every agent (`manage`) |

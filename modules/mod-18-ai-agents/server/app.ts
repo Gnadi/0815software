@@ -42,6 +42,7 @@ import { cancelRun, createRunner, executionCostThisMonth, getRun, lastRunOf, lis
 import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
 import { demoGateway, type ModelGateway } from './ai.js';
 import type { Connectors } from './connectors.js';
+import { interviewTurn } from './interview.js';
 import { executionRow } from './agents.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
@@ -332,6 +333,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
   const knownActions = async (res: express.Response, input: Record<string, unknown>): Promise<Set<string>> =>
     Array.isArray(input.tools) && input.tools.length > 0 ? new Set((await actionsOf(actorOf(res, auth))).actions.map((a) => a.name)) : new Set();
+
+  // ── The interview: a draft of the form, never a saved agent ──────────
+  app.post('/api/interview', async (req, res) => {
+    const b = body(req);
+    const models = await gateway.models();
+    const model = typeof b.model_id === 'number' ? models.find((m) => m.id === b.model_id) : models[0];
+    if (!model) fail([{ field: 'model_id', message: 'must be one of the approved models' }]);
+    const person = actorOf(res, auth);
+    const firstAgent = listAgents(db, person, accessOf(res), 'mine').length === 0;
+    const answer = await interviewTurn({ gateway, modelId: model!.id, person, messages: b.messages, actions: (await actionsOf(person)).actions, firstAgent });
+    res.json({ ...answer, model: { id: model!.id, label: model!.label }, first_agent: firstAgent });
+  });
 
   // ── Agents ───────────────────────────────────────────────────────────
   // Nothing here checks a level: `requireAuth` held the request against

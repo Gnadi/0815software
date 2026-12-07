@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Agent, Me } from '../shared/types';
 import { AccessProvider } from './access';
 import { api, ApiError } from './api';
-import { AgentForm } from './components/AgentForm';
+import { AgentForm, type Draft } from './components/AgentForm';
+import { InterviewView } from './components/InterviewView';
 import { CatalogueView, MyAgentsView } from './components/AgentsView';
 import { AiApps } from './components/AiApps';
 import { Login } from './components/Login';
@@ -15,7 +16,8 @@ type View =
   | { name: 'runs' }
   | { name: 'reports' }
   | { name: 'ai' }
-  | { name: 'form'; agent: Agent | null }
+  | { name: 'interview' }
+  | { name: 'form'; agent: Agent | null; draft?: Draft | null }
   | { name: 'run'; id: number }
   | { name: 'report'; id: number };
 
@@ -62,7 +64,7 @@ export function App() {
   if (loggedOut) return <Login onSuccess={() => void load()} />;
   if (!me) return <div className="boot mono">LOADING…</div>;
 
-  const section = view.name === 'form' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name;
+  const section = view.name === 'form' || view.name === 'interview' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name;
 
   return (
     <AccessProvider level={me.access}>
@@ -91,7 +93,17 @@ export function App() {
         <main className="main">
           {view.name === 'mine' && <MyAgentsView me={me.username} open={setView} onAuthLost={onAuthLost} />}
           {view.name === 'catalogue' && <CatalogueView me={me.username} onUsed={() => setView({ name: 'mine' })} onAuthLost={onAuthLost} />}
-          {view.name === 'form' && <AgentForm agent={view.agent} onDone={() => setView({ name: 'mine' })} onAuthLost={onAuthLost} />}
+          {view.name === 'interview' && (
+            <InterviewView onDraft={(draft) => setView({ name: 'form', agent: null, draft })} onSkip={() => setView({ name: 'form', agent: null })} onAuthLost={onAuthLost} />
+          )}
+          {view.name === 'form' && (
+            <AgentForm
+              agent={view.agent}
+              draft={view.draft}
+              onDone={(r) => setView(r.trialRunId ? { name: 'run', id: r.trialRunId } : { name: 'mine' })}
+              onAuthLost={onAuthLost}
+            />
+          )}
           {view.name === 'runs' && <RunsView open={(id) => setView({ name: 'run', id })} onAuthLost={onAuthLost} />}
           {view.name === 'run' && (
             <RunDetailView key={view.id} id={view.id} back={() => setView({ name: 'runs' })} openReport={(id) => setView({ name: 'report', id })} onAuthLost={onAuthLost} />
