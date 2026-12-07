@@ -20,7 +20,8 @@ greifen über **Konnektoren** auf die 0815-Module und auf **Microsoft 365**
 zu. Eingerichtet wird ein Agent in einem **Interview** mit einem
 Einrichtungs-Agenten.
 
-- **Konnektoren** sind unternehmensweit und **immer freigabepflichtig**.
+- **Konnektoren** sind unternehmensweit und **immer freigabepflichtig** —
+  freigeben darf **nur der Admin** (Stufe `manage` in MOD-18).
 - **Agenten** gibt es unternehmensweit (veröffentlicht) und privat; wer
   einen privaten Agenten hat, entscheidet selbst, ob er ihn veröffentlicht.
 
@@ -129,7 +130,7 @@ MOD-08 berichtet. Die KI-Funktionen in anderen Modulen bleiben dort.
 
 | Art | Wofür | Aktionen kommen aus | Umsetzung |
 | --- | --- | --- | --- |
-| **0815-Module** (eingebaut) | MOD-01 … MOD-17 | die Werkzeuge des **0815-MCP-Servers** — dieselben, die Claude oder Copilot des Kunden sehen | MOD-18 ist ein MCP-Client wie jeder andere, angemeldet per Delegation (§ 8); keine Freigabe nötig, die Rechte setzt das Modul selbst durch |
+| **0815-Module** (eingebaut) | MOD-01 … MOD-17 | die Werkzeuge des **0815-MCP-Servers** — dieselben, die Claude oder Copilot des Kunden sehen | MOD-18 ist ein MCP-Client wie jeder andere, angemeldet per Delegation (§ 8); freigegeben, indem **der Admin** den MCP-Server und je Modul einschaltet (MCP-SERVER-PLAN § 7); die Rechte setzt das Modul selbst durch |
 | **Microsoft 365** | Mail, Kalender, Dateien, Teams, Personen | Vorlage mit geprüfter Aktionsauswahl | **Work IQ** (MCP, offiziell) oder **Graph** (PS-05 `microsoft`, OAuth) — je nach Lizenzlage des Kunden, beide vorbereitet |
 | **Allgemeiner MCP-Server** | alles, was der Kunde selbst mitbringt: Business Central, Google Workspace, HubSpot, ein gekaufter BMD- oder SAP-MCP-Server, das S/4-Gateway der Integration Suite | `tools/list` des Servers, vom Admin einzeln ausgewählt | MCP-Client in PS-05, Spezifikation **2026-07-28**, Streamable HTTP, OAuth 2.1 |
 | **Web** (Phase 3) | Recherche im offenen Web ohne Browser | `web_search` (anbieterneutral, zuerst Brave), `web_read` | PS-05, Egress-Prüfung, Liste erlaubter Websites — [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) § 4 Stufe 1 |
@@ -178,12 +179,18 @@ Ablauf, angelehnt an ChatGPT Enterprise und Claude Enterprise (Recherche §5):
 
 ```
 Anfrage ──► Entwurf ──► Test ──► Freigabe ──► aktiv
- (jede/r,     (manage:    (manage:   (Freigebende/r,   │
-  auch aus    Adresse,    Testaufruf  ≠ wer eingerichtet │ Änderung am Server erkannt
-  Interview)  Anmeldung,  je Aktion)  hat, s. § 15)      ▼
+ (`edit`,     (Admin:     (Admin:    (nur Admin)       │
+  auch aus    Adresse,    Testaufruf                   │ Änderung am Server erkannt
+  Interview)  Anmeldung,  je Aktion)                   ▼
               Aktionen)                            gesperrt ──► neue Version ──► Freigabe
 ```
 
+- **Freigeben darf nur der Admin** (Entscheidung Fachseite): wer in MOD-18
+  `manage` hat — vergeben über PS-01, im Einzelbetrieb der lokale Admin.
+  Alle anderen können einen Konnektor nur **anfragen**. Das gilt für jede
+  Freigabe: neue Konnektoren, neue Versionen, Website-Listen von Web und
+  Browser, Firmenzugänge. Es lässt sich nicht an `edit` delegieren und
+  nicht abschalten.
 - **Versionen**: jede Freigabe gilt für genau eine Version — Adresse,
   Anmeldeart, ausgewählte Aktionen, je Aktion Name, Beschreibung, Schema,
   `read`/`write`, Personendaten ja/nein. Die Version wird **gehasht und
@@ -192,7 +199,7 @@ Anfrage ──► Entwurf ──► Test ──► Freigabe ──► aktiv
   aktiven Version passieren. Liefert ein MCP-Server bei `tools/list` eine
   abweichende Definition, wird die Aktion **gesperrt**, der Konnektor
   „Änderung wartet auf Prüfung“, und die Prüfung zeigt den Unterschied.
-- **Beschreibung für das Modell**: die freigebende Person sieht den Text,
+- **Beschreibung für das Modell**: der Admin sieht bei der Freigabe den Text,
   den das Modell lesen wird, und kann ihn kürzen oder ersetzen. Gesendet
   wird nur der freigegebene Text (Schutz gegen Tool Poisoning).
 - **Einstufung**: eine Aktion darf nur strenger eingestuft werden, als das
@@ -388,6 +395,8 @@ Agenten wiederfindet.
 9. Kein Agent wird gespeichert, den die Person nicht im Formular bestätigt hat.
 10. Lauf-, Freigabe- und Schritthistorie nur anhängend.
 11. Fehlendes Modell → Lauf `failed` mit Grund, nie Mock.
+12. Konnektoren freigeben, sperren, Versionen und Website-Listen ändern
+    verlangt `manage` — mit `edit` oder `view` → 403; anfragen geht mit `edit`.
 
 ### Registry-Eintrag (Entwurf)
 
@@ -489,6 +498,7 @@ Regel 7 verlangt mehr.
 | Zuhause für KI | **MOD-18** ist der Ort für Agenten, ihre Berichte, die MCP-Adresse des Stacks und später den Browser. |
 | Browser | Gewünscht: ein Browser, den der Agent bedient und den man live sieht — eingeordnet in `AI-AGENTS-BROWSER.md`, als letzte Stufe. |
 | Konnektoren | Unternehmensweit, Freigabe Pflicht. |
+| Wer gibt frei | **Nur der Admin** (`manage`) — bei Konnektoren und beim MCP-Server; alle anderen fragen an. Keine Vier-Augen-Regel. |
 | Agenten | Unternehmensweit veröffentlicht und privat; die Person entscheidet über die Veröffentlichung. |
 | Ohne PS-04 | Nur Mock-Modell (als Demo gekennzeichnet). |
 | MCP-Adresse | Liegt in MOD-18, nicht in MOD-15; eingeschaltet in der Oberfläche, Notbremse `MCP_ALLOWED=false` (MCP-SERVER-PLAN § 13). |
@@ -503,11 +513,7 @@ Regel 7 verlangt mehr.
 
 1. **M365-Lizenz**: Hat der erste Kunde Copilot-Lizenzen? Davon hängt ab, ob
    Work IQ oder Graph der Hauptweg wird (vorbereitet werden beide).
-2. **Wer gibt Konnektoren frei?** Empfehlung: jemand mit `manage`, aber
-   **nicht dieselbe Person, die ihn eingerichtet hat**, sobald er
-   schreibende Aktionen enthält (vier Augen). Bei sehr kleinen Firmen mit
-   nur einer Admin-Person abschaltbar.
-3. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
+2. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
    eine Einstellung „Veröffentlichen braucht Freigabe“ geben (Microsoft
    macht es so), standardmäßig aus?
 

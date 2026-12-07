@@ -291,7 +291,7 @@ jeden Montag eine Anmeldung brauchen.
 
 - Manche Websites verbieten automatisierte Nutzung in ihren Bedingungen
   oder sperren Browser in Rechenzentren — dann hilft auch eine Anmeldung
-  nicht. Das prüft der Kunde je Website bei der Freigabe.
+  nicht. Das prüft der Admin je Website bei der Freigabe.
 - Der Passwortmanager der Person füllt im Agenten-Browser nichts aus (es ist
   nicht ihr Browser); Einfügen aus der Zwischenablage geht.
 
@@ -353,8 +353,8 @@ Freigabe von PS-13.
 
 ### Regeln (im Gateway, nicht im Prompt)
 
-1. **Browser ist ein Konnektor** und braucht eine Freigabe mit **Liste
-   erlaubter Websites**. Navigation außerhalb wird abgelehnt.
+1. **Browser ist ein Konnektor** und braucht eine Freigabe **durch den
+   Admin** mit **Liste erlaubter Websites**; nur er ändert die Liste. Navigation außerhalb wird abgelehnt.
 2. **Der Agent kennt keine Passwörter echter Konten** und kann nicht in
    Passwort- oder Einmalcode-Felder tippen. Angemeldet wird durch einen
    Menschen per Übernahme, nur auf freigegebenen Websites (§ 4b). Einzige

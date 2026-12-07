@@ -239,12 +239,14 @@ eine rechtlich wirksame Handlung ist (Rechnung ausstellen, Angebot senden).
 
 | Stufe | Wie | Für |
 | --- | --- | --- |
-| **M1: persönlicher Zugangsschlüssel** | Die Person erzeugt in „Meine KI-Apps“ einen Schlüssel (einmal angezeigt, als SHA-256 gespeichert, Ablaufdatum, nur `view` oder `view`+`edit`, jederzeit widerrufbar), eigene HMAC-Domäne `mcp-key.` | Claude, Copilot Studio; auch ein einzelnes Modul ohne PS-01 |
+| **M1: persönlicher Zugangsschlüssel** | Nur wenn der Admin Schlüssel erlaubt hat: die Person erzeugt in „Meine KI-Apps“ einen Schlüssel (einmal angezeigt, als SHA-256 gespeichert, Ablaufdatum, nur `view` oder `view`+`edit`, jederzeit widerrufbar), eigene HMAC-Domäne `mcp-key.` | Claude, Copilot Studio; auch ein einzelnes Modul ohne PS-01 |
 | **M2: OAuth 2.1 über PS-01** | PS-01 wird Autorisierungsserver: Authorization Code mit PKCE, Client-ID per **CIMD**, Zustimmungsseite (welche App, welche Module, lesen oder auch schreiben), Tokens mit Audience = MCP-Adresse des Stacks; der Endpunkt veröffentlicht Protected Resource Metadata (RFC 9728) | ChatGPT, Claude, Copilot (alle) |
 | **Delegation** (AI-AGENTS-PLAN § 8) | dieselbe Prüfung wie OAuth-Tokens, Audience `mcp` | MOD-18 |
 
-- Der Admin legt fest, **welche KI-Apps** sich verbinden dürfen (Liste von
-  Client-IDs, z. B. nur Claude und Copilot).
+- **Nur der Admin** legt fest, **welche KI-Apps** sich verbinden dürfen
+  (Liste von Client-IDs, z. B. nur Claude und Copilot). Eine App, die nicht
+  auf der Liste steht, wird schon vor der Zustimmungsseite abgewiesen; die
+  Zustimmung der Person ersetzt keine Freigabe.
 - „Meine KI-Apps“ zeigt jeder Person ihre verbundenen Apps mit letzter
   Nutzung und „Trennen“; `manage` sieht alle.
 - Wer das Unternehmen verlässt, verliert alle Verbindungen mit dem PS-01-Konto.
@@ -252,7 +254,10 @@ eine rechtlich wirksame Handlung ist (Rechnung ausstellen, Angebot senden).
 ## 7. Einstellungen für `manage`
 
 Eingeschaltet wird **in der Oberfläche** (Entscheidung Fachseite: einfacher
-für KMU ohne IT). Damit das nicht unbemerkt passiert: nur `manage`, mit
+für KMU ohne IT). **Freigeben darf nur der Admin** (`manage` in MOD-18 bzw.
+im einzelnen Modul): den Server, die Module, jedes Schreibwerkzeug, die
+erlaubten KI-Apps und ob persönliche Zugangsschlüssel erlaubt sind. Alle
+anderen nutzen nur, was freigegeben ist. Damit das nicht unbemerkt passiert: nur `manage`, mit
 Bestätigungsdialog, der sagt, was nach außen geht; jede Änderung an PS-07
 und als Hinweis an alle mit `manage`. Der **Betreiber** behält eine
 Notbremse: `MCP_ALLOWED=false` in der Konfiguration verbietet das
@@ -264,6 +269,9 @@ Angelehnt an Business Central:
 - Je Modul: angeboten ja/nein.
 - Je Schreibwerkzeug: eingeschaltet ja/nein (Standard aus).
 - Erlaubte KI-Apps.
+- Persönliche Zugangsschlüssel erlaubt ja/nein (Standard aus) — ein
+  Schlüssel funktioniert mit jeder App, umgeht also die Liste erlaubter
+  KI-Apps; deshalb entscheidet das der Admin.
 - Grenzen: Aufrufe je Person und Minute, Antwortgröße.
 - Protokoll: wer, welche App, welches Werkzeug, wann, Dauer, Erfolg —
   ohne Inhalte; Änderungen über PS-07.
@@ -294,6 +302,8 @@ Angelehnt an Business Central:
    weitergereichtes Fremd-Token wird nie angenommen.
 7. Jede Änderung trägt Person und KI-App in Historie und Audit.
 8. Ein `idempotency_key` legt höchstens einen Entwurf an.
+9. Jede Einstellung und Freigabe (Server, Module, Schreibwerkzeuge,
+   KI-Apps, Schlüssel) verlangt `manage` — mit `edit` oder `view` → 403.
 
 ## 10. Tests
 
@@ -339,4 +349,5 @@ Angelehnt an Business Central:
 | Wo liegt die eine Adresse für den Stack? | In **MOD-18 „KI-Agenten“** — nicht in MOD-15, sonst wäre MOD-15 Pflicht. Einzelne Module bleiben über ihren eigenen Endpunkt erreichbar. |
 | Schreibwerkzeuge der ersten Stufe | Liste in § 5 bestätigt; **jedes Werkzeug wird dokumentiert** (Modul-README, `MCP-CONTRACT.md`, Oberfläche). |
 | Einschalten | **In der Oberfläche** durch `manage`, mit Bestätigung und Audit; Notbremse `MCP_ALLOWED=false` für den Betreiber. |
-| Persönliche Zugangsschlüssel | Bleiben auch neben OAuth. |
+| Persönliche Zugangsschlüssel | Bleiben auch neben OAuth — **der Admin schaltet sie ein** (Standard aus). |
+| Wer gibt frei | **Nur der Admin** (`manage`): Server, Module, Schreibwerkzeuge, KI-Apps, Schlüssel. |
