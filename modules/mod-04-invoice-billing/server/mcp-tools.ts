@@ -62,6 +62,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     title: 'Kunden suchen',
     description: 'Search billing customers by name, email or VAT id. Returns id, name, contact data and how many invoices each has.',
     route: 'GET /api/customers',
+    roles: ['search'],
     inputSchema: {
       type: 'object',
       properties: { query: { type: 'string', maxLength: 100, description: 'Part of the name, email or VAT id.' } },
@@ -97,6 +98,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     description:
       'Search outgoing invoices by number or customer name, optionally only one status (draft, sent, paid, cancelled) or only overdue ones. Newest first, with gross and open amount.',
     route: 'GET /api/invoices',
+    roles: ['search', 'customer'],
     inputSchema: {
       type: 'object',
       properties: {

@@ -65,6 +65,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     description:
       'Search support tickets by ref, subject or requester, optionally by status, priority or only unassigned ones. Returns SLA state per ticket (ok, at risk, breached, met).',
     route: 'GET /api/tickets',
+    roles: ['search', 'customer'],
     inputSchema: {
       type: 'object',
       properties: {

@@ -51,6 +51,7 @@ declares it); the screen is a nav entry "AI apps"; the README has a section
   example: { status: 'sent' },            // works against the demo data
   request: (args) => ({ query: { … } }),  // arguments → route request
   result: (data, { origin }) => ({ … }),  // route answer → what the model needs
+  roles: ['search', 'customer'],          // optional: what the stack may ask it
 }
 ```
 
@@ -67,6 +68,11 @@ declares it); the screen is a nav entry "AI apps"; the README has a section
   an assistant never rounds or formats. Text a customer or requester wrote
   is marked `source: "external"`. Credentials a route returns (an offer's
   public token) are never passed on.
+- **Roles** let MOD-18's one address for the stack (§ 6 of the plan) use a
+  tool without knowing the module: `search` — the stack's `search` asks it
+  `{ query }`; `customer` — `customer_overview` asks it a customer's name
+  as `{ query }`. A tool with a role takes `query: string` and reads only;
+  `tools/list` names its roles in `_meta["stack/roles"]`.
 
 ## 3. Keys
 

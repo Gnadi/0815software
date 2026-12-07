@@ -87,6 +87,8 @@ describe('the catalogue', () => {
     expect(catalogueProblems([{ ...base, route: 'DELETE /api/x/:id' }], accessPolicy).join()).toMatch(/must be/);
     expect(catalogueProblems([{ ...base, inputSchema: { type: 'object', required: ['q'] } }], accessPolicy).join()).toMatch(/example/);
     expect(catalogueProblems([base, base], accessPolicy).join()).toMatch(/twice/);
+    // A tool the stack may ask a search term must take one.
+    expect(catalogueProblems([{ ...base, roles: ['search'] }], accessPolicy).join()).toMatch(/query: string/);
     for (const path of ['/api/invoices/1/send', '/api/payments', '/api/users', '/api/stock/export.csv', '/api/mcp/settings']) {
       expect(DENIED_ROUTE.test(path), path).toBe(true);
     }
@@ -212,6 +214,11 @@ describe('the endpoint', () => {
     const reads = MCP_TOOLS.filter((t) => levelOfTool(t, accessPolicy) === 'view');
     expect(tools.map((t) => t.name).sort()).toEqual(reads.map((t) => t.name).sort());
     for (const tool of tools) expect(tool.annotations.readOnlyHint).toBe(true);
+    // What the stack's search and customer overview may ask, as the catalogue says.
+    for (const tool of tools as { name: string; _meta?: Record<string, unknown> }[]) {
+      const roles = MCP_TOOLS.find((t) => t.name === tool.name)!.roles;
+      expect(tool._meta?.['stack/roles']).toEqual(roles && roles.length > 0 ? roles : undefined);
+    }
   });
 
   it('answers every tool with its example, as its outputSchema says', async () => {

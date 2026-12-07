@@ -66,6 +66,16 @@ export interface McpResultContext {
 }
 
 /**
+ * What a tool is good for across the stack (MOD-18's one address): it can be
+ * asked a search term (`search`), or a customer's name (`customer`), as
+ * `{ query, limit? }`. Listed in `_meta["stack/roles"]` so the stack's
+ * `search` and `customer_overview` find it without knowing the module.
+ */
+export type McpToolRole = 'search' | 'customer';
+export const MCP_TOOL_ROLES: readonly McpToolRole[] = ['search', 'customer'];
+export const ROLES_META = 'stack/roles';
+
+/**
  * One tool. The level it needs is NOT declared: it is what `server/access.ts`
  * says about its route, so the tool and the screen can never disagree.
  */
@@ -82,6 +92,8 @@ export interface McpTool {
   outputSchema?: JsonSchema & { type: 'object' };
   /** Arguments that work against the demo data — the copy-in suite calls every tool with them. */
   example: Record<string, unknown>;
+  /** What the stack's cross-module tools may ask it (`McpToolRole`); reading tools only. */
+  roles?: readonly McpToolRole[];
   /** Arguments → route request. Default: a GET sends them as query, anything else as body. */
   request?(args: Record<string, unknown>): McpRouteRequest;
   /** Route answer → structured content: trimmed to what the assistant needs. Default: as is. */
@@ -182,6 +194,11 @@ export function catalogueProblems(tools: readonly McpTool[], policy: (method: st
     }
     if (parsed && DENIED_ROUTE.test(parsed.path)) problems.push(`${tool.name}: ${tool.route} is on the deny list`);
     if (parsed && levelOfTool(tool, policy) === 'manage') problems.push(`${tool.name}: ${tool.route} needs manage — no tool may`);
+    if (tool.roles && tool.roles.length > 0) {
+      if (tool.roles.some((r) => !MCP_TOOL_ROLES.includes(r))) problems.push(`${tool.name}: roles must be ${MCP_TOOL_ROLES.join(' or ')}`);
+      if (tool.inputSchema.properties?.query?.type !== 'string') problems.push(`${tool.name}: a tool with roles takes { query: string }`);
+      if (parsed && levelOfTool(tool, policy) !== 'view') problems.push(`${tool.name}: only reading tools take roles`);
+    }
     const input = validate(tool.inputSchema, tool.example);
     if (input.length > 0) problems.push(`${tool.name}: example does not match inputSchema (${input.join('; ')})`);
   }
@@ -700,6 +717,7 @@ export function mountMcp(app: Express, options: McpOptions): void {
                   description: tool.description,
                   inputSchema: tool.inputSchema,
                   ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
+                  ...(tool.roles && tool.roles.length > 0 ? { _meta: { [ROLES_META]: tool.roles } } : {}),
                   annotations: { title: tool.title, readOnlyHint: readOnly, destructiveHint: false, idempotentHint: readOnly, openWorldHint: false },
                 };
               }),

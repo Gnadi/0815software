@@ -95,6 +95,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     },
     outputSchema: STOCK_LIST,
     example: { query: 'a' },
+    roles: ['search'],
     request: (args) => ({ query: { search: args.query as string | undefined, ...pageQuery(args) } }),
     result: (data, { origin }) => stockList(data, origin),
   },

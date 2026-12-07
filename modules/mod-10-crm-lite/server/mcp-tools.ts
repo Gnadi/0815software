@@ -86,6 +86,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     title: 'Firmen suchen',
     description: 'Search companies by name or domain, with how many contacts and deals each has.',
     route: 'GET /api/companies',
+    roles: ['search', 'customer'],
     inputSchema: {
       type: 'object',
       properties: { query: { type: 'string', maxLength: 100, description: 'Part of the name or domain.' }, ...PAGE_PROPERTIES },
@@ -118,6 +119,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     title: 'Kontakte suchen',
     description: 'Search contacts by name, email or phone, optionally only those of one company. Returns their company, title and open follow-ups.',
     route: 'GET /api/contacts',
+    roles: ['search'],
     inputSchema: {
       type: 'object',
       properties: {
@@ -165,6 +167,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     title: 'Deals suchen',
     description: 'Search deals by title or company, optionally only one pipeline stage (by its key). Returns stage, probability, value and expected value.',
     route: 'GET /api/deals',
+    roles: ['search', 'customer'],
     inputSchema: {
       type: 'object',
       properties: {

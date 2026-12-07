@@ -59,6 +59,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
     title: 'Angebote suchen',
     description: 'Search offers by number, title or customer name, optionally only one status. Newest first, with validity and totals.',
     route: 'GET /api/offers',
+    roles: ['search', 'customer'],
     inputSchema: {
       type: 'object',
       properties: {
