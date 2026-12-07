@@ -24,6 +24,11 @@ export const MODULE_SLUG = '{{SLUG}}';
 export const ACCESS_RULES: readonly AccessRule[] = [
   // Signing out is never refused, whatever the level.
   { method: 'POST', path: '/api/logout', access: 'view' },
+  // Nor is signing yourself out everywhere (auth.ts: sessionRoutes). Seeing
+  // who is signed in, and ending someone else's sessions, is for managers.
+  { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
+  { method: 'GET', path: '/api/sessions', access: 'manage' },
+  { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
   // Archiving takes an item out of everyone's list; the example of a `manage` action.
   { method: 'POST', path: '/api/items/:id/archive', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): own keys for everyone, switching on for the admin.
