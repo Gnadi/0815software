@@ -36,6 +36,25 @@ import {
   type OAuthConfig,
 } from './oauth.js';
 import type { FieldError, WebhookEvent } from '../shared/types.js';
+import {
+  approve,
+  beginConnect,
+  call as gatewayCall,
+  catalogue,
+  clientDocument,
+  configureConnector,
+  connectorEvents,
+  disconnect,
+  discover,
+  finishConnect,
+  listCalls,
+  listConnectors,
+  loadConnector,
+  mapConnector,
+  requestConnector,
+  withdrawConnector,
+  type GatewayDeps,
+} from './gateway.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -62,6 +81,8 @@ export interface AppOptions {
   mailTransport?: MailTransport;
   /** Timeouts and size limits for mailbox fetches (MAIL_* env vars). */
   mailLimits?: ImapLimits;
+  /** Origins a connector sign-in may return the browser to (GATEWAY_RETURN_ORIGINS). */
+  gatewayReturnOrigins?: readonly string[];
 }
 
 function idParam(req: Request): number | null {
@@ -93,6 +114,15 @@ export function createApp(opts: AppOptions): express.Express {
   };
   const oauth: OAuthConfig = opts.oauth ?? {};
   const selfBaseUrl = opts.selfBaseUrl ?? 'http://localhost:4005';
+
+  const gateway: GatewayDeps = {
+    db,
+    key: encryptionKey,
+    fetch: fetchImpl,
+    now,
+    selfBaseUrl,
+    returnOrigins: opts.gatewayReturnOrigins ?? [],
+  };
 
   const app = express();
   if (opts.hardening) {
@@ -243,11 +273,25 @@ export function createApp(opts: AppOptions): express.Express {
   // `/api/tick` with one granted `tick`. Creating, revoking and proxying stay
   // an administrator's. On a machine route, a presented token decides the
   // request: a wrong one is refused, not retried as an admin.
+  // The connector gateway's two public routes: the client document remote
+  // sign-in servers fetch to learn who we are (CIMD), and the address they
+  // send the browser back to. The callback trusts nothing but its single-use
+  // state, and only ever redirects to an allowed origin.
+  app.get('/oauth/client.json', (_req, res) => {
+    res.set('cache-control', 'public, max-age=3600').json(clientDocument(selfBaseUrl));
+  });
+  app.get('/oauth/callback', async (req, res) => {
+    res.redirect(303, await finishConnect(gateway, req.query as Record<string, unknown>));
+  });
+
   const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
   const machineScope = (req: Request): string | null => {
     if (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) return 'mail';
     if (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap') return 'mail';
     if (req.method === 'POST' && req.path === '/tick') return 'tick';
+    // The module that runs agents (MOD-18) — it decides who may request and
+    // who may approve, and names the person on every write.
+    if (req.path.startsWith('/gateway/')) return 'connectors';
     return null;
   };
   app.use('/api', (req, res, next) => {
@@ -477,6 +521,98 @@ export function createApp(opts: AppOptions): express.Express {
   app.post('/api/tick', (_req, res) => {
     const ran = runSyncJobs(db, undefined, now());
     res.json({ ran });
+  });
+
+  // ── Connector gateway (server/gateway.ts) ──────────────────────────
+  const actorOf = (b: Record<string, unknown>): string => {
+    // A machine caller must name the person; an administrator's session is the admin.
+    if (typeof b.actor === 'string' && b.actor.trim() !== '') return b.actor.trim().toLowerCase().slice(0, 320);
+    return 'admin';
+  };
+  const personOf = (raw: unknown, field = 'person'): string => {
+    // The caller's name for the person: an email at PS-01, the local admin's name standalone.
+    if (typeof raw !== 'string' || !/^\S{1,320}$/.test(raw.trim())) fail(422, 'Validation failed', [{ field, message: 'must name the person' }]);
+    return (raw as string).trim().toLowerCase();
+  };
+  app.get('/api/gateway/connectors', (_req, res) => {
+    res.json({ connectors: listConnectors(db, now()) });
+  });
+  app.post('/api/gateway/connectors', (req, res) => {
+    const b = body(req);
+    const row = requestConnector(db, { name: reqText(b, 'name', 120), kind: reqText(b, 'kind', 20), template: b.template, reason: b.reason, actor: actorOf(b) }, now());
+    res.status(201).json({ connector: mapConnector(db, row, now()) });
+  });
+  app.get('/api/gateway/connectors/:id', (req, res) => {
+    const id = idParam(req) ?? fail(404, 'Connector not found');
+    res.json({ connector: mapConnector(db, loadConnector(db, id), now()), events: connectorEvents(db, id) });
+  });
+  app.put('/api/gateway/connectors/:id/settings', (req, res) => {
+    const b = body(req);
+    const row = configureConnector(gateway, idParam(req) ?? fail(404, 'Connector not found'), b, actorOf(b));
+    res.json({ connector: mapConnector(db, row, now()) });
+  });
+  app.post('/api/gateway/connectors/:id/discover', async (req, res) => {
+    const b = body(req);
+    const actor = actorOf(b);
+    const offered = await discover(gateway, idParam(req) ?? fail(404, 'Connector not found'), b.person === undefined ? actor : personOf(b.person), actor);
+    res.json({ offered });
+  });
+  app.post('/api/gateway/connectors/:id/test', async (req, res) => {
+    const b = body(req);
+    const actor = actorOf(b);
+    const out = await gatewayCall(gateway, {
+      connector_id: idParam(req) ?? fail(404, 'Connector not found'),
+      action: reqText(b, 'action', 60),
+      arguments: b.arguments ?? {},
+      person: b.person === undefined ? actor : personOf(b.person),
+      test: true,
+    });
+    res.json(out);
+  });
+  app.post('/api/gateway/connectors/:id/approve', (req, res) => {
+    const b = body(req);
+    const row = approve(gateway, idParam(req) ?? fail(404, 'Connector not found'), b.actions, actorOf(b));
+    res.json({ connector: mapConnector(db, row, now()) });
+  });
+  app.post('/api/gateway/connectors/:id/withdraw', (req, res) => {
+    const b = body(req);
+    const reason = typeof b.reason === 'string' ? b.reason.slice(0, 500) : '';
+    const row = withdrawConnector(db, idParam(req) ?? fail(404, 'Connector not found'), actorOf(b), reason, now());
+    res.json({ connector: mapConnector(db, row, now()) });
+  });
+  app.post('/api/gateway/connectors/:id/connect', async (req, res) => {
+    const b = body(req);
+    res.json(await beginConnect(gateway, idParam(req) ?? fail(404, 'Connector not found'), personOf(b.person), b.return_to));
+  });
+  app.delete('/api/gateway/connectors/:id/accounts/:person', (req, res) => {
+    const id = idParam(req) ?? fail(404, 'Connector not found');
+    loadConnector(db, id);
+    const removed = disconnect(db, id, personOf(req.params.person), actorOf({ actor: req.query.actor }), now());
+    if (!removed) fail(404, 'No account connected');
+    res.status(204).end();
+  });
+  app.get('/api/gateway/catalogue', (req, res) => {
+    const person = typeof req.query.person === 'string' && req.query.person !== '' ? personOf(req.query.person) : null;
+    res.json({ actions: catalogue(gateway, person) });
+  });
+  app.post('/api/gateway/call', async (req, res) => {
+    const b = body(req);
+    const connectorId = Number(b.connector_id);
+    if (!Number.isInteger(connectorId) || connectorId < 1) fail(422, 'Validation failed', [{ field: 'connector_id', message: 'is required' }]);
+    const out = await gatewayCall(gateway, {
+      connector_id: connectorId,
+      action: reqText(b, 'action', 60),
+      arguments: b.arguments ?? {},
+      person: personOf(b.person),
+      run_id: typeof b.run_id === 'string' ? b.run_id.slice(0, 100) : null,
+    });
+    res.json(out);
+  });
+  app.get('/api/gateway/calls', (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const { limit, offset } = pageParams(q);
+    const connectorId = typeof q.connector_id === 'string' && /^\d+$/.test(q.connector_id) ? Number(q.connector_id) : null;
+    res.json({ ...listCalls(db, { connector_id: connectorId, person: typeof q.person === 'string' ? q.person : null, run_id: typeof q.run_id === 'string' ? q.run_id : null }, limit, offset), limit, offset });
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

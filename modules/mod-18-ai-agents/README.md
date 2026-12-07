@@ -131,7 +131,13 @@ person signs in as themselves and gets the level PS-01 grants them here:
 | --- | --- | --- |
 | `module:ai-agents:view` | `view` | use agents from the catalogue: own schedule, runs, reports, sharing |
 | `module:ai-agents:edit` | `edit` | also create, change and publish agents of their own |
-| `module:ai-agents:manage` or `platform:admin` | `manage` | also withdraw a published agent, pause anyone's, see every agent, delete any report (without reading it), switch the MCP server on |
+| `module:ai-agents:manage` or `platform:admin` | `manage` | also withdraw a published agent, pause anyone's, see every agent, delete any report (without reading it), switch the MCP server on, **set up, approve and withdraw connectors** |
+
+Approving connectors (new ones, new versions, company sign-ins) is **only**
+`manage`'s — a decision of the business side, fixed in
+`server/connector-admin.ts: CONNECTOR_ACCESS_RULES`, not configurable and not
+delegable to `edit`. Anyone with `edit` may request a connector; anyone with
+`view` connects their own account to an approved one.
 
 Reads need `view`, any other method needs `edit`, and
 [`server/access.ts`](./server/access.ts) names the exceptions (using an agent,
@@ -164,6 +170,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `INVENTORY_URL` · `INVOICING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
 | `MCP_PUBLIC_URL` | — | the stack's one MCP address as AI apps reach it (`…/mcp/stack`); PS-01 must list the same value in `OAUTH_RESOURCES`. Unset → `/mcp/stack` answers 404 |
 | `IDENTITY_PUBLIC_URL` | `IDENTITY_URL` | PS-01 as a browser reaches it: where an AI app sends people to sign in |
+| `INTEGRATION_URL` | — | PS-05, the connector gateway: Microsoft 365 and approved MCP servers as actions (`PLATFORM_SERVICE_TOKEN` granted `connectors`). PS-05 must list this module's origin in `GATEWAY_RETURN_ORIGINS`. Unset → modules only |
 
 ## API
 
@@ -189,6 +196,11 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `PUT /api/stack/settings` | manage | `{modules?: [slug] \| null, apps?: [{client_id, name}]}` — which modules are offered, which AI apps may connect |
 | `GET /api/stack/connections` · `/all` | view · manage | "Meine KI-Apps": the caller's connected apps; everyone's (`manage`) |
 | `POST /api/stack/connections/:id/disconnect` | view | "Trennen": your own connection, or anyone's with `manage` (`server/stack.ts: mayDisconnect`) |
+| `GET /api/connectors` | view | connectors: the whole set-up for `manage`; for everyone else what each offers and whether their own account is connected (`available: false` without PS-05) |
+| `POST /api/connectors` | edit | request one `{name, kind: mcp\|m365_graph, template?: workiq, reason}` — never credentials |
+| `GET /api/connectors/:id` · `PUT …/settings` · `POST …/discover` · `…/test` · `…/approve` · `…/withdraw` | manage | set up, read the offer, try a reading action, approve one version `{actions: [{name, access, description, reviewed_read?}]}`, withdraw — passed to PS-05 with the caller as actor, and to PS-07 |
+| `GET /api/connectors/calls` · `DELETE /api/connectors/:id/accounts/:person` | manage | the call log (no content); remove someone's account |
+| `POST /api/connectors/:id/connect` · `DELETE /api/connectors/:id/account` | view | sign in with your own account (`{return_to}` → `authorize_url`); remove it |
 | `POST /mcp/stack` | OAuth (PS-01) | the stack's one MCP address — see below |
 | `GET /.well-known/oauth-protected-resource/mcp/stack` | public | RFC 9728 metadata: this address and PS-01 as its authorization server |
 | `GET /api/inbox` | machine token | failed runs and newer versions waiting for one person |
@@ -245,6 +257,20 @@ arguments or answer. Everyone sees and ends their own connections under
 **Meine KI-Apps**; the admin sees and ends anyone's.
 Pinned in `test/stack.test.ts`; PS-01's half in its `test/authorization.test.ts`.
 
+## Connectors outside the stack — `server/external.ts`, `server/connector-admin.ts`
+
+With `INTEGRATION_URL`, PS-05's connector gateway adds actions next to the
+modules': Microsoft 365 (`m365.mail_search`, `m365.calendar_list`,
+`m365.files_search` …, through Graph or Work IQ — same names, a run takes the
+one the person can use) and any remote MCP server the admin approved
+(`<name>.<tool>`). What reaches the model is only what `manage` approved,
+the text included; PS-05 pins that version and refuses a call the moment a
+server changes a tool, marking the connector "Änderung wartet auf Prüfung".
+A run calls with its **person**: their own Microsoft account, signed in once
+on "Konnektoren" — a published agent never borrows its author's. A module's
+slug always wins over a connector's name. Tested end to end against a real
+PS-05 (`test/external.test.ts`).
+
 ## Why a module of its own
 
 PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindungen, aber nicht, wer was freigegeben hat und welche Agenten was dürfen. Agenten, die Personen gehören, Freigaben, Zeitpläne, Läufe und Berichte gehören keinem bestehenden Modul; MOD-11s Aufgaben sind die To-dos einer Person, keine Läufe auf einem Modell. MOD-08 berichtet über Daten, es führt keine Aufträge aus.
@@ -261,9 +287,15 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
   Client ID Metadata Documents (Copilot Studio's manual OAuth) use those.
 - **Customers by name, not yet by PS-11 id.** `customer_overview` asks the
   modules for the name; matching on the master record follows with PS-11.
-- **No actions without PS-01.** The 0815 modules are reached only through a
-  delegation, so a standalone install has the demo model and no actions.
-  Microsoft 365 and websites follow (PS-05, plan phases 2–4).
+- **No module actions without PS-01.** The 0815 modules are reached only
+  through a delegation, so a standalone install has no module actions —
+  connectors through PS-05 still work, for the local admin. Websites follow
+  (plan phases 3–4).
+- **No writing connector actions yet.** An approved writing action (e.g.
+  `m365.mail_draft`) is not offered to agents and PS-05 refuses to call it
+  until proposals exist (phase 3).
+- **No connector of our own making for BMD, SAP or DATEV.** A customer's own
+  MCP server for those is approved like any other.
 - **No model keys here.** Models, their prices and budgets live in PS-04,
   approved by the admin; MOD-18 only names an approved model by id.
 - **No HTML in reports.** A report is shown as text: it was written by a model
@@ -276,7 +308,7 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
 Every integration is opt-in and best-effort: unset, the module runs
 standalone with no outbound calls. PS-01 Identity for sign-in, access levels
 and the check before each run; PS-04 AI Platform for the approved models
-(`chat`); PS-03 Notifications for failed runs and new reports; PS-07 Audit Log
+(`chat`); PS-05 Integration Hub for connectors (`connectors`); PS-03 Notifications for failed runs and new reports; PS-07 Audit Log
 for agents created, changed, published, withdrawn and reports shared or
 deleted.
 

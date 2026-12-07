@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { runMigrations, type Migration } from './migrations.js';
+import { gatewaySchema } from './gateway.js';
 
 /**
  * Ordered schema migrations. 001 is the v1 baseline — idempotent
@@ -97,6 +98,14 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS idx_webhook_replay_expiry ON webhook_replay(expires_at);
       `);
+    },
+  },
+  {
+    id: 4,
+    name: 'connector-gateway',
+    // Connectors an agent may use, pinned per approved version (server/gateway.ts).
+    up(db) {
+      db.exec(gatewaySchema);
     },
   },
 ];

@@ -84,6 +84,71 @@ against the RFCs' own examples (`test/mime.test.ts`); the IMAP client
 (`test/mailbox.test.ts`). It does not render HTML, verify signatures or
 decrypt: a signed message's signature is one more attachment.
 
+## Connector gateway (`/api/gateway`, `server/gateway.ts`)
+
+The one place an AI agent (MOD-18) reaches anything outside the stack
+([`docs/AI-AGENTS-PLAN.md`](../../docs/AI-AGENTS-PLAN.md) § 6, § 10). A connector
+is **requested** (anyone the module lets), **set up** (address, sign-in),
+**read** (`discover`: the remote server's `tools/list`, or the built-in Graph
+pack), **tried** (`test`, reading only) and **approved** as one **version**:
+the actions picked, per action the text the model reads (the admin may
+shorten or replace it), its schema and whether it reads or writes. The
+version is canonical JSON, hashed and append-only. Who may approve is the
+calling module's decision — MOD-18 lets only `manage` — and PS-05 records the
+person it names on every event.
+
+Enforced here, on every call, not only in the module:
+
+- **Only approved actions pass**, with the approved text: a description
+  nobody approved never reaches a model (tool poisoning).
+- **Drift lock.** Before each call the remote tool is listed again and its
+  hash (name, description, schema, read-only hint) compared with the
+  approved one. A difference blocks the call, marks the connector
+  `changed` and records a `blocked` event until a new version is approved.
+  The Graph pack is held to the same hash, so an update of this service that
+  changes an approved action locks it too.
+- **Classification only gets stricter**: a tool the server does not mark
+  `readOnlyHint` is offered as `write` and counts as `read` only with an
+  explicit `reviewed_read`. **Writing actions are refused** until proposals
+  exist (phase 3): no run writes straight to a third-party system.
+- **Sign-in per person** (OAuth 2.1, PKCE S256): Protected Resource Metadata
+  (RFC 9728), the authorization server's metadata with its `issuer` checked,
+  `resource` (RFC 8707), `iss` on the answer (RFC 9207). Client id: a
+  registered app if one is entered (Entra always), else this service's
+  **Client ID Metadata Document** at `GET /oauth/client.json`. Tokens are
+  encrypted at rest and refreshed shortly before they run out; a refused
+  refresh fails the run with the reason. A **company sign-in** (a static
+  token) names the people who may use it, checked on every call.
+- A **daily call limit** per connector, and a **call log** — who, which
+  run, which action, how long, how big; never the content.
+- Every outbound request passes the egress guard: a server inside the
+  company network needs `EGRESS_ALLOW_HOSTS`.
+
+**Microsoft 365** two ways, with the same action names (`m365.mail_search`,
+`mail_read`, `calendar_list`, `files_search`, `file_read`, `people_search`,
+`teams_chats`; `mail_draft` writes — a draft, never sent): kind `m365_graph`
+runs the pack in `server/m365.ts` against Graph v1.0 through the customer's
+Entra app, asking only for the scopes of the approved actions; template
+`workiq` maps each action onto a tool of Microsoft's Work IQ MCP server
+(`fetch`, `call_function`, `retrieve`, `fetch_blob`). The mapping is data:
+Work IQ is in preview, and the admin's `discover` shows a mapped tool the
+server does not offer, which then cannot be approved.
+
+| Route | |
+| --- | --- |
+| `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
+| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`. Changing address or sign-in of an approved connector marks it `changed`. |
+| `POST /api/gateway/connectors/:id/discover` · `/test` | Read the offer `{ actor, person? }`; try one offered reading action `{ action, arguments, person? }` (logged, not counted). |
+| `POST /api/gateway/connectors/:id/approve` · `/withdraw` | Pin a new version `{ actions: [{ name, access?, description?, reviewed_read? }], actor }`; withdraw `{ reason, actor }` — effective at once. |
+| `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |
+| `GET /oauth/client.json` · `GET /oauth/callback` | Public: the client document; the sign-in's return, which redirects to `return_to` with `connected=1` or `error=…`. |
+| `GET /api/gateway/catalogue?person=` | The approved actions as `<prefix>.<name>` with the approved text and schema, and whether this person can use them now (`ready`, `reason`). |
+| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id? }` → `{ result, text, bytes, version }`. 409 not approved / changed / withdrawn / write / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
+| `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
+
+All `/api/gateway` routes take an admin session or a machine token granted
+**`connectors`**.
+
 ## Stack
 
 | Layer   | Choice                                      |

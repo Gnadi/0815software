@@ -8,8 +8,16 @@ Versionen, Zeitpläne mit Zeitzone, Läufe mit Schritten und Kosten, Budget,
 Berichte mit Ablage und Teilen, MCP-Werkzeuge), die Delegation über PS-01
 die 0815-Module als Aktionen (lesend, über deren MCP-Server) und das
 Interview mit Probelauf, die MCP-Sammeladresse `/mcp/stack` mit OAuth über
-PS-01 und „Meine KI-Apps“. Damit ist Phase 1 gebaut; es folgt Phase 2
-(PS-05 und Microsoft 365). Grundlage ist die Recherche
+PS-01 und „Meine KI-Apps“. Damit ist Phase 1 gebaut. Von Phase 2 steht das
+Konnektor-Gateway in PS-05 (MCP-Client 2026-07-28 mit OAuth 2.1, PRM, CIMD,
+`iss`-Prüfung; Versionen mit Hash, Drift-Sperre bei jedem Aufruf, Anmeldung
+pro Person und Firmenzugang, Tageslimit, Aufrufprotokoll) und Microsoft 365
+über **Graph** (Aktionspaket) und **Work IQ** (Vorlage) mit gleichen
+Aktionsnamen; MOD-18 bietet freigegebene Aktionen in Formular und Läufen an
+und hat den Bildschirm „Konnektoren“ (anfragen: alle; einrichten, freigeben,
+zurückziehen: nur `manage`). Offen für Phase 2: der Test gegen einen echten
+M365-Tenant (bisher nur nachgestellte Antworten, s. § 13) und die
+Lese-Werkzeuge der übrigen Module. Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
 der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut
@@ -308,8 +316,9 @@ Antwort (`response_schema`), kein Mock-Rückfall bei benanntem Modell.
    verschlüsselt) neben dem Firmenzugang.
 4. **Microsoft 365**: Vorlage für Work IQ (MCP) und Aktionspaket über den
    vorhandenen Anbieter `microsoft` (Graph), mit gemeinsamen Aktionsnamen.
-5. **Maschinen-Aufrufer mit Scope je Konnektor** (`connector:<id>`); heute
-   darf nur der Admin den Proxy nutzen.
+5. **Maschinen-Aufrufer** mit Scope `connectors` (gebaut: nur MOD-18 hat
+   ihn); welche Aktion wer nutzen darf, entscheidet die freigegebene Fassung
+   pro Konnektor. Der allgemeine Proxy bleibt dem Admin vorbehalten.
 6. **Egress** wie heute: private Adressen nur über `EGRESS_ALLOW_HOSTS` —
    für einen MCP-Server im Firmennetz trägt die IT ihn dort ein.
 7. **Aufrufprotokoll**: wer, für welchen Lauf, welche Aktion, Dauer,

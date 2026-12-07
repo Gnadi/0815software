@@ -1,0 +1,140 @@
+import type { GatewayAction, GatewayCallResult, IntegrationClient, ToolSpec } from '@0815software/platform-clients';
+import type { CatalogueEntry, Connectors } from './connectors.js';
+import type { RunContext } from './runs.js';
+
+/**
+ * Connectors outside the stack as an agent's actions (docs/AI-AGENTS-PLAN.md
+ * § 5, § 6): Microsoft 365, any approved remote MCP server — whatever the
+ * admin approved in PS-05's gateway. PS-05 pins each approved version and
+ * checks it on every call; this module only offers what PS-05 lists as
+ * approved, with the text that was approved, and calls through it with the
+ * run's person, never with a key of its own.
+ *
+ * An action is named `<prefix>.<action>` like a module's (`m365.mail_search`).
+ * Microsoft 365 through Graph and through Work IQ share their names: when
+ * both are approved, a run takes the one the person can use, Graph first if
+ * both — the agent does not change when the admin switches.
+ */
+
+/** The part of the PS-05 client this needs — the tests answer it themselves. */
+export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'>;
+
+export interface External {
+  catalogue(person: string): Promise<{ actions: (CatalogueEntry & { ready: boolean; reason: string | null })[]; problems: string[] }>;
+  tools(run: RunContext, names: readonly string[]): Promise<ToolSpec[]>;
+  call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string }>;
+}
+
+/** The connector a name resolves to for a person: one they can use, Graph before Work IQ, then the oldest. */
+function pick(actions: GatewayAction[]): Map<string, GatewayAction> {
+  const chosen = new Map<string, GatewayAction>();
+  const rank = (a: GatewayAction) => (a.ready ? 0 : 2) + (a.kind === 'm365_graph' ? 0 : 1);
+  for (const a of [...actions].sort((x, y) => rank(x) - rank(y) || x.connector_id - y.connector_id)) {
+    if (!chosen.has(a.action)) chosen.set(a.action, a);
+  }
+  return chosen;
+}
+
+export function createExternal(api: GatewayApi): External {
+  // What tools() settled for a run: the connector behind each name. A call
+  // never resolves a name anew — the run uses what it was offered.
+  const settled = new Map<number, Map<string, GatewayAction>>();
+
+  return {
+    async catalogue(person) {
+      let actions: GatewayAction[];
+      try {
+        actions = (await api.gatewayCatalogue(person)).actions;
+      } catch (err) {
+        return { actions: [], problems: [`The connector gateway (PS-05) did not answer: ${(err as Error).message}`] };
+      }
+      return {
+        actions: [...pick(actions).values()]
+          // Writing actions wait for proposals (phase 3): not offered to an agent yet.
+          .filter((a) => a.access === 'read')
+          .map((a) => ({
+            name: a.action,
+            module: `connector:${a.connector_id}`,
+            module_label: a.connector,
+            title: a.title,
+            description: a.description,
+            ready: a.ready,
+            reason: a.reason,
+          })),
+        problems: [],
+      };
+    },
+
+    async tools(run, names) {
+      if (names.length === 0) return [];
+      let actions: GatewayAction[];
+      try {
+        actions = (await api.gatewayCatalogue(run.person)).actions;
+      } catch {
+        // Left out: the runner tells the model, and the report says so.
+        return [];
+      }
+      const usable = new Map([...pick(actions)].filter(([name, a]) => names.includes(name) && a.ready && a.access === 'read'));
+      settled.set(run.runId, usable);
+      // Only recent runs are remembered; a run's calls follow its tools() within minutes.
+      if (settled.size > 200) settled.delete(settled.keys().next().value!);
+      return [...usable.values()].map((a) => ({
+        name: a.action,
+        // Only the approved text, marked as coming from outside.
+        description: `${a.connector}: ${a.description}`,
+        input_schema: a.input_schema,
+      }));
+    },
+
+    async call(run, name, args) {
+      const action = settled.get(run.runId)?.get(name);
+      if (!action) throw new Error(`The action ${name} is not available in this run`);
+      const result: GatewayCallResult = await api.callAction({
+        connector_id: action.connector_id,
+        action: action.name,
+        arguments: args,
+        person: run.person,
+        run_id: `mod-18:run-${run.runId}`,
+      });
+      return { output: result.text };
+    },
+  };
+}
+
+/**
+ * The 0815 modules and the connectors as one host for runs and the form.
+ * A module owns its slug: a connector whose prefix is a module's slug is
+ * left out, so `crm-lite.find` always runs in the CRM.
+ */
+export function combineHosts(modules: Connectors | null, external: External | null, moduleSlugs: readonly string[]): Connectors | null {
+  if (!external) return modules;
+  const slugs = new Set(moduleSlugs);
+  const prefix = (name: string) => name.slice(0, name.indexOf('.'));
+  const isModule = (name: string) => slugs.has(prefix(name));
+  return {
+    async catalogue(person) {
+      const [own, ext] = await Promise.all([modules ? modules.catalogue(person) : { actions: [], problems: [] }, external.catalogue(person)]);
+      const clash = ext.actions.filter((a) => isModule(a.name));
+      return {
+        actions: [...own.actions, ...ext.actions.filter((a) => !isModule(a.name))],
+        problems: [...own.problems, ...ext.problems, ...clash.map((a) => `${a.module_label}: its name ${prefix(a.name)} is a module's — left out`)],
+      };
+    },
+    async tools(run, names) {
+      const own = names.filter(isModule);
+      const other = names.filter((n) => !isModule(n));
+      const [a, b] = await Promise.all([modules && own.length ? modules.tools(run, own) : [], other.length ? external.tools(run, other) : []]);
+      return [...a, ...b];
+    },
+    async call(run, name, args) {
+      if (isModule(name)) {
+        if (!modules) throw new Error(`No module answers ${name}`);
+        return modules.call(run, name, args);
+      }
+      return external.call(run, name, args);
+    },
+    async forget(executionId) {
+      await modules?.forget(executionId);
+    },
+  };
+}

@@ -294,6 +294,17 @@ describe('secrets', () => {
   });
 });
 
+describe('connector gateway', () => {
+  it('gives PS-05 its public address and lets sign-ins return only to the module that drives connectors', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-12-support-tickets', '--all-services'));
+    const env = plan.services.find((s: any) => s.service.id === 'ps-05-integration-hub').env;
+    const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents');
+    expect(env.SELF_BASE_URL).toMatch(/^https:\/\/[^/]+\/integrations$/);
+    expect(env.GATEWAY_RETURN_ORIGINS).toBe(agents.url);
+    expect(env.SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:connectors');
+  });
+});
+
 describe('service callers', () => {
   const callersOf = (plan: any, serviceId: string): string =>
     plan.services.find((s: any) => s.service.id === serviceId).env.SERVICE_CALLERS;

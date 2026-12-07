@@ -1,5 +1,18 @@
 import { BaseClient } from './http.js';
-import type { IntegrationConnection, MailFetchResult, MailboxProbeResult, ProxyInput, SyncJob } from './types.js';
+import type {
+  ConnectorEvent,
+  GatewayAction,
+  GatewayCall,
+  GatewayCallResult,
+  GatewayConnector,
+  IntegrationConnection,
+  MailFetchResult,
+  MailboxProbeResult,
+  ProxyInput,
+  SyncJob,
+} from './types.js';
+
+const enc = (v: string | number) => encodeURIComponent(String(v));
 
 /** Client for PS-05 Integration Hub (default port 4005). */
 export class IntegrationClient extends BaseClient {
@@ -39,5 +52,68 @@ export class IntegrationClient extends BaseClient {
   /** Enqueue a sync job; the worker pulls on the hub's tick. */
   sync(connectionId: number, kind: string): Promise<{ sync_job: SyncJob }> {
     return this.apiPost(`/api/connections/${encodeURIComponent(String(connectionId))}/sync`, { kind });
+  }
+
+  // ── Connector gateway (token granted `connectors`) ─────────────────
+  // The caller decides who may request and who may approve, and names the
+  // person as `actor` on every write: PS-05 records it.
+
+  listConnectors(): Promise<{ connectors: GatewayConnector[] }> {
+    return this.apiGet('/api/gateway/connectors');
+  }
+
+  getConnector(id: number): Promise<{ connector: GatewayConnector; events: ConnectorEvent[] }> {
+    return this.apiGet(`/api/gateway/connectors/${enc(id)}`);
+  }
+
+  requestConnector(input: { name: string; kind: 'mcp' | 'm365_graph'; template?: 'workiq'; reason?: string; actor: string }): Promise<{ connector: GatewayConnector }> {
+    return this.apiPost('/api/gateway/connectors', input);
+  }
+
+  /** `secret`: a string replaces it, null removes it, absent keeps it. */
+  configureConnector(
+    id: number,
+    input: { url?: string; auth_mode?: 'person' | 'company' | 'none'; tenant?: string | null; client_id?: string | null; secret?: string | null; allowed_people?: string[]; daily_limit?: number; actor: string },
+  ): Promise<{ connector: GatewayConnector }> {
+    return this.apiPut(`/api/gateway/connectors/${enc(id)}/settings`, input);
+  }
+
+  discoverConnector(id: number, input: { actor: string; person?: string }): Promise<{ offered: GatewayConnector['discovered'] }> {
+    return this.apiPost(`/api/gateway/connectors/${enc(id)}/discover`, input);
+  }
+
+  testConnector(id: number, input: { action: string; arguments: Record<string, unknown>; actor: string; person?: string }): Promise<GatewayCallResult> {
+    return this.apiPost(`/api/gateway/connectors/${enc(id)}/test`, input);
+  }
+
+  approveConnector(id: number, input: { actions: { name: string; access?: 'read' | 'write'; description?: string; reviewed_read?: boolean }[]; actor: string }): Promise<{ connector: GatewayConnector }> {
+    return this.apiPost(`/api/gateway/connectors/${enc(id)}/approve`, input);
+  }
+
+  withdrawConnector(id: number, input: { reason: string; actor: string }): Promise<{ connector: GatewayConnector }> {
+    return this.apiPost(`/api/gateway/connectors/${enc(id)}/withdraw`, input);
+  }
+
+  /** Start a person's sign-in: send the browser to `authorize_url`; it comes back to `return_to`. */
+  connectAccount(id: number, input: { person: string; return_to: string }): Promise<{ authorize_url: string }> {
+    return this.apiPost(`/api/gateway/connectors/${enc(id)}/connect`, input);
+  }
+
+  disconnectAccount(id: number, person: string, actor: string): Promise<void> {
+    return this.apiDelete(`/api/gateway/connectors/${enc(id)}/accounts/${enc(person)}?actor=${enc(actor)}`);
+  }
+
+  /** The approved actions; with `person`, whether that person can use each now. */
+  gatewayCatalogue(person?: string): Promise<{ actions: GatewayAction[] }> {
+    return this.apiGet(`/api/gateway/catalogue${person ? `?person=${enc(person)}` : ''}`);
+  }
+
+  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string }): Promise<GatewayCallResult> {
+    return this.apiPost('/api/gateway/call', input);
+  }
+
+  listGatewayCalls(filter: { connector_id?: number; person?: string; run_id?: string; limit?: number; offset?: number } = {}): Promise<{ calls: GatewayCall[]; total: number; limit: number; offset: number }> {
+    const q = new URLSearchParams(Object.entries(filter).filter(([, v]) => v !== undefined).map(([k, v]): [string, string] => [k, String(v)]));
+    return this.apiGet(`/api/gateway/calls${q.size > 0 ? `?${q}` : ''}`);
   }
 }

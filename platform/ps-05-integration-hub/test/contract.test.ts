@@ -89,4 +89,23 @@ describe('IntegrationClient ↔ PS-05 contract', () => {
       await imap.close();
     }
   });
+
+  it('drives the connector gateway as a machine: request, set up, read the Graph pack, approve, catalogue', async () => {
+    const client = new IntegrationClient({ baseUrl, serviceToken: 'test-service' });
+    const { connector } = await client.requestConnector({ name: 'Microsoft 365', kind: 'm365_graph', reason: 'Mails', actor: 'ada@firma.example' });
+    expect(connector).toMatchObject({ status: 'requested', prefix: 'm365', requested_by: 'ada@firma.example' });
+    const set = await client.configureConnector(connector.id, { tenant: 'contoso.onmicrosoft.com', client_id: 'app-1', secret: 's3cret', actor: 'admin@firma.example' });
+    expect(set.connector).toMatchObject({ status: 'draft', has_secret: true, settings: { auth_mode: 'person' } });
+    const { offered } = await client.discoverConnector(connector.id, { actor: 'admin@firma.example' });
+    expect(offered!.find((a) => a.name === 'mail_search')).toMatchObject({ access: 'read' });
+    const approved = await client.approveConnector(connector.id, { actions: [{ name: 'mail_search' }], actor: 'admin@firma.example' });
+    expect(approved.connector.version).toMatchObject({ version: 1, approved_by: 'admin@firma.example' });
+    const { actions } = await client.gatewayCatalogue('ben@firma.example');
+    expect(actions).toEqual([expect.objectContaining({ action: 'm365.mail_search', ready: false, reason: 'Eigenes Konto noch nicht verbunden.' })]);
+    expect((await client.getConnector(connector.id)).events.map((e) => e.type)).toEqual(['requested', 'configured', 'discovered', 'approved']);
+    expect((await client.listConnectors()).connectors).toHaveLength(1);
+    expect(await client.listGatewayCalls({ connector_id: connector.id })).toMatchObject({ calls: [], total: 0 });
+    await expect(client.callAction({ connector_id: connector.id, action: 'mail_search', arguments: { query: 'x' }, person: 'ben@firma.example' })).rejects.toMatchObject({ status: 409 });
+    expect((await client.withdrawConnector(connector.id, { reason: 'Test', actor: 'admin@firma.example' })).connector.status).toBe('withdrawn');
+  });
 });

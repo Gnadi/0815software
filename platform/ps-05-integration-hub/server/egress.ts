@@ -235,6 +235,8 @@ export interface EgressResponse {
   status: number;
   body: Buffer;
   text: () => Promise<string>;
+  /** Response headers by lower-case name: an MCP server's session id and its sign-in hint live there. */
+  headers: { get(name: string): string | null };
 }
 
 export interface EgressRequest {
@@ -337,7 +339,14 @@ export function egressFetch(
           res.on('end', () => {
             const status = res.statusCode ?? 0;
             const all = Buffer.concat(chunks);
-            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8') });
+            const raw = res.headers;
+            const headers = {
+              get: (name: string): string | null => {
+                const value = raw[name.toLowerCase()];
+                return value === undefined ? null : Array.isArray(value) ? value.join(', ') : String(value);
+              },
+            };
+            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8'), headers });
           });
         },
       );

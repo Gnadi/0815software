@@ -42,6 +42,9 @@ import { cancelRun, createRunner, executionCostThisMonth, getRun, lastRunOf, lis
 import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
 import { demoGateway, type ModelGateway } from './ai.js';
 import type { Connectors } from './connectors.js';
+import { combineHosts, type External } from './external.js';
+import { mountConnectorAdmin, type ConnectorApi } from './connector-admin.js';
+import { MODULE_SLUGS } from './config.js';
 import { interviewTurn } from './interview.js';
 import { executionRow } from './agents.js';
 import { inboxHandler } from './inbox.js';
@@ -122,11 +125,17 @@ export interface AppOptions {
   connectors?: Connectors | null;
   /** The background runner; built here from the gateway when not given. */
   runner?: Runner;
+  /** Approved connectors outside the stack (server/external.ts, PS-05); null without INTEGRATION_URL. */
+  external?: External | null;
+  /** PS-05 for the connectors screen (server/connector-admin.ts); null without INTEGRATION_URL. */
+  connectorApi?: ConnectorApi | null;
   /** The stack's one MCP address (server/stack.ts); without it /mcp/stack answers 404. */
   stack?: Omit<StackOptions, 'db' | 'allowed' | 'audit' | 'ownInbox'> | null;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors = null, runner: givenRunner, stack = null }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors: moduleConnectors = null, external = null, connectorApi = null, runner: givenRunner, stack = null }: AppOptions): express.Express {
+  // The 0815 modules and the approved outside connectors, as one set of actions.
+  const connectors = combineHosts(moduleConnectors, external, MODULE_SLUGS);
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -304,6 +313,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
   // The stack's one address (server/stack.ts): its own OAuth check, screen routes behind the gate.
+  mountConnectorAdmin(app, { api: connectorApi, auth, platform });
   mountStack(app, {
     modules: [],
     publicUrl: null,

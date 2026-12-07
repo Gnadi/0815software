@@ -16,7 +16,9 @@ import { MODULE_SLUG } from './access.js';
 import { demoGateway, ps04Gateway } from './ai.js';
 import { createRunner, purgeOldRuns } from './runs.js';
 import { createConnectors } from './connectors.js';
-import { IdentityClient } from '@0815software/platform-clients';
+import { IdentityClient, IntegrationClient } from '@0815software/platform-clients';
+import { combineHosts, createExternal } from './external.js';
+import { MODULE_SLUGS } from './config.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -66,7 +68,10 @@ const connectors =
       })
     : null;
 if (!connectors && config.modules.length > 0) console.warn('[mod-18] module URLs set but no PS-01 (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN) — agents get no actions');
-const runner = createRunner({ db, gateway, check: checkSession, maxParallel: config.maxParallelRuns, tools: connectors ?? undefined });
+// Connectors outside the stack, approved in PS-05 (server/external.ts).
+const integration = config.integrationUrl ? new IntegrationClient({ baseUrl: config.integrationUrl, serviceToken: config.platform.serviceToken, timeoutMs: 60_000 }) : null;
+const external = integration ? createExternal(integration) : null;
+const runner = createRunner({ db, gateway, check: checkSession, maxParallel: config.maxParallelRuns, tools: combineHosts(connectors, external, MODULE_SLUGS) ?? undefined });
 
 // The stack's one MCP address (server/stack.ts): PS-01 vouches for the AI
 // app's token and delegates the person's reading; this module's own tools
@@ -103,7 +108,7 @@ const stack = {
 };
 if (config.mcpPublicUrl && !identityForStack) console.warn('[mod-18] MCP_PUBLIC_URL set but no PS-01 (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN) — the stack address stays off');
 
-const app = createApp({ db, gateway, runner, connectors, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
+const app = createApp({ db, gateway, runner, connectors, external, connectorApi: integration, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
 
 
 // Notifications to people and the clock checks behind them

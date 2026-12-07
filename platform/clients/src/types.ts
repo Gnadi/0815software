@@ -401,3 +401,102 @@ export interface PageInfo {
   limit: number;
   offset: number;
 }
+
+// ── PS-05 connector gateway ─────────────────────────────────────────────
+
+export type ConnectorStatus = 'requested' | 'draft' | 'active' | 'changed' | 'withdrawn';
+export type ConnectorAuthMode = 'person' | 'company' | 'none';
+
+/** One action as a connector offers it, or as an approved version pins it. */
+export interface ConnectorAction {
+  name: string;
+  title: string;
+  /** The text the model reads — for an approved action, the approved text. */
+  description: string;
+  input_schema: Record<string, unknown>;
+  access: 'read' | 'write';
+  personal_data: boolean;
+  remote_tool: string | null;
+  hash: string;
+  /** Work IQ: the mapped tool is not on the server. */
+  missing?: boolean;
+  reviewed_read?: boolean;
+}
+
+export interface GatewayConnector {
+  id: number;
+  name: string;
+  kind: 'mcp' | 'm365_graph';
+  template: 'workiq' | null;
+  /** Actions are named `<prefix>.<name>`; both Microsoft kinds share `m365`. */
+  prefix: string;
+  status: ConnectorStatus;
+  reason: string;
+  requested_by: string;
+  settings: {
+    url?: string;
+    auth_mode: ConnectorAuthMode;
+    tenant?: string;
+    client_id?: string;
+    allowed_people?: string[];
+    daily_limit: number;
+  };
+  has_secret: boolean;
+  discovered: ConnectorAction[] | null;
+  discovered_at: string | null;
+  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { url: string | null; auth_mode: ConnectorAuthMode; actions: ConnectorAction[] } } | null;
+  accounts: { person: string; external_account: string | null; connected_at: string }[];
+  calls_today: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConnectorEvent {
+  type: string;
+  actor: string;
+  meta: Record<string, unknown>;
+  at: string;
+}
+
+/** An approved action as agents see it. */
+export interface GatewayAction {
+  connector_id: number;
+  connector: string;
+  kind: 'mcp' | 'm365_graph';
+  template: 'workiq' | null;
+  version: number;
+  /** `<prefix>.<name>`, e.g. `m365.mail_search`. */
+  action: string;
+  name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  access: 'read' | 'write';
+  personal_data: boolean;
+  auth_mode: ConnectorAuthMode;
+  /** Whether the person asked about can use it now; `reason` says why not. */
+  ready: boolean;
+  reason: string | null;
+}
+
+export interface GatewayCallResult {
+  result: unknown;
+  /** The result as JSON text, at most 100 kB. */
+  text: string;
+  bytes: number;
+  version: number | null;
+}
+
+export interface GatewayCall {
+  id: number;
+  connector_id: number;
+  action: string;
+  person: string;
+  run_id: string | null;
+  test: boolean;
+  ok: boolean;
+  error: string | null;
+  duration_ms: number;
+  bytes: number;
+  at: string;
+}

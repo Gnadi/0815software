@@ -27,6 +27,7 @@ const app = createApp({
   selfBaseUrl: config.selfBaseUrl,
   egress: config.egress,
   mailLimits: config.mailLimits,
+  gatewayReturnOrigins: config.gatewayReturnOrigins,
   hardening: hardeningFromEnv(), logRequests: true,
 });
 

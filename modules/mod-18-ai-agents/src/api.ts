@@ -42,6 +42,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     }
     throw new ApiError(res.status, message, details);
   }
+  // 204: nothing to read (removing an account).
+  if (res.status === 204) return undefined as T;
   return (await res.json()) as T;
 }
 
@@ -109,7 +111,73 @@ export const api = {
     request<unknown>('/api/stack/settings', send('PUT', change)),
   connections: (all = false) => request<{ connections: Connection[] }>(`/api/stack/connections${all ? '/all' : ''}`),
   disconnect: (id: string) => request<{ ok: true }>(`/api/stack/connections/${encodeURIComponent(id)}/disconnect`, send('POST')),
+
+  // Connectors outside the stack (server/connector-admin.ts → PS-05).
+  connectors: () => request<{ available: boolean; manage?: boolean; connectors: (ConnectorFull | ConnectorPublic)[] }>('/api/connectors'),
+  connector: (id: number) => request<{ connector: ConnectorFull; events: { type: string; actor: string; meta: Record<string, unknown>; at: string }[] }>(`/api/connectors/${id}`),
+  requestConnector: (input: { name: string; kind: 'mcp' | 'm365_graph'; template?: 'workiq'; reason: string }) =>
+    request<{ connector: ConnectorFull }>('/api/connectors', send('POST', input)),
+  configureConnector: (id: number, input: Record<string, unknown>) => request<{ connector: ConnectorFull }>(`/api/connectors/${id}/settings`, send('PUT', input)),
+  discoverConnector: (id: number) => request<{ offered: ConnectorAction[] }>(`/api/connectors/${id}/discover`, send('POST', {})),
+  testConnector: (id: number, action: string, args: Record<string, unknown>) =>
+    request<{ text: string; bytes: number }>(`/api/connectors/${id}/test`, send('POST', { action, arguments: args })),
+  approveConnector: (id: number, actions: { name: string; access: 'read' | 'write'; description: string; reviewed_read?: boolean }[]) =>
+    request<{ connector: ConnectorFull }>(`/api/connectors/${id}/approve`, send('POST', { actions })),
+  withdrawConnector: (id: number, reason: string) => request<{ connector: ConnectorFull }>(`/api/connectors/${id}/withdraw`, send('POST', { reason })),
+  connectAccount: (id: number) =>
+    request<{ authorize_url: string }>(`/api/connectors/${id}/connect`, send('POST', { return_to: `${window.location.origin}${window.location.pathname}` })),
+  disconnectAccount: (id: number) => request<void>(`/api/connectors/${id}/account`, send('DELETE')),
+  removeAccount: (id: number, person: string) => request<void>(`/api/connectors/${id}/accounts/${encodeURIComponent(person)}`, send('DELETE')),
 };
+
+export type ConnectorStatus = 'requested' | 'draft' | 'active' | 'changed' | 'withdrawn';
+
+export interface ConnectorAction {
+  name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  access: 'read' | 'write';
+  personal_data: boolean;
+  remote_tool: string | null;
+  hash: string;
+  missing?: boolean;
+  reviewed_read?: boolean;
+}
+
+/** What `manage` sees: the whole set-up, no secret. */
+export interface ConnectorFull {
+  id: number;
+  name: string;
+  kind: 'mcp' | 'm365_graph';
+  template: 'workiq' | null;
+  prefix: string;
+  status: ConnectorStatus;
+  reason: string;
+  requested_by: string;
+  settings: { url?: string; auth_mode: 'person' | 'company' | 'none'; tenant?: string; client_id?: string; allowed_people?: string[]; daily_limit: number };
+  has_secret: boolean;
+  discovered: ConnectorAction[] | null;
+  discovered_at: string | null;
+  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { actions: ConnectorAction[] } } | null;
+  accounts: { person: string; connected_at: string }[];
+  calls_today: number;
+}
+
+/** What everyone else sees. */
+export interface ConnectorPublic {
+  id: number;
+  name: string;
+  kind: 'mcp' | 'm365_graph';
+  template: 'workiq' | null;
+  prefix: string;
+  status: ConnectorStatus;
+  auth_mode: 'person' | 'company' | 'none';
+  requested_by: string;
+  actions: { name: string; title: string; access: 'read' | 'write' }[];
+  my_account: boolean;
+  may_use_company: boolean;
+}
 
 export interface StackScreen {
   endpoint: string | null;

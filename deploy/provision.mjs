@@ -402,6 +402,17 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
+    if (service.id === 'ps-05-integration-hub') {
+      // The connector gateway's sign-in comes back here (/oauth/callback), and
+      // remote servers read its client document (/oauth/client.json) here.
+      env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
+      // …and may send the browser on only to a module that drives connectors.
+      env.GATEWAY_RETURN_ORIGINS = plannedModules
+        .filter((m) => (grantsOf(m.mod)[service.id] ?? []).includes('connectors'))
+        .map((m) => m.url)
+        .sort()
+        .join(' ');
+    }
     if (service.id === 'ps-01-identity') {
       env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
       // Security events to the person (new device, factor off, …) go through PS-03.

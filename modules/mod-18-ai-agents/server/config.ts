@@ -52,6 +52,11 @@ export interface ServerConfig {
   mcpPublicUrl?: string;
   /** IDENTITY_PUBLIC_URL: PS-01 as a browser reaches it — the sign-in an AI app sends people to. */
   identityPublicUrl?: string;
+  /**
+   * INTEGRATION_URL: PS-05, the connector gateway (server/external.ts). Unset:
+   * agents use the 0815 modules only, and the connectors screen says why.
+   */
+  integrationUrl?: string;
 }
 
 /**
@@ -93,6 +98,9 @@ function booleanFromEnv(name: string, raw: string | undefined, fallback: boolean
   if (raw === 'false') return false;
   throw new Error(`${name} must be true or false — got ${JSON.stringify(raw)}`);
 }
+
+/** Every module slug an action may start with — a connector never takes one of these names. */
+export const MODULE_SLUGS = ['inventory-management', 'invoice-billing', 'crm-lite', 'time-tracking', 'support-tickets', 'offers', 'ai-agents'] as const;
 
 /**
  * Named literally, one line each: the registry drift test reads a module's
@@ -161,6 +169,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     modules: moduleLinks(env),
     mcpPublicUrl: publicUrl('MCP_PUBLIC_URL', env.MCP_PUBLIC_URL),
     identityPublicUrl: publicUrl('IDENTITY_PUBLIC_URL', env.IDENTITY_PUBLIC_URL),
+    integrationUrl: publicUrl('INTEGRATION_URL', env.INTEGRATION_URL),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       // PS-03, for notifications to people (server/people.ts).

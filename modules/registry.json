@@ -1360,6 +1360,7 @@
           "ps-01-identity",
           "ps-03-notification-hub",
           "ps-04-ai-platform",
+          "ps-05-integration-hub",
           "ps-07-audit-log"
         ]
       },
@@ -1403,6 +1404,9 @@
         ],
         "ps-04-ai-platform": [
           "chat"
+        ],
+        "ps-05-integration-hub": [
+          "connectors"
         ],
         "ps-07-audit-log": [
           "events"

@@ -969,3 +969,36 @@ select.field__input {
 .inline-form { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 24px; }
 .inline-form .field__input { flex: 1 1 220px; }
 .stack-apps { margin-bottom: 56px; }
+
+/* ── Connectors (ConnectorsView) ─────────────────────────────────────── */
+.badge--connector-active {
+  color: #1d7a3a;
+}
+.badge--connector-changed,
+.badge--connector-withdrawn {
+  color: #b3261e;
+}
+.badge--connector-requested,
+.badge--connector-draft {
+  color: var(--fg-mute);
+}
+.connector-setup {
+  margin: 24px 0;
+  padding: 16px;
+  border: 1px solid var(--line-strong);
+}
+.connector-setup h4 {
+  margin: 20px 0 8px;
+}
+.setup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.trial-result {
+  max-height: 240px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font-size: 12px;
+}
