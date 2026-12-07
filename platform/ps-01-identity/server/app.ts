@@ -36,6 +36,7 @@ import {
   type UserRow,
 } from './identity.js';
 import { keySummary, mintApiKey, verifyApiKey, type ApiKeyRow } from './api-keys.js';
+import { DelegationError, issueDelegation, listDelegations, revokeDelegation, verifyDelegation } from './delegations.js';
 import { verifyProvidedToken } from './tokens.js';
 import {
   checkFactor,
@@ -726,6 +727,59 @@ export function createApp({
       .filter((u) => holdsPermission(new Set<string>(userPermissions(db, u.id)), permission))
       .map((u) => u.email);
     res.json({ holders: emails });
+  });
+
+  // ── Delegations (server/delegations.ts) ───────────────────────────
+  // Issued, revoked and listed by the service granted `delegation` (MOD-18),
+  // for its own delegations only. Verified like a session token: PUBLIC, the
+  // presented token is the credential, and a bad one yields { valid: false }.
+  const delegationCaller = (req: Request) => {
+    const admission = admit(callers, req.headers['x-service-token'], 'delegation');
+    if (!admission.ok) fail(admission.status, admission.error);
+    return admission.caller;
+  };
+  const orgOf = (slug: unknown): OrgRow => {
+    const org = typeof slug === 'string' ? (orgBySlug.get(slug) as OrgRow | undefined) : undefined;
+    if (!org || org.status !== 'active') fail(404, 'Unknown organization');
+    return org!;
+  };
+  const delegationFail = (err: unknown): never => {
+    if (err instanceof DelegationError) fail(err.status, err.message, err.details);
+    throw err;
+  };
+
+  app.post('/api/delegations', (req, res) => {
+    const caller = delegationCaller(req);
+    const b = body(req);
+    const org = orgOf(b.org_slug);
+    try {
+      const issued = issueDelegation(db, session.secret, { orgId: org.id, email: b.email, modules: b.modules, label: b.label, caller: caller.id }, now());
+      const user = db.prepare('SELECT id FROM users WHERE org_id = ? AND lower(email) = lower(?)').get(org.id, issued.delegation.email) as { id: number };
+      logEvent('token_issued', org.id, user.id, req, { delegation: issued.delegation.id, caller: caller.id, modules: issued.delegation.modules });
+      res.status(201).json(issued);
+    } catch (err) {
+      delegationFail(err);
+    }
+  });
+
+  app.post('/api/delegations/:id/revoke', (req, res) => {
+    const caller = delegationCaller(req);
+    try {
+      res.json({ delegation: revokeDelegation(db, String(req.params.id), caller.id, now()) });
+    } catch (err) {
+      delegationFail(err);
+    }
+  });
+
+  app.get('/api/delegations', (req, res) => {
+    const caller = delegationCaller(req);
+    const org = orgOf(req.query.org_slug);
+    res.json({ delegations: listDelegations(db, org.id, { caller: caller.id }) });
+  });
+
+  app.post('/api/delegations/verify', (req, res) => {
+    const b = body(req);
+    res.json(verifyDelegation(db, session.secret, b.token, b.module, now()));
   });
 
   // ── Authentication gate (session cookie or Bearer) ─────────────────

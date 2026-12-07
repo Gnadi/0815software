@@ -394,6 +394,8 @@ function keyMac(secret: string, id: string, keySecret: string): string {
 }
 
 const KEY_FORMAT = /^mcp\.([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/;
+/** PS-01's delegation token (`dlg.<id>.<secret>`); only PS-01 can say what it is worth. */
+const DELEGATION_FORMAT = /^dlg\.([a-f0-9]{24})\.([A-Za-z0-9_-]{43})$/;
 const MAX_KEY_DAYS = 365;
 
 function lower(a: AccessLevel, b: AccessLevel): AccessLevel {
@@ -629,13 +631,31 @@ export function mountMcp(app: Express, options: McpOptions): void {
     };
     const presented = presentedKey(req);
     if (!presented) return unauthorized('A personal MCP key is required');
-    if (!settings.keys_allowed) return unauthorized('Personal keys are switched off here');
-    const key = findKey(presented);
-    if (!key || key.revoked_at !== null || key.expires_at < now) return unauthorized('The key is unknown, revoked or expired');
-    const level = await levelOfKey(key, now);
-    if (!level) return unauthorized('The key no longer has access here');
-    if (key.last_used_at === null || now - key.last_used_at >= 60_000) {
-      db.prepare('UPDATE mcp_keys SET last_used_at = ? WHERE id = ?').run(now, key.id);
+    let key: { id: string; actor: string };
+    let level: AccessLevel;
+    const delegation = DELEGATION_FORMAT.exec(presented);
+    if (delegation) {
+      // A delegation from PS-01 (docs/AI-AGENTS-PLAN.md § 8): an AI agent's
+      // run for a person who is not there. PS-01 says, on every request, who
+      // it stands for and what they hold NOW; it reads only — writing waits
+      // for proposals a person approves. Personal keys being switched off does
+      // not stop it: the admin switched the server on, and PS-01 vouches.
+      if (!check) return unauthorized('Delegations need PS-01 Identity');
+      const verdict = await check({ kind: 'delegation', token: presented }).catch(() => ({ status: 'unreachable' as const }));
+      if (verdict.status !== 'valid' || !verdict.actor) return unauthorized('The delegation is not valid here');
+      key = { id: `dlg:${delegation[1]}`, actor: verdict.actor };
+      level = lower('view', verdict.access);
+    } else {
+      if (!settings.keys_allowed) return unauthorized('Personal keys are switched off here');
+      const row = findKey(presented);
+      if (!row || row.revoked_at !== null || row.expires_at < now) return unauthorized('The key is unknown, revoked or expired');
+      const keyLevel = await levelOfKey(row, now);
+      if (!keyLevel) return unauthorized('The key no longer has access here');
+      if (row.last_used_at === null || now - row.last_used_at >= 60_000) {
+        db.prepare('UPDATE mcp_keys SET last_used_at = ? WHERE id = ?').run(now, row.id);
+      }
+      key = row;
+      level = keyLevel;
     }
 
     const message = req.body as unknown;

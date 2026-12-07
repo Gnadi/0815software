@@ -225,6 +225,13 @@ export function buildSessionCheck(cfg: SsoConfig, serviceToken?: string): Sessio
         const access = levelOf((verdict as { permissions?: string[] }).permissions ?? []);
         return access ? { status: 'valid', access } : { status: 'ended' };
       }
+      if (link.kind === 'delegation') {
+        const verdict = await client.verifyDelegation(link.token, MODULE_SLUG);
+        // Another organization's person is nobody here, whatever they hold there.
+        if (!verdict.valid || verdict.org_slug !== org) return { status: 'ended' };
+        const access = levelOf(verdict.permissions);
+        return access ? { status: 'valid', access, actor: verdict.email } : { status: 'ended' };
+      }
       if (!serviceToken) return { status: 'unreachable' };
       const email = link.email.toLowerCase();
       const asked = permission ? [permission] : ACCESS_LEVELS.map((level) => modulePermission(MODULE_SLUG, level));

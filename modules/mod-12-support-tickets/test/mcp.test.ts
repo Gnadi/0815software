@@ -286,3 +286,37 @@ describe('a key follows its person in PS-01', () => {
     expect(s.db.prepare('SELECT level FROM mcp_keys').get()).toEqual({ level: 'view' });
   });
 });
+
+describe('a PS-01 delegation stands for its person, reading only', () => {
+  const token = `dlg.${'a'.repeat(24)}.${'B'.repeat(43)}`;
+  // PS-01 as a stand-in: valid for the demo person (test/fixture.ts) at `edit`, anything else is not.
+  const ps01: SessionCheck = async (link) =>
+    link.kind === 'delegation' && link.token === token ? { status: 'valid', access: 'edit', actor: mcpActor } : { status: 'ended' };
+
+  it('is asked about at PS-01, works without personal keys, and offers only reading tools', async () => {
+    const s = await stack({ checkSession: ps01, seed: true });
+    await switchOn(s, { enabled: true, keys_allowed: false });
+    const { tools } = (await rpc(s, token, 'tools/list').expect(200)).body.result as { tools: { annotations: { readOnlyHint: boolean } }[] };
+    expect(tools.length).toBeGreaterThan(0);
+    for (const tool of tools) expect(tool.annotations.readOnlyHint).toBe(true);
+    const first = MCP_TOOLS.find((t) => levelOfTool(t, accessPolicy) === 'view')!;
+    const called = await rpc(s, token, 'tools/call', { name: first.name, arguments: first.example }).expect(200);
+    expect(called.body.result.isError).toBe(false);
+    const calls = (await request(s.app).get('/api/mcp/calls').set('Cookie', manage(s)).expect(200)).body.calls as { actor: string; key_id: string }[];
+    expect(calls[0]).toMatchObject({ actor: mcpActor, key_id: `dlg:${'a'.repeat(24)}` });
+  });
+
+  it('is refused when PS-01 does not vouch for it, or there is no PS-01', async () => {
+    const s = await stack({ checkSession: ps01 });
+    await switchOn(s);
+    await rpc(s, `dlg.${'c'.repeat(24)}.${'B'.repeat(43)}`, 'ping').expect(401);
+    const alone = await stack();
+    await switchOn(alone);
+    await rpc(alone, token, 'ping').expect(401);
+  });
+
+  it('is nothing while the admin has the server switched off', async () => {
+    const s = await stack({ checkSession: ps01 });
+    await rpc(s, token, 'ping').expect(404);
+  });
+});

@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { delegationSchema } from './delegations.js';
 import { runMigrations, type Migration } from './migrations.js';
 
 /**
@@ -334,6 +335,15 @@ export const MIGRATIONS: Migration[] = [
         expires_at    TEXT    NOT NULL
       );
     `);
+    },
+  },
+  {
+    id: 11,
+    name: 'delegations',
+    up(db) {
+      // A person's standing permission for a service to act for them in named
+      // modules (server/delegations.ts).
+      delegationSchema(db);
     },
   },
 ];

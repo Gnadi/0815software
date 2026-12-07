@@ -118,7 +118,36 @@ export class IdentityClient extends BaseClient {
   holders(orgSlug: string, permission: string): Promise<{ holders: string[] }> {
     return this.apiGet(`/api/directory/holders?org_slug=${encodeURIComponent(orgSlug)}&permission=${encodeURIComponent(permission)}`);
   }
+
+  /**
+   * A person's standing permission for this service to act for them in the
+   * named modules (MOD-18, granted `delegation`). The token is shown once.
+   */
+  issueDelegation(input: { org_slug: string; email: string; modules: string[]; label: string }): Promise<{ delegation: Delegation; token: string }> {
+    return this.apiPost('/api/delegations', input);
+  }
+
+  revokeDelegation(id: string): Promise<{ delegation: Delegation }> {
+    return this.apiPost(`/api/delegations/${encodeURIComponent(id)}/revoke`, {});
+  }
+
+  /** Who a delegation stands for in `module`, with what they hold there NOW. Public, like `verify`. */
+  verifyDelegation(token: string, module: string): Promise<DelegationVerdict> {
+    return this.apiPost('/api/delegations/verify', { token, module });
+  }
 }
+
+export interface Delegation {
+  id: string;
+  email: string;
+  modules: string[];
+  label: string;
+  created_at: string;
+  revoked_at: string | null;
+  last_used_at: string | null;
+}
+
+export type DelegationVerdict = { valid: false } | { valid: true; id: string; email: string; org_slug: string; permissions: string[] };
 
 export interface IdentityUser {
   id: number;

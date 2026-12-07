@@ -93,10 +93,18 @@ export interface Session {
  * That covers a disabled account and a changed grant, not a password change;
  * the shell's own session is the one the password ends.
  */
-export type SessionLink = { kind: 'token'; token: string } | { kind: 'directory'; email: string };
+export type SessionLink =
+  | { kind: 'token'; token: string }
+  | { kind: 'directory'; email: string }
+  // A PS-01 delegation presented at /mcp (server/mcp.ts) — asked about, never kept on a session.
+  | { kind: 'delegation'; token: string };
 
 /** PS-01's answer about one session: still good (at this level), over, or unknown for now. */
-export type SessionVerdict = { status: 'valid'; access: AccessLevel } | { status: 'ended' } | { status: 'unreachable' };
+export type SessionVerdict =
+  // `actor`: who a delegation stands for — the one link that does not name its person.
+  | { status: 'valid'; access: AccessLevel; actor?: string }
+  | { status: 'ended' }
+  | { status: 'unreachable' };
 
 /** Asks PS-01 about a session (`sso.ts: buildSessionCheck`); null standalone. */
 export type SessionCheck = (link: SessionLink) => Promise<SessionVerdict>;
@@ -253,7 +261,7 @@ export function openSessions(
       prune(now);
       const id = randomBytes(16).toString('base64url');
       const expiresAt = now + config.ttlHours * 3600_000;
-      const kept = check && link ? link : null;
+      const kept = check && link && link.kind !== 'delegation' ? link : null;
       const data = kept === null ? null : kept.kind === 'token' ? seal(kept.token, config.secret) : kept.email;
       db.prepare(
         `INSERT INTO sessions (id, actor, access, ceiling, created_at, expires_at, last_seen, link_kind, link_data, checked_at)

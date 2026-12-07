@@ -83,6 +83,14 @@ any list of allowed apps.
   the key, a disabled person's keys are revoked (`revoked_by = 'ps-01'`).
 - Sent as `Authorization: Bearer <key>` (or `X-Api-Key`).
 
+**Delegations** are how MOD-18's agents arrive (AI-AGENTS-PLAN § 8): PS-01
+issues `dlg.<id>.<secret>` to MOD-18 for one person and named modules, and
+the endpoint asks PS-01 on every request (`POST /api/delegations/verify`, via
+`sso.ts`) who it stands for and what that person holds NOW. A delegation has
+no level of its own, works only at `view` (writing waits for proposals a
+person approves), needs PS-01, and needs the server switched on — but not
+personal keys. Calls are logged with `key_id = dlg:<id>`.
+
 OAuth 2.1 through PS-01 (for ChatGPT, and as the better way for all) is
 phase M2; the stack-wide address in MOD-18 likewise.
 
