@@ -90,6 +90,14 @@ foreign tenant) · **409** (conflict).
 | `POST /api/delegations/:id/revoke` · `GET /api/delegations?org_slug=` | **Machine route**, `delegation` — the issuing service's own delegations only. |
 | `POST /api/delegations/verify` | Public, like `tokens/verify`: `{token, module}` → `{valid: false}` or `{valid: true, id, email, org_slug, permissions}`. A delegation has **no level of its own**: `permissions` are what the person holds now, so a changed role counts at once and a disabled person ends every delegation. Invalid when revoked, tampered, or not naming the module. |
 
+| `GET /.well-known/oauth-authorization-server` | **OAuth 2.1 for MCP addresses** (`server/authorization.ts`, docs/MCP-SERVER-PLAN.md § 6). Metadata (RFC 8414): authorization code with PKCE S256, public clients, Client ID Metadata Documents. 404 while `OAUTH_RESOURCES` is empty. |
+| `GET /oauth/authorize` | The page an AI app sends a person to. The client id is an https URL whose JSON names the app and its `redirect_uris`; a client or redirect that does not check out is shown an error and **never redirected**. `resource` (RFC 8707) must be one of `OAUTH_RESOURCES`. Not signed in: a sign-in form that posts to `/api/login` (same throttle and second factor); signed in: the consent page. Own CSP: no inline script, `frame-ancestors 'none'`. |
+| `POST /oauth/authorize/decision` | From the consent page only (Origin checked, PS-01 cookie): `{ticket, approve}` → `{redirect_to}` with a code (60 s, single use) or `error=access_denied`. The ticket is the checked request, signed (`oauth-request.`) and bound to the person who saw it, 10 minutes. |
+| `POST /oauth/token` | Form or JSON. `authorization_code` (code + `code_verifier` + `client_id` + `redirect_uri`) and `refresh_token` → `{access_token: oat.…, refresh_token: ort.…, expires_in: 3600, scope: mcp:read}`. A code redeemed twice, or a rotated refresh token presented again, ends the whole connection. Only MACs are stored (`oauth-code.`, `oauth-access.`, `oauth-refresh.`). |
+| `POST /oauth/revoke` | RFC 7009: an access token ends alone, a refresh token ends the connection. |
+| `POST /api/oauth/tokens/verify` | Public: `{token, resource}` → `{valid: false}` or `{valid: true, grant_id, email, org_slug, client_id, client_name, scope, permissions}`. A token for another address is `{valid: false}` exactly like an unknown one; permissions are the person's NOW. |
+| `GET /api/oauth/grants?org_slug=&email=&resource=` · `POST /api/oauth/grants/:id/revoke` | **Machine routes**, granted `grants` (MOD-18's "Meine KI-Apps"): a person's connected apps, and "Trennen" (`{org_slug, email?, by}`; with `email`, only that person's). |
+
 ### Authenticated
 
 | Method & path | Permission | Purpose |

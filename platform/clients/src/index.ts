@@ -12,7 +12,7 @@ export * from './types.js';
 
 export { IdentityClient } from './identity.js';
 export { secondFactorRefusal, secondFactorSetup } from './identity.js';
-export type { Delegation, DelegationVerdict, IdentityUser } from './identity.js';
+export type { AccessTokenVerdict, Delegation, DelegationVerdict, IdentityUser, OAuthGrant } from './identity.js';
 export { WorkflowClient } from './workflow.js';
 export { NotificationClient } from './notification.js';
 export type { NotifyEventInput, NotifyPrefs, NotifyUrgency, NotificationEntry, PushSubscriptionInput } from './notification.js';

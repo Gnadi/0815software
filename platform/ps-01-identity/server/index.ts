@@ -30,6 +30,7 @@ const app = createApp({
   hardening: hardeningFromEnv(), logRequests: true,
   securityNotify: buildSecurityNotifier(config.notify),
   callers: config.callers,
+  authorizationServer: { resources: config.oauthResources },
 });
 
 app.listen(config.port, () => {
