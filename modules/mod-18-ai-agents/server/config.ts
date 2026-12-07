@@ -1,0 +1,113 @@
+import type { AuthConfig } from './auth.js';
+import { shellOriginsFromEnv } from './hardening.js';
+import type { PlatformConfig } from './platform.js';
+import type { SsoConfig } from './sso.js';
+
+export interface ServerConfig {
+  port: number;
+  databasePath: string;
+  /**
+   * The MOD-15 Workspace origin allowed to embed this module and to sign users
+   * into it. Unset — the default, and every standalone install — turns off
+   * framing and the handoff routes alike. A comma-separated LIST, because a
+   * stack may run more than one shell. Parsed by `shellOriginsFromEnv`, which
+   * refuses a malformed value rather than dropping it.
+   */
+  shellOrigins: string[];
+  auth: AuthConfig;
+  platform: PlatformConfig;
+  /**
+   * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
+   * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
+   * credential: that is PLATFORM_SERVICE_TOKEN, this module's own, which each
+   * service grants only what this module calls.
+   */
+  peerToken?: string;
+  sso: SsoConfig;
+  /** MCP_ALLOWED: the operator's brake on the MCP server (server/mcp.ts); default true. */
+  mcpAllowed: boolean;
+  /**
+   * AI_URL: PS-04, where the admin approved the company's models. Unset, the
+   * agents run on the demo model only — labelled as such, never a fallback.
+   */
+  aiUrl?: string;
+  /** AGENT_TICK_SECONDS: how often the clock looks for due runs (default 30). */
+  tickSeconds: number;
+  /** RUN_RETENTION_DAYS: after this, a run's steps lose their content; kept reports stay (default 90). */
+  retentionDays: number;
+  /** AGENT_MAX_PARALLEL_RUNS: runs at once; the rest wait in the queue (default 2). */
+  maxParallelRuns: number;
+}
+
+/**
+ * Read a numeric setting, refusing a value that is not one.
+ *
+ * The old shape was `Number(raw) || fallback`, and it is silent in the two
+ * ways that cost you a deployment. `PORT=808O` — a letter O — is NaN and
+ * became the DEFAULT port: the service starts, reports itself healthy, and is
+ * unreachable, because the compose port mapping, the reverse proxy and the
+ * healthcheck all point at the 8080 nobody is listening on. Nothing in the
+ * logs mentions the typo. `SESSION_TTL_HOURS=-1` is a perfectly good number
+ * and minted sessions that had already expired, so every login succeeded and
+ * every request after it returned 401.
+ *
+ * A blank value still means "unset" — that is what an uninterpolated compose
+ * variable yields, and falling back is the right answer for it. Anything else
+ * must parse and be in range, or the process refuses to start while a human is
+ * still watching the logs. Same posture as `guard.ts` takes on secrets.
+ */
+function numberFromEnv(
+  name: string,
+  raw: string | undefined,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be a whole number between ${min} and ${max} — got ${JSON.stringify(raw)}`);
+  }
+  return value;
+}
+
+/** A true/false setting; anything else refuses to start. Blank means unset. */
+function booleanFromEnv(name: string, raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  throw new Error(`${name} must be true or false — got ${JSON.stringify(raw)}`);
+}
+
+/** Read configuration from the environment, with local-dev defaults. */
+export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  return {
+    port: numberFromEnv('PORT', env.PORT, 3018, 1, 65535),
+    databasePath: env.DATABASE_PATH ?? './data.db',
+    shellOrigins: shellOriginsFromEnv(env.SHELL_ORIGIN),
+    auth: {
+      username: env.ADMIN_USERNAME ?? 'admin',
+      password: env.ADMIN_PASSWORD ?? 'admin',
+      secret: env.SESSION_SECRET ?? 'dev-secret-change-me',
+      ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
+      secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
+    },
+    sso: {
+      identityUrl: env.IDENTITY_URL || undefined,
+      identityOrg: env.IDENTITY_ORG || undefined,
+      identityPermission: env.IDENTITY_PERMISSION || undefined,
+    },
+    peerToken: env.PEER_TOKEN || undefined,
+    mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
+    aiUrl: env.AI_URL || undefined,
+    tickSeconds: numberFromEnv('AGENT_TICK_SECONDS', env.AGENT_TICK_SECONDS, 30, 5, 3600),
+    retentionDays: numberFromEnv('RUN_RETENTION_DAYS', env.RUN_RETENTION_DAYS, 90, 1, 3650),
+    maxParallelRuns: numberFromEnv('AGENT_MAX_PARALLEL_RUNS', env.AGENT_MAX_PARALLEL_RUNS, 2, 1, 20),
+    platform: {
+      auditUrl: env.AUDIT_URL || undefined,
+      // PS-03, for notifications to people (server/people.ts).
+      notificationUrl: env.NOTIFICATION_URL || undefined,
+      serviceToken: env.PLATFORM_SERVICE_TOKEN || undefined,
+    },
+  };
+}

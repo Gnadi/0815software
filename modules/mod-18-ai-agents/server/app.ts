@@ -1,0 +1,491 @@
+import express, { type NextFunction, type Request, type Response } from 'express';
+import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import type Database from 'better-sqlite3';
+import { RUN_STATUSES, type FieldError, type RunStatus } from '../shared/types.js';
+import {
+  accessOf,
+  actorOf,
+  checkCredentials,
+  clearedCookie,
+  COOKIE_NAME,
+  endSession,
+  openSessions,
+  requireAuth,
+  revokeCookie,
+  sessionCookie,
+  sessionRoutes,
+  type AuthConfig,
+  type SessionCheck,
+} from './auth.js';
+import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { parseSummaryContext } from '../shared/summary.js';
+import { moduleSummary } from './summary.js';
+import { noopPlatform, type PlatformHooks } from './platform.js';
+import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
+import {
+  adoptAgent,
+  agentHistory,
+  createAgent,
+  DomainError,
+  executionsOf,
+  executionView,
+  getAgent,
+  listAgents,
+  setVisibility,
+  updateAgent,
+  updateExecution,
+  validateDefinition,
+  withdrawAgent,
+  runnableBy,
+} from './agents.js';
+import { cancelRun, createRunner, executionCostThisMonth, getRun, lastRunOf, listRuns, queueRun, type Runner, type ToolHost } from './runs.js';
+import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
+import { demoGateway, type ModelGateway } from './ai.js';
+import { executionRow } from './agents.js';
+import { inboxHandler } from './inbox.js';
+import { collectInbox } from './inbox-rules.js';
+import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
+import { mountMcp } from './mcp.js';
+import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
+
+// ── Tiny validation helpers ────────────────────────────────────────────
+
+function body(req: Request): Record<string, unknown> {
+  return typeof req.body === 'object' && req.body !== null
+    ? (req.body as Record<string, unknown>)
+    : {};
+}
+
+function fail(details: FieldError[]): never {
+  throw new DomainError(422, 'Validation failed', details);
+}
+
+function idParam(req: Request, what = 'Not found'): number {
+  const n = Number(req.params.id);
+  if (!Number.isInteger(n) || n <= 0) throw new DomainError(404, what);
+  return n;
+}
+
+function page(query: Record<string, unknown>): { limit: number; offset: number } {
+  const limit = query.limit === undefined ? 50 : Number(query.limit);
+  const offset = query.offset === undefined ? 0 : Number(query.offset);
+  if (!Number.isInteger(limit) || limit < 1 || limit > 200) fail([{ field: 'limit', message: 'limit must be 1-200' }]);
+  if (!Number.isInteger(offset) || offset < 0) fail([{ field: 'offset', message: 'offset must be 0 or more' }]);
+  return { limit, offset };
+}
+
+export interface AppOptions {
+  /** Optional transport hardening; omit it (as the tests do) to run unthrottled. */
+  hardening?: HardeningConfig;
+  db: Database.Database;
+  auth: AuthConfig;
+  /** Absolute path to the built client (dist/client). Omit to serve API only. */
+  staticDir?: string;
+  /** Optional PS-07 Audit integration; defaults to a no-op (standalone). */
+  platform?: PlatformHooks;
+  verifyLogin?: LoginVerifier;
+  /**
+   * Asks PS-01 whether a signed-in session may go on (sso.ts:
+   * buildSessionCheck). Null — standalone — keeps sessions until they expire
+   * or are signed out.
+   */
+  checkSession?: SessionCheck | null;
+  /**
+   * The stack's peer token (PLATFORM_SERVICE_TOKEN). When set, it is the
+   * only credential that opens the shell summary and the handoff routes — the
+   * caller is another service in the same stack, not a human. Unset means all
+   * of them are closed, which is the standalone default.
+   */
+  serviceToken?: string;
+  /**
+   * The shell origins allowed to embed this module and to sign users into it
+   * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
+   * entirely and keeps `X-Frame-Options: DENY` in `hardening.ts`. A list, so a
+   * stack can run both MOD-15 Workspace and MOD-16 Mosaic.
+   */
+  shellOrigins?: string[];
+  /**
+   * Which credentials the login form should name, served as-is from
+   * GET /api/auth-mode. Defaults to this module's own — the standalone case.
+   */
+  loginMode?: LoginMode;
+  /** MCP_ALLOWED (server/mcp.ts). Default true: the admin decides in the screen. */
+  mcpAllowed?: boolean;
+  /** Where models come from: PS-04 (server/ai.ts), or the demo model when there is none. */
+  gateway?: ModelGateway;
+  /** The connectors' actions (server/runs.ts: ToolHost). None by default. */
+  tools?: ToolHost;
+  /** The background runner; built here from the gateway when not given. */
+  runner?: Runner;
+}
+
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, runner: givenRunner }: AppOptions): express.Express {
+  const app = express();
+  // Sessions are rows in this module's database, so they can be ended (auth.ts).
+  const sessions = openSessions(db, auth, checkSession);
+  const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
+  const runner = givenRunner ?? createRunner({ db, gateway, tools, check: checkSession });
+
+  // Transport hardening: security headers, a default-deny CORS policy and
+  // per-IP rate limits. Mounted only when a config is passed — index.ts always
+  // passes one, tests do not, so suites stay unthrottled and deterministic.
+  if (hardening) {
+    // Behind the stack's reverse proxy every socket peer is the proxy, so the
+    // forwarded chain is what per-IP limiting and audit logging must read.
+    if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
+    app.use(hardeningMiddleware(hardening));
+  }
+  app.use(express.json({ limit: '1mb' }));
+
+  // ── Public routes ────────────────────────────────────────────────────
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  // Readiness for a deployment healthcheck: the database is reachable and the
+  // schema is in place. Liveness (the process answers at all) is /api/health.
+  app.get('/api/ready', (_req, res) => {
+    try {
+      db.prepare('SELECT 1').get();
+      res.json({ ready: true });
+    } catch {
+      res.status(503).json({ ready: false });
+    }
+  });
+
+  // Which credentials this deployment accepts, read by the login form before
+  // anyone is signed in — hence public. With SSO configured, PS-01 validates
+  // logins and this module's own admin credentials are rejected, so a form
+  // advertising them would send people at a password that cannot work. The org
+  // slug is deployment configuration, not a secret.
+  app.get('/api/auth-mode', (_req, res) => {
+    res.json(loginMode);
+  });
+
+  app.post('/api/login', async (req, res) => {
+    const { username, password, otp } = body(req);
+    // SSO seam: when IDENTITY_URL is set, PS-01 validates the credentials;
+    // otherwise the local admin credentials do. Either way the module mints
+    // its own session below, so the rest of the request path is unchanged.
+    const viaSso = await verifyLogin(username, password, otp, deviceOf(req));
+    // An unreachable PS-01 is not a wrong password. Saying 401 here would tell
+    // the user to check credentials that were never checked, and would let a
+    // broken identity deployment look like a wave of bad logins; 503 says what
+    // actually happened, to the user and to whatever is monitoring this.
+    if (viaSso !== null && !viaSso.ok && viaSso.reason === 'unavailable') {
+      res.status(503).json({ error: 'Identity service unavailable' });
+      return;
+    }
+    // The account has a second factor: the form shows the code field on
+    // `is required` and says the code was wrong on `is invalid`. Same answer
+    // shape as PS-01's, so a form reads one contract whichever it talks to.
+    if (viaSso !== null && !viaSso.ok && typeof viaSso.reason === 'string' && viaSso.reason.startsWith('otp_')) {
+      res.status(401).json(secondFactorAnswer(viaSso));
+      return;
+    }
+    // Who signed in: the PS-01 identity when SSO validated it, the local admin
+    // otherwise. It rides in the session token and ends up on every audit
+    // entry and history row the session writes.
+    const actor =
+      viaSso === null
+        ? checkCredentials(auth, username, password)
+          ? auth.username
+          : null
+        : viaSso.ok
+          ? viaSso.actor
+          : null;
+    if (actor === null) {
+      res.status(401).json({ error: 'Invalid credentials' });
+      return;
+    }
+    // The level rides in the session next to the actor: the local admin manages,
+    // a PS-01 identity gets what its module permissions grant.
+    const access = viaSso !== null && viaSso.ok ? viaSso.access : 'manage';
+    res.setHeader('Set-Cookie', sessionCookie(auth, sessions.create(actor, access, viaSso?.ok ? { kind: 'token', token: viaSso.identityToken } : null)));
+    res.json({ ok: true, username: actor, access, ...(viaSso?.ok && viaSso.recoveryCodes ? { recovery_codes: viaSso.recoveryCodes } : {}) });
+  });
+
+  // ── Machine-to-machine ───────────────────────────────────────────────
+  // Authenticated with the platform machine token, NOT a staff session: the
+  // caller is another service in the same stack. With no token configured
+  // every route below is closed, which is the standalone default.
+  function requireServiceToken(req: Request): void {
+    const provided = req.headers['x-service-token'];
+    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+      throw new DomainError(401, 'Service token required');
+    }
+  }
+
+  // What this module looks like on a shell's board (shared/summary.ts).
+  // What waits for one person here — for a shell's badge and "Waiting for
+  // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
+
+  app.get('/api/summary', (req, res, next) => {
+  // Only ours when a machine token is actually presented.
+    //
+    // MOD-11 already serves a session-guarded /api/summary of its own, and this
+    // route is mounted above the session gate, so without the fallthrough it
+    // would shadow that endpoint and answer 401 to the module's own frontend.
+    // Rather than give one module a different path from the other fourteen —
+    // the contract is worth more than the collision is expensive — this route
+    // claims only the requests that are unambiguously the shell's.
+    if (req.headers['x-service-token'] === undefined) {
+      next();
+      return;
+    }
+        requireServiceToken(req);
+    res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
+  });
+
+  // ── Shell handoff ────────────────────────────────────────────────────
+  // Mounted only when the operator named a shell in SHELL_ORIGIN, so a
+  // standalone module has no such surface at all. See handoff.ts for why the
+  // destination is signed into the ticket rather than passed alongside it.
+  if (handoff) {
+    app.post('/api/session/handoff', (req, res) => {
+      requireServiceToken(req);
+      const { actor, path, access } = body(req);
+      const level = requestedAccess(access);
+      if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
+      const target = path === undefined ? '/' : path;
+      if (!isRedeemPath(target)) throw new DomainError(422, 'path must be module-relative');
+      if (level === null) throw new DomainError(422, 'access must be view, edit or manage');
+      res.json(handoff.issue(actor.trim(), target, Date.now(), level));
+    });
+
+    app.post('/api/session/issue', (req, res) => {
+      requireServiceToken(req);
+      const { actor, access } = body(req);
+      const level = requestedAccess(access);
+      if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
+      if (level === null) throw new DomainError(422, 'access must be view, edit or manage');
+      res.json(handoff.issueSession(actor.trim(), Date.now(), level));
+    });
+
+    // The browser lands here from an iframe `src`. Deliberately NOT under
+    // /api: it is a navigation, and it must stay outside the session gate
+    // below — it is how a session is obtained in the first place.
+    app.get('/session/handoff', (req, res) => {
+      const result = handoff.redeem(req.query.ticket);
+      if (!result.ok) {
+        // One status for all three verdicts. Which of "never issued",
+        // "already used" and "expired" a ticket hit is not something an
+        // unauthenticated caller gets to probe for.
+        res.status(401).type('text/plain').send('Handoff ticket is not valid');
+        return;
+      }
+      res.setHeader('Set-Cookie', result.cookie);
+      res.redirect(302, result.location);
+    });
+
+    // The shell signs the person out here too (handoff.ts: signOutResponse).
+    app.get('/session/logout', (req, res) => {
+      const out = signOutResponse(req.headers['sec-fetch-site'], clearedCookie(), () => revokeCookie(sessions, req.headers.cookie, 'shell sign-out'));
+      res.status(out.status).set(out.headers).send(out.body);
+    });
+  }
+
+  // ── Everything below requires a valid session ────────────────────────
+  // Writes from pages of another origin are refused there (auth.ts:
+  // crossSiteWrite); the shells and the operator's CORS allow-list are the
+  // exceptions.
+  app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
+  // Sign out everywhere; who is signed in, and ending their sessions (manage).
+  app.use('/api', sessionRoutes(sessions));
+  // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
+  // screen routes under /api/mcp sit behind the gate above.
+  mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
+
+  app.post('/api/logout', (_req, res) => {
+    endSession(sessions, res);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/me', (_req, res) => {
+    res.json({ username: actorOf(res, auth), access: accessOf(res) });
+  });
+
+  // ── Models ───────────────────────────────────────────────────────────
+  // What an agent may run on: the models the admin approved in PS-04, or the
+  // demo model when there is no PS-04. Read fresh, so a withdrawn model is gone.
+  const knownModels = async (): Promise<Set<number>> => new Set((await gateway.models()).map((m) => m.id));
+
+  app.get('/api/models', async (_req, res) => {
+    try {
+      res.json({ models: await gateway.models(), demo: !gateway.real });
+    } catch (err) {
+      throw new DomainError(502, `The AI platform could not list its models: ${(err as Error).message}`);
+    }
+  });
+
+  // ── Agents ───────────────────────────────────────────────────────────
+  // Nothing here checks a level: `requireAuth` held the request against
+  // server/access.ts; who owns which row, server/ownership.ts decides.
+  app.get('/api/agents', (req, res) => {
+    const scope = req.query.scope === 'catalogue' ? 'catalogue' : req.query.scope === 'all' ? 'all' : 'mine';
+    if (scope === 'all' && accessOf(res) !== 'manage') throw new DomainError(403, 'Seeing every agent needs manage');
+    res.json({ agents: listAgents(db, actorOf(res, auth), accessOf(res), scope) });
+  });
+
+  app.get('/api/agents/:id', (req, res) => {
+    const agent = getAgent(db, idParam(req, 'Agent not found'), actorOf(res, auth), accessOf(res));
+    res.json({ agent, history: agent.owner === actorOf(res, auth) || accessOf(res) === 'manage' ? agentHistory(db, agent.id) : [] });
+  });
+
+  // The form is the confirmation: what is saved is what the person sent
+  // here, checked — never what an interview proposed (invariant 9).
+  app.post('/api/agents', async (req, res) => {
+    const def = validateDefinition(body(req), await knownModels());
+    const { agent, execution } = createAgent(db, def, actorOf(res, auth));
+    void platform.audit({ actor: actorOf(res, auth), action: 'agent.created', resource: `agent:${agent.id}`, after: agent });
+    res.status(201).json({ agent, execution });
+  });
+
+  app.put('/api/agents/:id', async (req, res) => {
+    const id = idParam(req, 'Agent not found');
+    const def = validateDefinition(body(req), await knownModels());
+    const agent = updateAgent(db, id, def, actorOf(res, auth), accessOf(res));
+    void platform.audit({ actor: actorOf(res, auth), action: 'agent.changed', resource: `agent:${id}`, after: agent });
+    res.json({ agent });
+  });
+
+  for (const [path, visibility] of [['publish', 'published'], ['unpublish', 'private']] as const) {
+    app.post(`/api/agents/:id/${path}`, (req, res) => {
+      const agent = setVisibility(db, idParam(req, 'Agent not found'), visibility, actorOf(res, auth), accessOf(res));
+      void platform.audit({ actor: actorOf(res, auth), action: `agent.${visibility}`, resource: `agent:${agent.id}` });
+      res.json({ agent });
+    });
+  }
+
+  app.post('/api/agents/:id/withdraw', (req, res) => {
+    const reason = typeof body(req).reason === 'string' ? (body(req).reason as string).trim().slice(0, 500) : '';
+    if (reason === '') fail([{ field: 'reason', message: 'Say why — the owner reads it' }]);
+    const agent = withdrawAgent(db, idParam(req, 'Agent not found'), actorOf(res, auth), reason);
+    void platform.audit({ actor: actorOf(res, auth), action: 'agent.withdrawn', resource: `agent:${agent.id}`, metadata: { reason } });
+    res.json({ agent });
+  });
+
+  app.post('/api/agents/:id/use', (req, res) => {
+    const execution = adoptAgent(db, idParam(req, 'Agent not found'), actorOf(res, auth), accessOf(res));
+    res.status(201).json({ execution });
+  });
+
+  // ── Executions: one's own use of an agent ───────────────────────────
+  const view = (e: ReturnType<typeof executionRow>) =>
+    executionView(db, e, (id) => lastRunOf(db, id), (id) => executionCostThisMonth(db, id));
+
+  app.get('/api/executions', (_req, res) => {
+    res.json({ executions: executionsOf(db, actorOf(res, auth)).map((e) => view(executionRow(db, e.id))) });
+  });
+
+  app.patch('/api/executions/:id', (req, res) => {
+    const execution = updateExecution(db, idParam(req, 'Execution not found'), body(req), actorOf(res, auth), accessOf(res));
+    res.json({ execution: execution.person === actorOf(res, auth) ? view(executionRow(db, execution.id)) : execution });
+  });
+
+  // Answers at once with the queued run; the runner works in the background.
+  app.post('/api/executions/:id/run', (req, res) => {
+    const execution = executionRow(db, idParam(req, 'Execution not found'));
+    if (execution.person !== actorOf(res, auth)) throw new DomainError(404, 'Execution not found');
+    if (!runnableBy(db, execution.agent_id, execution.person)) throw new DomainError(409, 'The agent is no longer in the catalogue');
+    const run = queueRun(db, execution.id, body(req).trial === true ? 'trial' : 'manual', null, actorOf(res, auth))!;
+    void runner.drain();
+    res.status(202).json({ run });
+  });
+
+  // ── Runs ─────────────────────────────────────────────────────────────
+  app.get('/api/runs', (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const status = typeof q.status === 'string' ? q.status : undefined;
+    if (status !== undefined && !(RUN_STATUSES as readonly string[]).includes(status)) fail([{ field: 'status', message: `status must be one of ${RUN_STATUSES.join(', ')}` }]);
+    const executionId = q.execution === undefined ? undefined : Number(q.execution);
+    const p = page(q);
+    res.json({ ...listRuns(db, actorOf(res, auth), { executionId, status: status as RunStatus | undefined, ...p }), ...p });
+  });
+
+  app.get('/api/runs/:id', (req, res) => {
+    res.json({ run: getRun(db, idParam(req, 'Run not found'), actorOf(res, auth)) });
+  });
+
+  app.post('/api/runs/:id/cancel', (req, res) => {
+    res.json({ run: cancelRun(db, idParam(req, 'Run not found'), actorOf(res, auth)) });
+  });
+
+  // ── Reports ──────────────────────────────────────────────────────────
+  app.get('/api/reports', (req, res) => {
+    const q = req.query as Record<string, unknown>;
+    const p = page(q);
+    res.json({
+      ...listReports(db, actorOf(res, auth), {
+        agentId: q.agent === undefined ? undefined : Number(q.agent),
+        query: typeof q.q === 'string' && q.q.trim() !== '' ? q.q.trim().slice(0, 200) : undefined,
+        mineOnly: q.mine === 'true',
+        ...p,
+      }),
+      ...p,
+    });
+  });
+
+  // The newest visible report, whole — what an assistant asks for ("what did
+  // my morning agent say?"). Optionally of one agent; null when there is none.
+  app.get('/api/reports/latest', (req, res) => {
+    const agent = req.query.agent === undefined ? undefined : Number(req.query.agent);
+    if (agent !== undefined && !(Number.isInteger(agent) && agent > 0)) fail([{ field: 'agent', message: 'agent must be an id' }]);
+    const [newest] = listReports(db, actorOf(res, auth), { agentId: agent, limit: 1, offset: 0 }).reports;
+    res.json({ report: newest ? getReport(db, newest.id, actorOf(res, auth)) : null });
+  });
+
+  app.get('/api/reports/:id', (req, res) => {
+    const report = getReport(db, idParam(req, 'Report not found'), actorOf(res, auth));
+    const previous = previousInSeries(db, report);
+    res.json({
+      report,
+      previous: previous ? { id: previous.id, created_at: previous.created_at, changes: changesSince(previous.content, report.content) } : null,
+    });
+  });
+
+  app.post('/api/reports/:id/share', (req, res) => {
+    const report = shareReport(db, idParam(req, 'Report not found'), body(req), actorOf(res, auth));
+    void platform.audit({ actor: actorOf(res, auth), action: 'report.shared', resource: `report:${report.id}`, metadata: { visibility: report.visibility, shared_with: report.shared_with } });
+    res.json({ report });
+  });
+
+  app.post('/api/reports/:id/keep', (req, res) => {
+    res.json({ report: keepReport(db, idParam(req, 'Report not found'), body(req).kept !== false, actorOf(res, auth)) });
+  });
+
+  app.delete('/api/reports/:id', (req, res) => {
+    const gone = deleteReport(db, idParam(req, 'Report not found'), actorOf(res, auth), accessOf(res));
+    void platform.audit({ actor: actorOf(res, auth), action: 'report.deleted', resource: `report:${gone.id}`, metadata: { owner: gone.owner, title: gone.title } });
+    res.json({ ok: true });
+  });
+
+  // ── Static client (production build) ─────────────────────────────────
+  if (staticDir) {
+    app.use(express.static(staticDir));
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && !req.path.startsWith('/api')) {
+        res.sendFile('index.html', { root: staticDir });
+        return;
+      }
+      next();
+    });
+  }
+
+  // ── Error mapping ────────────────────────────────────────────────────
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    if (err instanceof DomainError) {
+      res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
+
+  return app;
+}

@@ -70,6 +70,7 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   // recursion with no bottom.
   { id: 'mod-15-workspace', n: 'MOD-15', label: 'Workspace', urlEnv: 'WORKSPACE_URL', publicUrlEnv: 'WORKSPACE_PUBLIC_URL', embeddable: true, installable: true },
   { id: 'mod-17-orders-delivery', n: 'MOD-17', label: 'Orders', urlEnv: 'ORDERS_URL', publicUrlEnv: 'ORDERS_PUBLIC_URL', embeddable: true, installable: true },
+  { id: 'mod-18-ai-agents', n: 'MOD-18', label: 'Agents', urlEnv: 'AGENTS_URL', publicUrlEnv: 'AGENTS_PUBLIC_URL', embeddable: true, installable: false },
 ];
 
 export function catalogueEntry(id: string): CatalogueEntry | undefined {

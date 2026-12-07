@@ -619,6 +619,30 @@ const presentation: Record<string, ModulePresentation> = {
       statuses: ['Partly delivered', 'Delivered', 'Open'],
     },
   },
+  'mod-18-ai-agents': {
+    body: 'AI agents do a person’s recurring tasks on the models the company approved — with schedules, cost per run and an archive of their reports.',
+    overview:
+      'An agent has a goal, instructions, an approved model and a schedule. It belongs to one person and stays private until they publish it; whoever uses it then gets their own execution — with their own rights, never the author’s. Every run is recorded step by step with tokens and cost and ends in a report the person can share. Without an AI platform a labelled demo model runs. Self-contained: one package.json, MIT.',
+    features: [
+      'Agents with goal, instructions, approved model and schedule — private or published to colleagues',
+      'Each person runs an agent with their own rights, schedule and version',
+      'Every run recorded step by step, with tokens and cost',
+      'Report archive: search, compare with the previous report, share',
+      'Schedules in local time, across summer time; budgets per run',
+    ],
+    screen: {
+      variant: 'table',
+      accent: '#6B8FB5',
+      nav: ['My agents', 'Catalogue', 'Runs', 'Reports'],
+      columns: ['Agent', 'Schedule', 'Last run', 'Cost (month)'],
+      rows: [
+        ['Morning overview', 'Weekdays 07:30', 'Done', '€0.04'],
+        ['Overdue invoices', '5th of the month', 'Done', '€0.11'],
+        ['Stock below minimum', 'By hand', 'Failed', '€0.00'],
+      ],
+      statuses: ['Done', 'Failed'],
+    },
+  },
 };
 
 function entryFor(mod: ModuleRegistryEntry): ModuleEntry {

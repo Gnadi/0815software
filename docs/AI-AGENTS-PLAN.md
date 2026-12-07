@@ -2,7 +2,11 @@
 
 Status: **Fassung 5, in Umsetzung** — Phase A/M1 (MCP-Server lesend) und
 Phase 0 (PS-04: Modell-Verbindungen, freigegebene Modelle, Werkzeug-Aufrufe,
-`response_schema`, kein Mock-Rückfall) sind gebaut; MOD-18 folgt. Grundlage ist die Recherche
+`response_schema`, kein Mock-Rückfall) sind gebaut; von Phase 1 steht der
+MOD-18-Kern (Agenten privat/veröffentlicht mit eigener Ausführung,
+Versionen, Zeitpläne mit Zeitzone, Läufe mit Schritten und Kosten, Budget,
+Berichte mit Ablage und Teilen, MCP-Werkzeuge). Es folgen Delegation und
+0815-Konnektoren, Interview mit Probelauf und die MCP-Sammeladresse. Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
 der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut

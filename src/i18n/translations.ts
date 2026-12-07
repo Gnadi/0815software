@@ -182,6 +182,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.workspace.task':            `One overview across all your modules`,
     'mod.mosaic.task':               `Several modules side by side on one screen`,
     'mod.orders-delivery.task':      `Confirm orders, deliver them in parts, hand each delivery to invoicing`,
+    'mod.ai-agents.task':      `Let AI agents do recurring tasks and report back`,
     // ─── Catalogue rows (§ 05.01 services, § 05.02 modules) ─────────────
     // Keyed by slug, not by index, so reordering a catalogue cannot silently
     // reassign copy. The English strings must be listed here as well as in
@@ -229,6 +230,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.workspace.title':             'Workspace',
     'mod.mosaic.title':   'Mosaic',
     'mod.orders-delivery.title':   'Orders & Delivery Notes',
+    'mod.ai-agents.title':   'AI Agents',
 
     // ─── /platform and /modules pages (headers, card chrome, prose) ─────
     'page.rail.platform':      'Platform',
@@ -329,7 +331,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'svc.ai-platform.resp.3':                        'Embeddings from a local model, cached by (model, input hash); RAG cosine search',
     'svc.ai-platform.resp.4':                        'Versioned prompt templates with an active-version pointer',
     'svc.ai-platform.resp.5':                        'Invoice extraction: e-invoices read exactly, printed PDFs from their labels, scans by a vision model',
-    'svc.ai-platform.consumers':                     'Any module that needs chat, embeddings, retrieval or prompts — MOD-12 for ticket replies, MOD-04 to read supplier invoices into bills.',
+    'svc.ai-platform.consumers':                     'Any module that needs chat, embeddings, retrieval or prompts — MOD-12 for ticket replies, MOD-04 to read supplier invoices into bills, MOD-18 to run AI agents on the approved models.',
     'svc.integration-hub.overview':                  'The connection and translation layer to outside systems. Credentials are stored encrypted at rest (AES-256-GCM) and never returned; a config-as-code provider registry declares each vendor’s base URL, auth type and webhook signature scheme. A generic proxy issues REST or GraphQL calls through a connection, injecting the right auth header, and inbound webhooks are verified per provider before being recorded. A connection can also be a mailbox: read over IMAP with TLS, its mail handed over parsed — sender, threading headers, text, attachments, and whether a machine sent it — and marked read only once the module has it.',
     'svc.integration-hub.resp.0':                    'Connections with credentials encrypted at rest, redacted on read',
     'svc.integration-hub.resp.1':                    'Provider registry (Google, Microsoft, Stripe, GitHub, Shopify, REST, GraphQL, IMAP)',
@@ -546,6 +548,14 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.orders-delivery.feat.3':   'Each delivery billed on its own in Invoicing, exactly once',
     'mod.orders-delivery.feat.4':   'Stock reserved on confirmation and issued per delivery in Inventory',
     'mod.orders-delivery.scope':   '2–3 WKS',
+    'mod.ai-agents.body':   'AI agents do a person’s recurring tasks on the models the company approved — with schedules, cost per run and an archive of their reports.',
+    'mod.ai-agents.overview':   'An agent has a goal, instructions, an approved model and a schedule. It belongs to one person and stays private until they publish it; whoever uses it then gets their own execution — with their own rights, never the author’s. Every run is recorded step by step with tokens and cost and ends in a report the person can share. Without an AI platform a labelled demo model runs. Self-contained: one package.json, MIT.',
+    'mod.ai-agents.feat.0':   'Agents with goal, instructions, approved model and schedule — private or published to colleagues',
+    'mod.ai-agents.feat.1':   'Each person runs an agent with their own rights, schedule and version',
+    'mod.ai-agents.feat.2':   'Every run recorded step by step, with tokens and cost',
+    'mod.ai-agents.feat.3':   'Report archive: search, compare with the previous report, share',
+    'mod.ai-agents.feat.4':   'Schedules in local time, across summer time; budgets per run',
+    'mod.ai-agents.scope':   '4–5 WKS',
 
     // ─── Procedure ──────────────────────────────────────────────────────
     'procedure.h2':      `How a project works.`,
@@ -826,6 +836,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.workspace.task':            `Eine Übersicht über alle Ihre Module`,
     'mod.mosaic.task':               `Mehrere Module nebeneinander auf einem Bildschirm`,
     'mod.orders-delivery.task':      `Aufträge bestätigen, in Teilen liefern, jede Lieferung zur Rechnung geben`,
+    'mod.ai-agents.task':      `Wiederkehrende Aufgaben von KI-Agenten erledigen lassen, mit Bericht`,
     // ─── Catalogue rows (§ 05.01 services, § 05.02 modules) ─────────────
     'svc.identity.title':            'Identität',
     'svc.identity.purpose':          'Gemeinsame Authentifizierung und Autorisierung — ein Login, ein Satz Benutzer und Rollen, strikte Mandantentrennung.',
@@ -869,6 +880,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.workspace.title':             'Workspace',
     'mod.mosaic.title':   'Mosaic',
     'mod.orders-delivery.title':   'Aufträge & Lieferscheine',
+    'mod.ai-agents.title':   'KI-Agenten',
 
     // ─── /platform and /modules pages (headers, card chrome, prose) ─────
     'page.rail.platform':      'Plattform',
@@ -969,7 +981,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'svc.ai-platform.resp.3':                        'Embeddings aus einem lokalen Modell, zwischengespeichert je (Modell, Eingabe-Hash); RAG-Kosinus-Suche',
     'svc.ai-platform.resp.4':                        'Versionierte Prompt-Vorlagen mit Zeiger auf die aktive Version',
     'svc.ai-platform.resp.5':                        'Belegerkennung: E-Rechnungen exakt, gedruckte PDFs über ihre Beschriftungen, Scans per Vision-Modell',
-    'svc.ai-platform.consumers':                     'Jedes Modul, das Chat, Embeddings, Retrieval oder Prompts braucht — MOD-12 für Ticket-Antworten, MOD-04 zum Einlesen von Eingangsrechnungen.',
+    'svc.ai-platform.consumers':                     'Jedes Modul, das Chat, Embeddings, Retrieval oder Prompts braucht — MOD-12 für Ticket-Antworten, MOD-04 zum Einlesen von Eingangsrechnungen, MOD-18 für KI-Agenten auf den freigegebenen Modellen.',
     'svc.integration-hub.overview':                  'Die Verbindungs- und Übersetzungsschicht zu Fremdsystemen. Zugangsdaten liegen verschlüsselt (AES-256-GCM) und werden nie zurückgegeben; eine Anbieter-Registry als Code deklariert Basis-URL, Auth-Typ und Webhook-Signaturverfahren jedes Anbieters. Ein generischer Proxy setzt REST- oder GraphQL-Aufrufe über eine Verbindung ab und ergänzt den passenden Auth-Header; eingehende Webhooks werden je Anbieter verifiziert, bevor sie aufgezeichnet werden. Eine Verbindung kann auch ein Postfach sein: per IMAP über TLS gelesen, die Post zerlegt übergeben — Absender, Verlaufs-Header, Text, Anhänge und ob eine Maschine sie geschickt hat — und erst als gelesen markiert, wenn das Modul sie hat.',
     'svc.integration-hub.resp.0':                    'Verbindungen mit verschlüsselt gespeicherten, beim Lesen geschwärzten Zugangsdaten',
     'svc.integration-hub.resp.1':                    'Anbieter-Registry (Google, Microsoft, Stripe, GitHub, Shopify, REST, GraphQL, IMAP)',
@@ -1186,6 +1198,14 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.orders-delivery.feat.3':   'Jede Lieferung einzeln in Rechnungen verrechnet, genau einmal',
     'mod.orders-delivery.feat.4':   'Bestand bei Bestätigung reserviert und je Lieferung im Lager ausgebucht',
     'mod.orders-delivery.scope':   '2–3 WKS',
+    'mod.ai-agents.body':   'KI-Agenten erledigen wiederkehrende Aufgaben einer Person auf den Modellen, die die Firma freigegeben hat — mit Zeitplan, Kosten je Lauf und einer Ablage für ihre Berichte.',
+    'mod.ai-agents.overview':   'Ein Agent hat ein Ziel, Anweisungen, ein freigegebenes Modell und einen Zeitplan. Er gehört einer Person und bleibt privat, bis sie ihn veröffentlicht; wer ihn dann verwendet, bekommt eine eigene Ausführung — mit den eigenen Rechten, nie denen des Erstellers. Jeder Lauf wird Schritt für Schritt mit Tokens und Kosten aufgezeichnet und endet in einem Bericht, den die Person teilen kann. Ohne KI-Plattform läuft ein gekennzeichnetes Demo-Modell. Eigenständig: ein package.json, MIT.',
+    'mod.ai-agents.feat.0':   'Agenten mit Ziel, Anweisungen, freigegebenem Modell und Zeitplan — privat oder für Kollegen veröffentlicht',
+    'mod.ai-agents.feat.1':   'Jede Person führt einen Agenten mit eigenen Rechten, eigenem Zeitplan und eigener Version aus',
+    'mod.ai-agents.feat.2':   'Jeder Lauf Schritt für Schritt aufgezeichnet, mit Tokens und Kosten',
+    'mod.ai-agents.feat.3':   'Berichtsablage: suchen, mit dem vorigen Bericht vergleichen, teilen',
+    'mod.ai-agents.feat.4':   'Zeitpläne in Ortszeit, auch über die Sommerzeit; Budget je Lauf',
+    'mod.ai-agents.scope':   '4–5 WO',
 
     // ─── Procedure ──────────────────────────────────────────────────────
     'procedure.h2':      `So läuft ein Projekt ab.`,

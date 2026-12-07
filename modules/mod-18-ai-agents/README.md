@@ -1,0 +1,220 @@
+# MOD-18 · KI-Agenten (AI Agents)
+
+AI agents that do a person's recurring work on the models the company
+approved: an agent has a goal, instructions, a model and a schedule; each run
+is recorded step by step with what it cost, and ends in a report in the
+archive. Plan: [`docs/AI-AGENTS-PLAN.md`](../../docs/AI-AGENTS-PLAN.md).
+
+Part of the [0815software module catalogue](../README.md). MIT-licensed,
+runs on its own, and follows the conventions of every other module: one Node
+process, one SQLite file, no external services unless you wire them. Without
+PS-04 it runs on a **demo model** that writes a labelled sample answer
+without any AI — so it can be tried, never mistaken for the real thing.
+
+## Stack
+
+| Layer   | Choice |
+| ------- | ------ |
+| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| Storage | better-sqlite3 (single file) |
+| UI      | React 19 · Vite |
+| Tests   | Vitest + Supertest |
+
+## Quickstart
+
+```sh
+cd modules/mod-18-ai-agents
+npm install
+npm run dev:api     # API on http://localhost:3018
+npm run dev:web     # UI on http://localhost:5188 (proxies /api)
+npm test
+```
+
+Local dev login: `admin` / `admin`.
+
+## Concepts
+
+- **Agent** — a definition (title, goal, instructions, model, actions,
+  budget per run, default schedule) owned by one person, **private** until
+  its owner publishes it. Every change is a new **version**.
+- **Execution** — one person's use of an agent: their schedule, the version
+  they adopted, run with **their** rights. Publishing makes an agent a
+  template in the *Firmen-Agenten* catalogue; using it makes your own
+  execution, never a share of the owner's access. When the owner changes the
+  agent, users see "new version" and take it when they choose.
+- **Run** — one execution of an execution: queued by the schedule, by hand or
+  as a trial; its steps (each model turn, each action) with tokens and cost.
+- **Report** — what a run produced, in Markdown. Private to its person until
+  they share it with named people or with everyone.
+
+## Data model
+
+- `agents`, `agent_versions` (append-only), `agent_events` (append-only).
+- `executions` — one per (agent, person).
+- `runs` with `run_events` and `run_steps` (both append-only; the status is
+  the newest event, the cost the sum of the steps).
+- `reports` (content never changes) and `report_events` (append-only).
+
+## Invariants the tests pin
+
+Numbered as in the plan; 4, 5, 7, 8 and 12 arrive with the connector gateway
+(PS-05, phase 2) and proposals (phase 3).
+
+1. **A run's cost is derived** — the sum of its steps' cost at the price
+   PS-04 charged then, in microcents; shown in cents rounded up. Nothing
+   stores a total. *(api: "uses actions, records each step and its cost")*
+2. **At most one run per (execution, scheduled time)** — a unique index; a
+   second tick or a second process cannot run a slot twice. Missed slots are
+   made up **once**, and a new schedule never makes up runs from before it
+   was set. *(api: "the clock runs a due slot once…", "a new schedule never
+   makes up runs…")*
+3. **No run past its budget** — the run stops as soon as its cost crosses
+   `run_budget_cents`, failed with the reason. *(api: "…and stops at the
+   run's budget")*
+6. **A run acts with its person's rights now**, never its author's: PS-01 is
+   asked before each run; someone who left has their executions paused. A run
+   and its steps are its person's alone — `manage` does not read them.
+   Others' executions stop when the owner makes the agent private or the
+   admin withdraws it. *(api: "runs with the person's rights now…", "a run is
+   its person's alone…", "the admin withdraws a published agent…")*
+9. **Nothing is saved that the person did not confirm in the form** — the
+   API stores exactly the checked definition it was sent. Goals that decide
+   about people at work (applicants, ratings, dismissals) are refused: that is
+   high-risk AI under the AI Act. *(api: "refuses a blank goal…")*
+10. **History is append-only** — versions, agent events, run events, steps
+   and report events refuse UPDATE/DELETE by trigger; a report never changes.
+   The one exception is retention (`RUN_RETENTION_DAYS`): it blanks the
+   content of old steps and removes reports nobody kept, and keeps who, when,
+   tokens and cost. *(api: "a run is its events and its steps…", "retention
+   blanks…")*
+11. **A missing or failing model fails the run with its reason, never a
+   demo answer** — with PS-04 configured the demo model does not exist.
+   *(api: "a failing model fails the run with its reason…")*
+
+Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
+7:45 stays 7:45 across summer time, a local time that does not exist is
+skipped, one that happens twice runs once (`test/cron.test.ts`). At most one
+run every 15 minutes.
+
+## Users and access levels
+
+Standalone, this module has one login — the local admin — and it manages
+everything. With PS-01 Identity wired (`IDENTITY_URL` + `IDENTITY_ORG`), every
+person signs in as themselves and gets the level PS-01 grants them here:
+
+| PS-01 permission | Level | May |
+| --- | --- | --- |
+| `module:ai-agents:view` | `view` | use agents from the catalogue: own schedule, runs, reports, sharing |
+| `module:ai-agents:edit` | `edit` | also create, change and publish agents of their own |
+| `module:ai-agents:manage` or `platform:admin` | `manage` | also withdraw a published agent, pause anyone's, see every agent, delete any report (without reading it), switch the MCP server on |
+
+Reads need `view`, any other method needs `edit`, and
+[`server/access.ts`](./server/access.ts) names the exceptions (using an agent,
+one's own executions, runs and reports → `view`; withdrawing → `manage`).
+Which row is whose, [`server/ownership.ts`](./server/ownership.ts) decides:
+another person's private agent, run or report answers **404**. A refused request answers **403**;
+`GET /api/me` reports the caller's `access`, and the UI hides what they cannot
+do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
+
+## Configuration
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PORT` | `3018` | API port |
+| `DATABASE_PATH` | `./data.db` | SQLite file |
+| `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | local admin login |
+| `SESSION_SECRET` | dev default | session HMAC key — **required** in production |
+| `SESSION_TTL_HOURS` | `12` | session lifetime |
+| `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
+| `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
+| `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
+| `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
+| `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
+| `AI_URL` | — | PS-04: the models the admin approved. Unset → demo model only |
+| `AGENT_TICK_SECONDS` | `30` | how often the clock looks for due runs |
+| `AGENT_MAX_PARALLEL_RUNS` | `2` | runs at once; the rest wait queued |
+| `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
+| `NOTIFICATION_URL` | — | PS-03: tell people about failed runs and new reports |
+
+## API
+
+| Method & path | Level | Purpose |
+| --- | --- | --- |
+| `POST /api/login` · `GET /api/auth-mode` | public | sign in; which credentials apply |
+| `GET /api/me` | view | who is signed in, and their `access` |
+| `GET /api/models` | view | the models an agent may use (`demo: true` without PS-04) |
+| `GET /api/agents?scope=mine\|catalogue\|all` · `GET /api/agents/:id` | view | own agents; the catalogue; every agent (`manage`) |
+| `POST /api/agents` · `PUT /api/agents/:id` | edit | create (with the owner's execution); a new version (owner) |
+| `POST /api/agents/:id/publish` · `/unpublish` | edit | in or out of the catalogue (owner) |
+| `POST /api/agents/:id/withdraw` | manage | out of the catalogue, with a `reason` the owner reads |
+| `POST /api/agents/:id/use` | view | your own execution of a published agent |
+| `GET /api/executions` · `PATCH /api/executions/:id` | view | yours, with next and last run and cost this month; `schedule`, `paused`, `adopt_version` |
+| `POST /api/executions/:id/run` | view | run now (`{ trial: true }` for a trial) — 202, runs in the background |
+| `GET /api/runs` · `GET /api/runs/:id` · `POST /api/runs/:id/cancel` | view | your runs; one with steps and events; cancel |
+| `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
+| `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |
+| `DELETE /api/reports/:id` | view | delete (owner, or `manage`) |
+| `GET /api/inbox` | machine token | failed runs and newer versions waiting for one person |
+| `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
+
+## Scripts
+
+`dev:api`, `dev:web`, `seed`, `build`, `start`, `backup`, `test`.
+
+## MCP tools
+
+AI assistants reach this module at `POST /mcp` once the admin switches it on
+in the **AI apps** screen (off by default; `MCP_ALLOWED=false` forbids it),
+with a personal key the admin allows. Each tool is an existing route, called
+with the person's own session. See [`server/mcp.ts`](server/mcp.ts) and
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `agents_mine` | The caller's agents: schedule, next and last run, cost this month | `GET /api/executions` | `view` | read |
+| `reports_latest` | The newest report the caller may read, whole | `GET /api/reports/latest` | `view` | read |
+| `reports_find` | Search reports by words; titles and ids | `GET /api/reports` | `view` | read |
+| `report_get` | One report with what changed since the previous | `GET /api/reports/:id` | `view` | read |
+
+Starting runs and changing agents stay on the screen, where the person sees
+cost and schedule.
+
+## Why a module of its own
+
+PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindungen, aber nicht, wer was freigegeben hat und welche Agenten was dürfen. Agenten, die Personen gehören, Freigaben, Zeitpläne, Läufe und Berichte gehören keinem bestehenden Modul; MOD-11s Aufgaben sind die To-dos einer Person, keine Läufe auf einem Modell. MOD-08 berichtet über Daten, es führt keine Aufträge aus.
+
+## Out of scope
+
+- **No decisions about people at work.** Agents do not screen applicants,
+  rate staff or propose dismissals — high-risk AI under the AI Act, refused
+  at validation.
+- **No writes yet.** Agents read and report. Actions that change data come
+  with proposals a person approves (plan phase 3), never directly.
+- **No connectors yet in this step.** The 0815 modules as actions (over the
+  MCP server, with delegation), Microsoft 365 and websites follow (plan
+  phases 1–4); the runner's `ToolHost` is where they plug in.
+- **No model keys here.** Models, their prices and budgets live in PS-04,
+  approved by the admin; MOD-18 only names an approved model by id.
+- **No HTML in reports.** A report is shown as text: it was written by a model
+  from data anyone could have typed.
+- **No generating modules.** Building a new module is programming work for
+  `scripts/new-module.mjs`, not an agent's run.
+
+## Platform integration (optional)
+
+Every integration is opt-in and best-effort: unset, the module runs
+standalone with no outbound calls. PS-01 Identity for sign-in, access levels
+and the check before each run; PS-04 AI Platform for the approved models
+(`chat`); PS-03 Notifications for failed runs and new reports; PS-07 Audit Log
+for agents created, changed, published, withdrawn and reports shared or
+deleted.
+
+## The shell contract — appearing on a dashboard
+
+`GET /api/summary` (machine token) and, with `SHELL_ORIGIN` set, the
+handoff routes. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
+
+## License
+
+MIT © 2026 0815software. See [LICENSE](./LICENSE).

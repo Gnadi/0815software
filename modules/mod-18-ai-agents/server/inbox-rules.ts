@@ -1,0 +1,67 @@
+import type Database from 'better-sqlite3';
+import type { AccessLevel } from '@0815software/platform-clients';
+import type { InboxItem } from '../shared/summary.js';
+import type { People } from './people.js';
+import { consume } from './watch.js';
+
+/**
+ * What waits for one person here (docs/NOTIFICATIONS-PLAN.md): their runs
+ * that failed in the last week, and agents they use that have a newer
+ * version to look at. Counted from the rows, never a stored counter.
+ */
+
+const STATUS = '(SELECT type FROM run_events e WHERE e.run_id = runs.id ORDER BY e.id DESC LIMIT 1)';
+const REASON = '(SELECT reason FROM run_events e WHERE e.run_id = runs.id ORDER BY e.id DESC LIMIT 1)';
+
+export function collectInbox(db: Database.Database, person: string, _level: AccessLevel, now = Date.now()): { count: number; items: InboxItem[] } {
+  const since = new Date(now - 7 * 86_400_000).toISOString();
+  const failed = db
+    .prepare(
+      `SELECT runs.id, runs.created_at, ${REASON} AS reason, json_extract(a.definition, '$.title') AS title
+         FROM runs JOIN agents a ON a.id = runs.agent_id
+        WHERE runs.person = ? AND runs.created_at >= ? AND ${STATUS} = 'failed'
+        ORDER BY runs.id DESC`,
+    )
+    .all(person, since) as { id: number; created_at: string; reason: string | null; title: string }[];
+  const newer = db
+    .prepare(
+      `SELECT e.id, a.version, json_extract(a.definition, '$.title') AS title, a.updated_at
+         FROM executions e JOIN agents a ON a.id = e.agent_id
+        WHERE e.person = ? AND a.version > e.version AND a.withdrawn_at IS NULL`,
+    )
+    .all(person) as { id: number; version: number; title: string; updated_at: string }[];
+  const items: InboxItem[] = [
+    ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Lauf fehlgeschlagen: ${r.title}`, detail: r.reason, at: r.created_at, href: `/runs/${r.id}`, tone: 'bad' as const })),
+    ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `Neue Fassung verfügbar: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/', tone: 'warn' as const })),
+  ];
+  return { count: items.length, items };
+}
+
+/**
+ * A finished run tells its person: a report is ready, or why it failed. Read
+ * from `run_events`, so a run started by the schedule, the button or the
+ * interview is told the same way. A trial run is not told — its person is
+ * watching it.
+ */
+export function watchModule(db: Database.Database, people: People): void {
+  consume<{ id: number; run_id: number; type: string; reason: string | null }>(db, 'run_events', 'run_events', (e) => {
+    if (e.type !== 'failed' && e.type !== 'succeeded') return;
+    const run = db
+      .prepare(`SELECT runs.person, runs.trigger, json_extract(a.definition, '$.title') AS title, (SELECT id FROM reports WHERE run_id = runs.id) AS report
+                  FROM runs JOIN agents a ON a.id = runs.agent_id WHERE runs.id = ?`)
+      .get(e.run_id) as { person: string; trigger: string; title: string; report: number | null } | undefined;
+    if (!run || run.trigger === 'trial') return;
+    const failed = e.type === 'failed';
+    people.notify({
+      kind: failed ? 'run-failed' : 'report-ready',
+      category: failed ? 'alerts' : 'outcomes',
+      urgency: failed ? 'now' : 'digest',
+      recipients: [run.person],
+      // Lock-screen safe: the agent's title can name a customer.
+      title: failed ? 'An agent run failed' : 'An agent wrote a report',
+      detail: failed ? `${run.title}: ${e.reason ?? 'failed'}` : run.title,
+      href: failed || run.report === null ? `/runs/${e.run_id}` : `/reports/${run.report}`,
+      key: `run-${e.run_id}-${e.type}`,
+    });
+  });
+}

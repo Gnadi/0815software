@@ -137,6 +137,20 @@ Rotate `EXPORTS_DIR` by your retention period, and prefer reports over a
 module's published `report_*` views (`SOURCE_VIEWS_ONLY`), which expose what
 that module chose to publish rather than its whole schema.
 
+**Runs and reports in MOD-18.** A run's steps (`run_steps.input`, `.output`)
+hold what the model was sent and answered — the goal, and whatever the
+actions returned with the person's rights: names, amounts, customers. With
+`AI_URL` set, the same text goes to PS-04 and through it to the approved
+model, which is why the admin marks each model for personal data or not.
+Reports hold the model's summary and are private to their person until they
+share them (`visibility`, `shared_with` by e-mail); `manage` can delete a
+report but not read it. Every run, step, version and report event names the
+person (append-only). Lever: `RUN_RETENTION_DAYS` (default 90) blanks the
+content of older steps and deletes reports nobody chose to keep; who, when,
+tokens and cost stay. Someone who leaves has their executions paused at the
+next run (PS-01); erasing them means deleting their agents, executions and
+reports, which takes their runs with them.
+
 ## Over MCP to AI apps
 
 Where the admin switches a module's MCP server on

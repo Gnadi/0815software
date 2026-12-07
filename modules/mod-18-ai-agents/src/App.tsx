@@ -1,0 +1,106 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { Agent, Me } from '../shared/types';
+import { AccessProvider } from './access';
+import { api, ApiError } from './api';
+import { AgentForm } from './components/AgentForm';
+import { CatalogueView, MyAgentsView } from './components/AgentsView';
+import { AiApps } from './components/AiApps';
+import { Login } from './components/Login';
+import { ReportDetailView, ReportsView } from './components/ReportsView';
+import { RunDetailView, RunsView } from './components/RunsView';
+
+type View =
+  | { name: 'mine' }
+  | { name: 'catalogue' }
+  | { name: 'runs' }
+  | { name: 'reports' }
+  | { name: 'ai' }
+  | { name: 'form'; agent: Agent | null }
+  | { name: 'run'; id: number }
+  | { name: 'report'; id: number };
+
+/** The shell's and the inbox's links (`/runs/7`, `/reports/3`) open the record. */
+function initialView(): View {
+  const m = /^\/(runs|reports)(?:\/(\d+))?\/?$/.exec(window.location.pathname);
+  if (!m) return { name: 'mine' };
+  if (!m[2]) return { name: m[1] as 'runs' | 'reports' };
+  return m[1] === 'runs' ? { name: 'run', id: Number(m[2]) } : { name: 'report', id: Number(m[2]) };
+}
+
+const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'reports' | 'ai'; label: string }[] = [
+  { name: 'mine', label: 'Meine Agenten' },
+  { name: 'catalogue', label: 'Firmen-Agenten' },
+  { name: 'runs', label: 'Läufe' },
+  { name: 'reports', label: 'Berichte' },
+  { name: 'ai', label: 'KI-Apps' },
+];
+
+export function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [loggedOut, setLoggedOut] = useState(false);
+  const [view, setView] = useState<View>(initialView);
+
+  const load = useCallback(async () => {
+    try {
+      setMe(await api.me());
+      setLoggedOut(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
+      else throw err;
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const onAuthLost = useCallback(() => {
+    setMe(null);
+    setLoggedOut(true);
+  }, []);
+
+  if (loggedOut) return <Login onSuccess={() => void load()} />;
+  if (!me) return <div className="boot mono">LOADING…</div>;
+
+  const section = view.name === 'form' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name;
+
+  return (
+    <AccessProvider level={me.access}>
+      <div className="shell">
+        <aside className="sidebar">
+          <div className="sidebar__brand mono">
+            <span className="sidebar__num">MOD-18</span>
+            <span>KI-AGENTEN</span>
+          </div>
+          <nav className="sidebar__nav">
+            {NAV.map((n) => (
+              <button key={n.name} className={`sidebar__item mono${section === n.name ? ' is-active' : ''}`} onClick={() => setView({ name: n.name } as View)}>
+                {n.label}
+              </button>
+            ))}
+          </nav>
+          <div className="sidebar__foot mono">
+            <span>
+              {me.username} · {me.access.toUpperCase()}
+            </span>
+            <button className="sidebar__logout mono" onClick={() => void api.logout().then(onAuthLost)}>
+              ABMELDEN ↗
+            </button>
+          </div>
+        </aside>
+        <main className="main">
+          {view.name === 'mine' && <MyAgentsView me={me.username} open={setView} onAuthLost={onAuthLost} />}
+          {view.name === 'catalogue' && <CatalogueView me={me.username} onUsed={() => setView({ name: 'mine' })} onAuthLost={onAuthLost} />}
+          {view.name === 'form' && <AgentForm agent={view.agent} onDone={() => setView({ name: 'mine' })} onAuthLost={onAuthLost} />}
+          {view.name === 'runs' && <RunsView open={(id) => setView({ name: 'run', id })} onAuthLost={onAuthLost} />}
+          {view.name === 'run' && (
+            <RunDetailView key={view.id} id={view.id} back={() => setView({ name: 'runs' })} openReport={(id) => setView({ name: 'report', id })} onAuthLost={onAuthLost} />
+          )}
+          {view.name === 'reports' && <ReportsView open={(id) => setView({ name: 'report', id })} onAuthLost={onAuthLost} />}
+          {view.name === 'report' && <ReportDetailView key={view.id} id={view.id} me={me.username} back={() => setView({ name: 'reports' })} onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+        </main>
+      </div>
+    </AccessProvider>
+  );
+}

@@ -1108,6 +1108,11 @@
             "id": "mod-17-orders-delivery",
             "urlEnv": "ORDERS_URL",
             "publicUrlEnv": "ORDERS_PUBLIC_URL"
+          },
+          {
+            "id": "mod-18-ai-agents",
+            "urlEnv": "AGENTS_URL",
+            "publicUrlEnv": "AGENTS_PUBLIC_URL"
           }
         ]
       },
@@ -1241,6 +1246,11 @@
             "id": "mod-17-orders-delivery",
             "urlEnv": "ORDERS_URL",
             "publicUrlEnv": "ORDERS_PUBLIC_URL"
+          },
+          {
+            "id": "mod-18-ai-agents",
+            "urlEnv": "AGENTS_URL",
+            "publicUrlEnv": "AGENTS_PUBLIC_URL"
           }
         ]
       },
@@ -1334,6 +1344,61 @@
             "urlEnv": "OFFERS_URL"
           }
         ]
+      }
+    },
+    {
+      "id": "mod-18-ai-agents",
+      "n": "MOD-18",
+      "slug": "ai-agents",
+      "title": "AI Agents",
+      "label": "AI Agents",
+      "defaultPort": 3018,
+      "scope": "4–5 WKS",
+      "services": {
+        "required": [],
+        "optional": [
+          "ps-01-identity",
+          "ps-03-notification-hub",
+          "ps-04-ai-platform",
+          "ps-07-audit-log"
+        ]
+      },
+      "grants": {
+        "ps-01-identity": [
+          "directory",
+          "login"
+        ],
+        "ps-03-notification-hub": [
+          "events"
+        ],
+        "ps-04-ai-platform": [
+          "chat"
+        ],
+        "ps-07-audit-log": [
+          "events"
+        ]
+      },
+      "env": {
+        "required": [],
+        "optional": [
+          "SHELL_ORIGIN",
+          "MCP_ALLOWED",
+          "AGENT_TICK_SECONDS",
+          "AGENT_MAX_PARALLEL_RUNS",
+          "RUN_RETENTION_DAYS"
+        ],
+        "secrets": [
+          "ADMIN_PASSWORD",
+          "SESSION_SECRET"
+        ]
+      },
+      "constraints": {
+        "supportsSso": true,
+        "embeddable": true,
+        "needsPublicBaseUrl": false,
+        "acceptsSourceDb": false,
+        "publishesReportViews": false,
+        "installable": false
       }
     }
   ]

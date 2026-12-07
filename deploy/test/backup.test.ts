@@ -33,9 +33,9 @@ function fileDirsOf(pkg: string): string[] {
 
 describe('backup coverage', () => {
   it('has a package to check', () => {
-    // 12 services + 17 modules; if the registry shrinks, so does this suite,
+    // 12 services + 18 modules; if the registry shrinks, so does this suite,
     // and a silently empty test would defeat the whole point.
-    expect(packagePaths.length).toBe(29);
+    expect(packagePaths.length).toBe(30);
   });
 
   for (const pkg of packagePaths) {
