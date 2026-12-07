@@ -95,7 +95,7 @@ What it decides for you:
   platform available for later.
 - **Fresh secrets.** Every one generated with `randomBytes(32).toString('hex')`:
   per-service `SESSION_SECRET`, `ADMIN_PASSWORD`, `WEBHOOK_SECRET`,
-  `SIGNING_SECRET`, PS-05's `INTEGRATION_ENCRYPTION_KEY`, PS-12's
+  `SIGNING_SECRET`, PS-04's `AI_ENCRYPTION_KEY`, PS-05's `INTEGRATION_ENCRYPTION_KEY`, PS-12's
   `EBICS_KEY_SECRET` (**see the warning below**), and per-module
   `ADMIN_PASSWORD` / `SESSION_SECRET` / `INTAKE_SECRET`. No two customers share a
   value and none is a repo default, which matters because every container runs

@@ -324,6 +324,10 @@ describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not
       'ADMIN_PASSWORD',
       'WEBHOOK_SECRET',
       'INTEGRATION_ENCRYPTION_KEY',
+      // PS-04's key for model-connection keys at rest. Losing it does not log
+      // anyone out; it makes every stored vendor key unreadable, and each
+      // connection has to be given its key again.
+      'AI_ENCRYPTION_KEY',
       'SIGNING_SECRET',
       // PS-12's key-store secret. Unlike every other name here, losing this one
       // does not log anyone out — it makes the RSA keys that sign payments

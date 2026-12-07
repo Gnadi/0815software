@@ -108,6 +108,69 @@ export interface ChatResult {
   model: string;
   usage?: { prompt_tokens: number; completion_tokens: number };
 }
+/** A model the PS-04 admin approved — what a caller may name by `id`. */
+export interface ApprovedModel {
+  id: number;
+  connection_id: number;
+  connection_name: string;
+  kind: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible' | 'mock';
+  model: string;
+  label: string;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  context_tokens: number | null;
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  monthly_budget_cents: number | null;
+  personal_data: boolean;
+  spent_this_month_cents: number;
+  withdrawn: boolean;
+  created_at: string;
+  created_by: string;
+}
+export interface ToolSpec {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+}
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+export type WireMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+/**
+ * A call to an approved model. It never falls back: a failing vendor is a 502
+ * with the reason, a spent budget or a withdrawn model a 409.
+ */
+export interface ModelChatInput {
+  model_id: number;
+  messages: WireMessage[];
+  tools?: ToolSpec[];
+  tool_choice?: 'auto' | 'none' | 'required' | { name: string };
+  response_schema?: Record<string, unknown>;
+  personal_data?: boolean;
+  max_tokens?: number;
+  temperature?: number;
+  idempotency_key?: string;
+  /** The person the call is made for, recorded beside the calling module. */
+  actor?: string;
+}
+export interface ModelChatResult {
+  id: number;
+  model_id: number;
+  provider: ApprovedModel['kind'];
+  model: string;
+  text: string;
+  tool_calls: ToolCall[];
+  stop_reason: 'end' | 'tool_calls' | 'length';
+  json?: unknown;
+  usage: { prompt_tokens: number; completion_tokens: number };
+  cost_microcents: number;
+}
 export interface RagSearchInput {
   collection: string;
   query: string;

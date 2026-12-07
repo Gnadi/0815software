@@ -62,3 +62,41 @@ describe('AiClient ↔ PS-04 contract', () => {
     expect(read.document_sha256).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+describe('AiClient ↔ PS-04 approved models', () => {
+  it('lists approved models and runs a tool call and a structured answer through them', async () => {
+    const login = await fetch(`${baseUrl}/api/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: 'admin', password: 'test-pass' }),
+    });
+    const admin = { 'content-type': 'application/json', authorization: `Bearer ${((await login.json()) as { token: string }).token}` };
+    const conn = (await (await fetch(`${baseUrl}/api/connections`, { method: 'POST', headers: admin, body: JSON.stringify({ kind: 'mock', name: 'Contract' }) })).json()) as {
+      connection: { id: number };
+    };
+    await fetch(`${baseUrl}/api/models`, {
+      method: 'POST',
+      headers: admin,
+      body: JSON.stringify({ connection_id: conn.connection.id, model: 'mock-chat-001', label: 'Contract', supports_tools: true }),
+    });
+
+    const ai = new AiClient({ baseUrl, serviceToken: 'test-service' });
+    const { models } = await ai.models();
+    const model = models.find((m) => m.label === 'Contract')!;
+    expect(model).toMatchObject({ kind: 'mock', supports_tools: true, withdrawn: false });
+
+    const call = await ai.chatWithModel({
+      model_id: model.id,
+      messages: [{ role: 'user', content: 'go' }],
+      tools: [{ name: 'find', description: 'Find', input_schema: { type: 'object', properties: { q: { type: 'string' } }, required: ['q'] } }],
+    });
+    expect(call).toMatchObject({ stop_reason: 'tool_calls', tool_calls: [{ name: 'find', arguments: { q: 'x' } }] });
+
+    const answer = await ai.chatWithModel({
+      model_id: model.id,
+      messages: [{ role: 'user', content: 'draft' }],
+      response_schema: { type: 'object', properties: { title: { type: 'string' } }, required: ['title'] },
+    });
+    expect(answer.json).toEqual({ title: 'x' });
+  });
+});

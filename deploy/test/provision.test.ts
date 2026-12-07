@@ -252,6 +252,7 @@ describe('secrets', () => {
     expect(secrets.MOD12_PLATFORM_SERVICE_TOKEN).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.STACK_TICKER_TOKEN).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS05_INTEGRATION_ENCRYPTION_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(secrets.PS04_AI_ENCRYPTION_KEY).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS06_SIGNING_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS08_WEBHOOK_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.MOD12_INTAKE_SECRET).toMatch(/^[0-9a-f]{64}$/);

@@ -12,6 +12,7 @@ import {
   parseCookies,
   SERVICE_HEADER,
   sessionCookie,
+  identityPrincipal,
   verifyIdentityToken,
   verifyToken,
   type AuthConfig,
@@ -39,6 +40,21 @@ import { generateImage, transcribe } from './media.js';
 import { extractInvoice } from './extraction.js';
 import type { ExtractInvoiceRequest } from '../shared/types.js';
 import { approxTokens, defaultFetch, type FetchLike } from './providers/index.js';
+import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
+import {
+  approveModel,
+  createConnection,
+  listChanges,
+  listConnections,
+  listModels,
+  runModelChat,
+  syncEnvConnections,
+  updateConnection,
+  updateModel,
+  vendorModels,
+  type ModelsContext,
+} from './models.js';
+import type { ServiceCaller } from './callers.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -65,6 +81,12 @@ export interface AppOptions {
   hardening?: HardeningConfig;
   /** Emit one JSON log line per request (default false; index.ts passes true). */
   logRequests?: boolean;
+  /** Encrypts connection keys (AI_ENCRYPTION_KEY). Defaults to the all-zero dev key. */
+  encryptionKey?: Buffer;
+  /** Where an admin-made connection may point. Defaults to unchecked (tests, dev). */
+  egress?: EgressPolicy;
+  /** Injectable DNS for the egress check (tests). */
+  resolveHost?: ResolveHost;
 }
 
 function idParam(req: Request): number | null {
@@ -92,6 +114,17 @@ export function createApp(opts: AppOptions): express.Express {
     fetchImpl: opts.fetchImpl,
   };
 
+  const models: ModelsContext = {
+    db,
+    chat: chatConfig,
+    encryptionKey: opts.encryptionKey ?? Buffer.alloc(32),
+    egress: opts.egress ?? OPEN_EGRESS,
+    fetchImpl: opts.fetchImpl,
+    resolveHost: opts.resolveHost,
+    now,
+  };
+  syncEnvConnections(models);
+
   const app = express();
   if (opts.hardening) {
     // Behind the stack's reverse proxy every socket peer is the proxy, so the
@@ -115,6 +148,7 @@ export function createApp(opts: AppOptions): express.Express {
     (req: Request, res: Response, next: NextFunction): void => {
       const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
       if (token && verifyToken(auth, token)) {
+        res.locals.actor = auth.username;
         next();
         return;
       }
@@ -147,15 +181,20 @@ export function createApp(opts: AppOptions): express.Express {
   const requireAdmin = (req: Request, res: Response, next: NextFunction): void => {
     const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
     if (token && verifyToken(auth, token)) {
+      res.locals.actor = auth.username;
       next();
       return;
     }
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(auth.identityUrl, token, doFetch)
-        .then((ok) => {
-          if (ok) next();
-          else res.status(401).json({ error: 'Authentication required' });
+      void identityPrincipal(auth.identityUrl, token, doFetch)
+        .then((actor) => {
+          if (actor === null) {
+            res.status(401).json({ error: 'Authentication required' });
+            return;
+          }
+          res.locals.actor = actor;
+          next();
         })
         .catch(() => res.status(401).json({ error: 'Authentication required' }));
       return;
@@ -201,8 +240,22 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Chat & embeddings (caller) ─────────────────────────────────────
+  /** Who is calling, for the call log: the machine, and the person it says it acts for. */
+  const callerOf = (res: Response, b: Record<string, unknown>): string => {
+    const machine = (res.locals.caller as ServiceCaller | undefined)?.principal;
+    const actor = typeof b.actor === 'string' && b.actor.trim() !== '' ? b.actor.trim().slice(0, 200) : null;
+    if (machine) return actor ? `${machine} for ${actor}` : machine;
+    return (res.locals.actor as string | undefined) ?? 'ps-01';
+  };
+
   app.post('/api/chat/completions', requireCaller('chat'), async (req, res) => {
     const b = body(req);
+    // Naming an approved model is the new way, and it never falls back. The
+    // `provider` field keeps its old meaning for callers that predate it.
+    if (b.model_id !== undefined) {
+      res.json(await runModelChat(models, callerOf(res, b), b));
+      return;
+    }
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
     const messages = Array.isArray(b.messages) ? (b.messages as ChatMessage[]) : undefined;
     const response = await runChat(db, chatConfig, {
@@ -239,6 +292,52 @@ export function createApp(opts: AppOptions): express.Express {
 
     const vectors = texts.map((t) => embed(db, t, now()));
     res.json({ model: EMBED_MODEL, dims: EMBED_DIMS, vectors, usage: { prompt_tokens: promptTokens, completion_tokens: 0 } });
+  });
+
+  // ── Model connections and approved models ──────────────────────────
+  // Only the admin connects a vendor and approves a model; callers see the
+  // approved, usable ones and nothing about keys.
+  app.get('/api/models', requireCaller('chat'), (_req, res) => {
+    res.json({ models: listModels(models, true) });
+  });
+
+  app.get('/api/models/all', requireAdmin, (_req, res) => {
+    res.json({ models: listModels(models, false) });
+  });
+
+  app.post('/api/models', requireAdmin, (req, res) => {
+    res.status(201).json({ model: approveModel(models, res.locals.actor as string, body(req)) });
+  });
+
+  app.patch('/api/models/:id', requireAdmin, (req, res) => {
+    const id = idParam(req);
+    if (id === null) fail(404, 'Model not found');
+    res.json({ model: updateModel(models, res.locals.actor as string, id, body(req)) });
+  });
+
+  app.get('/api/connections', requireAdmin, (_req, res) => {
+    res.json({ connections: listConnections(models) });
+  });
+
+  app.post('/api/connections', requireAdmin, async (req, res) => {
+    res.status(201).json({ connection: await createConnection(models, res.locals.actor as string, body(req)) });
+  });
+
+  app.patch('/api/connections/:id', requireAdmin, async (req, res) => {
+    const id = idParam(req);
+    if (id === null) fail(404, 'Connection not found');
+    res.json({ connection: await updateConnection(models, res.locals.actor as string, id, body(req)) });
+  });
+
+  app.get('/api/connections/:id/models', requireAdmin, async (req, res) => {
+    const id = idParam(req);
+    if (id === null) fail(404, 'Connection not found');
+    res.json({ models: await vendorModels(models, id) });
+  });
+
+  app.get('/api/model-changes', requireAdmin, (req, res) => {
+    const { limit, offset } = pageParams(req.query as Record<string, unknown>);
+    res.json(listChanges(db, limit, offset));
   });
 
   // ── Prompt management ──────────────────────────────────────────────

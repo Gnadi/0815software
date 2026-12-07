@@ -59,7 +59,8 @@
       "tickDriven": false,
       "secrets": [
         "SESSION_SECRET",
-        "ADMIN_PASSWORD"
+        "ADMIN_PASSWORD",
+        "AI_ENCRYPTION_KEY"
       ],
       "callsModules": false
     },
