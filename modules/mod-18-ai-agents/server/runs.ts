@@ -18,17 +18,24 @@ import { createReport } from './reports.js';
  */
 
 /** The actions an agent may call, and calling them. Connectors come in the next phase. */
+/** Whose run asks: the person, the execution (whose delegation it uses) and the run. */
+export interface RunContext {
+  person: string;
+  executionId: number;
+  runId: number;
+}
+
 export interface ToolHost {
-  /** The approved definitions of `names` the person may use now; unknown ones are left out. */
-  tools(person: string, names: readonly string[]): Promise<ToolSpec[]>;
-  call(person: string, name: string, args: Record<string, unknown>, runId: number): Promise<{ output: string; costMicrocents?: number }>;
+  /** The definitions of `names` the person may use now; unknown or unreachable ones are left out. */
+  tools(run: RunContext, names: readonly string[]): Promise<ToolSpec[]>;
+  call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
 }
 
 export const noTools: ToolHost = {
   async tools() {
     return [];
   },
-  async call(_person, name) {
+  async call(_run, name) {
     throw new Error(`The action ${name} is not available`);
   },
 };
@@ -215,7 +222,8 @@ export function createRunner(opts: RunnerOptions): Runner {
       if (verdict.status === 'unreachable') throw new ModelError('The identity service could not confirm the person’s access — the run did not start');
     }
 
-    const offered = await tools.tools(run.person, def.tools);
+    const context: RunContext = { person: run.person, executionId: run.execution_id, runId: run.id };
+    const offered = def.tools.length ? await tools.tools(context, def.tools) : [];
     const wire = new Map(offered.map((t) => [t.name.replace('.', '__'), t]));
     const missing = def.tools.filter((t) => !offered.some((o) => o.name === t));
     const messages: WireMessage[] = [
@@ -268,7 +276,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         if (!spec) output = JSON.stringify({ error: `The action ${call.name} is not available to this agent` });
         else {
           try {
-            const result = await tools.call(run.person, spec.name, call.arguments, run.id);
+            const result = await tools.call(context, spec.name, call.arguments);
             output = result.output;
             cost = result.costMicrocents ?? 0;
           } catch (err) {

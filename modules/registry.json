@@ -1363,8 +1363,37 @@
           "ps-07-audit-log"
         ]
       },
+      "peers": {
+        "optional": [
+          {
+            "id": "mod-03-inventory-management",
+            "urlEnv": "INVENTORY_URL"
+          },
+          {
+            "id": "mod-04-invoice-billing",
+            "urlEnv": "INVOICING_URL"
+          },
+          {
+            "id": "mod-10-crm-lite",
+            "urlEnv": "CRM_URL"
+          },
+          {
+            "id": "mod-11-time-tracking",
+            "urlEnv": "TIME_URL"
+          },
+          {
+            "id": "mod-12-support-tickets",
+            "urlEnv": "SUPPORT_URL"
+          },
+          {
+            "id": "mod-13-offers",
+            "urlEnv": "OFFERS_URL"
+          }
+        ]
+      },
       "grants": {
         "ps-01-identity": [
+          "delegation",
           "directory",
           "login"
         ],

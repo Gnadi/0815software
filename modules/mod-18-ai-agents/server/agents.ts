@@ -70,7 +70,7 @@ export function validateSchedule(raw: unknown, field: string, errors: FieldError
  * What the person confirmed in the form, checked. Nothing is saved that did
  * not pass through here (invariant 9): the interview only fills the form.
  */
-export function validateDefinition(input: Record<string, unknown>, knownModels: ReadonlySet<number>): AgentDefinition {
+export function validateDefinition(input: Record<string, unknown>, knownModels: ReadonlySet<number>, knownActions: ReadonlySet<string> = new Set()): AgentDefinition {
   const errors: FieldError[] = [];
   const title = text(input.title, 'title', 120, errors);
   const goal = text(input.goal, 'goal', 1000, errors);
@@ -87,6 +87,9 @@ export function validateDefinition(input: Record<string, unknown>, knownModels: 
     if (!Array.isArray(input.tools) || input.tools.length > MAX_TOOLS || !input.tools.every((t) => typeof t === 'string' && /^[a-z0-9-]+\.[a-z0-9_]+$/.test(t))) {
       errors.push({ field: 'tools', message: `must be at most ${MAX_TOOLS} action names like "mod-03.stock_low"` });
     } else tools = [...new Set(input.tools as string[])].sort();
+    // Only what the person may give it now: the modules said so (server/connectors.ts).
+    const unknown = tools.filter((t) => !knownActions.has(t));
+    if (unknown.length) errors.push({ field: 'tools', message: `not available to you here: ${unknown.join(', ')}` });
   }
   let budget: number | null = null;
   if (input.run_budget_cents !== undefined && input.run_budget_cents !== null) {

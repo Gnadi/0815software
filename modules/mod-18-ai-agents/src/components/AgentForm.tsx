@@ -21,6 +21,8 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
   const [cron, setCron] = useState(initial.kind === 'cron' ? initial.cron : 'CRON_TZ=Europe/Vienna 45 7 * * 1-5');
   const [once, setOnce] = useState(initial.kind === 'once' ? initial.at.slice(0, 16) : '');
+  const [tools, setTools] = useState<string[]>(agent?.tools ?? []);
+  const [actions, setActions] = useState<Awaited<ReturnType<typeof api.actions>> | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
 
@@ -33,7 +35,13 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
         setModelId((m) => m ?? r.models[0]?.id ?? null);
       })
       .catch((err) => (err instanceof ApiError && err.status === 401 ? onAuthLost() : setError(err instanceof ApiError ? err.message : 'Modelle nicht abrufbar')));
+    api
+      .actions()
+      .then(setActions)
+      .catch(() => setActions({ available: false, actions: [], problems: ['Die Aktionen konnten nicht geladen werden'] }));
   }, [onAuthLost]);
+
+  const modules = [...new Set((actions?.actions ?? []).map((a) => a.module_label))];
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -45,7 +53,7 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
       goal,
       instructions,
       model_id: modelId ?? -1,
-      tools: agent?.tools ?? [],
+      tools,
       run_budget_cents: budget.trim() === '' ? null : Math.round(Number(budget.replace(',', '.')) * 100),
       default_schedule: schedule,
     };
@@ -98,6 +106,43 @@ export function AgentForm({ agent, onDone, onAuthLost }: { agent: Agent | null; 
             ))}
           </select>,
           'Nur Modelle, die die Administration freigegeben hat.',
+        )}
+        {field(
+          'tools',
+          'Aktionen',
+          <div className="actions">
+            {actions && !actions.available && <span className="field__hint">Keine Module angebunden — dafür braucht es PS-01 und die Adressen der Module.</span>}
+            {actions?.problems.map((p) => (
+              <span key={p} className="field__hint">
+                {p}
+              </span>
+            ))}
+            {modules.map((label) => (
+              <fieldset key={label} className="actions__module">
+                <legend className="mono">{label}</legend>
+                {actions!.actions
+                  .filter((a) => a.module_label === label)
+                  .map((a) => (
+                    <label key={a.name} className="actions__item" title={a.description}>
+                      <input
+                        type="checkbox"
+                        checked={tools.includes(a.name)}
+                        onChange={(e) => setTools((t) => (e.target.checked ? [...t, a.name] : t.filter((x) => x !== a.name)))}
+                      />
+                      <span>{a.title}</span>
+                    </label>
+                  ))}
+              </fieldset>
+            ))}
+            {tools
+              .filter((t) => actions && !actions.actions.some((a) => a.name === t))
+              .map((t) => (
+                <span key={t} className="field__hint">
+                  {t} steht dir gerade nicht zur Verfügung.
+                </span>
+              ))}
+          </div>,
+          'Nur lesend: der Agent sieht, was du im jeweiligen Modul sehen darfst — nicht mehr.',
         )}
         {field('run_budget_cents', 'Höchstkosten je Lauf (€)', <input className="field__input" inputMode="decimal" value={budget} placeholder="ohne eigene Grenze" onChange={(e) => setBudget(e.target.value)} />)}
         {field(

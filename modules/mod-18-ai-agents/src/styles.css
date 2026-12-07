@@ -912,3 +912,23 @@ select.field__input {
   font-family: ui-monospace, monospace;
   font-size: 12px;
 }
+.actions {
+  display: grid;
+  gap: 8px;
+}
+.actions__module {
+  border: 1px solid var(--line, #ccc);
+  padding: 8px 12px;
+  display: grid;
+  gap: 4px;
+}
+.actions__item {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 44px;
+}
+.actions__item input {
+  width: 24px;
+  height: 24px;
+}

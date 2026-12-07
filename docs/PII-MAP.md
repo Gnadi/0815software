@@ -150,6 +150,11 @@ content of older steps and deletes reports nobody chose to keep; who, when,
 tokens and cost stay. Someone who leaves has their executions paused at the
 next run (PS-01); erasing them means deleting their agents, executions and
 reports, which takes their runs with them.
+The delegation an execution reads modules with is kept sealed
+(`execution_delegations`, AES-GCM under `SESSION_SECRET`); PS-01 keeps which
+person delegated which modules to MOD-18 (`delegations`: person, modules,
+label, when used — the token only as an HMAC), and a disabled person ends
+every one of them.
 
 ## Over MCP to AI apps
 

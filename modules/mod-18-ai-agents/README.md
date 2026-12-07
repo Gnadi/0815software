@@ -42,6 +42,12 @@ Local dev login: `admin` / `admin`.
   template in the *Firmen-Agenten* catalogue; using it makes your own
   execution, never a share of the owner's access. When the owner changes the
   agent, users see "new version" and take it when they choose.
+- **Action** — a reading tool of a 0815 module, named `<module>.<tool>`
+  (`inventory-management.stock_low`). MOD-18 calls the module's own MCP
+  server, like Claude or Copilot would, with a **PS-01 delegation** for the
+  run's person and only the modules the agent names; the module asks PS-01
+  what that person holds now. The admin switches each module's server on
+  there.
 - **Run** — one execution of an execution: queued by the schedule, by hand or
   as a trial; its steps (each model turn, each action) with tokens and cost.
 - **Report** — what a run produced, in Markdown. Private to its person until
@@ -57,8 +63,8 @@ Local dev login: `admin` / `admin`.
 
 ## Invariants the tests pin
 
-Numbered as in the plan; 4, 5, 7, 8 and 12 arrive with the connector gateway
-(PS-05, phase 2) and proposals (phase 3).
+Numbered as in the plan; 5 and 12 arrive with the connector gateway (PS-05,
+phase 2), 7 with proposals (phase 3).
 
 1. **A run's cost is derived** — the sum of its steps' cost at the price
    PS-04 charged then, in microcents; shown in cents rounded up. Nothing
@@ -71,12 +77,24 @@ Numbered as in the plan; 4, 5, 7, 8 and 12 arrive with the connector gateway
 3. **No run past its budget** — the run stops as soon as its cost crosses
    `run_budget_cents`, failed with the reason. *(api: "…and stops at the
    run's budget")*
+4. **No action the person is not offered** — an agent may only name
+   actions the modules list for its author when saved, and a run offers the
+   model only what the modules list for the run's person at that moment.
+   *(connectors: "refuses an action the person is not offered…")*
 6. **A run acts with its person's rights now**, never its author's: PS-01 is
    asked before each run; someone who left has their executions paused. A run
    and its steps are its person's alone — `manage` does not read them.
    Others' executions stop when the owner makes the agent private or the
    admin withdraws it. *(api: "runs with the person's rights now…", "a run is
-   its person's alone…", "the admin withdraws a published agent…")*
+   its person's alone…", "the admin withdraws a published agent…";
+   connectors: "runs an action as the run's person, through a delegation
+   naming only that module")*
+8. **An agent holds no credentials.** A run's delegation belongs to its
+   execution, names only the modules the agent uses, is kept sealed under
+   `SESSION_SECRET`, and is replaced (the old one revoked at PS-01) when the
+   modules change; the one that lists actions for the form is revoked as
+   soon as the list is read. *(connectors: "lists what the modules
+   offer…", "runs an action…")*
 9. **Nothing is saved that the person did not confirm in the form** — the
    API stores exactly the checked definition it was sent. Goals that decide
    about people at work (applicants, ratings, dismissals) are refused: that is
@@ -136,6 +154,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `AGENT_MAX_PARALLEL_RUNS` | `2` | runs at once; the rest wait queued |
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
 | `NOTIFICATION_URL` | — | PS-03: tell people about failed runs and new reports |
+| `INVENTORY_URL` · `INVOICING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
 
 ## API
 
@@ -143,6 +162,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | --- | --- | --- |
 | `POST /api/login` · `GET /api/auth-mode` | public | sign in; which credentials apply |
 | `GET /api/me` | view | who is signed in, and their `access` |
+| `GET /api/actions` | view | the actions the modules offer the caller now (`available: false` without PS-01 or module URLs), and which modules did not answer |
 | `GET /api/models` | view | the models an agent may use (`demo: true` without PS-04) |
 | `GET /api/agents?scope=mine\|catalogue\|all` · `GET /api/agents/:id` | view | own agents; the catalogue; every agent (`manage`) |
 | `POST /api/agents` · `PUT /api/agents/:id` | edit | create (with the owner's execution); a new version (owner) |
@@ -191,9 +211,9 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
   at validation.
 - **No writes yet.** Agents read and report. Actions that change data come
   with proposals a person approves (plan phase 3), never directly.
-- **No connectors yet in this step.** The 0815 modules as actions (over the
-  MCP server, with delegation), Microsoft 365 and websites follow (plan
-  phases 1–4); the runner's `ToolHost` is where they plug in.
+- **No actions without PS-01.** The 0815 modules are reached only through a
+  delegation, so a standalone install has the demo model and no actions.
+  Microsoft 365 and websites follow (PS-05, plan phases 2–4).
 - **No model keys here.** Models, their prices and budgets live in PS-04,
   approved by the admin; MOD-18 only names an approved model by id.
 - **No HTML in reports.** A report is shown as text: it was written by a model

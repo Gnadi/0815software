@@ -37,6 +37,12 @@ export interface ServerConfig {
   retentionDays: number;
   /** AGENT_MAX_PARALLEL_RUNS: runs at once; the rest wait in the queue (default 2). */
   maxParallelRuns: number;
+  /**
+   * The modules whose MCP servers agents may use, by their internal URLs
+   * (`INVENTORY_URL` …). Each still needs its server switched on by the admin
+   * in that module, and PS-01 to delegate (server/connectors.ts).
+   */
+  modules: { slug: string; label: string; url: string }[];
 }
 
 /**
@@ -79,6 +85,33 @@ function booleanFromEnv(name: string, raw: string | undefined, fallback: boolean
   throw new Error(`${name} must be true or false — got ${JSON.stringify(raw)}`);
 }
 
+/**
+ * Named literally, one line each: the registry drift test reads a module's
+ * env surface by matching each `env` read. A URL that is not one refuses to start.
+ */
+function moduleLinks(env: NodeJS.ProcessEnv): { slug: string; label: string; url: string }[] {
+  const all = [
+    { slug: 'inventory-management', label: 'Lager', raw: env.INVENTORY_URL, name: 'INVENTORY_URL' },
+    { slug: 'invoice-billing', label: 'Rechnungen', raw: env.INVOICING_URL, name: 'INVOICING_URL' },
+    { slug: 'crm-lite', label: 'CRM', raw: env.CRM_URL, name: 'CRM_URL' },
+    { slug: 'time-tracking', label: 'Zeiterfassung', raw: env.TIME_URL, name: 'TIME_URL' },
+    { slug: 'support-tickets', label: 'Support', raw: env.SUPPORT_URL, name: 'SUPPORT_URL' },
+    { slug: 'offers', label: 'Angebote', raw: env.OFFERS_URL, name: 'OFFERS_URL' },
+  ];
+  return all
+    .filter((m) => m.raw !== undefined && m.raw.trim() !== '')
+    .map((m) => {
+      let url: URL;
+      try {
+        url = new URL(m.raw!.trim());
+      } catch {
+        throw new Error(`${m.name} must be an absolute URL — got ${JSON.stringify(m.raw)}`);
+      }
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error(`${m.name} must be http or https`);
+      return { slug: m.slug, label: m.label, url: url.toString().replace(/\/$/, '') };
+    });
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
@@ -103,6 +136,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     tickSeconds: numberFromEnv('AGENT_TICK_SECONDS', env.AGENT_TICK_SECONDS, 30, 5, 3600),
     retentionDays: numberFromEnv('RUN_RETENTION_DAYS', env.RUN_RETENTION_DAYS, 90, 1, 3650),
     maxParallelRuns: numberFromEnv('AGENT_MAX_PARALLEL_RUNS', env.AGENT_MAX_PARALLEL_RUNS, 2, 1, 20),
+    modules: moduleLinks(env),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       // PS-03, for notifications to people (server/people.ts).

@@ -41,6 +41,7 @@ import {
 import { cancelRun, createRunner, executionCostThisMonth, getRun, lastRunOf, listRuns, queueRun, type Runner, type ToolHost } from './runs.js';
 import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
 import { demoGateway, type ModelGateway } from './ai.js';
+import type { Connectors } from './connectors.js';
 import { executionRow } from './agents.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
@@ -115,16 +116,18 @@ export interface AppOptions {
   gateway?: ModelGateway;
   /** The connectors' actions (server/runs.ts: ToolHost). None by default. */
   tools?: ToolHost;
+  /** The 0815 modules as actions (server/connectors.ts); null without PS-01 or module URLs. */
+  connectors?: Connectors | null;
   /** The background runner; built here from the gateway when not given. */
   runner?: Runner;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, runner: givenRunner }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors = null, runner: givenRunner }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
   const handoff = shellOrigins.length > 0 ? createHandoff(sessions) : null;
-  const runner = givenRunner ?? createRunner({ db, gateway, tools, check: checkSession });
+  const runner = givenRunner ?? createRunner({ db, gateway, tools: tools ?? connectors ?? undefined, check: checkSession });
 
   // Transport hardening: security headers, a default-deny CORS policy and
   // per-IP rate limits. Mounted only when a config is passed — index.ts always
@@ -319,6 +322,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
   });
 
+  // ── Actions: what the person may give an agent ──────────────────────
+  // Asked of the modules themselves, with the person's delegation: what a
+  // module does not offer this person does not appear.
+  const actionsOf = async (person: string) => (connectors ? connectors.catalogue(person) : { actions: [], problems: [] });
+  app.get('/api/actions', async (_req, res) => {
+    const { actions, problems } = await actionsOf(actorOf(res, auth));
+    res.json({ available: connectors !== null, actions, problems });
+  });
+  const knownActions = async (res: express.Response, input: Record<string, unknown>): Promise<Set<string>> =>
+    Array.isArray(input.tools) && input.tools.length > 0 ? new Set((await actionsOf(actorOf(res, auth))).actions.map((a) => a.name)) : new Set();
+
   // ── Agents ───────────────────────────────────────────────────────────
   // Nothing here checks a level: `requireAuth` held the request against
   // server/access.ts; who owns which row, server/ownership.ts decides.
@@ -336,7 +350,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // The form is the confirmation: what is saved is what the person sent
   // here, checked — never what an interview proposed (invariant 9).
   app.post('/api/agents', async (req, res) => {
-    const def = validateDefinition(body(req), await knownModels());
+    const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)));
     const { agent, execution } = createAgent(db, def, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'agent.created', resource: `agent:${agent.id}`, after: agent });
     res.status(201).json({ agent, execution });
@@ -344,7 +358,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.put('/api/agents/:id', async (req, res) => {
     const id = idParam(req, 'Agent not found');
-    const def = validateDefinition(body(req), await knownModels());
+    const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)));
     const agent = updateAgent(db, id, def, actorOf(res, auth), accessOf(res));
     void platform.audit({ actor: actorOf(res, auth), action: 'agent.changed', resource: `agent:${id}`, after: agent });
     res.json({ agent });

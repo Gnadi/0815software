@@ -64,6 +64,8 @@ export const api = {
   /** Who is signed in, and what they may do (`view` / `edit` / `manage`). */
   me: () => request<Me>('/api/me'),
 
+  actions: () =>
+    request<{ available: boolean; actions: { name: string; module: string; module_label: string; title: string; description: string }[]; problems: string[] }>('/api/actions'),
   models: () => request<{ models: ModelChoice[]; demo: boolean }>('/api/models'),
   agents: (scope: 'mine' | 'catalogue' | 'all') => request<{ agents: Agent[] }>(`/api/agents?scope=${scope}`),
   agent: (id: number) => request<{ agent: Agent; history: { type: string; detail: unknown; actor: string; at: string }[] }>(`/api/agents/${id}`),

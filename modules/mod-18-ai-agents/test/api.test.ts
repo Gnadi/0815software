@@ -12,6 +12,7 @@ import { collectInbox } from '../server/inbox-rules.js';
 import { validateSummary } from '../shared/summary.js';
 import { demoGateway, type ModelGateway } from '../server/ai.js';
 import { createRunner, purgeOldRuns, queueRun, type Runner, type ToolHost } from '../server/runs.js';
+import type { Connectors } from '../server/connectors.js';
 
 /**
  * MOD-18 end to end through the real app: what an agent, a run and a report
@@ -27,10 +28,22 @@ let runner: Runner;
 
 const as = (access: AccessLevel, actor = 'ada@example') => `${COOKIE_NAME}=${openSessions(db, auth).create(actor, access)}`;
 
+/** A ToolHost as the connectors: what it offers is also what the form may name. */
+function asConnectors(host: ToolHost): Connectors {
+  return {
+    ...host,
+    async catalogue() {
+      const specs = await host.tools({ person: '', executionId: 0, runId: 0 }, ['support-tickets.tickets_due']);
+      return { actions: specs.map((t) => ({ name: t.name, module: 'support-tickets', module_label: 'Support', title: t.name, description: t.description })), problems: [] };
+    },
+    async forget() {},
+  };
+}
+
 function build(options: { gateway?: ModelGateway; tools?: ToolHost; check?: SessionCheck | null } = {}) {
   const gateway = options.gateway ?? demoGateway;
   runner = createRunner({ db, gateway, tools: options.tools, check: options.check ?? null });
-  app = createApp({ db, auth, gateway, runner, tools: options.tools, checkSession: options.check ?? null });
+  app = createApp({ db, auth, gateway, runner, connectors: options.tools ? asConnectors(options.tools) : null, checkSession: options.check ?? null });
 }
 
 beforeEach(() => {
@@ -103,6 +116,8 @@ describe('agents', () => {
     expect(await fields({ default_schedule: { kind: 'cron', cron: '*/5 * * * *' } })).toContain('default_schedule');
     expect(await fields({ default_schedule: { kind: 'cron', cron: 'CRON_TZ=Nowhere/City 0 8 * * *' } })).toContain('default_schedule');
     expect(await fields({ goal: 'Bewerber vorsortieren und die besten fünf nennen' })).toContain('goal');
+    // No connectors in this stack: no action can be named.
+    expect(await fields({ tools: ['inventory-management.stock_low'] })).toContain('tools');
   });
 
   it('a change is a new version; the owner moves along, a colleague keeps theirs until they take it', async () => {
@@ -191,20 +206,20 @@ describe('runs', () => {
   it('uses actions, records each step and its cost, and stops at the run’s budget', async () => {
     const tools: ToolHost = {
       async tools() {
-        return [{ name: 'mod-12.tickets_due', description: 'Tickets due', input_schema: { type: 'object' } }];
+        return [{ name: 'support-tickets.tickets_due', description: 'Tickets due', input_schema: { type: 'object' } }];
       },
-      async call(person, name) {
-        return { output: JSON.stringify({ person, name, due: 3 }), costMicrocents: 0 };
+      async call(run, name) {
+        return { output: JSON.stringify({ person: run.person, name, due: 3 }), costMicrocents: 0 };
       },
     };
     const model = fakeModel((input, turn) =>
-      turn === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'mod-12__tickets_due', arguments: {} }], cost_microcents: 400_000 } : { text: '3 Tickets.', cost_microcents: 400_000 },
+      turn === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'support-tickets__tickets_due', arguments: {} }], cost_microcents: 400_000 } : { text: '3 Tickets.', cost_microcents: 400_000 },
     );
     build({ gateway: model, tools });
-    const { execution } = await newAgent('ada@example', { model_id: 7, tools: ['mod-12.tickets_due'] });
+    const { execution } = await newAgent('ada@example', { model_id: 7, tools: ['support-tickets.tickets_due'] });
     const run = await runNow(execution.id);
     expect(run).toMatchObject({ status: 'succeeded', cost_cents: 1 });
-    expect(run.steps.map((s: { kind: string; name: string }) => `${s.kind}:${s.name}`)).toEqual(['model:firmenmodell', 'tool:mod-12.tickets_due', 'model:firmenmodell']);
+    expect(run.steps.map((s: { kind: string; name: string }) => `${s.kind}:${s.name}`)).toEqual(['model:firmenmodell', 'tool:support-tickets.tickets_due', 'model:firmenmodell']);
     expect(JSON.parse(JSON.parse(run.steps[1].output))).toMatchObject({ person: 'ada@example', due: 3 });
     // The model runs as its person, and each turn has its own idempotency key.
     expect(model.calls.map((c) => [c.actor, c.idempotency_key])).toEqual([
@@ -213,8 +228,8 @@ describe('runs', () => {
     ]);
 
     // 0.6 cents a turn against a budget of 1: the second turn crosses it.
-    build({ gateway: fakeModel((input, turn) => (turn % 2 === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'mod-12__tickets_due', arguments: {} }], cost_microcents: 600_000 } : { text: 'x', cost_microcents: 600_000 })), tools });
-    const { execution: tight } = await newAgent('ada@example', { title: 'Knapp', model_id: 7, tools: ['mod-12.tickets_due'], run_budget_cents: 1 });
+    build({ gateway: fakeModel((input, turn) => (turn % 2 === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'support-tickets__tickets_due', arguments: {} }], cost_microcents: 600_000 } : { text: 'x', cost_microcents: 600_000 })), tools });
+    const { execution: tight } = await newAgent('ada@example', { title: 'Knapp', model_id: 7, tools: ['support-tickets.tickets_due'], run_budget_cents: 1 });
     const stopped = await runNow(tight.id);
     expect(stopped).toMatchObject({ status: 'failed', report_id: null });
     expect(stopped.reason).toMatch(/budget/);

@@ -15,6 +15,8 @@ import { watchModule } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { demoGateway, ps04Gateway } from './ai.js';
 import { createRunner, purgeOldRuns } from './runs.js';
+import { createConnectors } from './connectors.js';
+import { IdentityClient } from '@0815software/platform-clients';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -39,9 +41,34 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 // PS-04 when configured; the demo model only without it (server/ai.ts).
 const gateway = config.aiUrl ? ps04Gateway(config.aiUrl, config.platform.serviceToken) : demoGateway;
 const checkSession = buildSessionCheck(config.sso, config.platform.serviceToken);
-const runner = createRunner({ db, gateway, check: checkSession, maxParallel: config.maxParallelRuns });
+// The 0815 modules as actions: only with PS-01, which delegates the person's
+// reading to a run (server/connectors.ts), and the modules' URLs.
+const identityUrl = config.sso.identityUrl;
+const identityOrg = config.sso.identityOrg;
+const connectors =
+  identityUrl && identityOrg && config.platform.serviceToken && config.modules.length > 0
+    ? createConnectors({
+        db,
+        modules: config.modules,
+        secret: config.auth.secret,
+        delegator: (() => {
+          const identity = new IdentityClient({ baseUrl: identityUrl, serviceToken: config.platform.serviceToken, timeoutMs: 10_000 });
+          return {
+            issue: async (input) => {
+              const { delegation, token } = await identity.issueDelegation({ org_slug: identityOrg, ...input });
+              return { id: delegation.id, token };
+            },
+            revoke: async (id) => {
+              await identity.revokeDelegation(id);
+            },
+          };
+        })(),
+      })
+    : null;
+if (!connectors && config.modules.length > 0) console.warn('[mod-18] module URLs set but no PS-01 (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN) — agents get no actions');
+const runner = createRunner({ db, gateway, check: checkSession, maxParallel: config.maxParallelRuns, tools: connectors ?? undefined });
 
-const app = createApp({ db, gateway, runner, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
+const app = createApp({ db, gateway, runner, connectors, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
 
 
 // Notifications to people and the clock checks behind them
