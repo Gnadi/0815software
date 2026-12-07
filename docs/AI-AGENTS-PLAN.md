@@ -10,7 +10,7 @@ Seit Fassung 5 ist MOD-18 **das Zuhause für alles rund um KI**: Agenten,
 ihre **Berichte und Ablage**, die **eine MCP-Adresse** für den ganzen Stack
 und — in einer späteren Stufe — ein **sichtbarer Browser**, den der Agent
 bedient ([`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md)).
-Entscheidungen in Abschnitt 14, Offenes in Abschnitt 15.
+Entscheidungen in Abschnitt 14; offen ist nichts mehr (Abschnitt 15).
 
 ## 1. Worum es geht
 
@@ -131,7 +131,7 @@ MOD-08 berichtet. Die KI-Funktionen in anderen Modulen bleiben dort.
 | Art | Wofür | Aktionen kommen aus | Umsetzung |
 | --- | --- | --- | --- |
 | **0815-Module** (eingebaut) | MOD-01 … MOD-17 | die Werkzeuge des **0815-MCP-Servers** — dieselben, die Claude oder Copilot des Kunden sehen | MOD-18 ist ein MCP-Client wie jeder andere, angemeldet per Delegation (§ 8); freigegeben, indem **der Admin** den MCP-Server und je Modul einschaltet (MCP-SERVER-PLAN § 7); die Rechte setzt das Modul selbst durch |
-| **Microsoft 365** | Mail, Kalender, Dateien, Teams, Personen | Vorlage mit geprüfter Aktionsauswahl | **Work IQ** (MCP, offiziell) oder **Graph** (PS-05 `microsoft`, OAuth) — je nach Lizenzlage des Kunden, beide vorbereitet |
+| **Microsoft 365** | Mail, Kalender, Dateien, Teams, Personen | Vorlage mit geprüfter Aktionsauswahl | **Graph** (PS-05 `microsoft`, OAuth) **und Work IQ** (MCP, offiziell) — beide gebaut und getestet, parallel verfügbar |
 | **Allgemeiner MCP-Server** | alles, was der Kunde selbst mitbringt: Business Central, Google Workspace, HubSpot, ein gekaufter BMD- oder SAP-MCP-Server, das S/4-Gateway der Integration Suite | `tools/list` des Servers, vom Admin einzeln ausgewählt | MCP-Client in PS-05, Spezifikation **2026-07-28**, Streamable HTTP, OAuth 2.1 |
 | **Web** (Phase 3) | Recherche im offenen Web ohne Browser | `web_search` (anbieterneutral, zuerst Brave), `web_read` | PS-05, Egress-Prüfung, Liste erlaubter Websites — [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) § 4 Stufe 1 |
 | **Browser** (Phase 4) | Websites bedienen, auch mit Anmeldung; Umsetzung prüfen | `browser_*`-Werkzeuge über PS-13 | eigener Dienst PS-13 (Chromium + Playwright MCP), Live-Ansicht, Übernahme zum Anmelden — [`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md) § 4 Stufe 2 |
@@ -152,8 +152,12 @@ wird nur M365.
   in ihrem Postfach, gesendet wird er von ihr.
 - **Work IQ oder Graph**: Work IQ ist ein Endpunkt mit Microsofts eigener
   Suche, Abrechnung nach Verbrauch, Lizenzlage widersprüchlich dokumentiert.
-  Graph ist lizenzfrei und vorhersehbar, aber mehr Eigenarbeit. Der Admin
-  wählt bei der Einrichtung; der Agent merkt keinen Unterschied, weil beide
+  Graph ist lizenzfrei und vorhersehbar, aber mehr Eigenarbeit. **Beide
+  werden gebaut und sind parallel verfügbar** (Entscheidung Fachseite):
+  Graph funktioniert in jedem M365-Firmenkonto, Work IQ für Kunden mit
+  Copilot — ohne Work IQ wäre 0815 für sie keine Option, und künftig
+  dürften die meisten Copilot haben. Der Admin wählt bei der Einrichtung
+  je Konnektor; der Agent merkt keinen Unterschied, weil beide
   dieselben Aktionsnamen bekommen (`m365.mail_search`, `m365.mail_draft` …).
 - Getestet gegen einen Test-Tenant (Business Premium, mit und ohne Copilot)
   und gegen aufgezeichnete Antworten in CI.
@@ -214,7 +218,7 @@ Anfrage ──► Entwurf ──► Test ──► Freigabe ──► aktiv
 | Sichtbarkeit | Wer sieht und nutzt | Freigabe |
 | --- | --- | --- |
 | **privat** (Standard) | nur die Person | keine |
-| **veröffentlicht** | alle mit `view` im Modul, im Katalog „Agenten der Firma“ | nein — die Person entscheidet (Entscheidung Fachseite); `manage` kann zurückziehen; optional je Installation „Veröffentlichen braucht Freigabe“ einschaltbar, wie bei Microsoft (§ 15) |
+| **veröffentlicht** | alle mit `view` im Modul, im Katalog „Agenten der Firma“ | nein — die Person entscheidet (Entscheidung Fachseite); `manage` kann zurückziehen; **kein** Schalter „Veröffentlichen braucht Freigabe“ — die Sicherheitsgrenze ist die Konnektor-Freigabe, ein veröffentlichter Agent läuft immer mit den Rechten der Person, die ihn nutzt |
 
 Ein **veröffentlichter Agent ist eine Vorlage**: wer ihn nutzt, bekommt
 eine eigene Ausführung mit eigenem Zeitplan, **eigenen Rechten** und
@@ -498,6 +502,8 @@ Regel 7 verlangt mehr.
 | Zuhause für KI | **MOD-18** ist der Ort für Agenten, ihre Berichte, die MCP-Adresse des Stacks und später den Browser. |
 | Browser | Gewünscht: ein Browser, den der Agent bedient und den man live sieht — eingeordnet in `AI-AGENTS-BROWSER.md`, als letzte Stufe. |
 | Konnektoren | Unternehmensweit, Freigabe Pflicht. |
+| Microsoft 365 | **Graph und Work IQ parallel**, beide gebaut und getestet; der Admin wählt je Konnektor. |
+| Veröffentlichen von Agenten | Entscheidet die Person; **kein** zusätzlicher Freigabe-Schalter; der Admin kann zurückziehen. |
 | Wer gibt frei | **Nur der Admin** (`manage`) — bei Konnektoren und beim MCP-Server; alle anderen fragen an. Keine Vier-Augen-Regel. |
 | Websites bei Web und Browser | Der Admin gibt mit einer **Regel** frei, nicht Website für Website: „alle öffentlichen“ (mit Sperrliste) für Recherche oder eine Liste; nur Liste bei Firmendaten im selben Lauf und zum Anmelden; Selbst-Bestätigen neuer Anmelde-Websites einschaltbar, Standard aus (AI-AGENTS-BROWSER § 4, § 4b). |
 | Agenten | Unternehmensweit veröffentlicht und privat; die Person entscheidet über die Veröffentlichung. |
@@ -512,11 +518,9 @@ Regel 7 verlangt mehr.
 
 ## 15. Noch offen
 
-1. **M365-Lizenz**: Hat der erste Kunde Copilot-Lizenzen? Davon hängt ab, ob
-   Work IQ oder Graph der Hauptweg wird (vorbereitet werden beide).
-2. **Veröffentlichen ohne Freigabe** — so entschieden. Soll es trotzdem
-   eine Einstellung „Veröffentlichen braucht Freigabe“ geben (Microsoft
-   macht es so), standardmäßig aus?
+Nichts. Zuletzt entschieden: M365 über **Graph und Work IQ parallel**
+(es gibt noch keine Kunden, deren Lizenzlage den Weg vorgäbe), und
+**kein** Schalter „Veröffentlichen braucht Freigabe“.
 
 ## 16. Entwickler-Agenten — eingeordnet, nicht geplant
 
