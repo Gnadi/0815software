@@ -214,7 +214,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 | `AI_URL` | — | PS-04: the models the admin approved. Unset → demo model only |
 | `AGENT_TICK_SECONDS` | `30` | how often the clock looks for due runs |
-| `AGENT_MAX_PARALLEL_RUNS` | `2` | runs at once; the rest wait queued |
+| `AGENT_MAX_PARALLEL_RUNS` | `10` | runs at once (1–50); the rest wait queued. A run waiting for its person in the browser keeps its place |
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
 | `NOTIFICATION_URL` | — | PS-03: tell people about failed runs and new reports |
 | `INVENTORY_URL` · `INVOICING_URL` · `DIRECTORY_URL` · `PROCUREMENT_URL` · `REPORTING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` · `SUBSIDIES_URL` · `ORDERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |

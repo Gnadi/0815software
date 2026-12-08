@@ -226,7 +226,7 @@ function startedBy(db: Database.Database, runId: number, goal: string): string {
 export function createRunner(opts: RunnerOptions): Runner {
   const { db, gateway } = opts;
   const tools = opts.tools ?? noTools;
-  const maxParallel = opts.maxParallel ?? 2;
+  const maxParallel = opts.maxParallel ?? 10;
   const active = new Set<number>();
   let draining: Promise<void> | null = null;
 

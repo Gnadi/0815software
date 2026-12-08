@@ -35,7 +35,7 @@ export interface ServerConfig {
   tickSeconds: number;
   /** RUN_RETENTION_DAYS: after this, a run's steps lose their content; kept reports stay (default 90). */
   retentionDays: number;
-  /** AGENT_MAX_PARALLEL_RUNS: runs at once; the rest wait in the queue (default 2). */
+  /** AGENT_MAX_PARALLEL_RUNS: runs at once; the rest wait in the queue (default 10). */
   maxParallelRuns: number;
   /**
    * The modules whose MCP servers agents may use, by their internal URLs
@@ -198,7 +198,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     aiUrl: env.AI_URL || undefined,
     tickSeconds: numberFromEnv('AGENT_TICK_SECONDS', env.AGENT_TICK_SECONDS, 30, 5, 3600),
     retentionDays: numberFromEnv('RUN_RETENTION_DAYS', env.RUN_RETENTION_DAYS, 90, 1, 3650),
-    maxParallelRuns: numberFromEnv('AGENT_MAX_PARALLEL_RUNS', env.AGENT_MAX_PARALLEL_RUNS, 2, 1, 20),
+    maxParallelRuns: numberFromEnv('AGENT_MAX_PARALLEL_RUNS', env.AGENT_MAX_PARALLEL_RUNS, 10, 1, 50),
     modules: moduleLinks(env),
     mcpPublicUrl: publicUrl('MCP_PUBLIC_URL', env.MCP_PUBLIC_URL),
     identityPublicUrl: publicUrl('IDENTITY_PUBLIC_URL', env.IDENTITY_PUBLIC_URL),
