@@ -73,7 +73,7 @@ readiness and metrics.
 | `DELETE /api/sessions/:id` | sessions | The run is over. |
 | `GET /api/people/sessions?person=` | watch | That person's sessions. |
 | `GET /api/sessions/:id/view?person=` | watch | State, address, what it waits for, history. |
-| `GET /api/sessions/:id/frame?person=` | watch | The live picture (JPEG; 204 until there is one). |
+| `GET /api/sessions/:id/frame?person=` | watch | The live picture: `{frame: base64 JPEG \| null, type}`, never cached. |
 | `POST /api/sessions/:id/takeover` | watch | `{person, confirm_site?}` |
 | `POST /api/sessions/:id/input` | watch | `{person, event}` — click, scroll, key or text; 409 unless taken over. |
 | `POST /api/sessions/:id/give-back` · `confirm` `{approve}` · `pause` · `resume` · `stop` | watch | `{person}` |

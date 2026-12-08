@@ -1,5 +1,6 @@
 import { BaseClient } from './http.js';
 import type {
+  BrowserActResult,
   ConnectorEvent,
   GatewayAction,
   GatewayCall,
@@ -82,6 +83,8 @@ export class IntegrationClient extends BaseClient {
       allowed_sites?: string[];
       blocked_sites?: string[];
       with_company_data?: boolean;
+      login_sites?: string[];
+      self_confirm_logins?: boolean;
       actor: string;
     },
   ): Promise<{ connector: GatewayConnector }> {
@@ -124,6 +127,16 @@ export class IntegrationClient extends BaseClient {
    */
   callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean; approved_by?: string }): Promise<GatewayCallResult> {
     return this.apiPost('/api/gateway/call', input);
+  }
+
+  /** A browser action waits for its person: their answer, long-polled (at most 25 s a call). */
+  browserWait(input: { connector_id: number; person: string; run_id: string; wait: number; timeout_ms?: number }): Promise<{ result: BrowserActResult }> {
+    return this.apiPost('/api/gateway/browser/wait', input);
+  }
+
+  /** The run is over: its browser closes. */
+  browserClose(input: { connector_id: number; person: string; run_id: string }): Promise<{ ok: true }> {
+    return this.apiPost('/api/gateway/browser/close', input);
   }
 
   listGatewayCalls(filter: { connector_id?: number; person?: string; run_id?: string; limit?: number; offset?: number } = {}): Promise<{ calls: GatewayCall[]; total: number; limit: number; offset: number }> {

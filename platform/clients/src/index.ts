@@ -18,6 +18,7 @@ export { NotificationClient } from './notification.js';
 export type { NotifyEventInput, NotifyPrefs, NotifyUrgency, NotificationEntry, PushSubscriptionInput } from './notification.js';
 export { AiClient } from './ai.js';
 export { IntegrationClient } from './integration.js';
+export { BrowserClient } from './browser.js';
 export { FilesClient } from './files.js';
 export { AuditClient } from './audit.js';
 export { PaymentsClient } from './payments.js';

@@ -280,16 +280,17 @@ describe('the pieces', () => {
   });
 });
 
-describe('migration 5', () => {
-  it('lets a database from migration 4 hold a web connector and keeps its rows', () => {
+describe('migrations 5 and 6', () => {
+  it('let a database from migration 4 hold web and browser connectors and keep its rows', () => {
     const old = new Database(':memory:');
     old.pragma('foreign_keys = ON');
-    runMigrations(old, MIGRATIONS.filter((m) => m.id <= 4).map((m) => (m.id === 4 ? { ...m, up: (d: Database.Database) => d.exec(gatewaySchema.replace("CHECK (kind IN ('mcp','m365_graph','web'))", "CHECK (kind IN ('mcp','m365_graph'))")) } : m)));
+    runMigrations(old, MIGRATIONS.filter((m) => m.id <= 4).map((m) => (m.id === 4 ? { ...m, up: (d: Database.Database) => d.exec(gatewaySchema.replace("CHECK (kind IN ('mcp','m365_graph','web','browser'))", "CHECK (kind IN ('mcp','m365_graph'))")) } : m)));
     old.prepare("INSERT INTO gateway_connectors (name, kind, prefix, requested_by, created_at, updated_at) VALUES ('Orders', 'mcp', 'orders', 'a', 't', 't')").run();
     old.prepare("INSERT INTO gateway_versions (connector_id, version, definition, hash, approved_by, approved_at) VALUES (1, 1, '{}', 'h', 'a', 't')").run();
     expect(() => old.prepare("INSERT INTO gateway_connectors (name, kind, prefix, requested_by, created_at, updated_at) VALUES ('Web', 'web', 'web', 'a', 't', 't')").run()).toThrow(/CHECK/);
     runMigrations(old, MIGRATIONS);
     old.prepare("INSERT INTO gateway_connectors (name, kind, prefix, requested_by, created_at, updated_at) VALUES ('Web', 'web', 'web', 'a', 't', 't')").run();
+    old.prepare("INSERT INTO gateway_connectors (name, kind, prefix, requested_by, created_at, updated_at) VALUES ('Browser', 'browser', 'browser', 'a', 't', 't')").run();
     expect(old.prepare('SELECT COUNT(*) AS n FROM gateway_versions WHERE connector_id = 1').get()).toEqual({ n: 1 });
     expect(old.pragma('foreign_key_check')).toEqual([]);
   });

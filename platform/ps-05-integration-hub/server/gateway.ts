@@ -20,6 +20,7 @@ import {
   type RemoteTool,
 } from './mcp-client.js';
 import { entraEndpoints, fillTemplate, graphScopes, GraphError, M365_ACTIONS, runGraphAction, WORKIQ_TEMPLATE, type ActionMapping } from './m365.js';
+import { browserAct, BROWSER_ACTIONS, type BrowserRule, type BrowserSeam } from './browser.js';
 import { DEFAULT_SEARCH_PRICE_MICROCENTS, normalizeSite, SEARCH_PROVIDERS, WEB_ACTIONS, webRead, webRefusal, webSearch, type SearchProvider, type WebRule } from './web.js';
 
 /**
@@ -44,8 +45,9 @@ export const gatewaySchema = `
     name              TEXT    NOT NULL,
     -- 'mcp': any remote MCP server (template 'workiq' for Microsoft's);
     -- 'm365_graph': the Graph action pack built into this service;
-    -- 'web': searching and reading the open web (server/web.ts).
-    kind              TEXT    NOT NULL CHECK (kind IN ('mcp','m365_graph','web')),
+    -- 'web': searching and reading the open web (server/web.ts);
+    -- 'browser': a visible browser run by PS-13 (server/browser.ts).
+    kind              TEXT    NOT NULL CHECK (kind IN ('mcp','m365_graph','web','browser')),
     template          TEXT    CHECK (template IS NULL OR template IN ('workiq')),
     prefix            TEXT    NOT NULL,
     status            TEXT    NOT NULL DEFAULT 'requested'
@@ -132,12 +134,16 @@ export interface ConnectorSettings {
   blocked_sites?: string[];
   /** Web: may a run that also reads company data read the web (then only the listed sites)? */
   with_company_data?: boolean;
+  /** Browser: where the run's person may take over to sign in — exact hosts. */
+  login_sites?: string[];
+  /** Browser: may a person confirm another sign-in website for themselves? Off unless the admin says so. */
+  self_confirm_logins?: boolean;
 }
 
 interface ConnectorRow {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph' | 'web';
+  kind: 'mcp' | 'm365_graph' | 'web' | 'browser';
   template: 'workiq' | null;
   prefix: string;
   status: ConnectorStatus;
@@ -180,6 +186,8 @@ export interface Definition {
   actions: ApprovedAction[];
   /** Web: the rule for websites, pinned with the version — a new list is a new approval. */
   web?: WebRule & { search_provider: SearchProvider | null };
+  /** Browser: the web rule and the login list, pinned the same way. */
+  browser?: BrowserRule;
 }
 
 const DEFAULT_DAILY_LIMIT = 500;
@@ -196,6 +204,8 @@ export interface GatewayDeps {
   selfBaseUrl: string;
   /** Origins a sign-in may send the person back to (GATEWAY_RETURN_ORIGINS). */
   returnOrigins: readonly string[];
+  /** PS-13 (BROWSER_URL); null — browser connectors cannot run. */
+  browser?: BrowserSeam | null;
 }
 
 const invalid = (field: string, message: string): never => fail(422, 'Validation failed', [{ field, message }]);
@@ -287,6 +297,12 @@ function defaultAuthMode(row: ConnectorRow): AuthMode {
   return row.kind === 'm365_graph' || row.template === 'workiq' ? 'person' : 'none';
 }
 
+/** The browser rule as the settings say now: the web rule and the login list. */
+function browserRuleOf(settings: ConnectorSettings): BrowserRule {
+  const { search_provider: _none, ...web } = webRuleOf(settings);
+  return { ...web, login_sites: [...(settings.login_sites ?? [])].sort(), self_confirm_logins: settings.self_confirm_logins ?? false };
+}
+
 /** The web rule as the settings say now: what an approval would pin. */
 function webRuleOf(settings: ConnectorSettings): WebRule & { search_provider: SearchProvider | null } {
   return {
@@ -317,7 +333,7 @@ export function connectorEvents(db: Database.Database, id: number) {
 // ── Request, set up, withdraw ──────────────────────────────────────────
 
 export function requestConnector(db: Database.Database, input: { name: string; kind: string; template?: unknown; reason?: unknown; actor: string }, now: number) {
-  if (input.kind !== 'mcp' && input.kind !== 'm365_graph' && input.kind !== 'web') invalid('kind', 'must be mcp, m365_graph or web');
+  if (input.kind !== 'mcp' && input.kind !== 'm365_graph' && input.kind !== 'web' && input.kind !== 'browser') invalid('kind', 'must be mcp, m365_graph, web or browser');
   const template = input.template === undefined || input.template === null || input.template === '' ? null : input.template;
   if (template !== null && (template !== 'workiq' || input.kind !== 'mcp')) invalid('template', 'only workiq, with kind mcp');
   // Both Microsoft kinds share one prefix: an agent says m365.mail_search,
@@ -325,7 +341,8 @@ export function requestConnector(db: Database.Database, input: { name: string; k
   // `web` and `m365` belong to the built-in kinds: a remote server named
   // "Web" must not pass for the connector whose rule keeps company data in.
   const own = slugPrefix(input.name);
-  const prefix = input.kind === 'm365_graph' || template === 'workiq' ? 'm365' : input.kind === 'web' ? 'web' : own === 'web' || own === 'm365' ? `${own}-mcp` : own;
+  const prefix =
+    input.kind === 'm365_graph' || template === 'workiq' ? 'm365' : input.kind === 'web' ? 'web' : input.kind === 'browser' ? 'browser' : own === 'web' || own === 'm365' || own === 'browser' ? `${own}-mcp` : own;
   const settings: ConnectorSettings = template === 'workiq' ? { url: WORKIQ_TEMPLATE.url } : {};
   const at = iso(now);
   const info = db
@@ -364,6 +381,8 @@ export function configureConnector(deps: GatewayDeps, id: number, b: Record<stri
     else if (row.prefix === 'm365' && b.auth_mode !== 'person') errors.push({ field: 'auth_mode', message: 'Microsoft 365 signs in per person' });
     // The web is public: nobody signs in, the search key is the connector's.
     else if (row.kind === 'web' && b.auth_mode !== 'none') errors.push({ field: 'auth_mode', message: 'The web connector does not sign in' });
+    // The person signs in themselves, in the browser, where the login list allows.
+    else if (row.kind === 'browser' && b.auth_mode !== 'none') errors.push({ field: 'auth_mode', message: 'The browser connector does not sign in — its person does, in the browser' });
     else settings.auth_mode = b.auth_mode;
   }
   for (const field of ['tenant', 'client_id'] as const) {
@@ -382,6 +401,12 @@ export function configureConnector(deps: GatewayDeps, id: number, b: Record<stri
     else settings.daily_limit = b.daily_limit as number;
   }
   if (row.kind === 'web') webSettings(settings, b, errors);
+  if (row.kind === 'browser') {
+    // No searching in the browser: a query would leave through the search engine's page anyway.
+    for (const field of ['search_provider', 'search_price_microcents'] as const) if (b[field] !== undefined) errors.push({ field, message: 'The browser connector does not search' });
+    webSettings(settings, { ...b, search_provider: undefined, search_price_microcents: undefined }, errors);
+    browserSettings(settings, b, errors);
+  }
   if (errors.length > 0) fail(422, 'Validation failed', errors);
   let secret = row.secret_encrypted;
   if (b.secret === null) secret = null;
@@ -393,7 +418,8 @@ export function configureConnector(deps: GatewayDeps, id: number, b: Record<stri
     settings.url !== before.url ||
     settings.tenant !== before.tenant ||
     settings.client_id !== before.client_id ||
-    (row.kind === 'web' && canonical(webRuleOf(settings)) !== canonical(webRuleOf(before)));
+    (row.kind === 'web' && canonical(webRuleOf(settings)) !== canonical(webRuleOf(before))) ||
+    (row.kind === 'browser' && canonical(browserRuleOf(settings)) !== canonical(browserRuleOf(before)));
   // Address or sign-in changed after an approval: what was approved no longer
   // describes what would run, so the connector waits for a new one.
   const status: ConnectorStatus = row.status === 'requested' ? 'draft' : row.status === 'active' && authChanged ? 'changed' : row.status;
@@ -432,6 +458,24 @@ function webSettings(settings: ConnectorSettings, b: Record<string, unknown>, er
   if (b.with_company_data !== undefined) {
     if (typeof b.with_company_data !== 'boolean') errors.push({ field: 'with_company_data', message: 'must be true or false' });
     else settings.with_company_data = b.with_company_data;
+  }
+}
+
+function browserSettings(settings: ConnectorSettings, b: Record<string, unknown>, errors: FieldError[]): void {
+  if (b.login_sites !== undefined) {
+    const raw = b.login_sites;
+    if (!Array.isArray(raw) || raw.length > 200 || raw.some((x) => typeof x !== 'string')) errors.push({ field: 'login_sites', message: 'must be a list of at most 200 websites' });
+    else {
+      // Exact hosts: a sign-in on login.example.com is not one on example.com.
+      const sites = (raw as string[]).map((x) => ({ x, site: x.trim() === '' ? null : normalizeSite(x) }));
+      const bad = sites.find((e) => e.site === null && e.x.trim() !== '');
+      if (bad) errors.push({ field: 'login_sites', message: `${JSON.stringify(bad.x.slice(0, 80))} is not a website (e.g. portal.example.com)` });
+      else settings.login_sites = [...new Set(sites.map((e) => e.site).filter((x): x is string => x !== null))];
+    }
+  }
+  if (b.self_confirm_logins !== undefined) {
+    if (typeof b.self_confirm_logins !== 'boolean') errors.push({ field: 'self_confirm_logins', message: 'must be true or false' });
+    else settings.self_confirm_logins = b.self_confirm_logins;
   }
 }
 
@@ -632,6 +676,10 @@ async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): P
 
 // ── Discover and approve ─────────────────────────────────────────────────
 
+function browserOffer(): OfferedAction[] {
+  return BROWSER_ACTIONS.map((a) => ({ ...a, remote_tool: null, hash: sha256(canonical(a)) }));
+}
+
 function webOffer(): OfferedAction[] {
   return WEB_ACTIONS.map((a) => ({ ...a, remote_tool: null, hash: sha256(canonical(a)) }));
 }
@@ -683,6 +731,7 @@ export async function discover(deps: GatewayDeps, id: number, person: string, ac
   if (row.status === 'withdrawn' || row.status === 'requested') fail(409, row.status === 'withdrawn' ? 'The connector was withdrawn' : 'Set the connector up first');
   let offered: OfferedAction[];
   if (row.kind === 'm365_graph') offered = graphOffer();
+  else if (row.kind === 'browser') offered = browserOffer();
   else if (row.kind === 'web') {
     // Searching needs a provider and its key; without them only reading is offered.
     const settings = settingsOf(row);
@@ -754,12 +803,19 @@ export function approve(deps: GatewayDeps, id: number, picks: unknown, actor: st
     if (web.with_company_data && web.allowed_sites.length === 0) errors.push({ field: 'allowed_sites', message: 'runs with company data read only listed websites — list at least one' });
     if (actions.some((a) => a.name === 'web_search') && !web.search_provider) errors.push({ field: 'search_provider', message: 'searching needs a provider' });
   }
+  let browser: Definition['browser'];
+  if (row.kind === 'browser') {
+    browser = browserRuleOf(settings);
+    if (browser.rule === 'list' && browser.allowed_sites.length === 0) errors.push({ field: 'allowed_sites', message: 'the rule "list" needs at least one website' });
+    if (browser.with_company_data && browser.allowed_sites.length === 0) errors.push({ field: 'allowed_sites', message: 'runs with company data open only listed websites — list at least one' });
+  }
   if (errors.length > 0) fail(422, 'Validation failed', errors);
   const definition: Definition = {
     url: settings.url ?? null,
     auth_mode: settings.auth_mode ?? defaultAuthMode(row),
     actions: actions.sort((a, b) => a.name.localeCompare(b.name)),
     ...(web ? { web } : {}),
+    ...(browser ? { browser } : {}),
   };
   const text = canonical(definition);
   const hash = sha256(text);
@@ -917,7 +973,20 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
     const args = input.arguments as Record<string, unknown>;
 
     let result: unknown;
-    if (row.kind === 'web') {
+    if (row.kind === 'browser') {
+      const builtIn = browserOffer().find((a) => a.name === action!.name);
+      if (!input.test && (!builtIn || builtIn.hash !== action!.hash)) lock(db, row, action!.name, { reason: 'pack changed' }, now());
+      const rule = input.test ? browserRuleOf(settingsOf(row)) : pinned!.browser!;
+      const companyData = input.company_data === true;
+      if (companyData && !rule.with_company_data) fail(409, 'The browser connector is not approved for runs that also read company data');
+      result = await browserAct(
+        db,
+        deps.browser ?? null,
+        // The admin's tries share a browser of their own, closed by PS-13 after its time.
+        { connectorId: row.id, person, runId: input.test ? `admin-test:${person}` : (input.run_id ?? null), action: action!.name, args, rule, companyData, reopen: input.test === true },
+        iso(now()),
+      );
+    } else if (row.kind === 'web') {
       const builtIn = webOffer().find((a) => a.name === action!.name);
       if (!input.test && (!builtIn || builtIn.hash !== action!.hash)) lock(db, row, action!.name, { reason: 'pack changed' }, now());
       const settings = settingsOf(row);

@@ -1,0 +1,158 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import Database from 'better-sqlite3';
+import type { Express } from 'express';
+import { createApp } from '../server/app.js';
+import { openDb } from '../server/db.js';
+import { loadKey } from '../server/crypto.js';
+import { serviceCaller } from '../server/callers.js';
+import type { AuthConfig } from '../server/auth.js';
+import type { BrowserSeam } from '../server/browser.js';
+
+/**
+ * The connector "Browser" (docs/AI-AGENTS-BROWSER.md § 4 stage 2): the admin
+ * approves the actions once with a site rule and a login list; PS-05 pins
+ * both and hands them to PS-13 with every session. PS-13 is a stand-in that
+ * records what it was asked.
+ */
+
+const auth: AuthConfig = {
+  username: 'admin',
+  password: 'test-pass',
+  secret: 'test-secret',
+  ttlHours: 12,
+  secureCookie: false,
+  callers: [serviceCaller('mod-18-ai-agents', 'agents-token', ['connectors'])],
+};
+const machine = { 'x-service-token': 'agents-token' };
+
+let db: Database.Database;
+let app: Express;
+let ps13: { method: string; path: string; body: unknown; token: string | null }[];
+let next: Record<string, unknown>;
+
+const fakePs13: typeof fetch = async (input, init) => {
+  const url = new URL(String(input));
+  const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+  ps13.push({ method: init?.method ?? 'GET', path: url.pathname + url.search, body, token: new Headers(init?.headers).get('x-service-token') });
+  const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+  if (url.pathname === '/api/sessions' && init?.method === 'POST') return json(201, { session: { id: 7 } });
+  if (url.pathname === '/api/sessions/7/act') return json(200, { result: next });
+  if (url.pathname.startsWith('/api/sessions/7/waits/')) return json(200, { result: { status: 'done', text: 'Signed in. Page: https://portal.example.at/' } });
+  if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
+  return json(404, { error: 'Session not found' });
+};
+const seam: BrowserSeam = { url: 'http://ps-13-browser:4013', token: 'gateway-token', fetch: fakePs13 };
+
+function build(browser: BrowserSeam | null = seam) {
+  return createApp({ db, auth, encryptionKey: loadKey('33'.repeat(32)), webhookSecret: 'whsec', now: () => Date.parse('2026-12-08T09:00:00Z'), selfBaseUrl: 'https://integrations.example.test', browser });
+}
+
+beforeEach(() => {
+  db = openDb(':memory:');
+  ps13 = [];
+  next = { status: 'done', text: 'Page: https://portal.example.at/\n\nStart [ref=e1]' };
+  app = build();
+});
+
+async function browserConnector(settings: Record<string, unknown>) {
+  const created = await request(app).post('/api/gateway/connectors').set(machine).send({ name: 'Browser', kind: 'browser', actor: 'boss@firma.at' });
+  expect(created.status).toBe(201);
+  const id = created.body.connector.id as number;
+  expect(created.body.connector.prefix).toBe('browser');
+  expect((await request(app).put(`/api/gateway/connectors/${id}/settings`).set(machine).send({ actor: 'boss@firma.at', ...settings })).status).toBe(200);
+  const offered = (await request(app).post(`/api/gateway/connectors/${id}/discover`).set(machine).send({ actor: 'boss@firma.at' })).body.offered as { name: string; access: string }[];
+  const approved = await request(app).post(`/api/gateway/connectors/${id}/approve`).set(machine).send({ actor: 'boss@firma.at', actions: offered.map((a) => ({ name: a.name })) });
+  return { id, offered, approved };
+}
+
+const act = (id: number, action: string, args: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+  request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action, arguments: args, person: 'Anna@firma.at', run_id: 'mod-18:run-1', ...extra });
+
+describe('the browser connector', () => {
+  it('is approved once with its rule and login list, both pinned in the version', async () => {
+    const { offered, approved } = await browserConnector({ blocked_sites: ['casino.example'], login_sites: ['https://Portal.Example.at/login', 'portal.example.at'] });
+    expect(offered.map((a) => a.name).sort()).toEqual(['back', 'click', 'open', 'read', 'request_help', 'select', 'type']);
+    // Reading here: what would change something waits for its person in the browser itself.
+    expect(new Set(offered.map((a) => a.access))).toEqual(new Set(['read']));
+    expect(approved.status).toBe(200);
+    expect(approved.body.connector.version.definition.browser).toEqual({
+      rule: 'public',
+      allowed_sites: [],
+      blocked_sites: ['casino.example'],
+      with_company_data: false,
+      login_sites: ['portal.example.at'],
+      self_confirm_logins: false,
+    });
+    const catalogue = (await request(app).get('/api/gateway/catalogue').query({ person: 'anna@firma.at' }).set(machine)).body.actions;
+    expect(catalogue.map((a: { action: string }) => a.action)).toContain('browser.open');
+  });
+
+  it('never signs in itself and never searches, and its name is its own', async () => {
+    const created = await request(app).post('/api/gateway/connectors').set(machine).send({ name: 'Browser', kind: 'browser', actor: 'a@firma.at' });
+    const id = created.body.connector.id;
+    expect((await request(app).put(`/api/gateway/connectors/${id}/settings`).set(machine).send({ auth_mode: 'company' })).status).toBe(422);
+    expect((await request(app).put(`/api/gateway/connectors/${id}/settings`).set(machine).send({ search_provider: 'brave' })).status).toBe(422);
+    expect((await request(app).put(`/api/gateway/connectors/${id}/settings`).set(machine).send({ login_sites: ['not a site'] })).body.details[0].field).toBe('login_sites');
+    const mcp = await request(app).post('/api/gateway/connectors').set(machine).send({ name: 'Browser', kind: 'mcp', actor: 'a@firma.at' });
+    expect(mcp.body.connector.prefix).toBe('browser-mcp');
+  });
+
+  it('opens one PS-13 session per run with the pinned rule, and acts in it', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    const first = await act(id, 'open', { url: 'https://portal.example.at/' });
+    expect(first.status).toBe(200);
+    expect(first.body.result).toMatchObject({ status: 'done', session: 7 });
+    await act(id, 'click', { ref: 'e1' });
+    const opened = ps13.filter((c) => c.path === '/api/sessions');
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({
+      token: 'gateway-token',
+      body: { ref: `${id}:mod-18:run-1`, person: 'anna@firma.at', company_data: false, rule: { rule: 'public', login_sites: ['portal.example.at'], self_confirm_logins: false } },
+    });
+    expect(ps13.filter((c) => c.path === '/api/sessions/7/act').map((c) => c.body)).toEqual([
+      { action: 'open', arguments: { url: 'https://portal.example.at/' } },
+      { action: 'click', arguments: { ref: 'e1' } },
+    ]);
+    // A browser belongs to a run.
+    expect((await act(id, 'read', {}, { run_id: undefined })).status).toBe(422);
+  });
+
+  it('lets the run wait for its person, and closes the browser when the run is over', async () => {
+    const { id } = await browserConnector({});
+    next = { status: 'waiting', wait: 3, reason: 'login', text: 'Waiting for the person to sign in at portal.example.at (login)' };
+    expect((await act(id, 'open', { url: 'https://portal.example.at/' })).body.result).toMatchObject({ status: 'waiting', wait: 3 });
+    const waited = await request(app).post('/api/gateway/browser/wait').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1', wait: 3, timeout_ms: 60_000 });
+    expect(waited.body.result.status).toBe('done');
+    expect(ps13.at(-1)!.path).toBe('/api/sessions/7/waits/3?timeout_ms=25000');
+    // Someone else's run has no browser here.
+    expect((await request(app).post('/api/gateway/browser/wait').set(machine).send({ connector_id: id, person: 'max@firma.at', run_id: 'mod-18:run-1', wait: 3 })).status).toBe(404);
+    expect((await request(app).post('/api/gateway/browser/close').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1' })).status).toBe(200);
+    expect(ps13.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/sessions/7' });
+  });
+
+  it('keeps company data in: refused unless approved, and then only the list', async () => {
+    const { id } = await browserConnector({});
+    const refused = await act(id, 'open', { url: 'https://portal.example.at/' }, { company_data: true });
+    expect(refused.status).toBe(409);
+    expect(ps13).toHaveLength(0);
+    const listed = await browserConnector({ with_company_data: true, allowed_sites: ['portal.example.at'] });
+    await act(listed.id, 'open', { url: 'https://portal.example.at/' }, { company_data: true, run_id: 'mod-18:run-2' });
+    expect(ps13[0]!.body).toMatchObject({ company_data: true, rule: { allowed_sites: ['portal.example.at'] } });
+  });
+
+  it('a changed login list stops it until the admin approves again', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    const changed = await request(app).put(`/api/gateway/connectors/${id}/settings`).set(machine).send({ login_sites: ['portal.example.at', 'bank.example'] });
+    expect(changed.body.connector.status).toBe('changed');
+    expect((await act(id, 'open', { url: 'https://portal.example.at/' })).status).toBe(409);
+  });
+
+  it('cannot run without a browser service', async () => {
+    app = build(null);
+    const { id } = await browserConnector({});
+    const res = await act(id, 'open', { url: 'https://portal.example.at/' });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toMatch(/BROWSER_URL/);
+  });
+});

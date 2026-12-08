@@ -456,11 +456,14 @@ export interface GatewayConnector {
     allowed_sites?: string[];
     blocked_sites?: string[];
     with_company_data?: boolean;
+    /** Browser: where the run's person may take over to sign in (exact hosts). */
+    login_sites?: string[];
+    self_confirm_logins?: boolean;
   };
   has_secret: boolean;
   discovered: ConnectorAction[] | null;
   discovered_at: string | null;
-  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { url: string | null; auth_mode: ConnectorAuthMode; actions: ConnectorAction[]; web?: WebRule } } | null;
+  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { url: string | null; auth_mode: ConnectorAuthMode; actions: ConnectorAction[]; web?: WebRule; browser?: BrowserRule } } | null;
   accounts: { person: string; external_account: string | null; connected_at: string }[];
   calls_today: number;
   created_at: string;
@@ -474,8 +477,48 @@ export interface ConnectorEvent {
   at: string;
 }
 
-/** `mcp`: any remote MCP server; `m365_graph`: Microsoft 365 through Graph; `web`: searching and reading the open web. */
-export type ConnectorKind = 'mcp' | 'm365_graph' | 'web';
+/** `mcp`: any remote MCP server; `m365_graph`: Microsoft 365 through Graph; `web`: searching and reading the open web; `browser`: a visible browser (PS-13). */
+export type ConnectorKind = 'mcp' | 'm365_graph' | 'web' | 'browser';
+
+/** The browser connector's approved rule: the web rule without searching, and the login list. */
+export interface BrowserRule {
+  rule: 'public' | 'list';
+  allowed_sites: string[];
+  blocked_sites: string[];
+  with_company_data: boolean;
+  login_sites: string[];
+  self_confirm_logins: boolean;
+}
+
+/** What a browser action came to (PS-13): done, waiting for the person, or declined by them. */
+export interface BrowserActResult {
+  status: 'done' | 'waiting' | 'declined';
+  text: string;
+  /** While waiting: what to wait on, and why. */
+  wait?: number;
+  reason?: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm';
+  /** The PS-13 session. */
+  session?: number;
+}
+
+/** Derived from a browser session's events (PS-13). */
+export type BrowserSessionState = 'working' | 'needs_person' | 'confirm' | 'taken_over' | 'paused' | 'closed';
+
+export interface BrowserSessionView {
+  id: number;
+  ref: string;
+  person: string;
+  state: BrowserSessionState;
+  url: string | null;
+  host: string | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  created_at: string;
+  closes_at: string;
+  events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
+}
+
+/** A person's input while they operate the browser. */
+export type BrowserInput = { type: 'click'; x: number; y: number } | { type: 'scroll'; x: number; y: number; dy: number } | { type: 'key'; key: string } | { type: 'text'; text: string };
 
 /** The web connector's approved rule: which websites, and whether runs with company data may read the web (then only the list). */
 export interface WebRule {

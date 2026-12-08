@@ -156,14 +156,12 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ session: await sessions.view(idOf(req), personOf(req)) });
   });
 
+  // JSON, not an image: the picture travels through the caller's own API
+  // client, and nothing may cache it.
   app.get('/api/sessions/:id/frame', machine('watch'), async (req, res) => {
     const frame = await sessions.frame(idOf(req), personOf(req));
-    if (!frame) {
-      res.status(204).end();
-      return;
-    }
     res.setHeader('Cache-Control', 'no-store');
-    res.type('image/jpeg').send(frame);
+    res.json({ frame: frame ? frame.toString('base64') : null, type: 'image/jpeg' });
   });
 
   app.post('/api/sessions/:id/takeover', machine('watch'), async (req, res) => {

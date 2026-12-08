@@ -55,6 +55,7 @@ import {
   withdrawConnector,
   type GatewayDeps,
 } from './gateway.js';
+import { browserClose, browserWait, type BrowserSeam } from './browser.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -83,6 +84,8 @@ export interface AppOptions {
   mailLimits?: ImapLimits;
   /** Origins a connector sign-in may return the browser to (GATEWAY_RETURN_ORIGINS). */
   gatewayReturnOrigins?: readonly string[];
+  /** PS-13 for the browser connector (BROWSER_URL); tests pass their own fetch. */
+  browser?: BrowserSeam | null;
 }
 
 function idParam(req: Request): number | null {
@@ -122,6 +125,7 @@ export function createApp(opts: AppOptions): express.Express {
     now,
     selfBaseUrl,
     returnOrigins: opts.gatewayReturnOrigins ?? [],
+    browser: opts.browser ?? null,
   };
 
   const app = express();
@@ -609,6 +613,27 @@ export function createApp(opts: AppOptions): express.Express {
       approved_by: typeof b.approved_by === 'string' ? b.approved_by.trim().slice(0, 320) : null,
     });
     res.json(out);
+  });
+  // The browser connector's waits and ends (server/browser.ts): the run's
+  // caller waits here while its person signs in or says yes, and closes the
+  // browser when the run is over. Only for that run and that person.
+  const browserRun = (b: Record<string, unknown>) => {
+    const connectorId = Number(b.connector_id);
+    if (!Number.isInteger(connectorId) || connectorId < 1) fail(422, 'Validation failed', [{ field: 'connector_id', message: 'is required' }]);
+    const row = loadConnector(db, connectorId);
+    if (row.kind !== 'browser') fail(404, 'Not a browser connector');
+    return { connectorId, person: personOf(b.person), runId: reqText(b, 'run_id', 100) };
+  };
+  app.post('/api/gateway/browser/wait', async (req, res) => {
+    const b = body(req);
+    const wait = Number(b.wait);
+    if (!Number.isInteger(wait) || wait < 1) fail(422, 'Validation failed', [{ field: 'wait', message: 'is required' }]);
+    const timeout = typeof b.timeout_ms === 'number' ? b.timeout_ms : 20_000;
+    res.json({ result: await browserWait(db, gateway.browser ?? null, { ...browserRun(b), wait, timeoutMs: timeout }) });
+  });
+  app.post('/api/gateway/browser/close', async (req, res) => {
+    await browserClose(db, gateway.browser ?? null, browserRun(body(req)));
+    res.json({ ok: true });
   });
   app.get('/api/gateway/calls', (req, res) => {
     const q = req.query as Record<string, unknown>;

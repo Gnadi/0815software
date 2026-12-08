@@ -30,6 +30,12 @@ export interface ServerConfig {
   mailLimits: ImapLimits;
   /** Where a connector sign-in may send the browser back to: the stack's own module origins. */
   gatewayReturnOrigins: string[];
+  /**
+   * BROWSER_URL: PS-13, which runs the browser connector's sessions, called
+   * with this service's own PLATFORM_SERVICE_TOKEN (scope `sessions`). Null:
+   * a browser connector can be approved but not run.
+   */
+  browser: { url: string; token: string } | null;
 }
 
 /** `GATEWAY_RETURN_ORIGINS="https://agents.example.com https://…"` — each an origin, nothing more. */
@@ -114,6 +120,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
     gatewayReturnOrigins: originsFromEnv(env.GATEWAY_RETURN_ORIGINS),
+    browser: env.BROWSER_URL ? { url: env.BROWSER_URL, token: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
     mailLimits: {
       timeoutMs: numberFromEnv('MAIL_TIMEOUT_SECONDS', env.MAIL_TIMEOUT_SECONDS, 30, 5, 300) * 1000,
       maxMessageBytes: numberFromEnv('MAIL_MAX_MESSAGE_BYTES', env.MAIL_MAX_MESSAGE_BYTES, 10 * 1024 * 1024, 64 * 1024, 50 * 1024 * 1024),

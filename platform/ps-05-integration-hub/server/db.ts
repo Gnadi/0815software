@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { runMigrations, type Migration } from './migrations.js';
 import { gatewaySchema } from './gateway.js';
+import { browserSchema } from './browser.js';
 
 /**
  * Ordered schema migrations. 001 is the v1 baseline — idempotent
@@ -123,6 +124,24 @@ export const MIGRATIONS: Migration[] = [
       // table of the same name before then. (Renaming a copy would not do —
       // SQLite counts the rows orphaned by the drop and only a parent row
       // inserted under the referenced name settles them.)
+      db.pragma('defer_foreign_keys = ON');
+      const create = /CREATE TABLE IF NOT EXISTS gateway_connectors \([\s\S]*?\n  \);/.exec(gatewaySchema)![0];
+      db.exec('CREATE TEMP TABLE gateway_connectors_keep AS SELECT * FROM gateway_connectors');
+      db.exec('DROP TABLE gateway_connectors');
+      db.exec(create);
+      db.exec('INSERT INTO gateway_connectors SELECT * FROM gateway_connectors_keep');
+      db.exec('DROP TABLE gateway_connectors_keep');
+    },
+  },
+  {
+    id: 6,
+    name: 'gateway-browser-kind',
+    // The connector "Browser" (server/browser.ts): the same rebuild as
+    // migration 5 for the new kind, and the runs' browser sessions at PS-13.
+    up(db) {
+      db.exec(browserSchema);
+      const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gateway_connectors'").get() as { sql: string } | undefined)?.sql ?? '';
+      if (sql.includes("'web','browser'")) return;
       db.pragma('defer_foreign_keys = ON');
       const create = /CREATE TABLE IF NOT EXISTS gateway_connectors \([\s\S]*?\n  \);/.exec(gatewaySchema)![0];
       db.exec('CREATE TEMP TABLE gateway_connectors_keep AS SELECT * FROM gateway_connectors');
