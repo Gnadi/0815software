@@ -182,7 +182,70 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
           </form>
         </>
       )}
+      {list.manage && list.connectors.some((c) => c.kind === 'browser') && <LoginSites onAuthLost={onAuthLost} />}
     </section>
+  );
+}
+
+/**
+ * Sign-in websites people confirmed for themselves (where a browser
+ * connector allows that), and blocking one: its confirmations go and nobody
+ * can confirm it again — AI-AGENTS-BROWSER § 6.
+ */
+function LoginSites({ onAuthLost }: { onAuthLost: () => void }) {
+  const [data, setData] = useState<Awaited<ReturnType<typeof api.loginSites>> | null>(null);
+  const [error, setError] = useState('');
+  const [host, setHost] = useState('');
+  const reload = useCallback(async () => setData(await api.loginSites()), []);
+  const guard = makeGuard(onAuthLost, setError, reload);
+  useEffect(() => {
+    void guard(async () => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!data?.available) return null;
+  const block = (h: string) => window.confirm(`Anmelden bei ${h} sperren? Bestehende Bestätigungen fallen weg, und niemand kann die Website wieder selbst bestätigen.`) && void guard(() => api.blockLoginSite(h));
+  return (
+    <>
+      <h3 className="section-title mono">SELBST BESTÄTIGTE ANMELDE-WEBSITES</h3>
+      <p className="resource__desc">Websites außerhalb der Login-Liste, auf denen sich jemand für seinen Agenten angemeldet hat. Lesen bleibt, wie die Regel es sagt; gesperrt wird nur das Anmelden.</p>
+      {error && <div className="resource__error mono">{error}</div>}
+      <ul className="plain-list">
+        {data.confirmed.length === 0 && <li className="table__empty">Keine.</li>}
+        {data.confirmed.map((c) => (
+          <li key={`${c.person}|${c.host}`}>
+            <span className="mono">{c.host}</span> · {c.person} · {when(c.confirmed_at)}{' '}
+            <button className="rowbtn rowbtn--danger mono" onClick={() => block(c.host)}>
+              SPERREN
+            </button>
+          </li>
+        ))}
+      </ul>
+      <h4 className="mono">GESPERRT</h4>
+      <ul className="plain-list">
+        {data.blocked.length === 0 && <li className="table__empty">Keine.</li>}
+        {data.blocked.map((b) => (
+          <li key={b.host}>
+            <span className="mono">{b.host}</span> · von {b.blocked_by}, {when(b.blocked_at)}{' '}
+            <button className="rowbtn mono" onClick={() => void guard(() => api.unblockLoginSite(b.host))}>
+              ENTSPERREN
+            </button>
+          </li>
+        ))}
+      </ul>
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          block(host.trim().toLowerCase());
+          setHost('');
+        }}
+      >
+        <input className="field__input mono" placeholder="website.example" value={host} onChange={(e) => setHost(e.target.value)} />
+        <button className="btn" type="submit" disabled={!host.includes('.')}>
+          SPERREN
+        </button>
+      </form>
+    </>
   );
 }
 

@@ -27,13 +27,18 @@ export const SCREEN_ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/screens/:id/stop', access: 'view' },
   // Their own remembered sign-ins: anyone who can sign in for an agent can forget it again.
   { method: 'DELETE', path: '/api/sign-ins/:id', access: 'view' },
+  // Sign-in websites people confirmed for themselves: the admin's to see and block (§ 6).
+  { method: 'GET', path: '/api/login-sites', access: 'manage' },
+  { method: 'POST', path: '/api/login-sites/block', access: 'manage' },
+  { method: 'POST', path: '/api/login-sites/unblock', access: 'manage' },
 ];
 
 /** PS-05's remembered sign-ins (docs/AI-AGENTS-BROWSER.md § 4b), always the signed-in person's own. */
 export type SignInApi = Pick<IntegrationClient, 'listBrowserSignIns' | 'forgetBrowserSignIn'>;
 
 
-export type ScreenApi = Pick<BrowserClient, 'sessions' | 'view' | 'frame' | 'takeOver' | 'input' | 'giveBack' | 'confirm' | 'pause' | 'resume' | 'stop'>;
+export type ScreenApi = Pick<BrowserClient, 'sessions' | 'view' | 'frame' | 'takeOver' | 'input' | 'giveBack' | 'confirm' | 'pause' | 'resume' | 'stop'> &
+  Partial<Pick<BrowserClient, 'loginSites' | 'blockLoginSite' | 'unblockLoginSite'>>;
 
 /** `<connector>:mod-18:run-<id>` — the ref PS-05 gives a run's session — to the run. */
 export function runOfRef(ref: string): number | null {
@@ -146,6 +151,32 @@ export function mountScreens(app: express.Express, { db, api, signIns, auth, pla
     await through((a) => a.stop(id, actorOf(res, auth)));
     audit(res, 'stopped', id);
     res.json({ ok: true });
+  });
+
+  // ── The admin: sign-in websites people confirmed, blocked ones ──────
+  const host = (req: express.Request) => {
+    const h = body(req).host;
+    if (typeof h !== 'string' || h.trim() === '') throw new DomainError(422, 'Validation failed', [{ field: 'host', message: 'is required' }]);
+    return h.trim().toLowerCase();
+  };
+  app.get('/api/login-sites', async (_req, res) => {
+    if (!api?.loginSites) {
+      res.json({ available: false, confirmed: [], blocked: [] });
+      return;
+    }
+    res.json({ available: true, ...(await through((a) => a.loginSites!())) });
+  });
+  app.post('/api/login-sites/block', async (req, res) => {
+    const h = host(req);
+    const out = await through((a) => a.blockLoginSite!(h, actorOf(res, auth)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'browser.login_site_blocked', resource: `login-site:${h}` });
+    res.json(out);
+  });
+  app.post('/api/login-sites/unblock', async (req, res) => {
+    const h = host(req);
+    const out = await through((a) => a.unblockLoginSite!(h));
+    void platform.audit({ actor: actorOf(res, auth), action: 'browser.login_site_unblocked', resource: `login-site:${h}` });
+    res.json(out);
   });
 
   // ── "Meine KI-Apps → Gespeicherte Anmeldungen" ─────────────────────

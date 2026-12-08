@@ -112,6 +112,10 @@ export const api = {
   pauseScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/pause`, send('POST', {})),
   resumeScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/resume`, send('POST', {})),
   stopScreen: (id: number) => request<{ ok: true }>(`/api/screens/${id}/stop`, send('POST', {})),
+  // The admin: sign-in websites people confirmed for themselves, and blocking them.
+  loginSites: () => request<{ available: boolean; confirmed: { person: string; host: string; confirmed_at: string }[]; blocked: { host: string; blocked_by: string; blocked_at: string }[] }>('/api/login-sites'),
+  blockLoginSite: (host: string) => request<unknown>('/api/login-sites/block', send('POST', { host })),
+  unblockLoginSite: (host: string) => request<unknown>('/api/login-sites/unblock', send('POST', { host })),
   // Sign-ins I asked to remember (PS-05, server/screens.ts): which agent, which website, until when.
   signIns: () => request<{ available: boolean; sign_ins: SignIn[] }>('/api/sign-ins'),
   forgetSignIn: (id: number) => request<void>(`/api/sign-ins/${id}`, send('DELETE')),

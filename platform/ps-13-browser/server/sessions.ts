@@ -167,6 +167,20 @@ export function sessionSchema(db: Database.Database): void {
   `);
 }
 
+/**
+ * Sign-in websites the admin blocked (AI-AGENTS-BROWSER § 6: "jede
+ * Bestätigung sieht der Admin und kann sperren"). A blocked host can no
+ * longer be confirmed by anyone, and existing confirmations of it go.
+ * Reading the site stays as the rule says; only signing in there stops.
+ */
+export const loginBlockSchema = `
+  CREATE TABLE IF NOT EXISTS login_site_blocks (
+    host        TEXT PRIMARY KEY,
+    blocked_by  TEXT NOT NULL,
+    blocked_at  TEXT NOT NULL
+  );
+`;
+
 const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
 const hostOf = (url: string | null) => {
   try {
@@ -520,7 +534,34 @@ export class Sessions {
   // ── The person's side ────────────────────────────────────────────────
 
   private confirmedSite(row: SessionRow, host: string): boolean {
+    if (this.blocked(host)) return false;
     return !!this.db.prepare('SELECT 1 FROM person_login_sites WHERE caller = ? AND person = ? AND host = ?').get(row.caller, row.person, host);
+  }
+
+  private blocked(host: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM login_site_blocks WHERE host = ?').get(host.toLowerCase());
+  }
+
+  // ── The admin's side: what people confirmed, and blocking it ─────────
+
+  loginSites(): { confirmed: { person: string; host: string; confirmed_at: string }[]; blocked: { host: string; blocked_by: string; blocked_at: string }[] } {
+    return {
+      confirmed: this.db.prepare('SELECT person, host, MIN(confirmed_at) AS confirmed_at FROM person_login_sites GROUP BY person, host ORDER BY confirmed_at DESC').all() as { person: string; host: string; confirmed_at: string }[],
+      blocked: this.db.prepare('SELECT host, blocked_by, blocked_at FROM login_site_blocks ORDER BY host').all() as { host: string; blocked_by: string; blocked_at: string }[],
+    };
+  }
+
+  blockLoginSite(host: string, actor: string): void {
+    const h = host.trim().toLowerCase();
+    if (!/^[a-z0-9.-]{1,253}$/.test(h) || !h.includes('.')) throw new DomainError(422, 'Validation failed', [{ field: 'host', message: 'is a website, e.g. portal.example.at' }]);
+    this.db.transaction(() => {
+      this.db.prepare('INSERT OR IGNORE INTO login_site_blocks (host, blocked_by, blocked_at) VALUES (?, ?, ?)').run(h, actor.toLowerCase(), iso(this.now()));
+      this.db.prepare('DELETE FROM person_login_sites WHERE host = ?').run(h);
+    })();
+  }
+
+  unblockLoginSite(host: string): boolean {
+    return this.db.prepare('DELETE FROM login_site_blocks WHERE host = ?').run(host.trim().toLowerCase()).changes > 0;
   }
 
   /**
@@ -538,6 +579,7 @@ export class Sessions {
       const host = hostOf(page.url) ?? live.wait!.host ?? '';
       const rule = this.ruleOf(row);
       if (!mayLogin(host, rule, this.confirmedSite(row, host))) {
+        if (this.blocked(host)) throw new DomainError(409, `${host} is blocked for signing in by the administration`);
         if (!(rule.self_confirm_logins && confirmSite)) {
           throw new DomainError(409, `${host} is not on the list of sign-in websites — signing in here could hand your password to a copy of the real page`);
         }

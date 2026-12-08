@@ -491,6 +491,12 @@ export interface BrowserRule {
 }
 
 /** What a browser action came to (PS-13): done, waiting for the person, or declined by them. */
+/** Sign-in websites people confirmed for themselves, and those the admin blocked (PS-13). */
+export interface BrowserLoginSites {
+  confirmed: { person: string; host: string; confirmed_at: string }[];
+  blocked: { host: string; blocked_by: string; blocked_at: string }[];
+}
+
 /** A remembered browser sign-in, as its person sees it (PS-05). */
 export interface BrowserSignIn {
   id: number;

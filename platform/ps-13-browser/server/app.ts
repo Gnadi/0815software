@@ -165,6 +165,20 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
+  // ── The admin's side (scope `login-sites`, MOD-18 for `manage`) ──────
+  app.get('/api/login-sites', machine('login-sites'), (_req, res) => {
+    res.json(sessions.loginSites());
+  });
+  app.post('/api/login-sites/block', machine('login-sites'), (req, res) => {
+    const b = body(req);
+    sessions.blockLoginSite(reqText(b, 'host', 253), reqText(b, 'actor', 320));
+    res.json(sessions.loginSites());
+  });
+  app.post('/api/login-sites/unblock', machine('login-sites'), (req, res) => {
+    if (!sessions.unblockLoginSite(reqText(body(req), 'host', 253))) fail(404, 'Not blocked');
+    res.json(sessions.loginSites());
+  });
+
   // ── The person's side ────────────────────────────────────────────────
   app.get('/api/people/sessions', machine('watch'), (req, res) => {
     res.json({ sessions: sessions.list(personOf(req)) });

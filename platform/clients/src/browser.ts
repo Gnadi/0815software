@@ -1,5 +1,5 @@
 import { BaseClient } from './http.js';
-import type { BrowserInput, BrowserSessionState, BrowserSessionView } from './types.js';
+import type { BrowserInput, BrowserLoginSites, BrowserSessionState, BrowserSessionView } from './types.js';
 
 const enc = encodeURIComponent;
 
@@ -30,6 +30,20 @@ export class BrowserClient extends BaseClient {
 
   input(id: number, person: string, event: BrowserInput): Promise<void> {
     return this.apiPost(`/api/sessions/${enc(id)}/input`, { person, event });
+  }
+
+  /** The admin's view (scope `login-sites`): sign-in websites people confirmed for themselves, and the blocked ones. */
+  loginSites(): Promise<BrowserLoginSites> {
+    return this.apiGet('/api/login-sites');
+  }
+
+  /** Block a sign-in website: its confirmations go, and nobody can confirm it again. */
+  blockLoginSite(host: string, actor: string): Promise<BrowserLoginSites> {
+    return this.apiPost('/api/login-sites/block', { host, actor });
+  }
+
+  unblockLoginSite(host: string): Promise<BrowserLoginSites> {
+    return this.apiPost('/api/login-sites/unblock', { host });
   }
 
   /** `remember`: keep this sign-in for later runs of the same agent (at most 30 days; the cookies, never the password). */

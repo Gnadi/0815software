@@ -60,7 +60,7 @@ function build(maxSessions = 2, web = WEB) {
       secret: 's',
       ttlHours: 1,
       secureCookie: false,
-      callers: [serviceCaller('ps-05-connectors', 'gateway-token', ['sessions']), serviceCaller('mod-18-ai-agents', 'agents-token', ['watch'])],
+      callers: [serviceCaller('ps-05-connectors', 'gateway-token', ['sessions']), serviceCaller('mod-18-ai-agents', 'agents-token', ['watch', 'login-sites'])],
     },
     engine: fake.engine,
     maxSessions,
@@ -347,5 +347,31 @@ describe('keeping the history', () => {
     clock += 100 * 86_400_000;
     expect(sessions.prune()).toBe(0);
     expect((await view(still)).state).not.toBe(undefined);
+  });
+});
+
+describe('sign-in websites people confirmed (§ 6: the admin sees each and can block it)', () => {
+  it('lists them, and a block ends the confirmation and stops anyone confirming it again', async () => {
+    const id = await open({ rule: { ...RULE, self_confirm_logins: true } });
+    await act(id, 'open', { url: 'https://fake-login.example/' });
+    await person(id, 'takeover', { confirm_site: true }).expect(200);
+    const listed = (await request(app).get('/api/login-sites').set(VIEW).expect(200)).body;
+    expect(listed.confirmed).toEqual([{ person: PERSON, host: 'fake-login.example', confirmed_at: expect.any(String) }]);
+    // Only for the caller granted it: the agent's side cannot read or block.
+    expect((await request(app).get('/api/login-sites').set(AGENT)).status).toBe(403);
+
+    const blocked = (await request(app).post('/api/login-sites/block').set(VIEW).send({ host: 'Fake-Login.example', actor: 'boss@acme.test' }).expect(200)).body;
+    expect(blocked.confirmed).toEqual([]);
+    expect(blocked.blocked).toEqual([{ host: 'fake-login.example', blocked_by: 'boss@acme.test', blocked_at: expect.any(String) }]);
+
+    await person(id, 'give-back').expect(200);
+    const again = await open({ ref: 'run:2', rule: { ...RULE, self_confirm_logins: true } });
+    await act(again, 'open', { url: 'https://fake-login.example/' });
+    const refused = await person(again, 'takeover', { confirm_site: true });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toMatch(/blocked for signing in/);
+
+    await request(app).post('/api/login-sites/unblock').set(VIEW).send({ host: 'fake-login.example' }).expect(200);
+    expect((await person(again, 'takeover', { confirm_site: true })).status).toBe(200);
   });
 });

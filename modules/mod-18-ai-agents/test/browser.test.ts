@@ -57,7 +57,7 @@ beforeAll(async () => {
   browserUrl = await listen(
     createBrowserApp({
       db: openBrowserDb(':memory:'),
-      auth: { username: 'b', password: 'b', secret: 'b', ttlHours: 1, secureCookie: false, callers: [browserCaller('ps-05-integration-hub', 'hub-token', ['sessions']), browserCaller('mod-18-ai-agents', 'agents-watch', ['watch'])] },
+      auth: { username: 'b', password: 'b', secret: 'b', ttlHours: 1, secureCookie: false, callers: [browserCaller('ps-05-integration-hub', 'hub-token', ['sessions']), browserCaller('mod-18-ai-agents', 'agents-watch', ['watch', 'login-sites'])] },
       engine: engine.engine,
     }),
   );
@@ -182,6 +182,26 @@ describe('the visible browser', () => {
     expect((await request(app).delete(`/api/sign-ins/${mine.sign_ins[0].id}`).set('Cookie', max)).status).toBe(404);
     await request(app).delete(`/api/sign-ins/${mine.sign_ins[0].id}`).set('Cookie', eva).expect(204);
     expect((await request(app).get('/api/sign-ins').set('Cookie', eva).expect(200)).body.sign_ins).toEqual([]);
+  });
+
+  it('lets only the admin see and block sign-in websites, under their own name', async () => {
+    const db = openDb(':memory:');
+    const screens = new BrowserClient({ baseUrl: browserUrl, serviceToken: 'agents-watch' });
+    const app = createApp({ db, auth, gateway, screens });
+    const sessions = openSessions(db, auth);
+    const admin = `${COOKIE_NAME}=${sessions.create('anna@acme.test', 'manage')}`;
+    const max = `${COOKIE_NAME}=${sessions.create('max@acme.test', 'edit')}`;
+
+    expect((await request(app).get('/api/login-sites').set('Cookie', max)).status).toBe(403);
+    expect((await request(app).post('/api/login-sites/block').set('Cookie', max).send({ host: 'shop.example' })).status).toBe(403);
+
+    await request(app).post('/api/login-sites/block').set('Cookie', admin).send({ host: 'shop.example' }).expect(200);
+    const listed = (await request(app).get('/api/login-sites').set('Cookie', admin).expect(200)).body;
+    expect(listed.available).toBe(true);
+    expect(listed.blocked).toEqual([expect.objectContaining({ host: 'shop.example', blocked_by: 'anna@acme.test' })]);
+
+    await request(app).post('/api/login-sites/unblock').set('Cookie', admin).send({ host: 'shop.example' }).expect(200);
+    expect((await request(app).get('/api/login-sites').set('Cookie', admin).expect(200)).body.blocked).toEqual([]);
   });
 
   it('says why when there is no browser service', async () => {

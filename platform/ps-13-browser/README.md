@@ -98,6 +98,8 @@ readiness and metrics.
 | `POST /api/sessions/:id/takeover` | watch | `{person, confirm_site?}` |
 | `POST /api/sessions/:id/input` | watch | `{person, event}` — click, scroll, key or text; 409 unless taken over. |
 | `POST /api/sessions/:id/give-back` | watch | `{person, remember?}` |
+| `GET /api/login-sites` | login-sites | Sign-in websites people confirmed for themselves `{confirmed: [{person, host, confirmed_at}], blocked: [{host, blocked_by, blocked_at}]}`. |
+| `POST /api/login-sites/block` · `/unblock` | login-sites | `{host, actor}` · `{host}` — a blocked host loses its confirmations, and nobody can confirm or sign in to it again until unblocked. |
 | `POST /api/sessions/:id/confirm` `{approve}` · `pause` · `resume` · `stop` | watch | `{person}` |
 
 Errors: `{ error, details? }`; 422 validation (and what the browser could not

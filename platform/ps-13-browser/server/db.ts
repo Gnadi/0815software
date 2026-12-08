@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { runMigrations, type Migration } from './migrations.js';
-import { sessionSchema } from './sessions.js';
+import { loginBlockSchema, sessionSchema } from './sessions.js';
 
 /**
  * Ordered schema migrations. 001 is the v1 baseline — idempotent
@@ -13,6 +13,14 @@ export const MIGRATIONS: Migration[] = [
     name: 'baseline',
     up(db) {
       sessionSchema(db);
+    },
+  },
+  {
+    id: 2,
+    name: 'login-site-blocks',
+    // Sign-in websites the admin blocked after a person confirmed them.
+    up(db) {
+      db.exec(loginBlockSchema);
     },
   },
 ];

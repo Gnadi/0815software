@@ -261,6 +261,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/screens` · `GET /api/screens/:id` · `GET …/frame` | view | your agents' browsers (`available: false` without PS-13); one with what it waits for and its history; the live picture (base64 JPEG, never cached) |
 | `POST /api/screens/:id/takeover` · `/input` · `/give-back` · `/confirm` · `/pause` · `/resume` · `/stop` | view | yours only: take over `{confirm_site?}`, pass a click, scroll, key or text (not audited), give back `{remember?}`, answer `{approve}`, pause, resume, stop |
 | `GET /api/sign-ins` · `DELETE /api/sign-ins/:id` | view | "Gespeicherte Anmeldungen": which of your agents is signed in where and until when (never the cookies); forget one |
+| `GET /api/login-sites` · `POST /api/login-sites/block` · `/unblock` | manage | sign-in websites people confirmed for themselves, and blocking one `{host}` (its confirmations go; nobody can confirm it again) — passed to PS-13 with the admin as actor, and to PS-07 |
 | `POST /mcp/stack` | OAuth (PS-01) | the stack's one MCP address — see below |
 | `GET /.well-known/oauth-protected-resource/mcp/stack` | public | RFC 9728 metadata: this address and PS-01 as its authorization server |
 | `GET /api/inbox` | machine token | failed runs, proposals and newer versions waiting for one person |
