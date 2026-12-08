@@ -35,6 +35,8 @@ function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
 }
 
+const GIVE_PATH = /^\/api\/sessions\/\d+\/files\/give$/;
+
 export function createApp(opts: AppOptions): express.Express {
   const { db, auth, now = Date.now } = opts;
   const app = express();
@@ -45,7 +47,10 @@ export function createApp(opts: AppOptions): express.Express {
     app.use(hardeningMiddleware(opts.hardening));
   }
   app.use(requestTelemetry({ service: 'ps-13', log: opts.logRequests === true }));
-  app.use(express.json({ limit: '64kb' }));
+  // Small bodies everywhere — but a file to upload, which is parsed only
+  // after its caller proved who it is (below), not before.
+  const smallJson = express.json({ limit: '64kb' });
+  app.use((req, res, next) => (GIVE_PATH.test(req.path) ? next() : smallJson(req, res, next)));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
@@ -164,6 +169,16 @@ export function createApp(opts: AppOptions): express.Express {
   app.post('/api/sessions/:id/files/take', machine('sessions'), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ files: sessions.takeFiles(idOf(req), res.locals.caller).map((f) => ({ name: f.name, type: f.type, size: f.size, sha256: f.sha256, content: f.content.toString('base64') })) });
+  });
+
+  // A file the agent may upload, handed over by its caller; the person says
+  // yes before it goes anywhere. 10 MB at most, base64 in JSON.
+  app.post('/api/sessions/:id/files/give', machine('sessions'), express.json({ limit: '14mb' }), (req, res) => {
+    const b = body(req);
+    const name = reqText(b, 'name', 200);
+    const content = typeof b.content === 'string' && /^[A-Za-z0-9+/]*={0,2}$/.test(b.content) ? Buffer.from(b.content, 'base64') : null;
+    if (!content) throw new DomainError(422, 'Validation failed', [{ field: 'content', message: 'is the file, base64' }]);
+    res.status(201).json({ file: sessions.giveFile(idOf(req), res.locals.caller, { name, content }) });
   });
 
   app.delete('/api/sessions/:id', machine('sessions'), async (req, res) => {

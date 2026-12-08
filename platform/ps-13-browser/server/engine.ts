@@ -53,6 +53,12 @@ export interface Tab {
    * limit itself, so a huge file never fills the disk.
    */
   downloads?(): Promise<{ name: string; content: Buffer | null; refused?: string }[]>;
+  /**
+   * Put a file into the file field `ref` (an `<input type=file>` or what
+   * opens its picker). Only ever after the person's yes, with bytes the
+   * caller handed over — never a path the agent named.
+   */
+  upload?(ref: string, name: string, content: Buffer): Promise<void>;
   /** Cookies and storage of the sites signed in to (Playwright storage state), for "remember". */
   storageState(): Promise<string>;
   close(): Promise<void>;

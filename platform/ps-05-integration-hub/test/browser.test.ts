@@ -47,6 +47,7 @@ const fakePs13: typeof fetch = async (input, init) => {
     remembered = [];
     return json(200, { sign_ins: out });
   }
+  if (url.pathname === '/api/sessions/7/files/give') return json(201, { file: { file: 'f1', name: body.name, type: 'application/pdf', size: 9 } });
   if (url.pathname === '/api/sessions/7/files/take') return json(200, { files: [{ name: 'list.pdf', type: 'application/pdf', size: 9, sha256: 'ab', content: Buffer.from('%PDF-1.4\n').toString('base64') }] });
   if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
   return json(404, { error: 'Session not found' });
@@ -83,7 +84,7 @@ const act = (id: number, action: string, args: Record<string, unknown>, extra: R
 describe('the browser connector', () => {
   it('is approved once with its rule and login list, both pinned in the version', async () => {
     const { offered, approved } = await browserConnector({ blocked_sites: ['casino.example'], login_sites: ['https://Portal.Example.at/login', 'portal.example.at'] });
-    expect(offered.map((a) => a.name).sort()).toEqual(['back', 'click', 'open', 'read', 'request_help', 'select', 'type']);
+    expect(offered.map((a) => a.name).sort()).toEqual(['back', 'click', 'open', 'read', 'request_help', 'select', 'type', 'upload']);
     // Reading here: what would change something waits for its person in the browser itself.
     expect(new Set(offered.map((a) => a.access))).toEqual(new Set(['read']));
     expect(approved.status).toBe(200);
@@ -140,6 +141,26 @@ describe('the browser connector', () => {
     expect((await request(app).post('/api/gateway/browser/wait').set(machine).send({ connector_id: id, person: 'max@firma.at', run_id: 'mod-18:run-1', wait: 3 })).status).toBe(404);
     expect((await request(app).post('/api/gateway/browser/close').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1' })).status).toBe(200);
     expect(ps13.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/sessions/7' });
+  });
+
+  it('hands a file to the run’s own browser to upload — larger than other calls, stored nowhere', async () => {
+    const { id } = await browserConnector({});
+    const content = Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(2 * 1024 * 1024, 0x20)]).toString('base64');
+    const give = (person: string) => request(app).post('/api/gateway/browser/files/give').set(machine).send({ connector_id: id, person, run_id: 'mod-18:run-1', name: 'Rechnung.pdf', content });
+    // No browser yet for this run.
+    expect((await give('anna@firma.at')).status).toBe(404);
+    await act(id, 'open', { url: 'https://portal.example.at/' });
+    expect((await give('max@firma.at')).status).toBe(404);
+    const given = await give('anna@firma.at');
+    expect(given.status).toBe(201);
+    expect(given.body.file).toMatchObject({ file: 'f1', name: 'Rechnung.pdf' });
+    expect(ps13.at(-1)).toMatchObject({ method: 'POST', path: '/api/sessions/7/files/give' });
+    // Without the service token, not even parsed.
+    expect((await request(app).post('/api/gateway/browser/files/give').send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1', name: 'x.pdf', content })).status).toBe(401);
+    expect(db.serialize().includes(Buffer.from(content.slice(0, 40)))).toBe(false);
+
+    await act(id, 'upload', { ref: 'e3', file: 'f1' });
+    expect(ps13.at(-1)!.body).toEqual({ action: 'upload', arguments: { ref: 'e3', file: 'f1' } });
   });
 
   it('hands on what the run downloaded, only to that run, and keeps none of it', async () => {

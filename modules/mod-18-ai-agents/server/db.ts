@@ -3,6 +3,7 @@ import { eventSchema } from './events.js';
 import { proposalSchema } from './proposals.js';
 import { pauseSchema } from './pauses.js';
 import { runFileSchema } from './run-files.js';
+import { executionFileSchema } from './execution-files.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -163,6 +164,7 @@ export function openDb(path: string): Database.Database {
   eventSchema(db);
   pauseSchema(db);
   runFileSchema(db);
+  executionFileSchema(db);
 
   return db;
 }

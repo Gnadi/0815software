@@ -92,6 +92,10 @@ export function fakeEngine(web: Record<string, FakePage>) {
             go(page().elements!.signin!.goes!);
           }
         },
+        async upload(ref, name, content) {
+          if (!element(ref).upload) throw new Error(`element ${ref} is no file field`);
+          log.push(`upload ${ref} ${name} ${content.length}`);
+        },
         async downloads() {
           return downloaded.splice(0);
         },

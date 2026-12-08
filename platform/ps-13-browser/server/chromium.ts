@@ -1,12 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PersonInput } from '../shared/types.js';
 import { Cdp } from './cdp.js';
 import type { Engine, PageState, Tab, Target } from './engine.js';
-import { MAX_FILE_BYTES } from './files.js';
+import { MAX_FILE_BYTES, safeName } from './files.js';
 
 /**
  * The real engine: one Chromium per session, an empty profile in a temp
@@ -429,6 +429,18 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
                 rmSync(path, { force: true });
               }
             });
+          },
+          async upload(ref, name, content) {
+            // The bytes go into a folder of this session's own, under a fresh
+            // name. Chromium reads a chosen file when the form is sent, not
+            // when it is chosen, so it stays until the session closes and its
+            // folder goes. Playwright MCP only reads files inside its working
+            // folder — this one.
+            const dir = mkdtempSync(join(profile, 'up-'));
+            const path = join(dir, safeName(name));
+            writeFileSync(path, content);
+            await tool('browser_click', { target: ref, element: ref });
+            await tool('browser_file_upload', { paths: [path] });
           },
           async storageState() {
             const { cookies } = await c.send<{ cookies: unknown[] }>('Storage.getCookies', {});

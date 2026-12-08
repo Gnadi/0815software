@@ -81,6 +81,19 @@ export const BROWSER_ACTIONS = [
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'upload',
+    title: 'Datei hochladen',
+    description:
+      'Put one of the files you were given for this run into a file field (by its reference). ' +
+      'The person is asked first and sees the file name and the website; nothing is uploaded without their yes.',
+    input_schema: {
+      type: 'object',
+      properties: { ref: REF, file: { type: 'string', minLength: 1, maxLength: 40, description: 'The file, as named in the list of files you were given.' } },
+      required: ['ref', 'file'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'request_help',
     title: 'Person um Hilfe bitten',
     description:
@@ -239,7 +252,7 @@ async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { con
   return session.id;
 }
 
-const ACTION_OF: Record<string, string> = { open: 'open', read: 'read', click: 'click', type: 'type', select: 'select', back: 'back', request_help: 'request_help' };
+const ACTION_OF: Record<string, string> = { open: 'open', read: 'read', click: 'click', type: 'type', select: 'select', back: 'back', upload: 'upload', request_help: 'request_help' };
 
 export async function browserAct(
   db: Database.Database,
@@ -318,4 +331,16 @@ export async function browserTakeFiles(db: Database.Database, seam: BrowserSeam 
   const own = ownSession(db, input.connectorId, input.person, input.runId);
   const { files } = await ps13<{ files: BrowserFile[] }>(seam, 'POST', `/api/sessions/${own.session_id}/files/take`, {});
   return files;
+}
+
+/**
+ * A file from the company for the run's browser to upload, handed to PS-13
+ * — which checks its kind and holds it until the person says yes to it.
+ * Passed through, never stored here; the answer is the handle the agent names.
+ */
+export async function browserGiveFile(db: Database.Database, seam: BrowserSeam | null, input: { connectorId: number; person: string; runId: string; name: string; content: string }): Promise<{ file: string; name: string; type: string; size: number }> {
+  if (!seam) fail(409, 'No browser service is set up (BROWSER_URL)');
+  const own = ownSession(db, input.connectorId, input.person, input.runId);
+  const { file } = await ps13<{ file: { file: string; name: string; type: string; size: number } }>(seam!, 'POST', `/api/sessions/${own.session_id}/files/give`, { name: input.name, content: input.content });
+  return file;
 }

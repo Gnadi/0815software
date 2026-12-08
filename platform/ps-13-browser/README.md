@@ -93,6 +93,16 @@ and what the approved rule says. Notifying the person is the caller's job.
    by* `test/files.test.ts`, “lets a file leave only after a yes” in
    `test/sessions.test.ts`, and the real-Chromium test (“hands back what a
    click downloaded, and cancels a download past the limit”).
+10. **An upload is the person's yes to one file on one website.** The agent
+   never names a path: its caller hands the file over (`files/give`, after
+   proving who it is — only then is the larger body read), checked as a
+   download is, and the agent names the handle it got. `upload` asks the
+   person with the file's name and the website; a yes puts it into that
+   field once, a no uploads nothing. Clicking a file field directly is
+   refused. The history records name, type, size, hash and website, never
+   the content. *Pinned by* “uploads a file its caller handed over only
+   after a yes” and the real-Chromium test (“puts a handed-over file into a
+   file field”).
 
 ## API
 
@@ -103,9 +113,10 @@ readiness and metrics.
 | ------------- | ----- | ------- |
 | `POST /api/sessions` | sessions | `{ref, person, rule, company_data, storage_state?}` → the session (the same one again for the same `ref` while open). `storage_state`: remembered sign-ins (≤ 1 MB). 429 when all browsers are busy. |
 | `GET /api/sessions/:id` | sessions | State and history. |
-| `POST /api/sessions/:id/act` | sessions | `{action, arguments}` → `{status: done, text}` · `{status: waiting, wait, reason}` · `{status: declined}`. |
+| `POST /api/sessions/:id/act` | sessions | `{action, arguments}` (open, read, click, type, select, back, upload, request_help) → `{status: done, text}` · `{status: waiting, wait, reason}` · `{status: declined}`. |
 | `GET /api/sessions/:id/waits/:wait?timeout_ms=` | sessions | Long-poll (≤ 25 s) for the person's answer. A session that closed meanwhile answers `{status: declined, ended: true}` — a caller whose run paused starts again rather than resumes. |
 | `POST /api/sessions/:id/sign-ins/take` | sessions | The sign-ins its person asked to remember, `[{host, state, expires_at}]` — handed over once. |
+| `POST /api/sessions/:id/files/give` | sessions | `{name, content}` (base64, ≤ 10 MB, a kind a download may be) → `{file: {file, name, type, size}}` — the handle the agent names in `upload`; held until used once or the session ends. |
 | `POST /api/sessions/:id/files/take` | sessions | What the browser downloaded after a yes, `[{name, type, size, sha256, content}]` (content base64) — handed over once; take before closing. |
 | `DELETE /api/sessions/:id` | sessions | The run is over. |
 | `GET /api/people/sessions?person=` | watch | That person's sessions. |
@@ -158,7 +169,7 @@ is skipped where none is installed.
 `sessions` (ref, caller, person, the pinned rule, company data, times),
 `session_events` (what happened: opened, visited, refused, action,
 needs_person, taken_over, given_back, confirm_asked, confirmed, declined,
-paused, resumed, closed, sign_in_remembered, sign_ins_loaded, downloaded, download_discarded — addresses,
+paused, resumed, closed, sign_in_remembered, sign_ins_loaded, downloaded, download_discarded, upload_offered, uploaded — addresses,
 hosts, element labels and a downloaded file's name, type, size and hash, never typed text, a cookie or a file's content; also sign_in_not_remembered),
 `person_login_sites` (websites a person confirmed for signing in). See
 [`docs/PII-MAP.md`](../../docs/PII-MAP.md).
@@ -175,7 +186,7 @@ npm test
 ## Out of scope
 
 - Agents, models, notifications — MOD-18 and PS-05 decide; PS-13 only does.
-- Uploading files: the agent has none to give (403).
+- Uploading a file the caller did not hand over: the agent names handles, never paths.
 - Shared or persistent profiles: every session starts empty, apart from
   the remembered sign-ins its caller hands it.
 - Keeping cookies: the caller (PS-05) keeps remembered sign-ins, encrypted;

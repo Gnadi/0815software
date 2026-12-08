@@ -21,12 +21,14 @@ const PAGES: Record<string, string> = {
   '/in': '<p>Willkommen</p>',
   '/inside': `<p>Seite</p><img src="/internal/pixel.png"><script>fetch('/internal/api', { method: 'POST' }).catch(() => {});</script><img src="/public.png">`,
   '/whoami': '<p>?</p>',
+  '/send': `<form action="/got" method="post" enctype="multipart/form-data"><label>Beleg <input type="file" name="beleg"></label><button>Senden</button></form>`,
 };
 
 let server: http.Server;
 let base: string;
 const blocked: string[] = [];
 const hits: string[] = [];
+const received: string[] = [];
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
@@ -40,6 +42,15 @@ beforeAll(async () => {
     if (path === '/list.pdf' || path === '/big.pdf') {
       const body = path === '/big.pdf' ? Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(11 * 1024 * 1024, 0x20)]) : Buffer.from('%PDF-1.4\nPreisliste\n%%EOF\n');
       res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${path.slice(1)}"` }).end(body);
+      return;
+    }
+    if (path === '/got' && req.method === 'POST') {
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c));
+      req.on('end', () => {
+        received.push(Buffer.concat(chunks).toString('latin1'));
+        res.writeHead(200, { 'Content-Type': 'text/html' }).end('<p>Danke</p>');
+      });
       return;
     }
     if (path === '/away') {
@@ -163,6 +174,24 @@ describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
       expect(big).toHaveLength(1);
       expect(big[0]!.content).toBeNull();
       expect(big[0]!.refused).toMatch(/larger/);
+    } finally {
+      await tab.close();
+    }
+  });
+
+  it('puts a handed-over file into a file field, and the website receives it', { timeout: 90_000 }, async () => {
+    const allow = (url: string) => url === 'about:blank' || url.startsWith(base);
+    const tab = await chromiumEngine().open({ allow });
+    try {
+      await tab.navigate(`${base}/send`);
+      const snap = await tab.snapshot();
+      const field = refOf(snap, 'Beleg');
+      expect(await tab.inspect(field)).toMatchObject({ upload: true });
+      await tab.upload!(field, 'Rechnung 7.pdf', Buffer.from('%PDF-1.4\nRechnung sieben\n%%EOF\n'));
+      await tab.click(refOf(snap, 'Senden'));
+      for (let i = 0; i < 50 && received.length === 0; i += 1) await new Promise((r) => setTimeout(r, 100));
+      expect(received[0]).toContain('filename="Rechnung 7.pdf"');
+      expect(received[0]).toContain('Rechnung sieben');
     } finally {
       await tab.close();
     }

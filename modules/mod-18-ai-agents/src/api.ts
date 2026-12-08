@@ -12,6 +12,7 @@ import type {
   ReportVisibility,
   RunDetail,
   RunSummary,
+  RunFile,
   Schedule,
 } from '../shared/types';
 import type { EventSource } from '../shared/events';
@@ -95,6 +96,9 @@ export const api = {
   executions: () => request<{ executions: ExecutionView[] }>('/api/executions'),
   updateExecution: (id: number, change: { schedule?: Schedule; paused?: boolean; adopt_version?: boolean }) =>
     request<{ execution: ExecutionView }>(`/api/executions/${id}`, send('PATCH', change)),
+  executionFiles: (id: number) => request<{ files: RunFile[] }>(`/api/executions/${id}/files`),
+  addExecutionFile: (id: number, name: string, content: string) => request<{ files: RunFile[] }>(`/api/executions/${id}/files`, send('POST', { name, content })),
+  removeExecutionFile: (id: number, file: number) => request<{ files: RunFile[] }>(`/api/executions/${id}/files/${file}`, send('DELETE')),
   runNow: (id: number, trial = false) => request<{ run: RunSummary }>(`/api/executions/${id}/run`, send('POST', { trial })),
 
   runs: (offset = 0) => request<{ runs: RunSummary[]; total: number; limit: number; offset: number }>(`/api/runs?limit=50&offset=${offset}`),

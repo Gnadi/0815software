@@ -71,6 +71,12 @@ interface Live {
    * waiting for the caller to take them (once). In memory only.
    */
   files: KeptFile[];
+  /**
+   * Files the caller handed over for the agent to upload (`give`), by
+   * handle. In memory only, each used once; the agent names the handle, the
+   * person says yes to the name and the website.
+   */
+  offered: Map<string, KeptFile>;
 }
 
 /** One website's cookies, for later runs (docs/AI-AGENTS-BROWSER.md § 4b). */
@@ -201,6 +207,7 @@ export class Sessions {
   /** Browsers being started: they count against the ceiling before they exist. */
   private starting = 0;
   private nextWait = 1;
+  private nextFile = 1;
   private readonly db: Database.Database;
   private readonly now: () => number;
 
@@ -344,7 +351,7 @@ export class Sessions {
     }
     this.starting++;
     try {
-      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [], files: [] });
+      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [], files: [], offered: new Map() });
     } catch (err) {
       this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
       throw new DomainError(503, 'The browser did not start');
@@ -401,7 +408,7 @@ export class Sessions {
       case 'click': {
         const r = ref();
         const target = await live.tab.inspect(r);
-        if (target.upload) throw new DomainError(403, 'Uploading a file needs a person — the agent has no files to give');
+        if (target.upload) throw new DomainError(403, 'That opens a file picker: use upload with a file you were given');
         const ask = this.needsYes(target);
         if (ask) return this.ask(row, live, ask, { action, args: { ref: r } });
         await live.tab.click(r);
@@ -429,6 +436,17 @@ export class Sessions {
         await live.tab.select(r, values);
         this.event(id, 'action', { action }, caller);
         return this.after(row, live, 'Selected.');
+      }
+      case 'upload': {
+        // Always a yes: a file from the company leaves for a website.
+        const r = ref();
+        const handle = typeof args.file === 'string' ? args.file : '';
+        const file = live.offered.get(handle);
+        if (!file) throw new DomainError(422, 'Validation failed', [{ field: 'file', message: 'is a file you were given for this run' }]);
+        const target = await live.tab.inspect(r);
+        if (!target.upload) throw new DomainError(422, `${target.label || r} is not a file field`);
+        const page = await live.tab.state();
+        return this.ask(row, live, `Upload “${file.name}” (${Math.ceil(file.size / 1024)} KB) to ${hostOf(page.url) ?? 'this page'}`, { action, args: { ref: r, file: handle } });
       }
       case 'request_help': {
         const reason = (['login', 'second_factor', 'captcha', 'stuck'] as const).find((x) => x === args.reason) ?? 'stuck';
@@ -689,6 +707,23 @@ export class Sessions {
   }
 
   /** The caller collects the sign-ins its person asked to remember — once. */
+  /**
+   * A file the caller hands over for the agent to upload: checked as a
+   * download is (kind, size — nothing that runs), recorded by name and hash,
+   * and held until the person says yes to it or the session ends.
+   */
+  giveFile(id: number, caller: string, input: { name: string; content: Buffer }): { file: string; name: string; type: string; size: number } {
+    const row = this.row(id);
+    if (row.caller !== caller) throw new DomainError(404, 'Session not found');
+    const live = this.tab(id);
+    const verdict = admit(input.name, input.content, [...live.offered.values()]);
+    if ('refused' in verdict) throw new DomainError(422, `Not offered: “${verdict.name}” is ${verdict.refused}`);
+    const handle = `f${this.nextFile++}`;
+    live.offered.set(handle, verdict.file);
+    this.event(id, 'upload_offered', { file: handle, name: verdict.file.name, type: verdict.file.type, size: verdict.file.size, sha256: verdict.file.sha256 }, caller);
+    return { file: handle, name: verdict.file.name, type: verdict.file.type, size: verdict.file.size };
+  }
+
   /** The files that came down, handed to the caller once — for the run's report. */
   takeFiles(id: number, caller: string): KeptFile[] {
     const row = this.row(id);
@@ -725,6 +760,14 @@ export class Sessions {
     const { action, args } = wait.pending!;
     const ref = args.ref as string;
     await this.settle(id, wait, async () => {
+      if (action === 'upload') {
+        const file = live.offered.get(args.file as string);
+        if (!file || !live.tab.upload) throw new DomainError(409, 'The file is no longer there');
+        await live.tab.upload(ref, file.name, file.content);
+        live.offered.delete(args.file as string);
+        this.event(id, 'uploaded', { name: file.name, type: file.type, size: file.size, sha256: file.sha256, host: hostOf((await live.tab.state()).url) }, row.person);
+        return this.after(row, live, `Uploaded “${file.name}” after the person said yes.`, true);
+      }
       if (action === 'click') await live.tab.click(ref);
       else await live.tab.type(ref, String(args.text ?? ''), args.submit === true);
       this.event(id, 'action', { action, confirmed: true }, row.person);

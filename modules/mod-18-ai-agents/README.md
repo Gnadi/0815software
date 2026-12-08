@@ -69,6 +69,8 @@ Local dev login: `admin` / `admin`.
 - `run_causes` — what event started a run (module, action, record, ref);
   `event_subscriptions` — the types subscribed at PS-02 and their secrets.
 - `reports` (content never changes) and `report_events` (append-only).
+- `execution_files` — "Unterlagen": files a person gave their agent to
+  upload in its browser; removed by the person or with the execution.
 - `run_files` — what a run's browser downloaded after its person's yes, the
   report's attachments: deleted with the report, purged with the run's
   retention unless the report is kept.
@@ -178,6 +180,14 @@ phase 2).
    attachment`, `nosniff`, a sandbox policy, never cached; text as
    `application/octet-stream`), to the run's person and to whoever may see
    the report, and goes with the report. *(run-files: all five)*
+   **An upload takes two decisions of the person**: they put the file
+   under "Unterlagen" for this agent (same short list of kinds, 5 files, 10 MB
+   each), and they say yes in the browser to the file and the website each
+   time. The model sees `doc-<id>` and the name only; MOD-18 sends the bytes
+   to PS-13 (through PS-05) and the action carries PS-13's handle — the file
+   never passes the model, and a run reaches only its own execution's files.
+   *(uploads: all five; PS-13 "uploads a file its caller handed over only
+   after a yes")*
 
 Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 7:45 stays 7:45 across summer time, a local time that does not exist is
@@ -280,6 +290,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
 | `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |
 | `DELETE /api/reports/:id` | view | delete (owner, or `manage`) |
+| `GET /api/executions/:id/files` · `POST /api/executions/:id/files` `{name, content}` · `DELETE /api/executions/:id/files/:fid` | view · edit · edit | the files this agent may upload (your own execution only; base64, ≤ 10 MB) |
 | `GET /api/reports/:id/files/:fid` · `GET /api/runs/:id/files/:fid` | view | a downloaded attachment, as a download — for whoever may see the report; the run's only for its person |
 | `GET /api/stack` | view | the stack address: `endpoint`, whether it answers and why not (`blockers`), offered modules, allowed apps; apps that tried (`manage` only) |
 | `PUT /api/stack/settings` | manage | `{modules?: [slug] \| null, apps?: [{client_id, name}]}` — which modules are offered, which AI apps may connect |

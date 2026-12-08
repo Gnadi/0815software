@@ -18,7 +18,7 @@ import { BrowserGone, PauseRun, type BrowserPause } from './pauses.js';
  */
 
 /** The part of the PS-05 client this needs — the tests answer it themselves. */
-export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'> & Partial<Pick<IntegrationClient, 'browserWait' | 'browserClose' | 'takeBrowserFiles'>>;
+export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'> & Partial<Pick<IntegrationClient, 'browserWait' | 'browserClose' | 'takeBrowserFiles' | 'giveBrowserFile'>>;
 
 /**
  * A browser action waits for its person (docs/AI-AGENTS-BROWSER.md § 4b):
@@ -39,6 +39,10 @@ export interface ExternalOptions {
   /** How often a run asks again while every browser is busy; tests shorten it. */
   browserBusyRetryMs?: number;
   now?: () => number;
+  /** The files the person gave this run's execution to upload (server/execution-files.ts): listed to the model by name. */
+  uploadable?: (run: RunContext) => { id: number; name: string; type: string; size: number }[];
+  /** One of them, with its bytes; null if it is not this run's. */
+  uploadFile?: (run: RunContext, id: number) => { name: string; content: Buffer } | null;
   /** Attach what the run's browser downloaded to the run (server/run-files.ts). */
   keepFiles?: (run: RunContext, files: BrowserFile[]) => void;
 }
@@ -166,11 +170,19 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
       settled.set(run.runId, usable);
       // Only recent runs are remembered; a run's calls follow its tools() within minutes.
       if (settled.size > 200) settled.delete(settled.keys().next().value!);
+      // Uploading names the person's files for this agent — names only, never their content.
+      const files = options.uploadable?.(run) ?? [];
+      const filesNote = (a: GatewayAction) =>
+        a.kind === 'browser' && a.name === 'upload'
+          ? files.length > 0
+            ? ` Files you were given: ${files.map((f) => `doc-${f.id} “${f.name}” (${Math.ceil(f.size / 1024)} KB)`).join('; ')}.`
+            : ' You were given no files: do not use this.'
+          : '';
       return [...usable.values()].map((a) => ({
         name: a.action,
         title: a.title,
         // Only the approved text, marked as coming from outside.
-        description: `${a.connector}: ${a.description}`,
+        description: `${a.connector}: ${a.description}${filesNote(a)}`,
         input_schema: a.input_schema,
         access: a.access,
       }));
@@ -179,6 +191,21 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
     async call(run, name, args) {
       const action = settled.get(run.runId)?.get(name);
       if (!action) throw new Error(`The action ${name} is not available in this run`);
+      if (action.kind === 'browser' && action.name === 'upload') {
+        // The model names one of the person's files; its bytes go to the browser
+        // from here, and the browser hands back the handle the action takes.
+        const id = /^doc-(\d+)$/.exec(String(args.file ?? ''))?.[1];
+        const file = id ? options.uploadFile?.(run, Number(id)) : null;
+        if (!file) return { output: JSON.stringify({ status: 'declined', note: 'No such file: name one of the files you were given, like doc-3' }) };
+        if (!api.giveBrowserFile) return { output: JSON.stringify({ status: 'declined', note: 'Uploading is not available here; say so in the report' }) };
+        try {
+          const given = await api.giveBrowserFile({ connector_id: action.connector_id, person: run.person, run_id: runRef(run), name: file.name, content: file.content.toString('base64') });
+          args = { ...args, file: given.file.file };
+        } catch (err) {
+          if (err instanceof ServiceError && err.status === 404) return { output: JSON.stringify({ status: 'declined', note: 'Open the page with the file field first' }) };
+          return { output: JSON.stringify({ status: 'declined', note: `The file could not be handed to the browser: ${describe(err)}` }) };
+        }
+      }
       const ask = () =>
         api.callAction({
           connector_id: action.connector_id,

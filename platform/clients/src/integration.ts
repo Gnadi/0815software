@@ -137,6 +137,15 @@ export class IntegrationClient extends BaseClient {
     return this.apiPost('/api/gateway/browser/wait', input);
   }
 
+  /**
+   * A file from the company for the run's browser to upload (base64, ≤ 10 MB):
+   * PS-13 checks its kind and holds it; the answer's `file` is what the agent
+   * names in `upload`, and the person says yes before it leaves.
+   */
+  giveBrowserFile(input: { connector_id: number; person: string; run_id: string; name: string; content: string }): Promise<{ file: { file: string; name: string; type: string; size: number } }> {
+    return this.apiPost('/api/gateway/browser/files/give', input);
+  }
+
   /** The files the run's browser downloaded, handed on once (take them before closing). */
   takeBrowserFiles(input: { connector_id: number; person: string; run_id: string }): Promise<{ files: BrowserFile[] }> {
     return this.apiPost('/api/gateway/browser/files/take', input);

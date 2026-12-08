@@ -25,7 +25,10 @@ hängen am Bericht: nur PDF, PNG, JPEG, CSV, Text, XML ohne DTD und
 DOCX/XLSX/PPTX ohne Makros (an den ersten Bytes erkannt, in PS-13 und in
 MOD-18 noch einmal geprüft), höchstens 10 MB je Datei, 5 Dateien und 25 MB
 je Lauf; ausgeliefert nur als Download, nie im Browser geöffnet; sie gehen
-mit dem Bericht. **Offen:** Test gegen echte
+mit dem Bericht. **Uploads aus 0815**: die Person legt Dateien als
+„Unterlagen“ zum Agenten (dieselben Dateiarten, höchstens 5 × 10 MB); der
+Agent sieht nur die Namen, und jedes Hochladen wartet auf ihr Ja mit Datei
+und Website. **Offen:** Test gegen echte
 Portale; `browser_screenshot` für Bildmodelle
 und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
 sind gesperrt); eine öffentliche Adresse,
@@ -446,6 +449,7 @@ Freigabe von PS-13.
 | Live-Ansicht | Der Agent bedient den Browser; die Person sieht zu, bestätigt per Knopf und **übernimmt, wo nötig — vor allem zum Anmelden** (§ 4b). |
 | Websuche | **Anbieterneutral**, zuerst **Brave Search API**. |
 | Gemerkte Anmeldungen | Höchstens **30 Tage**. |
+| Uploads | **Aus 0815, nach dem Ja der Person** — Dateien, die sie dem Agenten als „Unterlagen“ gibt; jedes Hochladen einzeln bestätigt. |
 | Downloads | **Müssen funktionieren, mit Blick auf Sicherheit** — als **Anhang an den Bericht** (nur ungefährliche Dateiarten, nur nach dem Ja der Person). |
 | Welche Websites | Der Admin gibt einmal mit einer **Regel** frei: „alle öffentlichen Websites“ (mit Sperrliste) für Recherche oder eine Liste. Streng bleibt es nur bei **Firmendaten im selben Lauf** (nur Liste) und beim **Anmelden** (Anmelde-Liste). |
 | Neue Anmelde-Websites | Der Admin kann erlauben, dass Personen sie selbst bestätigen — **Standard aus**; jede Bestätigung sieht der Admin und kann sperren. |

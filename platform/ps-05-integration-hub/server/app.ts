@@ -55,7 +55,7 @@ import {
   withdrawConnector,
   type GatewayDeps,
 } from './gateway.js';
-import { browserClose, browserTakeFiles, browserWait, forgetSignIns, listSignIns, type BrowserSeam } from './browser.js';
+import { browserClose, browserGiveFile, browserTakeFiles, browserWait, forgetSignIns, listSignIns, type BrowserSeam } from './browser.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -136,14 +136,15 @@ export function createApp(opts: AppOptions): express.Express {
     app.use(hardeningMiddleware(opts.hardening));
   }
   app.use(requestTelemetry({ service: 'ps-05', log: opts.logRequests === true }));
-  app.use(
-    express.json({
-      limit: '512kb',
-      verify: (req, _res, buf) => {
-        (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
-      },
-    }),
-  );
+  const json = express.json({
+    limit: '512kb',
+    verify: (req, _res, buf) => {
+      (req as Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+    },
+  });
+  // A file for a browser to upload is larger; it is parsed on its route,
+  // once the caller has proved who it is.
+  app.use((req, res, next) => (req.path === '/api/gateway/browser/files/give' ? next() : json(req, res, next)));
 
   const loadConnection = (id: number | null): ConnectionRow => {
     const row = id ? (db.prepare('SELECT * FROM connections WHERE id = ?').get(id) as ConnectionRow | undefined) : undefined;
@@ -635,6 +636,10 @@ export function createApp(opts: AppOptions): express.Express {
   app.post('/api/gateway/browser/close', async (req, res) => {
     await browserClose(db, gateway.browser ?? null, browserRun(body(req)), () => nowIso(now()));
     res.json({ ok: true });
+  });
+  app.post('/api/gateway/browser/files/give', express.json({ limit: '14mb' }), async (req, res) => {
+    const b = body(req);
+    res.status(201).json({ file: await browserGiveFile(db, gateway.browser ?? null, { ...browserRun(b), name: reqText(b, 'name', 200), content: typeof b.content === 'string' ? b.content : '' }) });
   });
   app.post('/api/gateway/browser/files/take', async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');

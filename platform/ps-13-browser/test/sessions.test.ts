@@ -31,6 +31,7 @@ const WEB: Record<string, FakePage> = {
       e7: { label: 'Bestellen', pays: true, breaks: true },
       // Starts a download without looking like it (a server sends Content-Disposition: attachment).
       e8: { label: 'Details', file: { name: 'details.pdf', content: Buffer.from('%PDF-1.4 sneaky') } },
+      e10: { label: 'Beleg', upload: true },
       e9: { label: 'Tool', download: true, file: { name: 'setup.pdf', content: Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64)]) } },
     },
   },
@@ -242,6 +243,47 @@ describe('a browser session', () => {
     const taken = (await request(app).post(`/api/sessions/${id}/files/take`).set(AGENT).expect(200)).body.files;
     expect(taken).toEqual([{ name: 'Preisliste 2027.pdf', type: 'application/pdf', size: 17, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), content: Buffer.from('%PDF-1.7\n1 0 obj\n').toString('base64') }]);
     expect((await request(app).post(`/api/sessions/${id}/files/take`).set(AGENT).expect(200)).body.files).toEqual([]);
+  });
+
+  it('uploads a file its caller handed over only after a yes, once, and records no content', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const pdf = Buffer.from('%PDF-1.7\nRechnung\n').toString('base64');
+    // Only its caller hands over files, and only harmless kinds.
+    expect((await request(app).post(`/api/sessions/${id}/files/give`).set(VIEW).send({ name: 'r.pdf', content: pdf })).status).toBe(403);
+    const program = await request(app).post(`/api/sessions/${id}/files/give`).set(AGENT).send({ name: 'r.pdf', content: Buffer.concat([Buffer.from('MZ'), Buffer.alloc(32)]).toString('base64') });
+    expect(program.status).toBe(422);
+    expect(program.body.error).toMatch(/a program/);
+    const given = (await request(app).post(`/api/sessions/${id}/files/give`).set(AGENT).send({ name: '../Rechnung 7.pdf', content: pdf }).expect(201)).body.file;
+    expect(given).toEqual({ file: expect.stringMatching(/^f\d+$/), name: 'Rechnung 7.pdf', type: 'application/pdf', size: 18 });
+
+    // Not a file field, not a file it was given: refused before anyone is asked.
+    expect((await act(id, 'upload', { ref: 'e1', file: given.file })).status).toBe(422);
+    expect((await act(id, 'upload', { ref: 'e10', file: 'f999' })).status).toBe(422);
+    // Clicking the field does not side-step the question.
+    expect((await act(id, 'click', { ref: 'e10' })).status).toBe(403);
+
+    const asked = (await act(id, 'upload', { ref: 'e10', file: given.file })).body.result;
+    expect(asked).toMatchObject({ status: 'waiting', reason: 'confirm' });
+    expect(asked.text).toMatch(/Upload “Rechnung 7\.pdf” \(1 KB\) to shop\.example/);
+    expect(fake.log.filter((l) => l.startsWith('upload'))).toEqual([]);
+    await person(id, 'confirm', { approve: true }).expect(200);
+    const done = (await request(app).get(`/api/sessions/${id}/waits/${asked.wait}`).set(AGENT)).body.result;
+    expect(done.text).toMatch(/Uploaded “Rechnung 7\.pdf” after the person said yes/);
+    expect(fake.log.filter((l) => l.startsWith('upload'))).toEqual(['upload e10 Rechnung 7.pdf 18']);
+    // Used once.
+    expect((await act(id, 'upload', { ref: 'e10', file: given.file })).status).toBe(422);
+
+    // A no uploads nothing.
+    const again = (await request(app).post(`/api/sessions/${id}/files/give`).set(AGENT).send({ name: 'b.pdf', content: pdf }).expect(201)).body.file;
+    await act(id, 'upload', { ref: 'e10', file: again.file });
+    await person(id, 'confirm', { approve: false }).expect(200);
+    expect(fake.log.filter((l) => l.startsWith('upload'))).toHaveLength(1);
+
+    const events = (await view(id)).events.filter((e: { type: string }) => e.type.startsWith('upload'));
+    expect(events.map((e: { type: string }) => e.type)).toEqual(['upload_offered', 'uploaded', 'upload_offered']);
+    expect(events[1].detail).toMatchObject({ name: 'Rechnung 7.pdf', host: 'shop.example', sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    expect(JSON.stringify(events)).not.toContain('Rechnung\n');
   });
 
   it('pauses for its person, and the agent waits without changing what the person did', async () => {

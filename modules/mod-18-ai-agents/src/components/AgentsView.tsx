@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import type { Agent, ExecutionView } from '../../shared/types';
+import { Fragment, useCallback, useEffect, useState } from 'react';
+import type { Agent, ExecutionView, RunFile } from '../../shared/types';
 import { Can, useCan } from '../access';
 import { api } from '../api';
 import { cents, describeSchedule, Head, makeGuard, StatusBadge, when } from './common';
@@ -15,6 +15,7 @@ export function MyAgentsView({ open, onAuthLost }: { me: string; open: Open; onA
   const [executions, setExecutions] = useState<ExecutionView[] | null>(null);
   const [mine, setMine] = useState<Agent[]>([]);
   const [error, setError] = useState('');
+  const [filesOf, setFilesOf] = useState<number | null>(null);
 
   const reload = useCallback(async () => {
     const [e, a] = await Promise.all([api.executions(), api.agents('mine')]);
@@ -65,7 +66,8 @@ export function MyAgentsView({ open, onAuthLost }: { me: string; open: Open; onA
             {executions?.map((e) => {
               const agent = owned.get(e.agent_id);
               return (
-                <tr key={e.id}>
+                <Fragment key={e.id}>
+                <tr>
                   <td>
                     {e.agent_title}
                     <div className="note-cell mono">
@@ -91,6 +93,9 @@ export function MyAgentsView({ open, onAuthLost }: { me: string; open: Open; onA
                     <button className="rowbtn mono" onClick={() => void guard(async () => open({ name: 'run', id: (await api.runNow(e.id)).run.id }))}>
                       JETZT
                     </button>
+                    <button className="rowbtn mono" title="Dateien, die der Agent im Browser hochladen darf — jedes Mal erst nach deinem Ja" onClick={() => setFilesOf(filesOf === e.id ? null : e.id)}>
+                      UNTERLAGEN
+                    </button>
                     <button className="rowbtn mono" onClick={() => void guard(() => api.updateExecution(e.id, { paused: !e.paused }))}>
                       {e.paused ? 'FORTSETZEN' : 'PAUSE'}
                     </button>
@@ -113,6 +118,14 @@ export function MyAgentsView({ open, onAuthLost }: { me: string; open: Open; onA
                     )}
                   </td>
                 </tr>
+                {filesOf === e.id && (
+                  <tr>
+                    <td colSpan={6}>
+                      <ExecutionFiles id={e.id} onAuthLost={onAuthLost} />
+                    </td>
+                  </tr>
+                )}
+                </Fragment>
               );
             })}
           </tbody>
@@ -183,5 +196,54 @@ export function CatalogueView({ me, onUsed, onAuthLost }: { me: string; onUsed: 
         ))}
       </div>
     </section>
+  );
+}
+
+/**
+ * "Unterlagen": files this agent may upload in its browser. Putting one here
+ * is not yet sending it — each upload waits for my yes, with the website named.
+ */
+function ExecutionFiles({ id, onAuthLost }: { id: number; onAuthLost: () => void }) {
+  const [files, setFiles] = useState<RunFile[] | null>(null);
+  const [error, setError] = useState('');
+  const guard = makeGuard(onAuthLost, setError);
+  useEffect(() => {
+    void guard(async () => setFiles((await api.executionFiles(id)).files));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id]);
+  const add = async (file: File) => {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let binary = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    setFiles((await api.addExecutionFile(id, file.name, btoa(binary))).files);
+  };
+  return (
+    <div className="panel">
+      <p className="field__hint">
+        Dateien, die dieser Agent im Browser hochladen darf (PDF, Bilder, CSV, Text, XML, Word/Excel/PowerPoint ohne Makros; höchstens 5, je 10 MB). Er sieht nur
+        die Namen — und lädt erst hoch, wenn du im Browser Ja sagst.
+      </p>
+      {error && <div className="resource__error mono">{error}</div>}
+      <ul className="attachments">
+        {files?.length === 0 && <li className="field__hint">Noch keine Unterlagen.</li>}
+        {files?.map((f) => (
+          <li key={f.id}>
+            {f.name} <span className="mono field__hint">{Math.max(1, Math.round(f.size / 1024))} KB · doc-{f.id}</span>{' '}
+            <button className="rowbtn mono" onClick={() => void guard(async () => setFiles((await api.removeExecutionFile(id, f.id)).files))}>
+              ENTFERNEN
+            </button>
+          </li>
+        ))}
+      </ul>
+      <input
+        type="file"
+        accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xml,.docx,.xlsx,.pptx"
+        onChange={(ev) => {
+          const file = ev.target.files?.[0];
+          ev.target.value = '';
+          if (file) void guard(() => add(file));
+        }}
+      />
+    </div>
   );
 }

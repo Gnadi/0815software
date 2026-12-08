@@ -20,6 +20,7 @@ import { createConnectors } from './connectors.js';
 import { BrowserClient, IdentityClient, IntegrationClient, WorkflowClient } from '@0815software/platform-clients';
 import { combineHosts, createExternal } from './external.js';
 import { keepRunFiles } from './run-files.js';
+import { executionFile, executionFiles } from './execution-files.js';
 import { MODULE_SLUGS } from './config.js';
 
 const config = configFromEnv();
@@ -85,6 +86,9 @@ startWatch(db, people, watchModule);
 const integration = config.integrationUrl ? new IntegrationClient({ baseUrl: config.integrationUrl, serviceToken: config.platform.serviceToken, timeoutMs: 60_000 }) : null;
 const external = integration
   ? createExternal(integration, {
+      // The person's files for this agent, to upload after their yes (server/execution-files.ts).
+      uploadable: (run) => executionFiles(db, run.executionId),
+      uploadFile: (run, id) => executionFile(db, run.executionId, id),
       // Downloads after the person's yes become the report's attachments (server/run-files.ts).
       keepFiles: (run, files) => {
         const { refused } = keepRunFiles(db, run.runId, files, new Date().toISOString());

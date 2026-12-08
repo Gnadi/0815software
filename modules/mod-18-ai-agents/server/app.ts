@@ -40,6 +40,7 @@ import {
 } from './agents.js';
 import { cancelRun, createRunner, isPaused, resumeRun, executionCostThisMonth, getRun, lastRunOf, listRuns, queueRun, type Runner, type ToolHost } from './runs.js';
 import { listRunFiles, runFile, sendRunFile } from './run-files.js';
+import { EXECUTION_FILE_UPLOAD, mountExecutionFiles } from './execution-files.js';
 import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
 import { demoGateway, type ModelGateway } from './ai.js';
 import type { Connectors } from './connectors.js';
@@ -186,7 +187,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     res.json(receiveEvent(db, raw, signature));
   });
-  app.use(express.json({ limit: '1mb' }));
+  // A file for the agent to upload is larger; its route parses it, after sign-in.
+  const json = express.json({ limit: '1mb' });
+  app.use((req, res, next) => (req.method === 'POST' && EXECUTION_FILE_UPLOAD.test(req.path) ? next() : json(req, res, next)));
 
   // ── Public routes ────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
@@ -354,6 +357,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   mountProposals(app, { db, auth, platform, executor: host?.execute ? { execute: host.execute.bind(host) } : null });
   // Giving a paused run's browser back, or answering its question, lets it go on.
   mountScreens(app, { db, api: screens, signIns: connectorApi, auth, platform, answered: (runId, person) => void (isPaused(db, runId) && goOn(runId, person)) });
+  mountExecutionFiles(app, { db, auth, platform });
   mountAgentModules(app, { db, modules: moduleConnectors?.links ?? [], auth, platform, changed: () => connectors?.refresh() });
   mountStack(app, {
     modules: [],
