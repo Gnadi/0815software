@@ -112,6 +112,9 @@ export const api = {
   pauseScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/pause`, send('POST', {})),
   resumeScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/resume`, send('POST', {})),
   stopScreen: (id: number) => request<{ ok: true }>(`/api/screens/${id}/stop`, send('POST', {})),
+  // Which 0815 modules agents may use: switched on one by one by the admin (server/agent-modules.ts).
+  agentModules: () => request<{ modules: AgentModule[] }>('/api/agent-modules'),
+  setAgentModule: (slug: string, enabled: boolean) => request<{ modules: AgentModule[] }>(`/api/agent-modules/${encodeURIComponent(slug)}`, send('PUT', { enabled })),
   // The admin: sign-in websites people confirmed for themselves, and blocking them.
   loginSites: () => request<{ available: boolean; confirmed: { person: string; host: string; confirmed_at: string }[]; blocked: { host: string; blocked_by: string; blocked_at: string }[] }>('/api/login-sites'),
   blockLoginSite: (host: string) => request<unknown>('/api/login-sites/block', send('POST', { host })),
@@ -271,3 +274,11 @@ export interface SignIn {
 }
 
 export type ScreenInput = { type: 'click'; x: number; y: number } | { type: 'scroll'; x: number; y: number; dy: number } | { type: 'key'; key: string } | { type: 'text'; text: string };
+
+export interface AgentModule {
+  slug: string;
+  label: string;
+  enabled: boolean;
+  enabled_by: string | null;
+  enabled_at: string | null;
+}

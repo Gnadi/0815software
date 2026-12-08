@@ -97,7 +97,8 @@ the endpoint asks PS-01 on every request (`POST /api/delegations/verify`, via
 `sso.ts`) who it stands for and what that person holds NOW. A delegation has
 no level of its own, works only at `view` (writing waits for proposals a
 person approves), needs PS-01, and needs the server switched on — but not
-personal keys. Calls are logged with `key_id = dlg:<id>`.
+personal keys. Calls are logged with `key_id = dlg:<id>`. MOD-18 asks for a delegation only for modules its admin switched on
+for agents (its "Module für Agenten"); every module starts off there.
 
 OAuth 2.1 through PS-01 (for ChatGPT, and as the better way for all) is
 phase M2; the stack-wide address in MOD-18 likewise.

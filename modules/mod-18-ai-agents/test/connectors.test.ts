@@ -74,7 +74,7 @@ afterAll(() => {
   for (const s of servers) s.close();
 });
 
-function stack(): { db: Database.Database; app: express.Express; connectors: Connectors; drain: () => Promise<void>; cookie: (who: string) => string } {
+function stack(): { db: Database.Database; app: express.Express; connectors: Connectors; drain: () => Promise<void>; cookie: (who: string) => string; admin: string } {
   const db = openDb(':memory:');
   const identity = new IdentityClient({ baseUrl: identityUrl, serviceToken: 'agents-token', timeoutMs: 5_000 });
   const connectors = createConnectors({
@@ -109,7 +109,12 @@ function stack(): { db: Database.Database; app: express.Express; connectors: Con
   const runner = createRunner({ db, gateway, tools: connectors });
   const app = createApp({ db, auth, gateway, runner, connectors });
   const sessions = openSessions(db, auth);
-  return { db, app, connectors, drain: () => runner.drain(), cookie: (who) => `${COOKIE_NAME}=${sessions.create(who, 'edit')}` };
+  return { db, app, connectors, drain: () => runner.drain(), cookie: (who) => `${COOKIE_NAME}=${sessions.create(who, 'edit')}`, admin: `${COOKIE_NAME}=${sessions.create('admin@acme.test', 'manage')}` };
+}
+
+/** What the admin does at set-up: switch each module on for agents, deliberately. */
+async function switchOn(s: ReturnType<typeof stack>, ...slugs: string[]): Promise<void> {
+  for (const slug of slugs) await request(s.app).put(`/api/agent-modules/${slug}`).set('Cookie', s.admin).send({ enabled: true }).expect(200);
 }
 
 const agent = (tools: string[]) => ({ title: 'Lager', goal: 'Was ist knapp?', instructions: '', model_id: 7, tools, run_budget_cents: null, default_schedule: { kind: 'manual' } });
@@ -117,6 +122,7 @@ const agent = (tools: string[]) => ({ title: 'Lager', goal: 'Was ist knapp?', in
 describe('0815 modules as actions', () => {
   it('lists what the modules offer the person, and says which did not answer', async () => {
     const s = stack();
+    await switchOn(s, 'inventory-management', 'crm-lite');
     const res = await request(s.app).get('/api/actions').set('Cookie', s.cookie('owner@acme.test')).expect(200);
     expect(res.body.available).toBe(true);
     expect(res.body.actions).toEqual([expect.objectContaining({ name: 'inventory-management.stock_low', module_label: 'Lager' })]);
@@ -128,6 +134,7 @@ describe('0815 modules as actions', () => {
 
   it('runs an action as the run’s person, through a delegation naming only that module', async () => {
     const s = stack();
+    await switchOn(s, 'inventory-management', 'crm-lite');
     const created = await request(s.app).post('/api/agents').set('Cookie', s.cookie('owner@acme.test')).send(agent(['inventory-management.stock_low'])).expect(201);
     const run = await request(s.app).post(`/api/executions/${created.body.execution.id}/run`).set('Cookie', s.cookie('owner@acme.test')).send({}).expect(202);
     await s.drain();
@@ -144,6 +151,7 @@ describe('0815 modules as actions', () => {
 
   it('refuses an action the person is not offered, and fails nothing when a person lost the module', async () => {
     const s = stack();
+    await switchOn(s, 'inventory-management', 'crm-lite');
     // The member holds no inventory permission: the module offers them nothing.
     await request(s.app).post('/api/agents').set('Cookie', s.cookie('member@acme.test')).send(agent(['inventory-management.stock_low'])).expect(422);
     const owner = await request(s.app).post('/api/agents').set('Cookie', s.cookie('owner@acme.test')).send(agent(['inventory-management.stock_low'])).expect(201);
@@ -157,5 +165,45 @@ describe('0815 modules as actions', () => {
     expect(detail.steps.map((x: { kind: string }) => x.kind)).toEqual(['model']);
     expect(detail.steps[0].input).toMatch(/Not available in this run: inventory-management\.stock_low/);
     void identityOwner;
+  });
+});
+
+describe('the admin decides which modules agents may use', () => {
+  it('offers nothing until a module is switched on, and only `manage` switches', async () => {
+    const s = stack();
+    const owner = s.cookie('owner@acme.test');
+    expect((await request(s.app).get('/api/actions').set('Cookie', owner).expect(200)).body.actions).toEqual([]);
+    const listed = (await request(s.app).get('/api/agent-modules').set('Cookie', owner).expect(200)).body.modules;
+    expect(listed).toEqual([
+      { slug: 'inventory-management', label: 'Lager', enabled: false, enabled_by: null, enabled_at: null },
+      { slug: 'crm-lite', label: 'CRM', enabled: false, enabled_by: null, enabled_at: null },
+    ]);
+    expect((await request(s.app).put('/api/agent-modules/inventory-management').set('Cookie', owner).send({ enabled: true })).status).toBe(403);
+    expect((await request(s.app).put('/api/agent-modules/no-such').set('Cookie', s.admin).send({ enabled: true })).status).toBe(404);
+    expect((await request(s.app).put('/api/agent-modules/crm-lite').set('Cookie', s.admin).send({ enabled: 'yes' })).status).toBe(422);
+
+    await switchOn(s, 'inventory-management');
+    const actions = (await request(s.app).get('/api/actions').set('Cookie', owner).expect(200)).body;
+    expect(actions.actions.map((a: { name: string }) => a.name)).toEqual(['inventory-management.stock_low']);
+    // The CRM is off: not even asked, so no problem to report.
+    expect(actions.problems).toEqual([]);
+    const history = s.db.prepare('SELECT actor, slug, enabled FROM agent_module_history').all();
+    expect(history).toEqual([{ actor: 'admin@acme.test', slug: 'inventory-management', enabled: 1 }]);
+  });
+
+  it('stops a running agent at its next step once the module is switched off', async () => {
+    const s = stack();
+    await switchOn(s, 'inventory-management');
+    const owner = s.cookie('owner@acme.test');
+    const created = await request(s.app).post('/api/agents').set('Cookie', owner).send(agent(['inventory-management.stock_low'])).expect(201);
+    await request(s.app).put('/api/agent-modules/inventory-management').set('Cookie', s.admin).send({ enabled: false }).expect(200);
+    const run = await request(s.app).post(`/api/executions/${created.body.execution.id}/run`).set('Cookie', owner).send({}).expect(202);
+    await s.drain();
+    const detail = (await request(s.app).get(`/api/runs/${run.body.run.id}`).set('Cookie', owner).expect(200)).body.run;
+    expect(detail.steps.map((x: { kind: string }) => x.kind)).toEqual(['model']);
+    expect(detail.steps[0].input).toMatch(/Not available in this run: inventory-management\.stock_low/);
+    // And a call through a delegation issued before the switch is refused here, not only at the module.
+    await expect(s.connectors.call({ executionId: created.body.execution.id, person: 'owner@acme.test' } as never, 'inventory-management.stock_low', {})).rejects.toThrow(/not switched on for agents/);
+    expect(s.db.prepare('SELECT enabled FROM agent_module_history ORDER BY id').all()).toEqual([{ enabled: 1 }, { enabled: 0 }]);
   });
 });

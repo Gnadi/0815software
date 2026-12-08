@@ -46,6 +46,7 @@ import { combineHosts, type External } from './external.js';
 import { mountConnectorAdmin, type ConnectorApi } from './connector-admin.js';
 import { mountProposals } from './proposals.js';
 import { mountScreens, type ScreenApi } from './screens.js';
+import { mountAgentModules } from './agent-modules.js';
 import { MODULE_SLUGS } from './config.js';
 import { interviewTurn } from './interview.js';
 import { executionRow } from './agents.js';
@@ -336,6 +337,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   const host = tools ?? connectors;
   mountProposals(app, { db, auth, platform, executor: host?.execute ? { execute: host.execute.bind(host) } : null });
   mountScreens(app, { db, api: screens, signIns: connectorApi, auth, platform });
+  mountAgentModules(app, { db, modules: moduleConnectors?.links ?? [], auth, platform, changed: () => connectors?.refresh() });
   mountStack(app, {
     modules: [],
     publicUrl: null,

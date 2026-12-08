@@ -150,6 +150,9 @@ export function AgentForm({
           'Aktionen',
           <div className="actions">
             {actions && !actions.available && <span className="field__hint">Keine Module angebunden — dafür braucht es PS-01 und die Adressen der Module.</span>}
+            {actions?.available && actions.actions.length === 0 && actions.problems.length === 0 && (
+              <span className="field__hint">Noch keine Aktionen: die Administration schaltet Module für Agenten einzeln frei (Konnektoren → Module für Agenten).</span>
+            )}
             {actions?.problems.map((p) => (
               <span key={p} className="field__hint">
                 {p}

@@ -3,6 +3,7 @@ import { MCP_ACCESS_RULES } from './mcp.js';
 import { STACK_ACCESS_RULES } from './stack.js';
 import { CONNECTOR_ACCESS_RULES } from './connector-admin.js';
 import { SCREEN_ACCESS_RULES } from './screens.js';
+import { AGENT_MODULE_ACCESS_RULES } from './agent-modules.js';
 
 /**
  * Who may do what in this module — the one file to read, and the one to change.
@@ -59,6 +60,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   ...CONNECTOR_ACCESS_RULES,
   // The browser's screen (server/screens.ts): one's own run's browser, at `view`.
   ...SCREEN_ACCESS_RULES,
+  // Which modules agents may use (server/agent-modules.ts): only `manage` switches one on.
+  ...AGENT_MODULE_ACCESS_RULES,
 ];
 
 export const accessPolicy = compileAccessPolicy(ACCESS_RULES);

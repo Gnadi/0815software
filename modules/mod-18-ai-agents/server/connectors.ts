@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { OfferedTool, RunContext, ToolHost } from './runs.js';
+import { enabledAgentModules } from './agent-modules.js';
 
 /**
  * The 0815 modules as an agent's actions (docs/AI-AGENTS-PLAN.md § 5, § 8).
@@ -10,6 +11,8 @@ import type { OfferedTool, RunContext, ToolHost } from './runs.js';
  * and the admin decides per module whether its server is on at all. It
  * arrives with a PS-01 **delegation** for the run's person and only the
  * modules the agent names — never a key of its own, never a service account.
+ * Only modules the admin switched on for agents count (server/agent-modules.ts):
+ * the others are not offered, not delegated and not called.
  * The module asks PS-01 on every call what that person holds now.
  *
  * An action is named `<module slug>.<tool>` (`inventory-management.stock_low`),
@@ -135,6 +138,10 @@ export interface ConnectorOptions {
 export interface Connectors extends ToolHost {
   /** Every action the person may give an agent now, across the modules that answer. */
   catalogue(person: string): Promise<{ actions: CatalogueEntry[]; problems: string[] }>;
+  /** The modules this stack runs, switched on for agents or not. */
+  readonly links: readonly ModuleLink[];
+  /** Forget every cached list of actions: the admin switched a module on or off. */
+  refresh(): void;
   /** Give up an execution's delegation (the person left, the agent is gone). */
   forget(executionId: number): Promise<void>;
 }
@@ -168,8 +175,15 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
     return issued.token;
   }
 
+  /** The modules agents may use now — asked at every step, so switching off counts at once. */
+  const usable = (): ModuleLink[] => {
+    const on = enabledAgentModules(db);
+    return opts.modules.filter((m) => on.has(m.slug));
+  };
+
   function modulesOf(names: readonly string[]): string[] {
-    return [...new Set(names.map((n) => ACTION_NAME.exec(n)?.[1]).filter((s): s is string => s !== undefined && bySlug.has(s)))];
+    const on = enabledAgentModules(db);
+    return [...new Set(names.map((n) => ACTION_NAME.exec(n)?.[1]).filter((s): s is string => s !== undefined && bySlug.has(s) && on.has(s)))];
   }
 
   /** The token `tools()` settled for this execution — a call never widens or narrows it. */
@@ -179,22 +193,28 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
   }
 
   return {
+    links: opts.modules,
+    refresh() {
+      cached.clear();
+    },
+
     async catalogue(person) {
       const hit = cached.get(person);
       if (hit && Date.now() - hit.at < catalogueMs) return hit.value;
       const value = (async () => {
         const problems: string[] = [];
-        if (opts.modules.length === 0) return { actions: [], problems };
+        const links = usable();
+        if (links.length === 0) return { actions: [], problems };
         // A delegation for the list alone, ended as soon as it is read.
         let issued: { id: string; token: string };
         try {
-          issued = await delegator.issue({ email: person, modules: opts.modules.map((m) => m.slug), label: 'MOD-18 list of actions' });
+          issued = await delegator.issue({ email: person, modules: links.map((m) => m.slug), label: 'MOD-18 list of actions' });
         } catch (err) {
           return { actions: [], problems: [`PS-01 did not issue a delegation: ${(err as Error).message}`] };
         }
         try {
           const lists = await Promise.all(
-            opts.modules.map(async (link) => {
+            links.map(async (link) => {
               try {
                 const result = await rpc(fetchImpl, link, issued.token, 'tools/list', {});
                 return ((result.tools ?? []) as McpTool[]).map<CatalogueEntry>((t) => ({
@@ -249,6 +269,7 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
       const match = ACTION_NAME.exec(name);
       const link = match ? bySlug.get(match[1]!) : undefined;
       if (!match || !link) throw new Error(`No module answers ${name}`);
+      if (!enabledAgentModules(db).has(link.slug)) throw new Error(`${link.label} is not switched on for agents — the admin switches it on under "Module für Agenten"`);
       const token = storedToken(run);
       if (!token) throw new Error('This run holds no delegation for the module');
       const result = await rpc(fetchImpl, link, token, 'tools/call', { name: match[2], arguments: args });

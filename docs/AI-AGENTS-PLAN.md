@@ -275,6 +275,12 @@ Ein geplanter Lauf um 7:30 hat keine Sitzung.
   (`mac-domains.test.ts`). Der 0815-MCP-Server nimmt sie an wie ein
   OAuth-Token (Audience `mcp`, MCP-SERVER-PLAN § 6) und prüft vor jedem
   Werkzeug die aktuelle Stufe.
+- **Welche Module überhaupt**: jedes Modul ist für Agenten **aus**, bis
+  die Administration es in MOD-18 bewusst einschaltet („Module für
+  Agenten“, je Modul, mit Verlauf). Ein ausgeschaltetes Modul wird weder
+  angeboten noch in die Delegation geschrieben noch aufgerufen; Ausschalten
+  wirkt beim nächsten Schritt eines laufenden Agenten. Der MCP-Schalter im
+  Modul selbst muss zusätzlich an sein.
 - **Konnektoren mit Anmeldung pro Person**: das Refresh-Token der Person
   liegt verschlüsselt in PS-05; widerruft sie die Verbindung oder sperrt
   die IT das Konto, scheitert der Lauf mit Grund.

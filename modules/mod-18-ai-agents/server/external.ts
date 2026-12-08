@@ -248,6 +248,10 @@ export function combineHosts(modules: Connectors | null, external: External | nu
   const prefix = (name: string) => name.slice(0, name.indexOf('.'));
   const isModule = (name: string) => slugs.has(prefix(name));
   return {
+    links: modules?.links ?? [],
+    refresh() {
+      modules?.refresh();
+    },
     async catalogue(person) {
       const [own, ext] = await Promise.all([modules ? modules.catalogue(person) : { actions: [], problems: [] }, external.catalogue(person)]);
       const clash = ext.actions.filter((a) => isModule(a.name));

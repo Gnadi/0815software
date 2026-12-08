@@ -91,6 +91,13 @@ phase 2).
    actions the modules list for its author when saved, and a run offers the
    model only what the modules list for the run's person at that moment.
    *(connectors: "refuses an action the person is not offered…")*
+5. **No module unless the admin switched it on for agents.** Every module
+   is off for agents until someone with `manage` switches it on
+   (Konnektoren → "Module für Agenten", `agent_module_history` append-only,
+   audited). A module that is off is not offered, not named in a run's
+   delegation and not called — switching off counts at a running agent's next
+   step. Independent of the module's own MCP switch: both must be on.
+   *(connectors: "the admin decides which modules agents may use")*
 6. **A run acts with its person's rights now**, never its author's: PS-01 is
    asked before each run; someone who left has their executions paused. A run
    and its steps are its person's alone — `manage` does not read them.
@@ -232,6 +239,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/me` | view | who is signed in, and their `access` |
 | `POST /api/interview` | edit | one turn of "Neuer Agent" as a conversation: `{messages, model_id?}` → `{reply, done, draft, notes, next_runs, first_agent}`. Proposes the form, saves nothing |
 | `GET /api/actions` | view | the actions the modules offer the caller now (`available: false` without PS-01 or module URLs), and which modules did not answer |
+| `GET /api/agent-modules` · `PUT /api/agent-modules/:slug` | view · manage | which modules agents may use; switch one on or off `{enabled}` |
 | `GET /api/events` | view | what can start an agent here, by module (`available: false` without PS-02) |
 | `POST /hooks/ps-02` | signature | PS-02 delivers an event; checked against the type's own secret, queues a run per waiting execution → `{queued, limited}`. No session: the signature is the credential |
 | `GET /api/models` | view | the models an agent may use (`demo: true` without PS-04) |

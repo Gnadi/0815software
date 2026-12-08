@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useCan } from '../access';
-import { api, type ConnectorAction, type ConnectorFull, type ConnectorPublic, type ConnectorStatus } from '../api';
+import { api, type AgentModule, type ConnectorAction, type ConnectorFull, type ConnectorPublic, type ConnectorStatus } from '../api';
 import { Head, makeGuard, when } from './common';
 
 /**
@@ -64,6 +64,7 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
 
   return (
     <section>
+      <AgentModules onAuthLost={onAuthLost} />
       <Head eyebrow="AUSSERHALB DES STACKS" title="Konnektoren" />
       <p className="resource__desc">
         Microsoft 365 und andere Systeme, die Agenten lesen dürfen. Jeder Konnektor wird von der Administration geprüft und in einer festen Fassung freigegeben; ändert der Anbieter
@@ -184,6 +185,52 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
       )}
       {list.manage && list.connectors.some((c) => c.kind === 'browser') && <LoginSites onAuthLost={onAuthLost} />}
     </section>
+  );
+}
+
+/**
+ * The 0815 modules agents may use. Nothing is on until the admin switches a
+ * module on here — deliberately, one by one; off again takes effect at a
+ * running agent's next step. Everyone sees the list: it explains a missing action.
+ */
+function AgentModules({ onAuthLost }: { onAuthLost: () => void }) {
+  const [modules, setModules] = useState<AgentModule[] | null>(null);
+  const [error, setError] = useState('');
+  const manage = useCan('manage');
+  const reload = useCallback(async () => setModules((await api.agentModules()).modules), []);
+  const guard = makeGuard(onAuthLost, setError, reload);
+  useEffect(() => {
+    void guard(async () => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  if (!modules || modules.length === 0) return null;
+  const flip = (m: AgentModule) => {
+    const question = m.enabled
+      ? `${m.label} für Agenten ausschalten? Laufende Agenten verlieren den Zugriff beim nächsten Schritt.`
+      : `${m.label} für Agenten einschalten? Agenten lesen dort dann mit den Rechten der Person, für die sie laufen.`;
+    if (window.confirm(question)) void guard(() => api.setAgentModule(m.slug, !m.enabled));
+  };
+  return (
+    <>
+      <Head eyebrow="IM STACK" title="Module für Agenten" />
+      <p className="resource__desc">
+        Welche 0815-Module Agenten lesen dürfen. Jedes Modul ist aus, bis die Administration es hier bewusst einschaltet; zusätzlich muss im Modul selbst der KI-Zugang an sein.
+      </p>
+      {error && <div className="resource__error mono">{error}</div>}
+      {manage && modules.every((m) => !m.enabled) && <div className="notice">Noch kein Modul ist für Agenten freigeschaltet — Agenten können bisher nur Konnektoren nutzen.</div>}
+      <ul className="plain-list">
+        {modules.map((m) => (
+          <li key={m.slug}>
+            <strong>{m.label}</strong> · {m.enabled ? `an (${m.enabled_by}, ${when(m.enabled_at!)})` : 'aus'}{' '}
+            {manage && (
+              <button className={`rowbtn mono${m.enabled ? ' rowbtn--danger' : ''}`} onClick={() => flip(m)}>
+                {m.enabled ? 'AUSSCHALTEN' : 'EINSCHALTEN'}
+              </button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }
 
