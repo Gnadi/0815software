@@ -38,7 +38,7 @@ import {
   withdrawAgent,
   runnableBy,
 } from './agents.js';
-import { cancelRun, createRunner, executionCostThisMonth, getRun, lastRunOf, listRuns, queueRun, type Runner, type ToolHost } from './runs.js';
+import { cancelRun, createRunner, isPaused, resumeRun, executionCostThisMonth, getRun, lastRunOf, listRuns, queueRun, type Runner, type ToolHost } from './runs.js';
 import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
 import { demoGateway, type ModelGateway } from './ai.js';
 import type { Connectors } from './connectors.js';
@@ -351,7 +351,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What agents propose to change, decided by their person (server/proposals.ts).
   const host = tools ?? connectors;
   mountProposals(app, { db, auth, platform, executor: host?.execute ? { execute: host.execute.bind(host) } : null });
-  mountScreens(app, { db, api: screens, signIns: connectorApi, auth, platform });
+  // Giving a paused run's browser back, or answering its question, lets it go on.
+  mountScreens(app, { db, api: screens, signIns: connectorApi, auth, platform, answered: (runId, person) => void (isPaused(db, runId) && goOn(runId, person)) });
   mountAgentModules(app, { db, modules: moduleConnectors?.links ?? [], auth, platform, changed: () => connectors?.refresh() });
   mountStack(app, {
     modules: [],
@@ -516,8 +517,22 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json({ run: getRun(db, idParam(req, 'Run not found'), actorOf(res, auth)) });
   });
 
-  app.post('/api/runs/:id/cancel', (req, res) => {
-    res.json({ run: cancelRun(db, idParam(req, 'Run not found'), actorOf(res, auth)) });
+  app.post('/api/runs/:id/cancel', async (req, res) => {
+    const { was_paused, ...run } = cancelRun(db, idParam(req, 'Run not found'), actorOf(res, auth));
+    // A paused run still holds its browser; the runner is not there to close it.
+    const host = tools ?? connectors;
+    if (was_paused && host?.finish) await host.finish({ person: run.person, executionId: run.execution_id, runId: run.id, agentId: run.agent_id, companyData: false }).catch(() => undefined);
+    res.json({ run });
+  });
+
+  // A paused run goes on where it stopped (server/pauses.ts).
+  const goOn = (runId: number, person: string) => {
+    const run = resumeRun(db, runId, person);
+    void runner.drain();
+    return run;
+  };
+  app.post('/api/runs/:id/resume', (req, res) => {
+    res.json({ run: goOn(idParam(req, 'Run not found'), actorOf(res, auth)) });
   });
 
   // ── Reports ──────────────────────────────────────────────────────────

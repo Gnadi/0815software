@@ -100,6 +100,7 @@ export const api = {
   runs: (offset = 0) => request<{ runs: RunSummary[]; total: number; limit: number; offset: number }>(`/api/runs?limit=50&offset=${offset}`),
   run: (id: number) => request<{ run: RunDetail }>(`/api/runs/${id}`),
   cancelRun: (id: number) => request<{ run: RunSummary }>(`/api/runs/${id}/cancel`, send('POST')),
+  resumeRun: (id: number) => request<{ run: RunSummary }>(`/api/runs/${id}/resume`, send('POST')),
 
   // My agents' browsers (server/screens.ts → PS-13): only ever my own.
   screens: () => request<{ available: boolean; screens: ScreenSummary[] }>('/api/screens'),

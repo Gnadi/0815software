@@ -878,6 +878,7 @@ select.field__input {
   color: #b42318;
 }
 .badge--run-running,
+.badge--run-paused,
 .badge--run-queued {
   color: #9a6700;
 }

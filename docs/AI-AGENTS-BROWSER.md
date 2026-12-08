@@ -17,9 +17,11 @@ Bericht, dass keiner frei wurde — der Agent sucht keinen Umweg. Selbst
 bestätigte Anmelde-Websites sieht der Admin unter „Konnektoren“ und kann
 sie sperren (die Bestätigungen fallen weg, niemand kann sie neu bestätigen). Wird
 jemand in PS-01 deaktiviert oder gelöscht, löscht PS-05 sofort alle für ihn
-gemerkten Anmeldungen (Ereignis `identity.person_left` über PS-02 an MOD-18). **Offen:** Test gegen echte
-Portale; nach 30 Minuten ohne Antwort geht der
-Lauf ohne weiter, statt zu pausieren; `browser_screenshot` für Bildmodelle
+gemerkten Anmeldungen (Ereignis `identity.person_left` über PS-02 an MOD-18). Antwortet
+30 Minuten niemand, **pausiert** der Lauf: der Browser bleibt offen, der Lauf
+geht weiter, sobald die Person zurückgibt oder „Fortsetzen“ drückt — ist der
+Browser bis dahin zu, startet er neu. **Offen:** Test gegen echte
+Portale; `browser_screenshot` für Bildmodelle
 und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
 sind gesperrt); eine öffentliche Adresse,
 die auf ein internes Netz zeigt, fängt erst eine Firewall am Host ab

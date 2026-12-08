@@ -482,7 +482,8 @@ export class Sessions {
     const live = this.live.get(id);
     const wait = live?.wait?.id === waitId ? live.wait : (this.done.get(id)?.id === waitId ? this.done.get(id) : undefined);
     if (!wait) {
-      if (this.state(id) === 'closed') return { status: 'declined', text: 'The browser session has ended' };
+      // Marked, so a paused run knows to start again rather than resume (MOD-18).
+      if (this.state(id) === 'closed') return { status: 'declined', text: 'The browser session has ended', ended: true };
       throw new DomainError(404, 'No such wait');
     }
     if (wait.result) return wait.result;
@@ -711,7 +712,7 @@ export class Sessions {
     const live = this.live.get(id);
     this.live.delete(id);
     if (this.state(id) !== 'closed') this.event(id, 'closed', { reason }, actor);
-    if (live?.wait) this.resolve(id, this.take(live)!, { status: 'declined', text: `The browser session has ended: ${reason}` });
+    if (live?.wait) this.resolve(id, this.take(live)!, { status: 'declined', text: `The browser session has ended: ${reason}`, ended: true });
     await live?.tab.close().catch(() => undefined);
   }
 

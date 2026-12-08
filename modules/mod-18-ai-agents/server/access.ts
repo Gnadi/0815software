@@ -40,6 +40,7 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'PATCH', path: '/api/executions/:id', access: 'view' },
   { method: 'POST', path: '/api/executions/:id/run', access: 'view' },
   { method: 'POST', path: '/api/runs/:id/cancel', access: 'view' },
+  { method: 'POST', path: '/api/runs/:id/resume', access: 'view' },
   { method: 'POST', path: '/api/reports/:id/share', access: 'view' },
   { method: 'POST', path: '/api/reports/:id/keep', access: 'view' },
   { method: 'DELETE', path: '/api/reports/:id', access: 'view' },

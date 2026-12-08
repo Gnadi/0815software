@@ -174,6 +174,7 @@ Tabelle sagt, was sinnvoll ist, nicht was schon existiert.
 | Ein Agent schlägt eine Änderung vor (Vorschlag wartet) | die Person des Laufs | G | ✔ |
 | Lauf fehlgeschlagen (auch: Tageslimit für Ereignis-Läufe erreicht) | die Person des Laufs | S | ✔ |
 | Der Browser eines Laufs wartet: Anmeldung, Bestätigung („Absenden?“) oder Hilfe | die Person des Laufs | S | – |
+| Lauf pausiert, weil 30 Minuten niemand geantwortet hat | die Person des Laufs | G | ✔ |
 | Bericht fertig | die Person des Laufs | G | – |
 | Neue Fassung eines genutzten Agenten | wer ihn nutzt | – | ✔ |
 

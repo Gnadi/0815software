@@ -89,7 +89,7 @@ readiness and metrics.
 | `POST /api/sessions` | sessions | `{ref, person, rule, company_data, storage_state?}` → the session (the same one again for the same `ref` while open). `storage_state`: remembered sign-ins (≤ 1 MB). 429 when all browsers are busy. |
 | `GET /api/sessions/:id` | sessions | State and history. |
 | `POST /api/sessions/:id/act` | sessions | `{action, arguments}` → `{status: done, text}` · `{status: waiting, wait, reason}` · `{status: declined}`. |
-| `GET /api/sessions/:id/waits/:wait?timeout_ms=` | sessions | Long-poll (≤ 25 s) for the person's answer. |
+| `GET /api/sessions/:id/waits/:wait?timeout_ms=` | sessions | Long-poll (≤ 25 s) for the person's answer. A session that closed meanwhile answers `{status: declined, ended: true}` — a caller whose run paused starts again rather than resumes. |
 | `POST /api/sessions/:id/sign-ins/take` | sessions | The sign-ins its person asked to remember, `[{host, state, expires_at}]` — handed over once. |
 | `DELETE /api/sessions/:id` | sessions | The run is over. |
 | `GET /api/people/sessions?person=` | watch | That person's sessions. |

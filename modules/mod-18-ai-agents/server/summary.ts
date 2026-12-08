@@ -38,7 +38,7 @@ export function moduleSummary(db: Database.Database, context: SummaryContext = {
     (db.prepare(`SELECT COUNT(*) AS n FROM runs WHERE ${inRange} AND ${STATUS} = ?`).get(from, to, status) as { n: number }).n;
   const failed = count('failed');
   const succeeded = count('succeeded');
-  const waiting = count('queued') + count('running');
+  const waiting = count('queued') + count('running') + count('paused');
   const agents = (db.prepare('SELECT COUNT(*) AS n FROM agents').get() as { n: number }).n;
   // A count only: what an agent proposes is its person's business, not the board's.
   const proposals = (

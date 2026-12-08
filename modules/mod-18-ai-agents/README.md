@@ -64,6 +64,8 @@ Local dev login: `admin` / `admin`.
 - `executions` — one per (agent, person).
 - `runs` with `run_events` and `run_steps` (both append-only; the status is
   the newest event, the cost the sum of the steps).
+- `run_pauses` — a paused run's conversation and unanswered calls, until it
+  goes on (then deleted) or the retention purge.
 - `run_causes` — what event started a run (module, action, record, ref);
   `event_subscriptions` — the types subscribed at PS-02 and their secrets.
 - `reports` (content never changes) and `report_events` (append-only).
@@ -151,7 +153,15 @@ phase 2).
    person sees the screen, takes over, answers, pauses or stops it; anyone
    else, the admin included, gets 404. What they type goes to the browser
    and is audited nowhere; the run gets the page as it is after they give it
-   back, and its browser closes when the run ends. When every browser is busy the run waits its turn (up to 30 minutes) instead of telling the model there is none; after that the agent is told to stop and say so, not to find another way. *(browser-wait: "every browser busy")* Giving back with
+   back, and its browser closes when the run ends. **Nobody answers within 30
+   minutes: the run pauses** (status `paused`, not failed) — its browser
+   stays open, its place among the parallel runs is free, its person finds it
+   in the inbox. Giving the browser back, answering, or "Fortsetzen" lets it
+   go on where it stopped (same conversation, no new model turn for what was
+   done); if the browser closed meanwhile (PS-13's limit), the run fails with
+   that reason and the execution runs again from the start. Cancelling a
+   paused run closes its browser. *(pause: "keeps its browser and its place…",
+   "starts again when the browser is gone…")* When every browser is busy the run waits its turn (up to 30 minutes) instead of telling the model there is none; after that the agent is told to stop and say so, not to find another way. *(browser-wait: "every browser busy")* Giving back with
    "merken" keeps the sign-in for this agent's later runs (cookies only,
    encrypted in PS-05, 30 days at most); the person sees and deletes them
    under "Meine KI-Apps"; when PS-01 reports them disabled or erased
@@ -252,7 +262,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/agents/:id/use` | view | your own execution of a published agent |
 | `GET /api/executions` · `PATCH /api/executions/:id` | view | yours, with next and last run and cost this month; `schedule`, `paused`, `adopt_version` |
 | `POST /api/executions/:id/run` | view | run now (`{ trial: true }` for a trial) — 202, runs in the background |
-| `GET /api/runs` · `GET /api/runs/:id` · `POST /api/runs/:id/cancel` | view | your runs; one with steps and events; cancel |
+| `GET /api/runs` · `GET /api/runs/:id` · `POST /api/runs/:id/cancel` · `POST /api/runs/:id/resume` | view | your runs; one with steps and events; cancel (a paused one too); let a paused one go on |
 | `GET /api/proposals?status=&run_id=` · `GET /api/proposals/:id` | view | your proposals, newest first; one with its history |
 | `POST /api/proposals/:id/approve` | edit | `{arguments?}` — approve, corrected if need be, and carry out at once (yours only) |
 | `POST /api/proposals/:id/reject` | view | `{reason?}` — say no (yours only) |

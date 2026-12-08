@@ -516,6 +516,8 @@ export interface BrowserActResult {
   reason?: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm';
   /** The PS-13 session. */
   session?: number;
+  /** Declined because the browser is gone: what waited for it cannot resume. */
+  ended?: true;
 }
 
 /** Derived from a browser session's events (PS-13). */

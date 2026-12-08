@@ -8,6 +8,7 @@ import { ModelError, type ModelGateway } from './ai.js';
 import type { SessionCheck } from './auth.js';
 import { createReport } from './reports.js';
 import { createProposal, purgeOldProposals } from './proposals.js';
+import { BrowserGone, dropPause, PauseRun, savePause, takePause, type BrowserPause, type PendingCall } from './pauses.js';
 
 /**
  * Runs: queued by a person or the clock, worked off in the background.
@@ -55,8 +56,14 @@ export interface ToolHost {
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
   /** Carry out an approved proposal for its person (server/proposals.ts); absent — writing is not possible here. */
   execute?(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
-  /** The run is over, however it ended: what it held open (a browser) closes. */
+  /** The run is over, however it ended: what it held open (a browser) closes. Not called while it is paused. */
   finish?(run: RunContext): Promise<void>;
+  /**
+   * A paused run goes on (server/pauses.ts): wait again for the answer the
+   * call `name` was waiting for. Throws PauseRun when still nobody answers,
+   * BrowserGone when the browser closed meanwhile.
+   */
+  resume?(run: RunContext, name: string, pause: BrowserPause): Promise<{ output: string; costMicrocents?: number }>;
 }
 
 export const noTools: ToolHost = {
@@ -183,14 +190,33 @@ export function queueRun(db: Database.Database, executionId: number, trigger: Ru
   }
 }
 
-/** The person ends their own run. The runner stops before its next step. */
-export function cancelRun(db: Database.Database, id: number, actor: string): RunSummary {
+/** The person ends their own run. The runner stops before its next step; a paused one simply ends. */
+export function cancelRun(db: Database.Database, id: number, actor: string): RunSummary & { was_paused: boolean } {
   const row = runRow(db, id);
   if (row.person !== actor) throw new DomainError(404, 'Run not found');
   const last = lastEvent(db, id);
-  if (last.type !== 'queued' && last.type !== 'running') throw new DomainError(409, `The run already ${last.type === 'succeeded' ? 'succeeded' : last.type === 'failed' ? 'failed' : 'was cancelled'}`);
+  if (last.type !== 'queued' && last.type !== 'running' && last.type !== 'paused') throw new DomainError(409, `The run already ${last.type === 'succeeded' ? 'succeeded' : last.type === 'failed' ? 'failed' : 'was cancelled'}`);
   addEvent(db, id, 'cancelled', actor, 'cancelled by its person');
+  dropPause(db, id);
+  return { ...summary(db, row), was_paused: last.type === 'paused' };
+}
+
+/**
+ * The person lets their paused run go on: it is queued again and continues
+ * where it stopped (server/pauses.ts). Only their own, only a paused one.
+ */
+export function resumeRun(db: Database.Database, id: number, actor: string): RunSummary {
+  const row = runRow(db, id);
+  if (row.person !== actor) throw new DomainError(404, 'Run not found');
+  if (lastEvent(db, id).type !== 'paused') throw new DomainError(409, 'The run is not paused');
+  addEvent(db, id, 'queued', actor, 'resumed by its person');
   return summary(db, row);
+}
+
+/** Whether a run is paused — giving its browser back lets it go on. */
+export function isPaused(db: Database.Database, id: number): boolean {
+  const row = db.prepare('SELECT id FROM runs WHERE id = ?').get(id);
+  return row !== undefined && lastEvent(db, id).type === 'paused';
 }
 
 export interface RunnerOptions {
@@ -205,6 +231,8 @@ export interface RunnerOptions {
 }
 
 class Stop extends Error {}
+/** The run paused (its state saved): no outcome, no report, its browser stays open. */
+class Paused extends Error {}
 
 export interface Runner {
   /** Start as many queued runs as there is room for; resolves when those are done (tests await it). */
@@ -269,10 +297,14 @@ export function createRunner(opts: RunnerOptions): Runner {
       cancelled: () => lastEvent(db, run.id).type === 'cancelled',
     };
     held.context = context;
+    // A paused run goes on from where it stopped (server/pauses.ts), taken once.
+    const resumed = takePause(db, run.id);
     const offered = def.tools.length ? await tools.tools(context, def.tools) : [];
     const wire = new Map(offered.map((t) => [t.name.replace('.', '__'), t]));
     const missing = def.tools.filter((t) => !offered.some((o) => o.name === t));
-    const messages: WireMessage[] = [
+    const messages: WireMessage[] = resumed
+      ? resumed.messages
+      : [
       {
         role: 'system',
         content: [
@@ -293,8 +325,66 @@ export function createRunner(opts: RunnerOptions): Runner {
     }));
 
     // What each model step records as its input: only what is new since the last one.
-    let sent = 0;
-    for (let turn = 0; turn < MAX_STEPS; turn++) {
+    let sent = resumed ? resumed.sent : 0;
+
+    /** Answer the model's calls of one turn, in order; a browser left unanswered pauses the run here. */
+    const answerCalls = async (calls: readonly PendingCall[], turn: number): Promise<void> => {
+      for (let i = 0; i < calls.length; i++) {
+        const call = calls[i]!;
+        stopIfCancelled(run.id);
+        const spec = wire.get(call.name);
+        let output: string;
+        let cost = 0;
+        if (!spec) output = JSON.stringify({ error: `The action ${call.name} is not available to this agent` });
+        else if (spec.access === 'write') {
+          // Invariant 7: recorded for its person, nothing sent anywhere.
+          const id = createProposal(db, { runId: run.id, person: run.person, action: spec.name, title: spec.title ?? spec.name, arguments: call.arguments });
+          output = JSON.stringify({ proposal: id, status: 'waiting_for_approval', note: `Not carried out. ${run.person} approves or rejects it in the agents module.` });
+        } else {
+          try {
+            const result = await tools.call(context, spec.name, call.arguments);
+            output = result.output;
+            cost = result.costMicrocents ?? 0;
+          } catch (err) {
+            if (err instanceof PauseRun) pause(turn, calls.slice(i), spec.name, err.pause);
+            // The model sees why, and can work around it or say so.
+            output = JSON.stringify({ error: (err as Error).message });
+          }
+        }
+        step(run.id, 'tool', spec?.name ?? call.name, call.arguments, output, undefined, cost);
+        messages.push({ role: 'tool', tool_call_id: call.id, content: output });
+      }
+    };
+    const pause = (turn: number, calls: PendingCall[], action: string, waiting: BrowserPause): never => {
+      savePause(db, run.id, { messages, sent, turn, calls, action, pause: waiting }, nowIso());
+      addEvent(db, run.id, 'paused', 'runner', 'Nobody answered the browser in time — it goes on when its person gives the browser back or resumes it');
+      throw new Paused();
+    };
+
+    let firstTurn = 0;
+    if (resumed) {
+      // The call that waited: wait again for its answer, then the rest of that turn.
+      firstTurn = resumed.turn + 1;
+      const [waited, ...rest] = resumed.calls;
+      let output: string;
+      let cost = 0;
+      try {
+        if (!tools.resume) throw new BrowserGone('This module can no longer reach the browser');
+        const result = await tools.resume(context, resumed.action, resumed.pause);
+        output = result.output;
+        cost = result.costMicrocents ?? 0;
+      } catch (err) {
+        if (err instanceof PauseRun) pause(resumed.turn, resumed.calls, resumed.action, err.pause);
+        if (err instanceof BrowserGone) throw err;
+        output = JSON.stringify({ error: (err as Error).message });
+      }
+      step(run.id, 'tool', resumed.action, waited!.arguments, output, undefined, cost);
+      messages.push({ role: 'tool', tool_call_id: waited!.id, content: output });
+      await answerCalls(rest, resumed.turn);
+      if (overBudget(run.id, def)) throw new ModelError(`Stopped: the run cost more than its budget of ${def.run_budget_cents} cents`);
+    }
+
+    for (let turn = firstTurn; turn < MAX_STEPS; turn++) {
       stopIfCancelled(run.id);
       let answer;
       try {
@@ -319,29 +409,7 @@ export function createRunner(opts: RunnerOptions): Runner {
       }
 
       messages.push({ role: 'assistant', content: answer.text, tool_calls: answer.tool_calls });
-      for (const call of answer.tool_calls) {
-        stopIfCancelled(run.id);
-        const spec = wire.get(call.name);
-        let output: string;
-        let cost = 0;
-        if (!spec) output = JSON.stringify({ error: `The action ${call.name} is not available to this agent` });
-        else if (spec.access === 'write') {
-          // Invariant 7: recorded for its person, nothing sent anywhere.
-          const id = createProposal(db, { runId: run.id, person: run.person, action: spec.name, title: spec.title ?? spec.name, arguments: call.arguments });
-          output = JSON.stringify({ proposal: id, status: 'waiting_for_approval', note: `Not carried out. ${run.person} approves or rejects it in the agents module.` });
-        } else {
-          try {
-            const result = await tools.call(context, spec.name, call.arguments);
-            output = result.output;
-            cost = result.costMicrocents ?? 0;
-          } catch (err) {
-            // The model sees why, and can work around it or say so.
-            output = JSON.stringify({ error: (err as Error).message });
-          }
-        }
-        step(run.id, 'tool', spec?.name ?? call.name, call.arguments, output, undefined, cost);
-        messages.push({ role: 'tool', tool_call_id: call.id, content: output });
-      }
+      await answerCalls(answer.tool_calls, turn);
       if (overBudget(run.id, def)) throw new ModelError(`Stopped: the run cost more than its budget of ${def.run_budget_cents} cents`);
     }
     throw new ModelError(`Stopped after ${MAX_STEPS} steps without a final answer`);
@@ -350,15 +418,27 @@ export function createRunner(opts: RunnerOptions): Runner {
   async function start(run: RunRow): Promise<void> {
     active.add(run.id);
     const held: { context: RunContext | null } = { context: null };
+    let paused = false;
     try {
       await process(run, held);
       if (lastEvent(db, run.id).type === 'running') addEvent(db, run.id, 'succeeded', 'runner');
     } catch (err) {
-      if (!(err instanceof Stop) && lastEvent(db, run.id).type !== 'cancelled') {
+      if (err instanceof Paused) paused = true;
+      else if (err instanceof BrowserGone && lastEvent(db, run.id).type !== 'cancelled') {
+        // Too late to go on: the browser is gone, and with it the sign-in.
+        // The run ends and the same execution runs again from the start.
+        const again = queueRun(db, run.execution_id, run.trigger === 'trial' ? 'trial' : 'manual', null, run.person);
+        const cause = db.prepare('SELECT * FROM run_causes WHERE run_id = ?').get(run.id) as Record<string, unknown> | undefined;
+        if (again && cause) {
+          db.prepare('INSERT INTO run_causes (run_id, event_type, module, action, resource, at, ref) VALUES (?, ?, ?, ?, ?, ?, ?)').run(again.id, cause.event_type, cause.module, cause.action, cause.resource, cause.at, cause.ref);
+        }
+        addEvent(db, run.id, 'failed', 'runner', `The browser had already closed when the run was resumed — started again as run ${again?.id ?? '(not queued)'}`);
+      } else if (!(err instanceof Stop) && lastEvent(db, run.id).type !== 'cancelled') {
         addEvent(db, run.id, 'failed', 'runner', err instanceof ModelError ? err.message : `Unexpected error: ${(err as Error).message}`);
       }
     } finally {
-      if (held.context && tools.finish) await tools.finish(held.context).catch(() => undefined);
+      // A paused run keeps its browser: that is what lets it go on.
+      if (!paused && held.context && tools.finish) await tools.finish(held.context).catch(() => undefined);
       active.delete(run.id);
       opts.onFinished?.(summary(db, run));
     }
@@ -406,6 +486,8 @@ export function purgeOldRuns(db: Database.Database, days: number, now = Date.now
   const cutoff = nowIso(now - days * 86_400_000);
   const steps = db.prepare('UPDATE run_steps SET input = NULL, output = NULL WHERE at < ? AND (input IS NOT NULL OR output IS NOT NULL)').run(cutoff).changes;
   purgeOldProposals(db, days, now);
+  // A run paused that long will not go on: its browser closed long ago. Resumed anyway, it starts afresh.
+  db.prepare('DELETE FROM run_pauses WHERE created_at < ?').run(cutoff);
   const doomed = db.prepare('SELECT id FROM reports WHERE kept = 0 AND created_at < ?').all(cutoff) as { id: number }[];
   for (const { id } of doomed) {
     db.prepare('INSERT INTO report_events (report_id, type, detail, actor, at) VALUES (?, ?, ?, ?, ?)').run(id, 'purged', JSON.stringify({ days }), 'retention', nowIso(now));

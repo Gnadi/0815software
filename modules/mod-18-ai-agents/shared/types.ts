@@ -73,7 +73,7 @@ export interface ExecutionView extends Execution {
   cost_this_month_cents: number;
 }
 
-export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
+export const RUN_STATUSES = ['queued', 'running', 'paused', 'succeeded', 'failed', 'cancelled'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
 export const RUN_TRIGGERS = ['schedule', 'manual', 'trial', 'event'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];

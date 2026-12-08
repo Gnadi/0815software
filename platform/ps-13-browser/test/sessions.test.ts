@@ -332,6 +332,19 @@ describe('when the browser fails after the person answered', () => {
   });
 });
 
+describe('a wait whose browser closed', () => {
+  it('says the browser ended, so a paused run starts again rather than resumes', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const asked = (await act(id, 'click', { ref: 'e7' })).body.result;
+    expect(asked.status).toBe('waiting');
+    // Nobody answered; PS-13's time ran out (or the run was stopped) meanwhile.
+    await request(app).delete(`/api/sessions/${id}`).set(AGENT).expect(200);
+    const answer = await request(app).get(`/api/sessions/${id}/waits/${asked.wait}`).query({ timeout_ms: 100 }).set(AGENT);
+    expect(answer.body.result).toMatchObject({ status: 'declined', ended: true });
+  });
+});
+
 describe('keeping the history', () => {
   it('forgets an ended session after 90 days, never an open one', async () => {
     const ended = await open();

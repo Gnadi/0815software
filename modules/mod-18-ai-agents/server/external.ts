@@ -1,6 +1,7 @@
 import { ServiceError, type BrowserActResult, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
+import { BrowserGone, PauseRun, type BrowserPause } from './pauses.js';
 
 /**
  * Connectors outside the stack as an agent's actions (docs/AI-AGENTS-PLAN.md
@@ -22,10 +23,11 @@ export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callActio
 /**
  * A browser action waits for its person (docs/AI-AGENTS-BROWSER.md § 4b):
  * to sign in, or to say yes before something is sent, downloaded or paid.
- * The run waits with it — at most this long, then the agent is told and goes
- * on without; the browser stays open for the person until the run ends.
- * Thirty minutes, as decided (§ 4b) — PS-13's own limit
- * (BROWSER_MAX_MINUTES, default 60) still ends the session.
+ * The run waits with it — at most this long, then it **pauses**
+ * (server/pauses.ts): the browser stays open, and the run goes on when its
+ * person gives it back or resumes it. Thirty minutes, as decided (§ 4b) —
+ * PS-13's own limit (BROWSER_MAX_MINUTES, default 60) still ends the
+ * session, and a run resumed after that starts again.
  */
 export const BROWSER_WAIT_MS = 30 * 60_000;
 
@@ -40,6 +42,7 @@ export interface ExternalOptions {
 }
 
 export interface External {
+  resume(run: RunContext, name: string, pause: BrowserPause): Promise<{ output: string; costMicrocents?: number }>;
   catalogue(person: string): Promise<{ actions: (CatalogueEntry & { ready: boolean; reason: string | null })[]; problems: string[] }>;
   tools(run: RunContext, names: readonly string[]): Promise<OfferedTool[]>;
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
@@ -81,21 +84,28 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
   // The browser connectors a run used: closed when it ends.
   const browsers = new Map<number, Set<number>>();
 
-  /** Wait for the person's answer, as long as the run is alive and the limit allows. */
-  async function untilAnswered(run: RunContext, action: GatewayAction, first: BrowserActResult): Promise<BrowserActResult> {
+  /**
+   * Wait for the person's answer, as long as the run is alive and the limit
+   * allows; past it the run pauses (PauseRun). `told`: the person was already
+   * told about this wait — a resumed run does not tell them again.
+   */
+  async function untilAnswered(run: RunContext, action: GatewayAction, first: BrowserActResult, told = false): Promise<BrowserActResult> {
     let result = first;
     let failures = 0;
     const until = now() + waitMs;
-    options.onBrowserWait?.(run, { session: first.session ?? 0, wait: first.wait ?? 0, reason: first.reason ?? 'stuck', text: first.text });
+    if (!told) options.onBrowserWait?.(run, { session: first.session ?? 0, wait: first.wait ?? 0, reason: first.reason ?? 'stuck', text: first.text });
     while (result.status === 'waiting' && result.wait !== undefined) {
       if (run.cancelled?.()) return { status: 'declined', text: 'The run was cancelled' };
       const left = until - now();
-      if (left <= 0 || !api.browserWait) return { status: 'declined', text: `${first.text} — the person did not answer within ${Math.round(waitMs / 60_000)} minutes; go on without it, and say so in the report` };
+      if (!api.browserWait) return { status: 'declined', text: `${first.text} — this module cannot wait for the person here; say so in the report` };
+      if (left <= 0) throw new PauseRun({ wait: result.wait, session: first.session ?? 0, text: result.text });
       let answer: { result: BrowserActResult };
       try {
         answer = await api.browserWait({ connector_id: action.connector_id, person: run.person, run_id: runRef(run), wait: result.wait, timeout_ms: Math.min(20_000, left) });
         failures = 0;
       } catch (err) {
+        // A session or wait PS-05 or PS-13 no longer knows will not come back: no retry.
+        if (err instanceof ServiceError && (err.status === 404 || err.status === 410)) throw err;
         // One dropped long-poll must not throw away a person's half-done
         // sign-in; three in a row mean PS-05 or PS-13 is really gone.
         if (++failures >= 3) throw err;
@@ -108,6 +118,9 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
     }
     return result;
   }
+
+  /** What a settled browser answer tells the model: the page, or why not. */
+  const toOutput = (settled: BrowserActResult) => ({ output: settled.status === 'done' ? settled.text : JSON.stringify({ status: settled.status, note: settled.text }) });
 
   // What tools() settled for a run: the connector behind each name. A call
   // never resolves a name anew — the run uses what it was offered.
@@ -204,10 +217,27 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
         const first = result.result as BrowserActResult;
         const settled = first.status === 'waiting' ? await untilAnswered(run, action, first) : first;
         // The page, or why not: the model reads text, not our envelope.
-        return { output: settled.status === 'done' ? settled.text : JSON.stringify({ status: settled.status, note: settled.text }) };
+        return toOutput(settled);
       }
       // A web search has a price; it goes into the run's cost (invariant 1).
       return { output: result.text, costMicrocents: result.cost_microcents ?? 0 };
+    },
+
+    async resume(run, name, pause) {
+      const action = settled.get(run.runId)?.get(name);
+      // Withdrawn meanwhile, or no longer the person's: the browser it waited in is not theirs to go on in.
+      if (!action || action.kind !== 'browser') throw new BrowserGone(`The action ${name} is no longer available`);
+      browsers.set(run.runId, (browsers.get(run.runId) ?? new Set()).add(action.connector_id));
+      let result: BrowserActResult;
+      try {
+        result = await untilAnswered(run, action, { status: 'waiting', wait: pause.wait, session: pause.session, text: pause.text }, true);
+      } catch (err) {
+        // PS-05 or PS-13 no longer knows the session or the wait (restarted, cleaned up): gone all the same.
+        if (err instanceof ServiceError && (err.status === 404 || err.status === 410)) throw new BrowserGone('The browser had already closed');
+        throw err;
+      }
+      if (result.status === 'declined' && result.ended) throw new BrowserGone('The browser had already closed');
+      return toOutput(result);
     },
 
     async finish(run) {
@@ -283,6 +313,10 @@ export function combineHosts(modules: Connectors | null, external: External | nu
     },
     async finish(run) {
       await external.finish(run);
+    },
+    async resume(run, name, pause) {
+      // Only browsers pause, and those are connectors, never a module's actions.
+      return external.resume(run, name, pause);
     },
   };
 }

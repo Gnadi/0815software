@@ -109,6 +109,8 @@ export interface ActResult {
   text: string;
   wait?: number;
   reason?: string;
+  /** The browser is gone (PS-13 closed it): a paused run starts again instead. */
+  ended?: true;
 }
 
 export const browserSchema = `

@@ -1,6 +1,7 @@
 import Database from 'better-sqlite3';
 import { eventSchema } from './events.js';
 import { proposalSchema } from './proposals.js';
+import { pauseSchema } from './pauses.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -23,6 +24,7 @@ export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
   allowEventRuns(db);
+  allowPausedRuns(db);
   db.pragma('foreign_keys = ON');
 
   db.exec(`
@@ -88,7 +90,7 @@ export function openDb(path: string): Database.Database {
     CREATE TABLE IF NOT EXISTS run_events (
       id      INTEGER PRIMARY KEY AUTOINCREMENT,
       run_id  INTEGER NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
-      type    TEXT    NOT NULL CHECK (type IN ('queued', 'running', 'succeeded', 'failed', 'cancelled')),
+      type    TEXT    NOT NULL CHECK (type IN ('queued', 'running', 'paused', 'succeeded', 'failed', 'cancelled')),
       reason  TEXT,
       actor   TEXT    NOT NULL,
       at      TEXT    NOT NULL
@@ -158,8 +160,33 @@ export function openDb(path: string): Database.Database {
   `);
   proposalSchema(db);
   eventSchema(db);
+  pauseSchema(db);
 
   return db;
+}
+
+/**
+ * A database from before paused runs refuses `type = 'paused'`: run_events
+ * is rebuilt with the new CHECK, as allowEventRuns does for runs. Its
+ * append-only triggers go with the old table (a DROP fires none) and the
+ * schema below puts them back.
+ */
+function allowPausedRuns(db: Database.Database): void {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'run_events'").get() as { sql: string } | undefined;
+  if (!table || table.sql.includes("'paused'")) return;
+  db.pragma('foreign_keys = OFF');
+  db.transaction(() => {
+    db.exec(
+      table.sql
+        .replace(/^CREATE TABLE "?run_events"?/, 'CREATE TABLE run_events_rebuilt')
+        .replace("CHECK (type IN ('queued', 'running', 'succeeded', 'failed', 'cancelled'))", "CHECK (type IN ('queued', 'running', 'paused', 'succeeded', 'failed', 'cancelled'))"),
+    );
+    db.exec('INSERT INTO run_events_rebuilt SELECT * FROM run_events');
+    db.exec('DROP TABLE run_events');
+    db.exec('ALTER TABLE run_events_rebuilt RENAME TO run_events');
+    const broken = db.pragma('foreign_key_check') as unknown[];
+    if (broken.length > 0) throw new Error(`Rebuilding run_events would leave ${broken.length} broken references — the database was not changed`);
+  })();
 }
 
 /**

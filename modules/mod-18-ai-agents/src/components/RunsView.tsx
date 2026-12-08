@@ -107,7 +107,12 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
         ← LÄUFE
       </button>
       <Head eyebrow={`LAUF ${id}`} title={run?.agent_title ?? '…'}>
-        {run && (run.status === 'queued' || run.status === 'running') && (
+        {run?.status === 'paused' && (
+          <button className="btn btn--primary" onClick={() => void guard(() => api.resumeRun(id))}>
+            FORTSETZEN
+          </button>
+        )}
+        {run && (run.status === 'queued' || run.status === 'running' || run.status === 'paused') && (
           <button className="btn btn--ghost" onClick={() => void guard(() => api.cancelRun(id))}>
             ABBRECHEN
           </button>

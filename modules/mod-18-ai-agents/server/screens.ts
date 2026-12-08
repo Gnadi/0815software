@@ -63,7 +63,25 @@ function inputOf(raw: unknown): BrowserInput {
   throw new DomainError(422, 'Validation failed', [{ field: 'event', message: 'is a click, scroll, key or text' }]);
 }
 
-export function mountScreens(app: express.Express, { db, api, signIns, auth, platform }: { db: Database.Database; api: ScreenApi | null; signIns: SignInApi | null; auth: AuthConfig; platform: PlatformHooks }): void {
+export function mountScreens(
+  app: express.Express,
+  {
+    db,
+    api,
+    signIns,
+    auth,
+    platform,
+    answered,
+  }: {
+    db: Database.Database;
+    api: ScreenApi | null;
+    signIns: SignInApi | null;
+    auth: AuthConfig;
+    platform: PlatformHooks;
+    /** The person gave the browser back or answered: a run that paused waiting for them goes on. */
+    answered?: (runId: number, person: string) => void;
+  },
+): void {
   const through = async <T>(work: (api: ScreenApi) => Promise<T>): Promise<T> => {
     if (!api) throw new DomainError(503, 'No browser service: set BROWSER_URL to PS-13');
     try {
@@ -74,6 +92,18 @@ export function mountScreens(app: express.Express, { db, api, signIns, auth, pla
     }
   };
   // Who did what with the browser; what they typed is nowhere.
+  /** After an answer: the run behind the session, if it paused waiting for it, goes on. */
+  const goOn = (out: unknown, person: string): void => {
+    const ref = (out as { session?: { ref?: unknown } } | null)?.session?.ref;
+    const runId = typeof ref === 'string' ? runOfRef(ref) : null;
+    if (runId !== null && answered) {
+      try {
+        answered(runId, person);
+      } catch {
+        // Not this person's run, or no longer paused: the answer stands either way.
+      }
+    }
+  };
   const audit = (res: express.Response, action: string, id: number, after?: unknown) =>
     void platform.audit({ actor: actorOf(res, auth), action: `browser.${action}`, resource: `browser:${id}`, after });
 
@@ -119,6 +149,7 @@ export function mountScreens(app: express.Express, { db, api, signIns, auth, pla
     const remember = body(req).remember === true;
     const out = await through((a) => a.giveBack(id, actorOf(res, auth), remember));
     audit(res, 'given_back', id, remember ? { remembered: true } : undefined);
+    goOn(out, actorOf(res, auth));
     res.json(out);
   });
 
@@ -129,6 +160,7 @@ export function mountScreens(app: express.Express, { db, api, signIns, auth, pla
     const what = (await through((a) => a.view(id, actorOf(res, auth)))).session.waiting?.what ?? null;
     const out = await through((a) => a.confirm(id, actorOf(res, auth), approve));
     audit(res, approve ? 'confirmed' : 'declined', id, { what });
+    goOn(out, actorOf(res, auth));
     res.json(out);
   });
 

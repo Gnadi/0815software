@@ -24,6 +24,15 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
         ORDER BY runs.id DESC`,
     )
     .all(person, since) as { id: number; created_at: string; reason: string | null; title: string }[];
+  // Paused waiting for them: whenever it was, it waits until they act.
+  const paused = db
+    .prepare(
+      `SELECT runs.id, runs.created_at, json_extract(a.definition, '$.title') AS title
+         FROM runs JOIN agents a ON a.id = runs.agent_id
+        WHERE runs.person = ? AND ${STATUS} = 'paused'
+        ORDER BY runs.id DESC`,
+    )
+    .all(person) as { id: number; created_at: string; title: string }[];
   const newer = db
     .prepare(
       `SELECT e.id, a.version, json_extract(a.definition, '$.title') AS title, a.updated_at
@@ -41,6 +50,7 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
     .all(person) as { id: number; title: string; created_at: string; agent: string }[];
   const items: InboxItem[] = [
     ...waiting.map((p) => ({ id: `proposal-${p.id}`, kind: 'proposal', title: `Vorschlag wartet: ${p.title}`, detail: p.agent, at: p.created_at, href: `/proposals/${p.id}`, tone: 'warn' as const })),
+    ...paused.map((r) => ({ id: `paused-${r.id}`, kind: 'paused', title: `Lauf pausiert: ${r.title}`, detail: 'Wartet auf dich im Browser — zurückgeben oder fortsetzen', at: r.created_at, href: `/runs/${r.id}`, tone: 'warn' as const })),
     ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Lauf fehlgeschlagen: ${r.title}`, detail: r.reason, at: r.created_at, href: `/runs/${r.id}`, tone: 'bad' as const })),
     ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `Neue Fassung verfügbar: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/', tone: 'warn' as const })),
   ];
@@ -56,12 +66,26 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
 export function watchModule(db: Database.Database, people: People): void {
   watchProposals(db, people);
   consume<{ id: number; run_id: number; type: string; reason: string | null }>(db, 'run_events', 'run_events', (e) => {
-    if (e.type !== 'failed' && e.type !== 'succeeded') return;
+    if (e.type !== 'failed' && e.type !== 'succeeded' && e.type !== 'paused') return;
     const run = db
       .prepare(`SELECT runs.person, runs.trigger, json_extract(a.definition, '$.title') AS title, (SELECT id FROM reports WHERE run_id = runs.id) AS report
                   FROM runs JOIN agents a ON a.id = runs.agent_id WHERE runs.id = ?`)
       .get(e.run_id) as { person: string; trigger: string; title: string; report: number | null } | undefined;
     if (!run || run.trigger === 'trial') return;
+    if (e.type === 'paused') {
+      // They were told at once when the wait began; this is the reminder that it now sits still.
+      people.notify({
+        kind: 'run-paused',
+        category: 'alerts',
+        urgency: 'digest',
+        recipients: [run.person],
+        title: 'An agent run is paused, waiting for you',
+        detail: run.title,
+        href: `/runs/${e.run_id}`,
+        key: `run-${e.run_id}-paused-${e.id}`,
+      });
+      return;
+    }
     const failed = e.type === 'failed';
     people.notify({
       kind: failed ? 'run-failed' : 'report-ready',

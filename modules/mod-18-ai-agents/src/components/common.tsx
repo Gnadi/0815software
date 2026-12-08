@@ -41,6 +41,7 @@ export function cents(n: number): string {
 const STATUS_LABEL: Record<RunStatus, string> = {
   queued: 'WARTET',
   running: 'LÄUFT',
+  paused: 'PAUSIERT',
   succeeded: 'FERTIG',
   failed: 'FEHLER',
   cancelled: 'ABGEBROCHEN',

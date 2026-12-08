@@ -44,7 +44,7 @@ export interface SessionView {
 export type ActResult =
   | { status: 'done'; text: string }
   | { status: 'waiting'; wait: number; reason: HelpReason | 'confirm'; text: string }
-  | { status: 'declined'; text: string };
+  | { status: 'declined'; text: string; ended?: true };
 
 /** A person's input while they operate the browser — forwarded, never logged. */
 export type PersonInput =
