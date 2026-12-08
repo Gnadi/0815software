@@ -5,11 +5,12 @@ import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { seed } from './seed.js';
 import { buildSecurityNotifier } from './security-notify.js';
+import { startLeaverPump, workflowLeaverEmitter } from './leavers.js';
 
 const config = configFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.session.secret },
-  { name: 'PLATFORM_SERVICE_TOKEN', value: config.notify?.serviceToken },
+  { name: 'PLATFORM_SERVICE_TOKEN', value: config.notify?.serviceToken ?? config.leavers?.serviceToken },
 ]);
 const db = openDb(config.databasePath);
 
@@ -29,9 +30,13 @@ const app = createApp({
   autoProvisionOrgs: config.autoProvisionOrgs,
   hardening: hardeningFromEnv(), logRequests: true,
   securityNotify: buildSecurityNotifier(config.notify),
+  recordLeavers: config.leavers !== null,
   callers: config.callers,
   authorizationServer: { resources: config.oauthResources },
 });
+
+// Who left goes to PS-02 from the outbox; an outage there delays it, never the disabling.
+if (config.leavers) startLeaverPump(db, workflowLeaverEmitter(config.leavers));
 
 app.listen(config.port, () => {
   console.log(`[ps-01] identity API on http://localhost:${config.port}`);

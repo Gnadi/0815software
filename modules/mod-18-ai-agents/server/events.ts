@@ -29,6 +29,16 @@ import { addEvent, queueRun } from './runs.js';
 
 export const EVENT_RUNS_PER_DAY = 20;
 
+/**
+ * PS-01's "this person left" (disabled or erased), relayed by PS-02. Not an
+ * agent's trigger: when it arrives, the browser sign-ins this module asked
+ * PS-05 to remember for the person are deleted at once instead of expiring
+ * within 30 days (docs/AI-AGENTS-BROWSER.md § 6). It comes here, not to
+ * PS-05, because PS-02 may only ring back into modules — never into another
+ * service's internal routes.
+ */
+export const PERSON_LEFT = 'identity.person_left';
+
 /** The part of the PS-02 client this needs — the tests answer it themselves. */
 export type Subscriber = Pick<WorkflowClient, 'subscriptions' | 'subscribe' | 'unsubscribe'>;
 
@@ -90,8 +100,8 @@ function waiting(db: Database.Database): { id: number; schedule: Extract<Schedul
  * again what PS-02 lost (a restored database). Best-effort: the next tick
  * tries again.
  */
-export async function syncSubscriptions(db: Database.Database, client: Subscriber, callbackUrl: string): Promise<{ added: number; removed: number }> {
-  const wanted = new Set(waiting(db).map((w) => w.type));
+export async function syncSubscriptions(db: Database.Database, client: Subscriber, callbackUrl: string, always: readonly string[] = []): Promise<{ added: number; removed: number }> {
+  const wanted = new Set([...waiting(db).map((w) => w.type), ...always]);
   const any = db.prepare('SELECT 1 FROM event_subscriptions LIMIT 1').get();
   // Nothing waits and nothing was subscribed: no call to PS-02 on every tick.
   if (wanted.size === 0 && !any) return { added: 0, removed: 0 };
@@ -123,6 +133,25 @@ function signatureMatches(body: string, secret: string, signature: string | unde
   // PS-02 signs a subscriber's deliveries in their own domain (its webhooks.ts: signatureOf).
   const expected = createHmac('sha256', secret).update(`subscription.${body}`).digest();
   return timingSafeEqual(expected, Buffer.from(signature, 'hex'));
+}
+
+/**
+ * The person a signed `identity.person_left` names, or null when the body is
+ * another type. A bad signature answers like any other: 401.
+ */
+export function personLeftOf(db: Database.Database, body: string, signature: string | undefined): string | null {
+  let parsed: { event_type?: unknown; payload?: { email?: unknown } };
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (parsed.event_type !== PERSON_LEFT) return null;
+  const sub = db.prepare('SELECT secret FROM event_subscriptions WHERE event_type = ?').get(PERSON_LEFT) as { secret: string } | undefined;
+  if (!sub || !signatureMatches(body, sub.secret, signature)) throw new DomainError(401, 'Signature does not match');
+  const email = parsed.payload?.email;
+  if (typeof email !== 'string' || !/^\S+@\S+$/.test(email)) throw new DomainError(422, 'Validation failed', [{ field: 'payload.email', message: 'must name the person' }]);
+  return email.toLowerCase();
 }
 
 /** Queue a run for each execution waiting for this event. */

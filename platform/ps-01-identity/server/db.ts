@@ -1,3 +1,4 @@
+import { leaverSchema } from './leavers.js';
 import Database from 'better-sqlite3';
 import { authorizationSchema } from './authorization.js';
 import { delegationSchema } from './delegations.js';
@@ -353,6 +354,14 @@ export const MIGRATIONS: Migration[] = [
     up(db) {
       // AI apps a person connected to an MCP address (server/authorization.ts).
       authorizationSchema(db);
+    },
+  },
+  {
+    id: 13,
+    name: 'person_left_outbox',
+    up(db) {
+      // Who left, until PS-02 has heard of it (server/leavers.ts).
+      leaverSchema(db);
     },
   },
 ];

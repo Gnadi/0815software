@@ -423,6 +423,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
       // Security events to the person (new device, factor off, …) go through PS-03.
       if (serviceById.has('ps-03-notification-hub')) env.NOTIFICATION_URL = internalUrlOf(serviceById.get('ps-03-notification-hub'));
+      // Who left (disabled, erased) as an event, so MOD-18 has PS-05 forget their sign-ins (PS-01 server/leavers.ts).
+      if (serviceById.has('ps-02-workflow-engine')) env.WORKFLOW_URL = internalUrlOf(serviceById.get('ps-02-workflow-engine'));
     } else if (serviceById.has('ps-01-identity')) {
       // Identity seam on: PS-01-issued sessions are accepted by this service.
       env.IDENTITY_URL = internalUrlOf(serviceById.get('ps-01-identity'));

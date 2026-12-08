@@ -38,6 +38,12 @@ export interface ServerConfig {
    */
   notify: { url: string; serviceToken: string } | null;
   /**
+   * WORKFLOW_URL: PS-02, told when a person is disabled or erased
+   * (`identity.person_left`, server/leavers.ts) so services delete what they
+   * keep for them. Null: nothing is recorded, nothing leaves.
+   */
+  leavers: { url: string; serviceToken: string } | null;
+  /**
    * The machines that may call this service (SERVICE_CALLERS,
    * server/callers.ts) — for the one machine route here,
    * `/api/directory/holders`, scope `directory`.
@@ -140,6 +146,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
         // only; the boot guard refuses it in production.
         { url: env.NOTIFICATION_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' }
       : null,
+    leavers: env.WORKFLOW_URL ? { url: env.WORKFLOW_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
     callers: parseServiceCallers(env.SERVICE_CALLERS, env),
     oauthResources: resourcesFromEnv(env.OAUTH_RESOURCES),
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')

@@ -15,7 +15,7 @@ import { watchModule } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { demoGateway, ps04Gateway } from './ai.js';
 import { createRunner, purgeOldRuns } from './runs.js';
-import { syncSubscriptions } from './events.js';
+import { PERSON_LEFT, syncSubscriptions } from './events.js';
 import { createConnectors } from './connectors.js';
 import { BrowserClient, IdentityClient, IntegrationClient, WorkflowClient } from '@0815software/platform-clients';
 import { combineHosts, createExternal } from './external.js';
@@ -155,7 +155,8 @@ const app = createApp({ events: workflow !== null, db, gateway, runner, connecto
 let lastPurge = 0;
 const tick = () => {
   runner.tick().catch((err) => console.warn('[mod-18] tick failed:', err));
-  if (workflow) syncSubscriptions(db, workflow, config.workflowCallbackUrl!).catch((err) => console.warn('[mod-18] event subscriptions not in step:', (err as Error).message));
+  // With PS-05, also hear who left: their remembered browser sign-ins go at once.
+  if (workflow) syncSubscriptions(db, workflow, config.workflowCallbackUrl!, integration ? [PERSON_LEFT] : []).catch((err) => console.warn('[mod-18] event subscriptions not in step:', (err as Error).message));
   if (Date.now() - lastPurge < 3_600_000) return;
   lastPurge = Date.now();
   try {

@@ -154,7 +154,9 @@ phase 2).
    back, and its browser closes when the run ends. When every browser is busy the run waits its turn (up to 30 minutes) instead of telling the model there is none; after that the agent is told to stop and say so, not to find another way. *(browser-wait: "every browser busy")* Giving back with
    "merken" keeps the sign-in for this agent's later runs (cookies only,
    encrypted in PS-05, 30 days at most); the person sees and deletes them
-   under "Meine KI-Apps". *(browser: "waits for its person to sign in…")*
+   under "Meine KI-Apps"; when PS-01 reports them disabled or erased
+   (`identity.person_left` through PS-02, delivered to `/hooks/ps-02`), every
+   one of theirs is deleted at PS-05 at once. *(browser: "waits for its person to sign in…"; events: "a person who left")*
 
 Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 7:45 stays 7:45 across summer time, a local time that does not exist is
@@ -227,7 +229,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `INVENTORY_URL` · `INVOICING_URL` · `DIRECTORY_URL` · `PROCUREMENT_URL` · `REPORTING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` · `SUBSIDIES_URL` · `ORDERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
 | `MCP_PUBLIC_URL` | — | the stack's one MCP address as AI apps reach it (`…/mcp/stack`); PS-01 must list the same value in `OAUTH_RESOURCES`. Unset → `/mcp/stack` answers 404 |
 | `IDENTITY_PUBLIC_URL` | `IDENTITY_URL` | PS-01 as a browser reaches it: where an AI app sends people to sign in |
-| `WORKFLOW_URL` · `WORKFLOW_CALLBACK_URL` | — | PS-02, and this module's `/hooks/ps-02` as PS-02 reaches it inside the stack: agents started by an event (`PLATFORM_SERVICE_TOKEN` granted `subscribe`). Either unset → the form does not offer it and the API refuses it |
+| `WORKFLOW_URL` · `WORKFLOW_CALLBACK_URL` | — | PS-02, and this module's `/hooks/ps-02` as PS-02 reaches it inside the stack: agents started by an event, and — with `INTEGRATION_URL` — `identity.person_left`, which deletes a leaver's remembered sign-ins at PS-05 (`PLATFORM_SERVICE_TOKEN` granted `subscribe`). Either unset → the form does not offer it and the API refuses it |
 | `INTEGRATION_URL` | — | PS-05, the connector gateway: Microsoft 365 and approved MCP servers as actions (`PLATFORM_SERVICE_TOKEN` granted `connectors`). PS-05 must list this module's origin in `GATEWAY_RETURN_ORIGINS`. Unset → modules only |
 | `BROWSER_URL` | — | PS-13, the visible browser: the person's live screen (`PLATFORM_SERVICE_TOKEN` granted `watch`). Unset → "Browser" says it is not set up; the browser connector itself runs through PS-05 |
 

@@ -321,6 +321,15 @@ describe('agents started by an event', () => {
     expect(plan.modules.find((m: any) => m.mod.id === 'mod-12-support-tickets').env.WORKFLOW_CALLBACK_URL).toBeUndefined();
   });
 
+  it('tells PS-02 who left, never ringing back into a service', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services'));
+    const env = (id: string) => plan.services.find((s: any) => s.service.id === id)!.env;
+    expect(env('ps-01-identity').WORKFLOW_URL).toBe('http://ps02:4002');
+    expect(env('ps-02-workflow-engine').SERVICE_CALLERS).toContain('ps-01-identity:${PS01_PLATFORM_SERVICE_TOKEN}:events');
+    // MOD-18 hears it and has PS-05 forget the sign-ins: PS-02 reaches modules only.
+    for (const service of plan.services) expect(env('ps-02-workflow-engine').EGRESS_ALLOW_HOSTS.split(',')).not.toContain(service.name);
+  });
+
   it('forwards nothing from PS-07 in a stack without PS-02', () => {
     const plan = planStack(args('--modules', 'mod-12-support-tickets'));
     expect(plan.services.map((s: any) => s.service.id)).not.toContain('ps-02-workflow-engine');

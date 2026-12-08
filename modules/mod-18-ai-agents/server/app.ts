@@ -56,7 +56,7 @@ import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
 import { mountMcp } from './mcp.js';
 import { mountStack, type StackOptions } from './stack.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
-import { eventCatalogue, receiveEvent } from './events.js';
+import { eventCatalogue, personLeftOf, receiveEvent } from './events.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
 
@@ -166,9 +166,24 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // PS-02 delivers events here, signed per type (server/events.ts). Before the
   // JSON parser: the signature is over the bytes as sent, not a re-encoding.
   // Outside /api on purpose — no session, no level: the signature is the credential.
-  app.post('/hooks/ps-02', express.text({ type: 'application/json', limit: '64kb' }), (req, res) => {
-    const signature = req.headers['x-signature'];
-    res.json(receiveEvent(db, typeof req.body === 'string' ? req.body : '', typeof signature === 'string' ? signature : undefined));
+  app.post('/hooks/ps-02', express.text({ type: 'application/json', limit: '64kb' }), async (req, res) => {
+    const signature = typeof req.headers['x-signature'] === 'string' ? req.headers['x-signature'] : undefined;
+    const raw = typeof req.body === 'string' ? req.body : '';
+    const left = personLeftOf(db, raw, signature);
+    if (left !== null) {
+      // Someone left: what was remembered for them goes now. A PS-05 failure
+      // answers 502, so PS-02 delivers again later rather than forgetting.
+      if (!connectorApi) return void res.json({ forgotten: 0 });
+      let deleted: number;
+      try {
+        ({ deleted } = await connectorApi.forgetAllBrowserSignIns(left));
+      } catch (err) {
+        throw new DomainError(502, `PS-05 did not delete the sign-ins: ${(err as Error).message}`);
+      }
+      void platform.audit({ actor: 'ps-01', action: 'browser.sign_ins_forgotten', resource: `person:${left}`, metadata: { reason: 'person_left', deleted } });
+      return void res.json({ forgotten: deleted });
+    }
+    res.json(receiveEvent(db, raw, signature));
   });
   app.use(express.json({ limit: '1mb' }));
 

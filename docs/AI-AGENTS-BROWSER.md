@@ -15,12 +15,13 @@ Bereitstellung mit eigenen Ressourcengrenzen. Sind alle Browser belegt,
 wartet der Lauf auf einen freien (höchstens 30 Minuten) und sagt danach im
 Bericht, dass keiner frei wurde — der Agent sucht keinen Umweg. Selbst
 bestätigte Anmelde-Websites sieht der Admin unter „Konnektoren“ und kann
-sie sperren (die Bestätigungen fallen weg, niemand kann sie neu bestätigen). **Offen:** Test gegen echte
+sie sperren (die Bestätigungen fallen weg, niemand kann sie neu bestätigen). Wird
+jemand in PS-01 deaktiviert oder gelöscht, löscht PS-05 sofort alle für ihn
+gemerkten Anmeldungen (Ereignis `identity.person_left` über PS-02 an MOD-18). **Offen:** Test gegen echte
 Portale; nach 30 Minuten ohne Antwort geht der
 Lauf ohne weiter, statt zu pausieren; `browser_screenshot` für Bildmodelle
 und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
-sind gesperrt); gemerkte Anmeldungen beim Austritt automatisch löschen (die
-Schnittstelle dafür steht, niemand ruft sie auf); eine öffentliche Adresse,
+sind gesperrt); eine öffentliche Adresse,
 die auf ein internes Netz zeigt, fängt erst eine Firewall am Host ab
 (PS-13-README). — **Fassung 5.** Stand
 08.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12

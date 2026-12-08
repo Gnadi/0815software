@@ -119,7 +119,7 @@ foreign tenant) · **409** (conflict).
 | `GET /api/users` | `user:read` | List users in the caller's org, oldest first: `?limit=` (default 50, max 200) and `?offset=`; returns `{ users, total, limit, offset }`. Out-of-range values are 422. |
 | `POST /api/users` | `user:write` | Create a user (`{email,name,password,role_keys?}`). |
 | `GET /api/users/:id` | `user:read` | Fetch a user (foreign tenant → 404). |
-| `PATCH /api/users/:id` | `user:write` | Update name/status. |
+| `PATCH /api/users/:id` | `user:write` | Update name/status. Disabling an active account (and erasing one) also records **`identity.person_left`** `{org_slug, email, reason, at}` for PS-02 when `WORKFLOW_URL` is set — written in the same transaction, sent from an outbox (`person_left_outbox`, `server/leavers.ts`) every 10 s, deleted once PS-02 took it, idempotency key `ps-01:left:<id>`. MOD-18 hears it and has PS-05 delete the person's remembered browser sign-ins. |
 | `POST /api/users/:id/erase` | `user:write` | GDPR erasure: anonymizes email/name in place (row and id kept), scrambles the password, removes the second factor, ends sessions, disables the account for good, revokes the API keys it created. Not for an account above you. |
 | `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). |
 | `POST /api/users/:id/password` | `user:write` (other) or self | Set password (bumps `token_version`). Changing your **own** requires `current_password`. |
@@ -194,6 +194,8 @@ implication (`manage` ⊃ `edit` ⊃ `view`, `*` covers every slug,
 build on it is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
 ## Consumed by
+
+PS-01 tells PS-02 who left (`WORKFLOW_URL`, its own `PLATFORM_SERVICE_TOKEN`, scope `events` there); nothing waits on it: a PS-02 outage delays the event, never the disabling.
 
 Business Modules, over this API. Identity depends on no Business Module.
 See [`.env.example`](./.env.example) for the (commented-out) `IDENTITY_URL`

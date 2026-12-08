@@ -12,7 +12,7 @@ import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { createRunner, type Runner, type ToolHost } from '../server/runs.js';
 import type { Connectors } from '../server/connectors.js';
-import { EVENT_RUNS_PER_DAY, syncSubscriptions, type Subscriber } from '../server/events.js';
+import { EVENT_RUNS_PER_DAY, PERSON_LEFT, syncSubscriptions, type Subscriber } from '../server/events.js';
 import type { ModelGateway } from '../server/ai.js';
 
 /**
@@ -110,6 +110,40 @@ function deliver(secret: string, ref: string, resource = 'ticket:42') {
   const body = JSON.stringify({ event_type: TYPE, payload: { resource, at: '2026-12-08T08:00:00Z', ref } });
   return request(app).post('/hooks/ps-02').set('Content-Type', 'application/json').set('X-Signature', createHmac('sha256', secret).update(`subscription.${body}`).digest('hex')).send(body);
 }
+
+describe('a person who left', () => {
+  const left = (secret: string, email = 'Eva@Firma.at') => {
+    const body = JSON.stringify({ event_type: PERSON_LEFT, payload: { org_slug: 'acme', email, reason: 'disabled', at: '2026-12-08T10:00:00Z' } });
+    return request(app).post('/hooks/ps-02').set('Content-Type', 'application/json').set('X-Signature', createHmac('sha256', secret).update(`subscription.${body}`).digest('hex')).send(body);
+  };
+
+  it('loses the browser sign-ins remembered for them, on a signed delivery only', async () => {
+    const forgotten: string[] = [];
+    let down = false;
+    const connectorApi = {
+      async forgetAllBrowserSignIns(person: string) {
+        if (down) throw new Error('PS-05 is down');
+        forgotten.push(person);
+        return { deleted: 2 };
+      },
+    };
+    app = createApp({ db, auth, gateway, runner, connectors, events: true, connectorApi: connectorApi as never });
+    const ps02 = fakeWorkflow();
+    // Heard even when no agent waits for any event.
+    expect(await syncSubscriptions(db, ps02, CALLBACK, [PERSON_LEFT])).toEqual({ added: 1, removed: 0 });
+    expect(await syncSubscriptions(db, ps02, CALLBACK, [PERSON_LEFT])).toEqual({ added: 0, removed: 0 });
+    const secret = ps02.subs.find((x) => x.event_type === PERSON_LEFT)!.secret;
+
+    expect((await left('f'.repeat(64))).status).toBe(401);
+    expect(forgotten).toEqual([]);
+    // PS-05 down: 502, so PS-02 delivers again later rather than dropping it.
+    down = true;
+    expect((await left(secret)).status).toBe(502);
+    down = false;
+    expect((await left(secret).expect(200)).body).toEqual({ forgotten: 2 });
+    expect(forgotten).toEqual(['eva@firma.at']);
+  });
+});
 
 describe('agents started by an event', () => {
   it('subscribe at PS-02 for what executions wait for, and only that', async () => {

@@ -1,3 +1,4 @@
+import { recordLeaver } from './leavers.js';
 import { randomBytes } from 'node:crypto';
 import { admit, type ServiceCaller } from './callers.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -150,6 +151,11 @@ export interface AppOptions {
   logRequests?: boolean;
   /** Security events to the person, through PS-03 (server/security-notify.ts). */
   securityNotify?: SecurityNotifier;
+  /**
+   * Record who left (disabled or erased) for PS-02 (server/leavers.ts). True
+   * only with WORKFLOW_URL; false records nothing.
+   */
+  recordLeavers?: boolean;
   /** Machines that may call `/api/directory/holders` (scope `directory`). None = route closed. */
   callers?: readonly ServiceCaller[];
   /**
@@ -191,6 +197,7 @@ export function createApp({
   hardening,
   logRequests,
   securityNotify = noopSecurityNotifier,
+  recordLeavers = false,
   callers = [],
   authorizationServer,
 }: AppOptions): express.Express {
@@ -1443,7 +1450,13 @@ export function createApp({
       if (b.status !== user.status) requireNotAbove(res, user);
       status = b.status;
     }
-    db.prepare('UPDATE users SET name = ?, status = ? WHERE id = ?').run(name, status, user.id);
+    db.transaction(() => {
+      db.prepare('UPDATE users SET name = ?, status = ? WHERE id = ?').run(name, status, user.id);
+      // In the same transaction: a disabled account whose event was never written is the case to avoid.
+      if (recordLeavers && user.status === 'active' && status === 'disabled') {
+        recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'disabled', at: nowIso(now()) });
+      }
+    })();
     res.json({ user: mapUser(userById.get(user.id) as UserRow) });
   });
 
@@ -1503,6 +1516,8 @@ export function createApp({
              token_version = token_version + 1, status = 'disabled'
        WHERE id = ?`,
     ).run(`erased+${user.id}@invalid.example`, await hashPassword(randomBytes(24).toString('hex')), user.id);
+    // The address as it was (read before the overwrite) goes to the outbox, and leaves it once PS-02 has it.
+    if (recordLeavers) recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'erased', at: nowIso(now()) });
     // The factor and its recovery codes go too: nothing should be left that
     // could ever complete a sign-in to this row.
     clearSecondFactor(db, user.id);

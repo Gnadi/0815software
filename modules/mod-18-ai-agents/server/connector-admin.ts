@@ -38,6 +38,7 @@ export type ConnectorApi = Pick<
   IntegrationClient,
   | 'listBrowserSignIns'
   | 'forgetBrowserSignIn'
+  | 'forgetAllBrowserSignIns'
   | 'listConnectors'
   | 'getConnector'
   | 'requestConnector'

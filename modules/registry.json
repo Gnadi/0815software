@@ -15,6 +15,9 @@
       ],
       "callsModules": false,
       "grants": {
+        "ps-02-workflow-engine": [
+          "events"
+        ],
         "ps-03-notification-hub": [
           "events"
         ]
