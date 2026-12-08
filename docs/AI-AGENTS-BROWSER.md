@@ -3,7 +3,23 @@
 Status: **Stufe 1 (Web lesen ohne Browser) gebaut** — Konnektor „Web“ in
 PS-05 (`server/web.ts`) mit Brave Search, `web_read`, Regel „alle
 öffentlichen“/„Liste“ in der freigegebenen Fassung und Regel 3 bei
-Firmendaten; Stufe 2 (sichtbarer Browser, PS-13) offen — **Fassung 4.** Stand
+Firmendaten; **Stufe 2 (sichtbarer Browser) gebaut**: Dienst PS-13 mit
+Chromium und Playwright MCP, eigene DevTools-Verbindung für Navigationssperre
+(jedes Dokument gegen die Regel, jede andere Anfrage nie an interne
+Adressen), Live-Bild und Eingaben der Person; Konnektor „Browser“ in PS-05
+mit Login-Liste; in MOD-18 wartet der Lauf auf seine Person (sofortige
+Benachrichtigung), der Bildschirm „Browser“ mit Übernehmen, Ja/Nein,
+Pausieren, Stoppen; gemerkte Anmeldungen (Cookies, verschlüsselt in PS-05,
+höchstens 30 Tage, „Meine KI-Apps → Gespeicherte Anmeldungen“);
+Bereitstellung mit eigenen Ressourcengrenzen. **Offen:** Test gegen echte
+Portale; eine Schlange bei vollen Browsern (heute antwortet PS-13 „alle
+belegt“ und der Agent erfährt es); nach 30 Minuten ohne Antwort geht der
+Lauf ohne weiter, statt zu pausieren; `browser_screenshot` für Bildmodelle
+und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
+sind gesperrt); gemerkte Anmeldungen beim Austritt automatisch löschen (die
+Schnittstelle dafür steht, niemand ruft sie auf); eine öffentliche Adresse,
+die auf ein internes Netz zeigt, fängt erst eine Firewall am Host ab
+(PS-13-README). — **Fassung 5.** Stand
 08.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
 und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**;
 zwei Einsatzzwecke — **Recherche** und **prüfen, ob eine entwickelte

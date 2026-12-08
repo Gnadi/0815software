@@ -30,7 +30,11 @@ Zeit und Verweis an PS-02 weiter, PS-02 stellt sie MOD-18 signiert zu
 einmal je Ereignis, höchstens 20 Läufe am Tag, der Agent liest den
 Datensatz mit den Rechten seiner Person. Push und Badge: Vorschläge zählen
 im Badge und kommen gesammelt, fehlgeschlagene Läufe sofort. Damit ist
-Phase 3 gebaut; als Nächstes Phase 4 (sichtbarer Browser, PS-13).
+Phase 3 gebaut. **Phase 4 ist gebaut**: der sichtbare Browser (PS-13), der
+Konnektor „Browser“ in PS-05 mit Login-Liste, der wartende Lauf mit sofortiger
+Benachrichtigung, der Bildschirm „Browser“ in MOD-18 und gemerkte Anmeldungen
+(30 Tage) — Stand und offene Punkte in
+[`AI-AGENTS-BROWSER.md`](./AI-AGENTS-BROWSER.md).
 Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den

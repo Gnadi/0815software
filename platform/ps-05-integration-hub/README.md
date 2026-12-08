@@ -152,17 +152,36 @@ data. Each redirect is judged again, host and rule, before it is followed;
 private addresses never pass the egress guard. Changing the rule or the
 provider marks an approved connector `changed`; the key alone does not.
 
+**Browser** (kind `browser`, prefix `browser`, `server/browser.ts`;
+docs/AI-AGENTS-BROWSER.md § 4 stage 2): `browser.open`, `read`, `click`,
+`type`, `select`, `back` and `request_help` in a real browser run by PS-13
+(`BROWSER_URL`, this service's token granted `sessions` there). The rule is
+the web rule plus `login_sites` (exact hosts where the run's person may take
+over to sign in) and `self_confirm_logins` (off by default), pinned as
+`definition.browser` and handed to PS-13 with every session; no sign-in of
+its own, no search. The actions count as reading: what would send, download
+or pay waits for the person in the browser itself. One session per run
+(`<connector>:<run_id>`); a run without `run_id` gets none. The caller waits
+for its person through `browser/wait` and closes the browser when the run
+ends. **Remembered sign-ins**: when the person gives the browser back with
+"remember", this service collects the website's cookies from PS-13 once and
+keeps them AES-256-GCM encrypted in `gateway_browser_sign_ins`, bound to
+person + agent (`agent`, the caller's name for it) + website, for at most 30
+days; the next session of that agent for that person starts with them.
+
 | Route | |
 | --- | --- |
-| `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph\|web, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
-| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`; web: `{ search_provider?: brave, search_price_microcents?, site_rule?: public\|list, allowed_sites?, blocked_sites?, with_company_data? }`. Changing address, sign-in or the web rule of an approved connector marks it `changed`. |
+| `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph\|web\|browser, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
+| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`; web: `{ search_provider?: brave, search_price_microcents?, site_rule?: public\|list, allowed_sites?, blocked_sites?, with_company_data? }`; browser: the same rule fields plus `{ login_sites?, self_confirm_logins? }`. Changing address, sign-in or the web rule of an approved connector marks it `changed`. |
 | `POST /api/gateway/connectors/:id/discover` · `/test` | Read the offer `{ actor, person? }`; try one offered reading action `{ action, arguments, person? }` (logged, not counted). |
 | `POST /api/gateway/connectors/:id/approve` · `/withdraw` | Pin a new version `{ actions: [{ name, access?, description?, reviewed_read? }], actor }`; withdraw `{ reason, actor }` — effective at once. |
 | `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |
 | `GET /oauth/client.json` · `GET /oauth/callback` | Public: the client document; the sign-in's return, which redirects to `return_to` with `connected=1` or `error=…`. |
 | `GET /api/gateway/catalogue?person=` | The approved actions as `<prefix>.<name>` with the approved text and schema, and whether this person can use them now (`ready`, `reason`). |
-| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
+| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by?, agent? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
 | `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
+| `POST /api/gateway/browser/wait` · `/close` | `{ connector_id, person, run_id, wait?, timeout_ms? }` — the person's answer to a browser action, long-polled (≤ 25 s); the run's browser closes. |
+| `GET /api/gateway/browser/sign-ins?person=` · `DELETE …/sign-ins/:id?person=` · `DELETE …/sign-ins?person=` | A person's remembered sign-ins (agent, host, until when — never the cookies); delete one; delete all of them (when they leave). |
 
 All `/api/gateway` routes take an admin session or a machine token granted
 **`connectors`**.

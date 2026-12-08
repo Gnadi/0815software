@@ -25,8 +25,10 @@ export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callActio
  * to sign in, or to say yes before something is sent, downloaded or paid.
  * The run waits with it — at most this long, then the agent is told and goes
  * on without; the browser stays open for the person until the run ends.
+ * Thirty minutes, as decided (§ 4b) — PS-13's own limit
+ * (BROWSER_MAX_MINUTES, default 60) still ends the session.
  */
-export const BROWSER_WAIT_MS = 15 * 60_000;
+export const BROWSER_WAIT_MS = 30 * 60_000;
 
 export interface ExternalOptions {
   /** Tell the person their browser waits for them (PS-03); the screen is `/screens/<session>`. */

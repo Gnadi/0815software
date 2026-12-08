@@ -738,6 +738,7 @@ describe('the visible browser (PS-13)', () => {
     const compose = renderCompose(plan, '..');
     expect(compose).toMatch(/mem_limit: "2g"/);
     expect(compose).toMatch(/shm_size: "1gb"/);
+    expect(compose).toMatch(/cap_drop:\n\s+- "ALL"/);
   });
 
   it('gives PS-05 no browser in a stack without PS-13', () => {

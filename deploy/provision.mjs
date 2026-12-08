@@ -543,7 +543,11 @@ export function renderCompose(plan, buildContext) {
       // Browsers must never slow 0815 down (AI-AGENTS-BROWSER § 6): PS-13 gets
       // a hard ceiling of its own, and Chromium the shared memory it needs —
       // Docker's 64 MB default makes pages crash rather than slow.
-      ...(service.id === 'ps-13-browser' ? { mem_limit: '2g', cpus: 1.5, shm_size: '1gb' } : {}),
+      // Chromium runs as root without its own sandbox there, so the container
+      // is the fence: no capabilities, no privilege gained by any child.
+      ...(service.id === 'ps-13-browser'
+        ? { mem_limit: '2g', cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
+        : {}),
     };
   }
 

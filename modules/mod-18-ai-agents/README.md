@@ -137,6 +137,17 @@ phase 2).
 11. **A missing or failing model fails the run with its reason, never a
    demo answer** — with PS-04 configured the demo model does not exist.
    *(api: "a failing model fails the run with its reason…")*
+12. **A run's browser is its person's.** Browser actions (connector
+   "Browser", PS-05 → PS-13) that reach a sign-in, a question or a call for
+   help make the run **wait** — up to 30 minutes — while its person is told
+   at once (PS-03, urgency `now`, a link to `/screens/<id>`). Only that
+   person sees the screen, takes over, answers, pauses or stops it; anyone
+   else, the admin included, gets 404. What they type goes to the browser
+   and is audited nowhere; the run gets the page as it is after they give it
+   back, and its browser closes when the run ends. Giving back with
+   "merken" keeps the sign-in for this agent's later runs (cookies only,
+   encrypted in PS-05, 30 days at most); the person sees and deletes them
+   under "Meine KI-Apps". *(browser: "waits for its person to sign in…")*
 
 Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 7:45 stays 7:45 across summer time, a local time that does not exist is
@@ -211,6 +222,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `IDENTITY_PUBLIC_URL` | `IDENTITY_URL` | PS-01 as a browser reaches it: where an AI app sends people to sign in |
 | `WORKFLOW_URL` · `WORKFLOW_CALLBACK_URL` | — | PS-02, and this module's `/hooks/ps-02` as PS-02 reaches it inside the stack: agents started by an event (`PLATFORM_SERVICE_TOKEN` granted `subscribe`). Either unset → the form does not offer it and the API refuses it |
 | `INTEGRATION_URL` | — | PS-05, the connector gateway: Microsoft 365 and approved MCP servers as actions (`PLATFORM_SERVICE_TOKEN` granted `connectors`). PS-05 must list this module's origin in `GATEWAY_RETURN_ORIGINS`. Unset → modules only |
+| `BROWSER_URL` | — | PS-13, the visible browser: the person's live screen (`PLATFORM_SERVICE_TOKEN` granted `watch`). Unset → "Browser" says it is not set up; the browser connector itself runs through PS-05 |
 
 ## API
 
@@ -242,10 +254,13 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/stack/connections` · `/all` | view · manage | "Meine KI-Apps": the caller's connected apps; everyone's (`manage`) |
 | `POST /api/stack/connections/:id/disconnect` | view | "Trennen": your own connection, or anyone's with `manage` (`server/stack.ts: mayDisconnect`) |
 | `GET /api/connectors` | view | connectors: the whole set-up for `manage`; for everyone else what each offers and whether their own account is connected (`available: false` without PS-05) |
-| `POST /api/connectors` | edit | request one `{name, kind: mcp\|m365_graph, template?: workiq, reason}` — never credentials |
+| `POST /api/connectors` | edit | request one `{name, kind: mcp\|m365_graph\|web\|browser, template?: workiq, reason}` — never credentials |
 | `GET /api/connectors/:id` · `PUT …/settings` · `POST …/discover` · `…/test` · `…/approve` · `…/withdraw` | manage | set up, read the offer, try a reading action, approve one version `{actions: [{name, access, description, reviewed_read?}]}`, withdraw — passed to PS-05 with the caller as actor, and to PS-07 |
 | `GET /api/connectors/calls` · `DELETE /api/connectors/:id/accounts/:person` | manage | the call log (no content); remove someone's account |
 | `POST /api/connectors/:id/connect` · `DELETE /api/connectors/:id/account` | view | sign in with your own account (`{return_to}` → `authorize_url`); remove it |
+| `GET /api/screens` · `GET /api/screens/:id` · `GET …/frame` | view | your agents' browsers (`available: false` without PS-13); one with what it waits for and its history; the live picture (base64 JPEG, never cached) |
+| `POST /api/screens/:id/takeover` · `/input` · `/give-back` · `/confirm` · `/pause` · `/resume` · `/stop` | view | yours only: take over `{confirm_site?}`, pass a click, scroll, key or text (not audited), give back `{remember?}`, answer `{approve}`, pause, resume, stop |
+| `GET /api/sign-ins` · `DELETE /api/sign-ins/:id` | view | "Gespeicherte Anmeldungen": which of your agents is signed in where and until when (never the cookies); forget one |
 | `POST /mcp/stack` | OAuth (PS-01) | the stack's one MCP address — see below |
 | `GET /.well-known/oauth-protected-resource/mcp/stack` | public | RFC 9728 metadata: this address and PS-01 as its authorization server |
 | `GET /api/inbox` | machine token | failed runs, proposals and newer versions waiting for one person |
@@ -310,7 +325,10 @@ modules': Microsoft 365 (`m365.mail_search`, `m365.calendar_list`,
 one the person can use) any remote MCP server the admin approved
 (`<name>.<tool>`), and **Web** — `web.web_search` and `web.web_read`, on the
 websites the admin's rule allows (all public ones minus a block list, or a
-list). A run whose agent also uses any other action holds company data: PS-05
+list), and **Browser** — `browser.open`, `read`, `click`, `type`, `select`,
+`back`, `request_help` in a real browser in PS-13, with the same rule plus a
+login list (invariant 12, `server/screens.ts`, `test/browser.test.ts`
+against a real PS-05 and PS-13). A run whose agent also uses any other action holds company data: PS-05
 then lets it read only the listed websites and never search, or nothing at
 all if the approval says so (`RunContext.companyData`). A search's price goes
 into the run's cost. An approved **writing** action is offered too, as a
@@ -342,9 +360,10 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
   modules for the name; matching on the master record follows with PS-11.
 - **No module actions without PS-01.** The 0815 modules are reached only
   through a delegation, so a standalone install has no module actions —
-  connectors through PS-05 still work, for the local admin. Reading the web
-  works without a browser (connector "Web"); the visible browser follows in
-  phase 4.
+  connectors through PS-05 still work, for the local admin.
+- **No browser of its own.** The visible browser is PS-13; this module
+  shows it and passes the person's input on, nothing more. Pictures of the
+  screen are not kept.
 - **No connector of our own making for BMD, SAP or DATEV.** A customer's own
   MCP server for those is approved like any other.
 - **No model keys here.** Models, their prices and budgets live in PS-04,
