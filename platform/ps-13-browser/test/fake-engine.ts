@@ -8,6 +8,8 @@ export interface FakePage {
   password?: boolean;
   oneTimeCode?: boolean;
   captcha?: boolean;
+  /** Signing in here sets this cookie (name=value), as a real site would. */
+  cookie?: string;
   elements?: Record<string, Partial<Target> & { goes?: string }>;
 }
 
@@ -18,10 +20,11 @@ export interface FakePage {
  */
 export function fakeEngine(web: Record<string, FakePage>) {
   const log: string[] = [];
-  const opened: { allow: (url: string) => boolean }[] = [];
+  const opened: { allow: (url: string) => boolean; storageState?: string }[] = [];
   const engine: Engine = {
-    async open({ allow }) {
-      opened.push({ allow });
+    async open({ allow, storageState }) {
+      opened.push({ allow, storageState });
+      const cookies: { name: string; value: string; domain: string; expires: number }[] = storageState ? JSON.parse(storageState).cookies : [];
       let url = 'about:blank';
       const history: string[] = [];
       const page = () => web[url] ?? {};
@@ -76,10 +79,17 @@ export function fakeEngine(web: Record<string, FakePage>) {
         async input(event: PersonInput) {
           log.push(`person ${event.type}`);
           // The person signs in: the scripted site moves on to its signed-in page.
-          if (event.type === 'key' && event.key === 'Enter' && page().elements?.signin?.goes) go(page().elements!.signin!.goes!);
+          if (event.type === 'key' && event.key === 'Enter' && page().elements?.signin?.goes) {
+            const set = page().cookie;
+            if (set) {
+              const [name, value] = set.split('=');
+              cookies.push({ name: name!, value: value!, domain: new URL(url).hostname, expires: -1 });
+            }
+            go(page().elements!.signin!.goes!);
+          }
         },
         async storageState() {
-          return '{"cookies":[]}';
+          return JSON.stringify({ cookies });
         },
         async close() {
           log.push('closed');

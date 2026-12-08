@@ -1,7 +1,7 @@
 import Database from 'better-sqlite3';
 import { runMigrations, type Migration } from './migrations.js';
 import { gatewaySchema } from './gateway.js';
-import { browserSchema } from './browser.js';
+import { browserSchema, signInSchema } from './browser.js';
 
 /**
  * Ordered schema migrations. 001 is the v1 baseline — idempotent
@@ -149,6 +149,16 @@ export const MIGRATIONS: Migration[] = [
       db.exec(create);
       db.exec('INSERT INTO gateway_connectors SELECT * FROM gateway_connectors_keep');
       db.exec('DROP TABLE gateway_connectors_keep');
+    },
+  },
+  {
+    id: 7,
+    name: 'gateway-browser-sign-ins',
+    // Remembered sign-ins (server/browser.ts), and which agent a run's browser belongs to.
+    up(db) {
+      const cols = db.prepare('PRAGMA table_info(gateway_browser_sessions)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'agent')) db.exec('ALTER TABLE gateway_browser_sessions ADD COLUMN agent TEXT');
+      db.exec(signInSchema);
     },
   },
 ];

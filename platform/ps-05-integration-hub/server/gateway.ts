@@ -925,6 +925,11 @@ export interface CallInput {
    * someone else's mailbox.
    */
   approved_by?: string | null;
+  /**
+   * The caller's name for the agent the run belongs to (`mod-18:agent-3`):
+   * a browser's remembered sign-ins are bound to person + agent + website.
+   */
+  agent?: string | null;
 }
 
 /** The pinned definition no longer matches what would run: lock it until someone approves again. */
@@ -983,7 +988,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
         db,
         deps.browser ?? null,
         // The admin's tries share a browser of their own, closed by PS-13 after its time.
-        { connectorId: row.id, person, runId: input.test ? `admin-test:${person}` : (input.run_id ?? null), action: action!.name, args, rule, companyData, reopen: input.test === true },
+        { connectorId: row.id, person, runId: input.test ? `admin-test:${person}` : (input.run_id ?? null), agent: input.test ? null : (input.agent ?? null), action: action!.name, args, rule, companyData, reopen: input.test === true },
         iso(now()),
       );
     } else if (row.kind === 'web') {

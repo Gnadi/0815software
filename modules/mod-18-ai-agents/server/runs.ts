@@ -25,6 +25,8 @@ export interface RunContext {
   person: string;
   executionId: number;
   runId: number;
+  /** The agent the run is of — a browser's remembered sign-ins belong to it. */
+  agentId?: number;
   /**
    * The agent also uses actions that read company data (any but `web.*`):
    * the web connector then reads only listed websites and never searches
@@ -262,6 +264,7 @@ export function createRunner(opts: RunnerOptions): Runner {
       person: run.person,
       executionId: run.execution_id,
       runId: run.id,
+      agentId: run.agent_id,
       companyData: readsCompanyData(def.tools),
       cancelled: () => lastEvent(db, run.id).type === 'cancelled',
     };

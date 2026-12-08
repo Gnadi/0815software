@@ -125,7 +125,13 @@ export function createApp(opts: AppOptions): express.Express {
       if (err instanceof RuleError) fail(422, 'Validation failed', [{ field: `rule.${err.field}`, message: err.message }]);
       throw err;
     }
-    res.status(201).json({ session: await sessions.open({ caller: res.locals.caller, ref, person, rule, companyData: b.company_data === true }) });
+    // Remembered sign-ins, as the caller keeps them (encrypted, per person,
+    // agent and website); PS-13 loads only what this rule lets the person sign in to.
+    if (b.storage_state !== undefined && (typeof b.storage_state !== 'string' || b.storage_state.length > 1_000_000)) {
+      fail(422, 'Validation failed', [{ field: 'storage_state', message: 'is a storage state of at most 1 MB' }]);
+    }
+    const storageState = typeof b.storage_state === 'string' && b.storage_state !== '' ? b.storage_state : undefined;
+    res.status(201).json({ session: await sessions.open({ caller: res.locals.caller, ref, person, rule, companyData: b.company_data === true, storageState }) });
   });
 
   app.get('/api/sessions/:id', machine('sessions'), async (req, res) => {
@@ -143,6 +149,13 @@ export function createApp(opts: AppOptions): express.Express {
   app.get('/api/sessions/:id/waits/:wait', machine('sessions'), async (req, res) => {
     const timeout = Math.min(Math.max(Number((req.query as Record<string, unknown>).timeout_ms ?? 20_000) || 0, 0), 25_000);
     res.json({ result: await sessions.outcome(idOf(req), res.locals.caller, Number(req.params.wait), timeout) });
+  });
+
+  // The sign-ins its person asked to remember, handed over once: they live
+  // only in memory here until the caller takes them.
+  app.post('/api/sessions/:id/sign-ins/take', machine('sessions'), (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ sign_ins: sessions.takeRemembered(idOf(req), res.locals.caller) });
   });
 
   app.delete('/api/sessions/:id', machine('sessions'), async (req, res) => {
@@ -185,7 +198,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.post('/api/sessions/:id/give-back', machine('watch'), async (req, res) => {
-    res.json({ session: await sessions.giveBack(idOf(req), personOf(req)) });
+    res.json({ session: await sessions.giveBack(idOf(req), personOf(req), body(req).remember === true) });
   });
 
   app.post('/api/sessions/:id/confirm', machine('watch'), async (req, res) => {

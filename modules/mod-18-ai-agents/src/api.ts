@@ -107,11 +107,14 @@ export const api = {
   screenFrame: (id: number) => request<{ frame: string | null; type: string }>(`/api/screens/${id}/frame`),
   takeOver: (id: number, confirmSite = false) => request<{ session: Screen }>(`/api/screens/${id}/takeover`, send('POST', { confirm_site: confirmSite })),
   screenInput: (id: number, event: ScreenInput) => request<void>(`/api/screens/${id}/input`, send('POST', { event })),
-  giveBack: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/give-back`, send('POST', {})),
+  giveBack: (id: number, remember = false) => request<{ session: Screen }>(`/api/screens/${id}/give-back`, send('POST', { remember })),
   confirmScreen: (id: number, approve: boolean) => request<{ session: Screen }>(`/api/screens/${id}/confirm`, send('POST', { approve })),
   pauseScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/pause`, send('POST', {})),
   resumeScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/resume`, send('POST', {})),
   stopScreen: (id: number) => request<{ ok: true }>(`/api/screens/${id}/stop`, send('POST', {})),
+  // Sign-ins I asked to remember (PS-05, server/screens.ts): which agent, which website, until when.
+  signIns: () => request<{ available: boolean; sign_ins: SignIn[] }>('/api/sign-ins'),
+  forgetSignIn: (id: number) => request<void>(`/api/sign-ins/${id}`, send('DELETE')),
 
   // What agents proposed to change (server/proposals.ts): only ever my own.
   proposals: (status?: ProposalStatus) => request<{ proposals: ProposalDetail[]; total: number }>(`/api/proposals?limit=100${status ? `&status=${status}` : ''}`),
@@ -252,6 +255,15 @@ export interface Screen extends ScreenSummary {
   waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
   closes_at: string;
   events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
+}
+
+export interface SignIn {
+  id: number;
+  agent: string;
+  agent_title: string | null;
+  host: string;
+  created_at: string;
+  expires_at: string;
 }
 
 export type ScreenInput = { type: 'click'; x: number; y: number } | { type: 'scroll'; x: number; y: number; dy: number } | { type: 'key'; key: string } | { type: 'text'; text: string };

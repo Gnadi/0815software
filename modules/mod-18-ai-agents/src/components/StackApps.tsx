@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useCan } from '../access';
-import { api, type Connection, type StackScreen } from '../api';
+import { api, type Connection, type SignIn, type StackScreen } from '../api';
 import { Head, makeGuard, when } from './common';
 
 /**
@@ -13,6 +13,7 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
   const [screen, setScreen] = useState<StackScreen | null>(null);
   const [mine, setMine] = useState<Connection[] | null>(null);
   const [everyone, setEveryone] = useState<Connection[] | null>(null);
+  const [signIns, setSignIns] = useState<SignIn[] | null>(null);
   const [error, setError] = useState('');
   const [newApp, setNewApp] = useState({ client_id: '', name: '' });
   const canManage = useCan('manage');
@@ -20,6 +21,9 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
   const reload = useCallback(async () => {
     const s = await api.stack();
     setScreen(s);
+    // PS-05 being down must not take the rest of this page with it.
+    const remembered = await api.signIns().catch(() => ({ available: false, sign_ins: [] as SignIn[] }));
+    setSignIns(remembered.available ? remembered.sign_ins : null);
     if (s.available) {
       setMine((await api.connections()).connections);
       if (canManage) setEveryone((await api.connections(true)).connections);
@@ -106,6 +110,27 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       )}
       {mine && table(mine, false)}
+
+      {signIns && (
+        <>
+          <h3 className="section-title mono">GESPEICHERTE ANMELDUNGEN</h3>
+          <p className="resource__desc">Wo du dich für einen Agenten angemeldet und „merken“ gewählt hast. Gespeichert sind die Cookies der Website, verschlüsselt — nie dein Passwort. Nach höchstens 30 Tagen meldest du dich wieder an.</p>
+          {signIns.length === 0 ? (
+            <p className="table__empty">Keine gespeicherten Anmeldungen.</p>
+          ) : (
+            <ul className="plain-list">
+              {signIns.map((s) => (
+                <li key={s.id}>
+                  <strong>{s.agent_title ?? s.agent}</strong> bei <span className="mono">{s.host}</span> · bis {when(s.expires_at)}{' '}
+                  <button className="rowbtn rowbtn--danger mono" onClick={() => window.confirm(`Anmeldung bei ${s.host} löschen? Der Agent muss dich dann wieder bitten.`) && void guard(() => api.forgetSignIn(s.id))}>
+                    LÖSCHEN
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
 
       {canManage && (
         <>

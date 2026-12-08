@@ -491,6 +491,17 @@ export interface BrowserRule {
 }
 
 /** What a browser action came to (PS-13): done, waiting for the person, or declined by them. */
+/** A remembered browser sign-in, as its person sees it (PS-05). */
+export interface BrowserSignIn {
+  id: number;
+  connector_id: number;
+  /** The caller's name for the agent, e.g. `mod-18:agent-3`. */
+  agent: string;
+  host: string;
+  created_at: string;
+  expires_at: string;
+}
+
 export interface BrowserActResult {
   status: 'done' | 'waiting' | 'declined';
   text: string;

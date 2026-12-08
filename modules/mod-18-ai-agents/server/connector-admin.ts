@@ -36,6 +36,8 @@ export const CONNECTOR_ACCESS_RULES: readonly AccessRule[] = [
 
 export type ConnectorApi = Pick<
   IntegrationClient,
+  | 'listBrowserSignIns'
+  | 'forgetBrowserSignIn'
   | 'listConnectors'
   | 'getConnector'
   | 'requestConnector'

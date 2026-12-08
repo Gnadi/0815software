@@ -335,7 +335,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What agents propose to change, decided by their person (server/proposals.ts).
   const host = tools ?? connectors;
   mountProposals(app, { db, auth, platform, executor: host?.execute ? { execute: host.execute.bind(host) } : null });
-  mountScreens(app, { api: screens, auth, platform });
+  mountScreens(app, { db, api: screens, signIns: connectorApi, auth, platform });
   mountStack(app, {
     modules: [],
     publicUrl: null,

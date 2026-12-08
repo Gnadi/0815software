@@ -1,9 +1,10 @@
 import type express from 'express';
-import type { AccessRule, BrowserClient, BrowserInput } from '@0815software/platform-clients';
+import type Database from 'better-sqlite3';
+import type { AccessRule, BrowserClient, BrowserInput, IntegrationClient } from '@0815software/platform-clients';
 import { ServiceError } from '@0815software/platform-clients';
 import type { AuthConfig } from './auth.js';
 import { actorOf } from './auth.js';
-import { DomainError } from './agents.js';
+import { agentRow, DomainError } from './agents.js';
 import type { PlatformHooks } from './platform.js';
 
 /**
@@ -24,7 +25,15 @@ export const SCREEN_ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/screens/:id/pause', access: 'view' },
   { method: 'POST', path: '/api/screens/:id/resume', access: 'view' },
   { method: 'POST', path: '/api/screens/:id/stop', access: 'view' },
+  // Their own remembered sign-ins: anyone who can sign in for an agent can forget it again.
+  { method: 'DELETE', path: '/api/sign-ins/:id', access: 'view' },
 ];
+
+/** PS-05's remembered sign-ins (docs/AI-AGENTS-BROWSER.md § 4b), always the signed-in person's own. */
+export type SignInApi = Pick<IntegrationClient, 'listBrowserSignIns' | 'forgetBrowserSignIn'>;
+
+/** The name this module gives PS-05 for an agent — remembered sign-ins are bound to it. */
+export const agentRef = (agentId: number) => `mod-18:agent-${agentId}`;
 
 export type ScreenApi = Pick<BrowserClient, 'sessions' | 'view' | 'frame' | 'takeOver' | 'input' | 'giveBack' | 'confirm' | 'pause' | 'resume' | 'stop'>;
 
@@ -51,7 +60,7 @@ function inputOf(raw: unknown): BrowserInput {
   throw new DomainError(422, 'Validation failed', [{ field: 'event', message: 'is a click, scroll, key or text' }]);
 }
 
-export function mountScreens(app: express.Express, { api, auth, platform }: { api: ScreenApi | null; auth: AuthConfig; platform: PlatformHooks }): void {
+export function mountScreens(app: express.Express, { db, api, signIns, auth, platform }: { db: Database.Database; api: ScreenApi | null; signIns: SignInApi | null; auth: AuthConfig; platform: PlatformHooks }): void {
   const through = async <T>(work: (api: ScreenApi) => Promise<T>): Promise<T> => {
     if (!api) throw new DomainError(503, 'No browser service: set BROWSER_URL to PS-13');
     try {
@@ -102,8 +111,11 @@ export function mountScreens(app: express.Express, { api, auth, platform }: { ap
 
   app.post('/api/screens/:id/give-back', async (req, res) => {
     const id = idOf(req);
-    const out = await through((a) => a.giveBack(id, actorOf(res, auth)));
-    audit(res, 'given_back', id);
+    // Remember the sign-in for later runs of this agent: the website's
+    // cookies, kept encrypted by PS-05 for at most 30 days — never the password.
+    const remember = body(req).remember === true;
+    const out = await through((a) => a.giveBack(id, actorOf(res, auth), remember));
+    audit(res, 'given_back', id, remember ? { remembered: true } : undefined);
     res.json(out);
   });
 
@@ -136,5 +148,42 @@ export function mountScreens(app: express.Express, { api, auth, platform }: { ap
     await through((a) => a.stop(id, actorOf(res, auth)));
     audit(res, 'stopped', id);
     res.json({ ok: true });
+  });
+
+  // ── "Meine KI-Apps → Gespeicherte Anmeldungen" ─────────────────────
+  const signInsThrough = async <T>(work: (api: SignInApi) => Promise<T>): Promise<T> => {
+    if (!signIns) throw new DomainError(503, 'No connector gateway: set INTEGRATION_URL to PS-05');
+    try {
+      return await work(signIns);
+    } catch (err) {
+      if (err instanceof ServiceError) throw new DomainError(err.status >= 500 ? 502 : err.status, err.message);
+      throw new DomainError(502, `The connector gateway did not answer: ${(err as Error).message}`);
+    }
+  };
+  const titleOf = (ref: string): string | null => {
+    const m = /^mod-18:agent-(\d+)$/.exec(ref);
+    if (!m) return null;
+    try {
+      return agentRow(db, Number(m[1])).title;
+    } catch {
+      return null; // an agent deleted since: the sign-in still shows, and can be forgotten
+    }
+  };
+
+  app.get('/api/sign-ins', async (_req, res) => {
+    if (!signIns) {
+      res.json({ available: false, sign_ins: [] });
+      return;
+    }
+    const { sign_ins } = await signInsThrough((a) => a.listBrowserSignIns(actorOf(res, auth)));
+    res.json({ available: true, sign_ins: sign_ins.map((s) => ({ ...s, agent_title: titleOf(s.agent) })) });
+  });
+
+  app.delete('/api/sign-ins/:id', async (req, res) => {
+    const n = Number(req.params.id);
+    if (!Number.isInteger(n) || n <= 0) throw new DomainError(404, 'Sign-in not found');
+    await signInsThrough((a) => a.forgetBrowserSignIn(n, actorOf(res, auth)));
+    void platform.audit({ actor: actorOf(res, auth), action: 'browser.sign_in_forgotten', resource: `sign-in:${n}` });
+    res.status(204).end();
   });
 }

@@ -35,6 +35,7 @@ const WEB: Record<string, FakePage> = {
   'https://login.shop.example/': {
     text: 'Sign in [ref=p1]',
     password: true,
+    cookie: 'sid=signed-in-cookie',
     elements: { p1: { label: 'Password', secret: 'password' }, signin: { goes: 'https://shop.example/q' } },
   },
   'https://fake-login.example/': { text: 'Sign in', password: true },
@@ -246,5 +247,50 @@ describe('a browser session', () => {
     const res = await request(app).post('/api/sessions').set(AGENT).send({ ref: 'run:1', person: PERSON, rule: { ...RULE, rule: 'anywhere' } });
     expect(res.status).toBe(422);
     expect(res.body.details[0].field).toMatch(/^rule\./);
+  });
+});
+
+describe('remembering a sign-in (§ 4b)', () => {
+  async function signInAndGiveBack(remember: boolean) {
+    const id = await open();
+    await act(id, 'open', { url: 'https://login.shop.example/' });
+    await person(id, 'takeover').expect(200);
+    await request(app).post(`/api/sessions/${id}/input`).set(VIEW).send({ person: PERSON, event: { type: 'key', key: 'Enter' } }).expect(204);
+    const back = await person(id, 'give-back', { remember });
+    return { id, back };
+  }
+  const take = (id: number) => request(app).post(`/api/sessions/${id}/sign-ins/take`).set(AGENT).send({});
+
+  it('hands the caller only the signed-in website’s cookies, once, for at most 30 days', async () => {
+    const { id, back } = await signInAndGiveBack(true);
+    expect(back.status).toBe(200);
+    const first = await take(id);
+    expect(first.status).toBe(200);
+    expect(first.body.sign_ins).toEqual([{ host: 'login.shop.example', state: expect.stringContaining('signed-in-cookie'), expires_at: '2027-01-07T08:00:00Z' }]);
+    expect((await take(id)).body.sign_ins).toEqual([]);
+    // The record says THAT it was remembered, never the cookie.
+    const events = (await view(id)).events;
+    expect(events.map((e: { type: string }) => e.type)).toContain('sign_in_remembered');
+    expect(JSON.stringify(events)).not.toContain('signed-in-cookie');
+    // Only the session's own caller collects them.
+    expect((await request(app).post(`/api/sessions/${id}/sign-ins/take`).set(VIEW).send({})).status).toBe(403);
+  });
+
+  it('remembers nothing unless the person asks', async () => {
+    const { id } = await signInAndGiveBack(false);
+    expect((await take(id)).body.sign_ins).toEqual([]);
+  });
+
+  it('loads a remembered sign-in only for websites the rule still lets the person sign in to', async () => {
+    const state = JSON.stringify({ cookies: [
+      { name: 'sid', value: 'a', domain: 'login.shop.example', expires: -1 },
+      { name: 'x', value: 'b', domain: '.evil.example', expires: -1 },
+    ] });
+    const id = await open({ storage_state: state });
+    expect(JSON.parse(fake.opened.at(-1)!.storageState!).cookies.map((c: { name: string }) => c.name)).toEqual(['sid']);
+    expect((await view(id)).events.find((e: { type: string }) => e.type === 'sign_ins_loaded').detail).toEqual({ hosts: ['login.shop.example'] });
+    await request(app).delete(`/api/sessions/${id}`).set(AGENT).expect(200);
+    await open({ ref: 'run:2', storage_state: state, rule: { ...RULE, login_sites: [] } });
+    expect(fake.opened.at(-1)!.storageState).toBeUndefined();
   });
 });

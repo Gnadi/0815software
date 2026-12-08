@@ -1,6 +1,7 @@
 import { BaseClient } from './http.js';
 import type {
   BrowserActResult,
+  BrowserSignIn,
   ConnectorEvent,
   GatewayAction,
   GatewayCall,
@@ -124,8 +125,9 @@ export class IntegrationClient extends BaseClient {
   /**
    * `company_data`: the run also reads company data — the web connector then reads only listed websites.
    * `approved_by`: a writing action runs only as an approved proposal, approved by `person` themself.
+   * `agent`: the caller's name for the run's agent — a browser's remembered sign-ins belong to person + agent + website.
    */
-  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean; approved_by?: string }): Promise<GatewayCallResult> {
+  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean; approved_by?: string; agent?: string }): Promise<GatewayCallResult> {
     return this.apiPost('/api/gateway/call', input);
   }
 
@@ -137,6 +139,21 @@ export class IntegrationClient extends BaseClient {
   /** The run is over: its browser closes. */
   browserClose(input: { connector_id: number; person: string; run_id: string }): Promise<{ ok: true }> {
     return this.apiPost('/api/gateway/browser/close', input);
+  }
+
+  /** A person's remembered browser sign-ins — which agent, which website, until when; never the cookies. */
+  listBrowserSignIns(person: string): Promise<{ sign_ins: BrowserSignIn[] }> {
+    return this.apiGet(`/api/gateway/browser/sign-ins?person=${enc(person)}`);
+  }
+
+  /** The person deletes one remembered sign-in. */
+  forgetBrowserSignIn(id: number, person: string): Promise<void> {
+    return this.apiDelete(`/api/gateway/browser/sign-ins/${enc(id)}?person=${enc(person)}`);
+  }
+
+  /** All of a person's remembered sign-ins (when they leave). */
+  forgetAllBrowserSignIns(person: string): Promise<{ deleted: number }> {
+    return this.apiDelete(`/api/gateway/browser/sign-ins?person=${enc(person)}`);
   }
 
   listGatewayCalls(filter: { connector_id?: number; person?: string; run_id?: string; limit?: number; offset?: number } = {}): Promise<{ calls: GatewayCall[]; total: number; limit: number; offset: number }> {

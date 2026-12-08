@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { decrypt, encrypt } from './crypto.js';
 import { fail } from './errors.js';
 import type { WebRule } from './web.js';
 
@@ -99,6 +100,8 @@ export interface BrowserSeam {
   url: string;
   token: string;
   fetch?: typeof fetch;
+  /** INTEGRATION_ENCRYPTION_KEY: remembered sign-ins are kept encrypted with it. */
+  key?: Buffer;
 }
 
 export interface ActResult {
@@ -118,6 +121,84 @@ export const browserSchema = `
     PRIMARY KEY (connector_id, person, run_id)
   );
 `;
+
+/**
+ * Remembered sign-ins (docs/AI-AGENTS-BROWSER.md § 4b): a website's cookies
+ * after its person signed in and asked to remember — never a password —
+ * bound to person + agent + website, AES-256-GCM at rest, 30 days at most.
+ * The agent is the caller's name for it (`mod-18:agent-3`); runs without one
+ * (the admin's tries) remember nothing.
+ */
+export const signInSchema = `
+  CREATE TABLE IF NOT EXISTS gateway_browser_sign_ins (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    connector_id     INTEGER NOT NULL REFERENCES gateway_connectors(id) ON DELETE CASCADE,
+    person           TEXT    NOT NULL,
+    agent            TEXT    NOT NULL,
+    host             TEXT    NOT NULL,
+    state_encrypted  TEXT    NOT NULL,
+    created_at       TEXT    NOT NULL,
+    expires_at       TEXT    NOT NULL,
+    UNIQUE (connector_id, person, agent, host)
+  );
+  CREATE INDEX IF NOT EXISTS idx_gateway_sign_ins_person ON gateway_browser_sign_ins(person, id);
+`;
+
+export interface SignInView {
+  id: number;
+  connector_id: number;
+  agent: string;
+  host: string;
+  created_at: string;
+  expires_at: string;
+}
+
+const AGENT_REF = /^[a-z0-9][a-z0-9:._-]{0,99}$/;
+
+/** The person's unexpired sign-ins for this agent, as one storage state for PS-13. */
+function rememberedState(db: Database.Database, key: Buffer | undefined, input: { connectorId: number; person: string; agent: string | null }, now: string): string | undefined {
+  if (!key || !input.agent) return undefined;
+  db.prepare('DELETE FROM gateway_browser_sign_ins WHERE expires_at <= ?').run(now);
+  const rows = db.prepare('SELECT state_encrypted FROM gateway_browser_sign_ins WHERE connector_id = ? AND person = ? AND agent = ? ORDER BY host').all(input.connectorId, input.person, input.agent) as { state_encrypted: string }[];
+  const cookies: unknown[] = [];
+  for (const r of rows) {
+    try {
+      cookies.push(...((JSON.parse(decrypt(key, r.state_encrypted)) as { cookies?: unknown[] }).cookies ?? []));
+    } catch {
+      // A blob under another key is useless, not fatal: the person signs in again.
+    }
+  }
+  return cookies.length > 0 ? JSON.stringify({ cookies }) : undefined;
+}
+
+/** Collect what the person asked PS-13 to remember, and keep it — replacing the older one per website. */
+async function collectSignIns(db: Database.Database, seam: BrowserSeam, row: { connector_id: number; person: string; agent: string | null; session_id: number }, now: string): Promise<void> {
+  if (!row.agent || !seam.key) return;
+  const { sign_ins } = await ps13<{ sign_ins: { host: string; state: string; expires_at: string }[] }>(seam, 'POST', `/api/sessions/${row.session_id}/sign-ins/take`, {});
+  const limit = new Date(Date.parse(now) + 30 * 86_400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  for (const s of sign_ins ?? []) {
+    if (typeof s.host !== 'string' || typeof s.state !== 'string' || typeof s.expires_at !== 'string') continue;
+    // Thirty days whatever PS-13 says: the limit is this service's to keep.
+    const expires = s.expires_at < limit ? s.expires_at : limit;
+    db.prepare(
+      `INSERT INTO gateway_browser_sign_ins (connector_id, person, agent, host, state_encrypted, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (connector_id, person, agent, host) DO UPDATE SET state_encrypted = excluded.state_encrypted, created_at = excluded.created_at, expires_at = excluded.expires_at`,
+    ).run(row.connector_id, row.person, row.agent, s.host.toLowerCase().slice(0, 253), encrypt(seam.key, s.state), now, expires);
+  }
+}
+
+/** "Meine KI-Apps → Gespeicherte Anmeldungen": which agents are signed in where, for this person. */
+export function listSignIns(db: Database.Database, person: string, now: string): SignInView[] {
+  db.prepare('DELETE FROM gateway_browser_sign_ins WHERE expires_at <= ?').run(now);
+  return db.prepare('SELECT id, connector_id, agent, host, created_at, expires_at FROM gateway_browser_sign_ins WHERE person = ? ORDER BY agent, host').all(person) as SignInView[];
+}
+
+/** The person deletes one — or, with no id, all of theirs (leaving the company). */
+export function forgetSignIns(db: Database.Database, person: string, id: number | null): number {
+  return id === null
+    ? db.prepare('DELETE FROM gateway_browser_sign_ins WHERE person = ?').run(person).changes
+    : db.prepare('DELETE FROM gateway_browser_sign_ins WHERE person = ? AND id = ?').run(person, id).changes;
+}
 
 async function ps13<T>(seam: BrowserSeam, method: string, path: string, body?: unknown, timeoutMs = 60_000): Promise<T> {
   let res: Response;
@@ -139,7 +220,7 @@ async function ps13<T>(seam: BrowserSeam, method: string, path: string, body?: u
 }
 
 /** The run's session at PS-13: opened with the pinned rule on its first action, the same one after. */
-async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { connectorId: number; person: string; runId: string; rule: BrowserRule; companyData: boolean }, now: string): Promise<number> {
+async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { connectorId: number; person: string; runId: string; agent: string | null; rule: BrowserRule; companyData: boolean }, now: string): Promise<number> {
   const row = db.prepare('SELECT session_id FROM gateway_browser_sessions WHERE connector_id = ? AND person = ? AND run_id = ?').get(input.connectorId, input.person, input.runId) as { session_id: number } | undefined;
   if (row) return row.session_id;
   const { session } = await ps13<{ session: { id: number } }>(seam, 'POST', '/api/sessions', {
@@ -147,8 +228,9 @@ async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { con
     person: input.person,
     rule: { rule: input.rule.rule, allowed_sites: input.rule.allowed_sites, blocked_sites: input.rule.blocked_sites, login_sites: input.rule.login_sites, self_confirm_logins: input.rule.self_confirm_logins },
     company_data: input.companyData,
+    storage_state: rememberedState(db, seam.key, input, now),
   });
-  db.prepare('INSERT OR IGNORE INTO gateway_browser_sessions (connector_id, person, run_id, session_id, created_at) VALUES (?, ?, ?, ?, ?)').run(input.connectorId, input.person, input.runId, session.id, now);
+  db.prepare('INSERT OR IGNORE INTO gateway_browser_sessions (connector_id, person, run_id, session_id, created_at, agent) VALUES (?, ?, ?, ?, ?, ?)').run(input.connectorId, input.person, input.runId, session.id, now, input.agent);
   return session.id;
 }
 
@@ -157,13 +239,14 @@ const ACTION_OF: Record<string, string> = { open: 'open', read: 'read', click: '
 export async function browserAct(
   db: Database.Database,
   seam: BrowserSeam | null,
-  input: { connectorId: number; person: string; runId: string | null; action: string; args: Record<string, unknown>; rule: BrowserRule; companyData: boolean; reopen?: boolean },
+  input: { connectorId: number; person: string; runId: string | null; agent?: string | null; action: string; args: Record<string, unknown>; rule: BrowserRule; companyData: boolean; reopen?: boolean },
   now: string,
 ): Promise<ActResult & { session: number }> {
   if (!seam) fail(409, 'No browser service is set up (BROWSER_URL)');
   // A browser belongs to one run: without one there is nobody to watch it.
   if (!input.runId) fail(422, 'Validation failed', [{ field: 'run_id', message: 'a browser action belongs to a run' }]);
-  const key = { connectorId: input.connectorId, person: input.person, runId: input.runId!, rule: input.rule, companyData: input.companyData };
+  if (input.agent != null && !AGENT_REF.test(input.agent)) fail(422, 'Validation failed', [{ field: 'agent', message: 'is the caller’s name for the agent, e.g. mod-18:agent-3' }]);
+  const key = { connectorId: input.connectorId, person: input.person, runId: input.runId!, agent: input.agent ?? null, rule: input.rule, companyData: input.companyData };
   const act = async () => {
     const session = await sessionFor(db, seam!, key, now);
     const { result } = await ps13<{ result: ActResult }>(seam!, 'POST', `/api/sessions/${session}/act`, { action: ACTION_OF[input.action], arguments: input.args });
@@ -180,22 +263,33 @@ export async function browserAct(
   }
 }
 
-function ownSession(db: Database.Database, connectorId: number, person: string, runId: string): number {
-  const row = db.prepare('SELECT session_id FROM gateway_browser_sessions WHERE connector_id = ? AND person = ? AND run_id = ?').get(connectorId, person, runId) as { session_id: number } | undefined;
-  return row ? row.session_id : fail(404, 'No browser for this run');
+interface OwnSession {
+  connector_id: number;
+  person: string;
+  agent: string | null;
+  session_id: number;
+}
+
+function ownSession(db: Database.Database, connectorId: number, person: string, runId: string): OwnSession {
+  const row = db.prepare('SELECT connector_id, person, agent, session_id FROM gateway_browser_sessions WHERE connector_id = ? AND person = ? AND run_id = ?').get(connectorId, person, runId) as OwnSession | undefined;
+  return row ?? fail(404, 'No browser for this run');
 }
 
 /** The person's answer to a wait, long-polled (at most 25 s per call). */
-export async function browserWait(db: Database.Database, seam: BrowserSeam | null, input: { connectorId: number; person: string; runId: string; wait: number; timeoutMs: number }): Promise<ActResult> {
+export async function browserWait(db: Database.Database, seam: BrowserSeam | null, input: { connectorId: number; person: string; runId: string; wait: number; timeoutMs: number }, now: () => string): Promise<ActResult> {
   if (!seam) fail(409, 'No browser service is set up (BROWSER_URL)');
-  const session = ownSession(db, input.connectorId, input.person, input.runId);
+  const own = ownSession(db, input.connectorId, input.person, input.runId);
   const timeout = Math.max(0, Math.min(25_000, input.timeoutMs));
-  return (await ps13<{ result: ActResult }>(seam!, 'GET', `/api/sessions/${session}/waits/${input.wait}?timeout_ms=${timeout}`, undefined, timeout + 10_000)).result;
+  const { result } = await ps13<{ result: ActResult }>(seam!, 'GET', `/api/sessions/${own.session_id}/waits/${input.wait}?timeout_ms=${timeout}`, undefined, timeout + 10_000);
+  // The person just answered — a sign-in they asked to remember is ready now.
+  if (result.status !== 'waiting') await collectSignIns(db, seam!, own, now()).catch(() => undefined);
+  return result;
 }
 
 /** The run is over: its browser closes. */
-export async function browserClose(db: Database.Database, seam: BrowserSeam | null, input: { connectorId: number; person: string; runId: string }): Promise<void> {
+export async function browserClose(db: Database.Database, seam: BrowserSeam | null, input: { connectorId: number; person: string; runId: string }, now: () => string): Promise<void> {
   if (!seam) return;
-  const session = ownSession(db, input.connectorId, input.person, input.runId);
-  await ps13(seam, 'DELETE', `/api/sessions/${session}`);
+  const own = ownSession(db, input.connectorId, input.person, input.runId);
+  await collectSignIns(db, seam, own, now()).catch(() => undefined);
+  await ps13(seam, 'DELETE', `/api/sessions/${own.session_id}`);
 }

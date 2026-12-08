@@ -55,7 +55,7 @@ import {
   withdrawConnector,
   type GatewayDeps,
 } from './gateway.js';
-import { browserClose, browserWait, type BrowserSeam } from './browser.js';
+import { browserClose, browserWait, forgetSignIns, listSignIns, type BrowserSeam } from './browser.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -125,7 +125,7 @@ export function createApp(opts: AppOptions): express.Express {
     now,
     selfBaseUrl,
     returnOrigins: opts.gatewayReturnOrigins ?? [],
-    browser: opts.browser ?? null,
+    browser: opts.browser ? { ...opts.browser, key: encryptionKey } : null,
   };
 
   const app = express();
@@ -611,6 +611,7 @@ export function createApp(opts: AppOptions): express.Express {
       run_id: typeof b.run_id === 'string' ? b.run_id.slice(0, 100) : null,
       company_data: b.company_data === true,
       approved_by: typeof b.approved_by === 'string' ? b.approved_by.trim().slice(0, 320) : null,
+      agent: typeof b.agent === 'string' ? b.agent : null,
     });
     res.json(out);
   });
@@ -629,11 +630,25 @@ export function createApp(opts: AppOptions): express.Express {
     const wait = Number(b.wait);
     if (!Number.isInteger(wait) || wait < 1) fail(422, 'Validation failed', [{ field: 'wait', message: 'is required' }]);
     const timeout = typeof b.timeout_ms === 'number' ? b.timeout_ms : 20_000;
-    res.json({ result: await browserWait(db, gateway.browser ?? null, { ...browserRun(b), wait, timeoutMs: timeout }) });
+    res.json({ result: await browserWait(db, gateway.browser ?? null, { ...browserRun(b), wait, timeoutMs: timeout }, () => nowIso(now())) });
   });
   app.post('/api/gateway/browser/close', async (req, res) => {
-    await browserClose(db, gateway.browser ?? null, browserRun(body(req)));
+    await browserClose(db, gateway.browser ?? null, browserRun(body(req)), () => nowIso(now()));
     res.json({ ok: true });
+  });
+  // A person's remembered sign-ins: theirs to see and to delete, one by one
+  // or all at once (when they leave). The caller names the person, as for
+  // every gateway route; the cookies themselves never leave this service.
+  app.get('/api/gateway/browser/sign-ins', (req, res) => {
+    res.json({ sign_ins: listSignIns(db, personOf((req.query as Record<string, unknown>).person), nowIso(now())) });
+  });
+  app.delete('/api/gateway/browser/sign-ins/:id', (req, res) => {
+    const id = idParam(req) ?? fail(404, 'Sign-in not found');
+    if (forgetSignIns(db, personOf((req.query as Record<string, unknown>).person), id) === 0) fail(404, 'Sign-in not found');
+    res.status(204).end();
+  });
+  app.delete('/api/gateway/browser/sign-ins', (req, res) => {
+    res.json({ deleted: forgetSignIns(db, personOf((req.query as Record<string, unknown>).person), null) });
   });
   app.get('/api/gateway/calls', (req, res) => {
     const q = req.query as Record<string, unknown>;

@@ -1,6 +1,7 @@
 import { ServiceError, type BrowserActResult, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
+import { agentRef } from './screens.js';
 
 /**
  * Connectors outside the stack as an agent's actions (docs/AI-AGENTS-PLAN.md
@@ -146,6 +147,7 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
         person: run.person,
         run_id: runRef(run),
         company_data: run.companyData,
+        ...(run.agentId !== undefined ? { agent: agentRef(run.agentId) } : {}),
       });
       if (action.kind === 'browser') {
         browsers.set(run.runId, (browsers.get(run.runId) ?? new Set()).add(action.connector_id));

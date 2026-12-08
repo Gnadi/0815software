@@ -108,6 +108,7 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
   const [frame, setFrame] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [siteChecked, setSiteChecked] = useState(false);
+  const [remember, setRemember] = useState(false);
   const img = useRef<HTMLImageElement>(null);
   const reload = useCallback(async () => setScreen((await api.screen(id)).screen), [id]);
   const guard = makeGuard(onAuthLost, setError, reload);
@@ -244,9 +245,17 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
           {!closed && (
             <div className="form__actions">
               {mine ? (
-                <button className="btn btn--primary" onClick={() => void guard(() => api.giveBack(id))}>
-                  Zurückgeben
-                </button>
+                <>
+                  {w && w.reason !== 'stuck' && w.reason !== 'confirm' && (
+                    <label className="actions__item">
+                      <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+                      <span>Anmeldung für spätere Läufe dieses Agenten merken (höchstens 30 Tage; das Passwort nie)</span>
+                    </label>
+                  )}
+                  <button className="btn btn--primary" onClick={() => void guard(() => api.giveBack(id, remember && !!w && w.reason !== 'stuck' && w.reason !== 'confirm'))}>
+                    Zurückgeben
+                  </button>
+                </>
               ) : (
                 !w && (
                   <button className="btn" onClick={() => void guard(() => api.takeOver(id))}>

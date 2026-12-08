@@ -30,6 +30,7 @@ let db: Database.Database;
 let app: Express;
 let ps13: { method: string; path: string; body: unknown; token: string | null }[];
 let next: Record<string, unknown>;
+let remembered: { host: string; state: string; expires_at: string }[];
 
 const fakePs13: typeof fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -39,6 +40,11 @@ const fakePs13: typeof fetch = async (input, init) => {
   if (url.pathname === '/api/sessions' && init?.method === 'POST') return json(201, { session: { id: 7 } });
   if (url.pathname === '/api/sessions/7/act') return json(200, { result: next });
   if (url.pathname.startsWith('/api/sessions/7/waits/')) return json(200, { result: { status: 'done', text: 'Signed in. Page: https://portal.example.at/' } });
+  if (url.pathname === '/api/sessions/7/sign-ins/take') {
+    const out = remembered;
+    remembered = [];
+    return json(200, { sign_ins: out });
+  }
   if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
   return json(404, { error: 'Session not found' });
 };
@@ -51,6 +57,7 @@ function build(browser: BrowserSeam | null = seam) {
 beforeEach(() => {
   db = openDb(':memory:');
   ps13 = [];
+  remembered = [];
   next = { status: 'done', text: 'Page: https://portal.example.at/\n\nStart [ref=e1]' };
   app = build();
 });
@@ -154,5 +161,60 @@ describe('the browser connector', () => {
     const res = await act(id, 'open', { url: 'https://portal.example.at/' });
     expect(res.status).toBe(409);
     expect(res.body.error).toMatch(/BROWSER_URL/);
+  });
+});
+
+describe('remembered sign-ins (§ 4b)', () => {
+  const COOKIE = JSON.stringify({ cookies: [{ name: 'sid', value: 'portal-session-cookie', domain: 'portal.example.at', expires: -1 }] });
+  const wait = (id: number) => request(app).post('/api/gateway/browser/wait').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1', wait: 1 });
+
+  it('keeps what the person asked to remember, encrypted, per person + agent + website, at most 30 days', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    next = { status: 'waiting', wait: 1, reason: 'login', text: 'Waiting for the person' };
+    expect((await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'mod-18:agent-3' })).status).toBe(200);
+    remembered = [{ host: 'portal.example.at', state: COOKIE, expires_at: '2027-06-01T00:00:00Z' }];
+    expect((await wait(id)).body.result.status).toBe('done');
+
+    const row = db.prepare('SELECT * FROM gateway_browser_sign_ins').get() as Record<string, string>;
+    expect(row).toMatchObject({ person: 'anna@firma.at', agent: 'mod-18:agent-3', host: 'portal.example.at', expires_at: '2027-01-07T09:00:00Z' });
+    // At rest only as ciphertext.
+    expect(JSON.stringify(db.prepare('SELECT * FROM gateway_browser_sign_ins').all())).not.toContain('portal-session-cookie');
+
+    const listed = await request(app).get('/api/gateway/browser/sign-ins').query({ person: 'anna@firma.at' }).set(machine);
+    expect(listed.body.sign_ins).toEqual([{ id: expect.any(Number), connector_id: id, agent: 'mod-18:agent-3', host: 'portal.example.at', created_at: '2026-12-08T09:00:00Z', expires_at: '2027-01-07T09:00:00Z' }]);
+    expect(JSON.stringify(listed.body)).not.toContain('portal-session-cookie');
+    // Nobody else's list shows it.
+    expect((await request(app).get('/api/gateway/browser/sign-ins').query({ person: 'ben@firma.at' }).set(machine)).body.sign_ins).toEqual([]);
+  });
+
+  it('hands it to the next run of the same agent for the same person — and only that', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'mod-18:agent-3' });
+    remembered = [{ host: 'portal.example.at', state: COOKIE, expires_at: '2026-12-20T00:00:00Z' }];
+    await request(app).post('/api/gateway/browser/close').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1' }).expect(200);
+
+    const opens = () => ps13.filter((c) => c.method === 'POST' && c.path === '/api/sessions').map((c) => (c.body as { storage_state?: string }).storage_state);
+    await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'mod-18:agent-3', run_id: 'mod-18:run-2' });
+    expect(opens().at(-1)).toBe(COOKIE);
+    await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'mod-18:agent-4', run_id: 'mod-18:run-3' });
+    expect(opens().at(-1)).toBeUndefined();
+    await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'mod-18:agent-3', run_id: 'mod-18:run-4', person: 'ben@firma.at' });
+    expect(opens().at(-1)).toBeUndefined();
+  });
+
+  it('is deleted by its person, one or all', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'mod-18:agent-3' });
+    remembered = [{ host: 'portal.example.at', state: COOKIE, expires_at: '2026-12-20T00:00:00Z' }];
+    await request(app).post('/api/gateway/browser/close').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1' }).expect(200);
+    const signIn = (await request(app).get('/api/gateway/browser/sign-ins').query({ person: 'anna@firma.at' }).set(machine)).body.sign_ins[0];
+    expect((await request(app).delete(`/api/gateway/browser/sign-ins/${signIn.id}`).query({ person: 'ben@firma.at' }).set(machine)).status).toBe(404);
+    expect((await request(app).delete(`/api/gateway/browser/sign-ins/${signIn.id}`).query({ person: 'anna@firma.at' }).set(machine)).status).toBe(204);
+    expect((await request(app).delete('/api/gateway/browser/sign-ins').query({ person: 'anna@firma.at' }).set(machine)).body).toEqual({ deleted: 0 });
+  });
+
+  it('refuses an agent that is not a plain reference', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    expect((await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'Robert; DROP' })).status).toBe(422);
   });
 });

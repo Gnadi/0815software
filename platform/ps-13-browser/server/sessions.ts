@@ -55,6 +55,48 @@ interface Wait {
 interface Live {
   tab: Tab;
   wait: Wait | null;
+  /** Sign-in websites the person took over for in this session. */
+  signedIn: Set<string>;
+  /**
+   * Sign-ins the person asked to remember, waiting for the caller to take
+   * them (once). In memory only: cookies that sign someone in are kept,
+   * encrypted, by the caller — never in this service's database.
+   */
+  remembered: RememberedSignIn[];
+}
+
+/** One website's cookies, for later runs (docs/AI-AGENTS-BROWSER.md § 4b). */
+export interface RememberedSignIn {
+  host: string;
+  /** Playwright storage state, only this website's cookies. */
+  state: string;
+  expires_at: string;
+}
+
+/** Remembered sign-ins last at most this long (decided: 30 days). */
+export const REMEMBER_DAYS = 30;
+
+interface Cookie {
+  name: string;
+  value: string;
+  domain: string;
+  expires?: number;
+  [key: string]: unknown;
+}
+
+/** A cookie for this host or a parent domain of it — what the browser would send there. */
+export const cookieFor = (cookie: Cookie, host: string): boolean => {
+  const d = String(cookie.domain ?? '').replace(/^\./, '').toLowerCase();
+  return d !== '' && (host === d || host.endsWith(`.${d}`));
+};
+
+function cookiesOf(state: string): Cookie[] {
+  try {
+    const parsed = JSON.parse(state) as { cookies?: unknown };
+    return Array.isArray(parsed.cookies) ? (parsed.cookies.filter((c) => c && typeof c === 'object' && typeof (c as Cookie).name === 'string' && typeof (c as Cookie).domain === 'string') as Cookie[]) : [];
+  } catch {
+    return [];
+  }
 }
 
 interface SessionRow {
@@ -236,7 +278,7 @@ export class Sessions {
   // ── The agent's side ─────────────────────────────────────────────────
 
   /** A session for one run: the same one again while it is open. */
-  async open(input: { caller: string; ref: string; person: string; rule: SiteRule; companyData: boolean }): Promise<SessionView> {
+  async open(input: { caller: string; ref: string; person: string; rule: SiteRule; companyData: boolean; storageState?: string }): Promise<SessionView> {
     const person = input.person.toLowerCase();
     const existing = this.db.prepare('SELECT * FROM sessions WHERE caller = ? AND ref = ? ORDER BY id DESC LIMIT 1').get(input.caller, input.ref) as SessionRow | undefined;
     if (existing && this.state(existing.id) !== 'closed' && this.live.has(existing.id)) {
@@ -256,13 +298,29 @@ export class Sessions {
       if (refusal) this.event(id, 'refused', { url: url.slice(0, 300), reason: refusal }, 'rule');
       return refusal === null;
     };
+    // Remembered sign-ins come back only for websites this person may sign
+    // in to under THIS rule: an admin who took a site off the login list
+    // ended its remembered sign-ins with it.
+    const loginHosts = (host: string) => mayLogin(host, input.rule, !!this.db.prepare('SELECT 1 FROM person_login_sites WHERE caller = ? AND person = ? AND host = ?').get(input.caller, person, host));
+    let storageState: string | undefined;
+    const loaded = new Set<string>();
+    if (input.storageState) {
+      const cookies = cookiesOf(input.storageState).filter((c) => {
+        const d = c.domain.replace(/^\./, '').toLowerCase();
+        if (!loginHosts(d)) return false;
+        loaded.add(d);
+        return true;
+      });
+      if (cookies.length > 0) storageState = JSON.stringify({ cookies });
+    }
     try {
-      this.live.set(id, { tab: await this.opts.engine.open({ allow }), wait: null });
+      this.live.set(id, { tab: await this.opts.engine.open({ allow, storageState }), wait: null, signedIn: new Set(), remembered: [] });
     } catch (err) {
       this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
       throw new DomainError(503, 'The browser did not start');
     }
     this.event(id, 'opened', { ref: input.ref, company_data: input.companyData }, input.caller);
+    if (loaded.size > 0) this.event(id, 'sign_ins_loaded', { hosts: [...loaded].sort() }, input.caller);
     return this.viewOf(this.row(id));
   }
 
@@ -458,6 +516,7 @@ export class Sessions {
         this.db.prepare('INSERT OR IGNORE INTO person_login_sites (caller, person, host, confirmed_at) VALUES (?, ?, ?, ?)').run(row.caller, row.person, host, iso(this.now()));
         this.event(id, 'login_site_confirmed', { host }, row.person);
       }
+      if (host) live.signedIn.add(host);
     }
     if (this.state(id) === 'taken_over') return this.viewOf(row);
     this.event(id, 'taken_over', null, row.person);
@@ -473,14 +532,55 @@ export class Sessions {
   }
 
   /** The person hands the browser back: the agent goes on from the page as it is now. */
-  async giveBack(id: number, person: string): Promise<SessionView> {
+  async giveBack(id: number, person: string, remember = false): Promise<SessionView> {
     const row = this.personRow(id, person);
     const live = this.tab(id);
     if (this.state(id) !== 'taken_over') throw new DomainError(409, 'The browser is not taken over');
+    if (remember) await this.remember(row, live);
     this.event(id, 'given_back', null, row.person);
     const wait = this.take(live);
     if (wait) this.resolve(id, wait, await this.after(row, live, 'The person operated the browser and gave it back.'));
     return this.viewOf(row);
+  }
+
+  /**
+   * "Remember this sign-in for later runs": the cookies of the websites the
+   * person signed in to during this session — and the page they hand back,
+   * if they may sign in there — never a password. Only what the browser
+   * would send to those hosts, so one sign-in cannot carry another site's.
+   */
+  private async remember(row: SessionRow, live: Live): Promise<void> {
+    const rule = this.ruleOf(row);
+    const here = hostOf((await live.tab.state()).url);
+    const hosts = new Set(live.signedIn);
+    if (here && mayLogin(here, rule, this.confirmedSite(row, here))) hosts.add(here);
+    if (hosts.size === 0) throw new DomainError(409, 'Nothing to remember: you did not sign in on a website of the login list');
+    const cookies = cookiesOf(await live.tab.storageState());
+    const limit = this.now() + REMEMBER_DAYS * 86_400_000;
+    const kept: string[] = [];
+    for (const host of [...hosts].sort()) {
+      const own = cookies.filter((c) => cookieFor(c, host));
+      if (own.length === 0) continue;
+      // Sooner when the website itself lets the sign-in lapse sooner.
+      const lasting = own.filter((c) => typeof c.expires === 'number' && c.expires > 0).map((c) => c.expires! * 1000);
+      const ends = lasting.length === own.length ? Math.min(limit, Math.max(...lasting)) : limit;
+      live.remembered = live.remembered.filter((r) => r.host !== host);
+      live.remembered.push({ host, state: JSON.stringify({ cookies: own }), expires_at: iso(ends) });
+      kept.push(host);
+    }
+    if (kept.length === 0) throw new DomainError(409, 'Nothing to remember: the website set no sign-in cookies');
+    this.event(row.id, 'sign_in_remembered', { hosts: kept }, row.person);
+  }
+
+  /** The caller collects the sign-ins its person asked to remember — once. */
+  takeRemembered(id: number, caller: string): RememberedSignIn[] {
+    const row = this.row(id);
+    if (row.caller !== caller) throw new DomainError(404, 'Session not found');
+    const live = this.live.get(id);
+    if (!live) return [];
+    const out = live.remembered;
+    live.remembered = [];
+    return out;
   }
 
   /** Yes or no to a send, download or payment. A yes carries it out, once. */

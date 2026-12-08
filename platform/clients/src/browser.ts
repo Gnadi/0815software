@@ -32,8 +32,9 @@ export class BrowserClient extends BaseClient {
     return this.apiPost(`/api/sessions/${enc(id)}/input`, { person, event });
   }
 
-  giveBack(id: number, person: string): Promise<{ session: BrowserSessionView }> {
-    return this.apiPost(`/api/sessions/${enc(id)}/give-back`, { person });
+  /** `remember`: keep this sign-in for later runs of the same agent (at most 30 days; the cookies, never the password). */
+  giveBack(id: number, person: string, remember = false): Promise<{ session: BrowserSessionView }> {
+    return this.apiPost(`/api/sessions/${enc(id)}/give-back`, { person, remember });
   }
 
   /** Yes or no to a send, download or payment the agent asked for. */

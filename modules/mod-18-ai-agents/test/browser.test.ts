@@ -40,6 +40,7 @@ const engine = fakeEngine({
   'https://portal.example.at/login': {
     text: 'Anmeldung [ref=p1]',
     password: true,
+    cookie: 'sid=evas-sitzung',
     elements: { p1: { label: 'Passwort', secret: 'password' }, signin: { goes: 'https://portal.example.at/konto' } },
   },
   'https://portal.example.at/konto': { text: 'Kontostand: 1.234,00 €' },
@@ -142,7 +143,8 @@ describe('the visible browser', () => {
     await request(app).post(`/api/screens/${screen!.id}/takeover`).set('Cookie', eva).send({}).expect(200);
     await request(app).post(`/api/screens/${screen!.id}/input`).set('Cookie', eva).send({ event: { type: 'text', text: 'evas-passwort' } }).expect(204);
     await request(app).post(`/api/screens/${screen!.id}/input`).set('Cookie', eva).send({ event: { type: 'key', key: 'Enter' } }).expect(204);
-    await request(app).post(`/api/screens/${screen!.id}/give-back`).set('Cookie', eva).send({}).expect(200);
+    // …and asks to be remembered for this agent's next runs.
+    await request(app).post(`/api/screens/${screen!.id}/give-back`).set('Cookie', eva).send({ remember: true }).expect(200);
     await drained;
 
     const detail = (await request(app).get(`/api/runs/${run}`).set('Cookie', eva).expect(200)).body.run;
@@ -155,6 +157,31 @@ describe('the visible browser', () => {
     // The run is over: so is its browser.
     expect(after.state).toBe('closed');
     expect(engine.log).toContain('closed');
+
+    // Remembered: Eva sees which agent is signed in where — never the cookie — and Max sees nothing.
+    const mine = (await request(app).get('/api/sign-ins').set('Cookie', eva).expect(200)).body;
+    expect(mine.sign_ins).toEqual([expect.objectContaining({ agent_title: 'Kontostand', host: 'portal.example.at' })]);
+    expect(JSON.stringify(mine)).not.toContain('evas-sitzung');
+    expect((await request(app).get('/api/sign-ins').set('Cookie', max).expect(200)).body.sign_ins).toEqual([]);
+
+    // The agent's next run starts signed in.
+    const opened = engine.opened.length;
+    const second = (await request(app).post(`/api/executions/${used.body.execution.id}/run`).set('Cookie', eva).send({}).expect(202)).body.run.id;
+    const again = runner.drain();
+    let next: { id: number; state: string; run_id: number } | undefined;
+    for (let i = 0; i < 100 && next?.state !== 'needs_person'; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      next = (await request(app).get('/api/screens').set('Cookie', eva).expect(200)).body.screens.find((x: { run_id: number }) => x.run_id === second);
+    }
+    expect(engine.opened.length).toBe(opened + 1);
+    expect(engine.opened.at(-1)!.storageState).toContain('evas-sitzung');
+    await request(app).post(`/api/screens/${next!.id}/stop`).set('Cookie', eva).send({}).expect(200);
+    await again;
+
+    // Max cannot delete it; Eva can.
+    expect((await request(app).delete(`/api/sign-ins/${mine.sign_ins[0].id}`).set('Cookie', max)).status).toBe(404);
+    await request(app).delete(`/api/sign-ins/${mine.sign_ins[0].id}`).set('Cookie', eva).expect(204);
+    expect((await request(app).get('/api/sign-ins').set('Cookie', eva).expect(200)).body.sign_ins).toEqual([]);
   });
 
   it('says why when there is no browser service', async () => {
