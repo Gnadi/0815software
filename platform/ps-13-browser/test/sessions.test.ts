@@ -331,3 +331,21 @@ describe('when the browser fails after the person answered', () => {
     expect((await view(id)).state).toBe('working');
   });
 });
+
+describe('keeping the history', () => {
+  it('forgets an ended session after 90 days, never an open one', async () => {
+    const ended = await open();
+    await act(ended, 'open', { url: 'https://shop.example/' });
+    await request(app).delete(`/api/sessions/${ended}`).set(AGENT).expect(200);
+    clock += 89 * 86_400_000;
+    const still = await open({ ref: 'run:2' });
+    expect(sessions.prune()).toBe(0);
+    clock += 2 * 86_400_000;
+    expect(sessions.prune()).toBe(1);
+    expect((await request(app).get(`/api/sessions/${ended}/view`).query({ person: PERSON }).set(VIEW)).status).toBe(404);
+    // Open past its retention would be odd, but it is the person's live browser.
+    clock += 100 * 86_400_000;
+    expect(sessions.prune()).toBe(0);
+    expect((await view(still)).state).not.toBe(undefined);
+  });
+});

@@ -25,6 +25,8 @@ export interface AppOptions {
   /** BROWSER_MAX_SESSIONS / BROWSER_MAX_MINUTES. */
   maxSessions?: number;
   maxMinutes?: number;
+  /** BROWSER_RETENTION_DAYS. */
+  retentionDays?: number;
   /** Handed back so index.ts can sweep expired sessions. */
   onSessions?: (sessions: Sessions) => void;
 }
@@ -81,7 +83,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
-  const sessions = new Sessions({ db, engine: opts.engine, maxSessions: opts.maxSessions ?? 2, maxMinutes: opts.maxMinutes ?? 60, now });
+  const sessions = new Sessions({ db, engine: opts.engine, maxSessions: opts.maxSessions ?? 2, maxMinutes: opts.maxMinutes ?? 60, retentionDays: opts.retentionDays, now });
   opts.onSessions?.(sessions);
   gauges.push({ name: 'ps13_open_sessions', help: 'Browser sessions open now', value: () => sessions.openCount });
   // The ceiling beside the count, so an alert can say "every browser busy"

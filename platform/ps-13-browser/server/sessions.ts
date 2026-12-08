@@ -35,6 +35,8 @@ export interface SessionsOptions {
   engine: Engine;
   maxSessions: number;
   maxMinutes: number;
+  /** BROWSER_RETENTION_DAYS: how long an ended session's history is kept (default 90, as MOD-18 keeps runs). */
+  retentionDays?: number;
   now?: () => number;
 }
 
@@ -691,6 +693,23 @@ export class Sessions {
       }
     }
     return closed;
+  }
+
+  /**
+   * The history of ended sessions after the retention period: the addresses
+   * a person's agent visited are personal data, and kept no longer than the
+   * run they belonged to. A session still open is never touched.
+   */
+  prune(): number {
+    const days = this.opts.retentionDays ?? 90;
+    const before = iso(this.now() - days * 86_400_000);
+    const old = (this.db.prepare('SELECT id FROM sessions WHERE created_at < ?').all(before) as { id: number }[]).filter((r) => !this.live.has(r.id));
+    const del = this.db.prepare('DELETE FROM sessions WHERE id = ?');
+    this.db.transaction(() => {
+      for (const r of old) del.run(r.id);
+    })();
+    for (const r of old) this.done.delete(r.id);
+    return old.length;
   }
 
   get openCount(): number {

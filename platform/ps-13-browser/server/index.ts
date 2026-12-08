@@ -22,11 +22,22 @@ const app = createApp({
   engine: chromiumEngine({ executablePath: config.chromiumPath }),
   maxSessions: config.maxSessions,
   maxMinutes: config.maxMinutes,
+  retentionDays: config.retentionDays,
   onSessions: (s) => (sessions = s),
 });
 
 // A browser left open past its time costs memory the rest of the stack needs.
 setInterval(() => void sessions?.sweep().catch((err) => console.error('[ps-13] sweep failed', err)), 30_000).unref();
+// Old history goes once an hour (and at start): it need not be to the minute.
+const prune = () => {
+  try {
+    sessions?.prune();
+  } catch (err) {
+    console.error('[ps-13] prune failed', err);
+  }
+};
+prune();
+setInterval(prune, 3_600_000).unref();
 
 app.listen(config.port, () => {
   console.log(`[ps-13] browser API on http://localhost:${config.port} (${config.maxSessions} browsers, ${config.maxMinutes} min each)`);

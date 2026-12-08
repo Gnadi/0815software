@@ -60,7 +60,10 @@ and what the approved rule says. Notifying the person is the caller's job.
 6. **History is append-only, the state derived.** `sessions` never
    changes; `session_events` is only inserted into; the state is the newest
    state-bearing event. A restart ends every open session and says so.
-   *Pinned by* “closes what a restart left open”.
+   *Pinned by* “closes what a restart left open”. After
+   `BROWSER_RETENTION_DAYS` (default 90) an ended session goes with its
+   history — the one deletion, and never of an open session. *Pinned by*
+   “forgets an ended session after 90 days”.
 7. **A page's own requests stay outside.** Images, scripts and XHR a page
    makes may come from any public address, never from an internal one — the
    browser shares a network with the stack's services. *Pinned by*

@@ -9,6 +9,8 @@ export interface ServerConfig {
   maxSessions: number;
   /** BROWSER_MAX_MINUTES: the longest a session lives (default 60). */
   maxMinutes: number;
+  /** BROWSER_RETENTION_DAYS: how long an ended session's history is kept (default 90). */
+  retentionDays: number;
   /** CHROMIUM_PATH: the browser binary; unset, the one Playwright installed. */
   chromiumPath?: string;
 }
@@ -62,6 +64,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     },
     maxSessions: numberFromEnv('BROWSER_MAX_SESSIONS', env.BROWSER_MAX_SESSIONS, 2, 1, 20),
     maxMinutes: numberFromEnv('BROWSER_MAX_MINUTES', env.BROWSER_MAX_MINUTES, 60, 5, 480),
+    retentionDays: numberFromEnv('BROWSER_RETENTION_DAYS', env.BROWSER_RETENTION_DAYS, 90, 1, 3650),
     chromiumPath: env.CHROMIUM_PATH || undefined,
   };
 }
