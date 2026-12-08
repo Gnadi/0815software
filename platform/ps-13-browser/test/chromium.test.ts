@@ -1,0 +1,96 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { chromiumAvailable, chromiumEngine } from '../server/chromium.js';
+import type { Tab } from '../server/engine.js';
+
+/**
+ * The real engine against a local website: the guard holds for typed
+ * addresses, links and redirects; what an element is gets read before
+ * anything is done to it; a sign-in page shows as one; the person's input
+ * reaches the page. Skipped where no Chromium is installed.
+ */
+
+const PAGES: Record<string, string> = {
+  '/': `<h1>Shop</h1>
+    <a href="/login">Anmelden</a> <a href="/away">Weg</a> <a href="/list.pdf">Preisliste</a>
+    <form action="/found"><input name="q" aria-label="Suche"><button>Suchen</button></form>
+    <button id="buy">Jetzt kaufen</button>`,
+  '/login': `<form action="/in"><input name="user" aria-label="Benutzer"><input type="password" name="pw" aria-label="Passwort"><button>Anmelden</button></form>`,
+  '/found': '<p>Ergebnisse</p>',
+  '/in': '<p>Willkommen</p>',
+};
+
+let server: http.Server;
+let base: string;
+const blocked: string[] = [];
+
+beforeAll(async () => {
+  server = http.createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0]!;
+    if (path === '/away') {
+      res.writeHead(302, { Location: 'http://blocked.invalid/' }).end();
+      return;
+    }
+    res.writeHead(PAGES[path] ? 200 : 404, { 'Content-Type': 'text/html; charset=utf-8' }).end(PAGES[path] ?? 'nope');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => server?.close());
+
+const refOf = (snapshot: string, text: string) => {
+  const line = snapshot.split('\n').find((l) => l.includes(text) && l.includes('[ref='));
+  const m = line && /\[ref=([^\]]+)\]/.exec(line);
+  if (!m) throw new Error(`no element "${text}" in:\n${snapshot}`);
+  return m[1]!;
+};
+
+describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
+  it('guards every document, reads elements and pages, and takes a person’s input', { timeout: 90_000 }, async () => {
+    const allow = (url: string) => {
+      const ok = url === 'about:blank' || url.startsWith(base);
+      if (!ok) blocked.push(url);
+      return ok;
+    };
+    const tab: Tab = await chromiumEngine().open({ allow });
+    try {
+      // Typed: refused by the browser itself.
+      await expect(tab.navigate('http://blocked.invalid/')).rejects.toThrow();
+      expect(blocked).toContain('http://blocked.invalid/');
+
+      await tab.navigate(`${base}/`);
+      const snap = await tab.snapshot();
+      expect(snap).toMatch(/Shop/);
+      expect(await tab.state()).toMatchObject({ url: `${base}/`, status: 200, password: false });
+
+      expect(await tab.inspect(refOf(snap, 'Jetzt kaufen'))).toMatchObject({ pays: true });
+      expect(await tab.inspect(refOf(snap, 'Suchen'))).toMatchObject({ submits: true });
+      expect(await tab.inspect(refOf(snap, 'Preisliste'))).toMatchObject({ download: true });
+
+      // A redirect off the rule: stopped at the hop, not only at the start.
+      blocked.length = 0;
+      await tab.click(refOf(snap, 'Weg')).catch(() => undefined);
+      expect(blocked).toContain('http://blocked.invalid/');
+      expect((await tab.state()).url).not.toMatch(/blocked/);
+
+      await tab.navigate(`${base}/login`);
+      const login = await tab.snapshot();
+      expect(await tab.state()).toMatchObject({ password: true });
+      expect((await tab.inspect(refOf(login, 'Passwort'))).secret).toBe('password');
+
+      // The person signs in: their keys reach the page, the agent's tool is not involved.
+      const frame = await tab.frame();
+      expect(frame?.subarray(0, 2)).toEqual(Buffer.from([0xff, 0xd8]));
+      await tab.type(refOf(login, 'Benutzer'), 'ada', false);
+      await tab.input({ type: 'key', key: 'Tab' });
+      await tab.input({ type: 'text', text: 'geheim' });
+      await tab.input({ type: 'key', key: 'Enter' });
+      await new Promise((r) => setTimeout(r, 1000));
+      expect((await tab.state()).url).toBe(`${base}/in?user=ada&pw=geheim`);
+      expect(JSON.parse(await tab.storageState())).toHaveProperty('cookies');
+    } finally {
+      await tab.close();
+    }
+  });
+});

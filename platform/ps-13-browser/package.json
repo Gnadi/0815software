@@ -1,7 +1,7 @@
 {
   "name": "@0815software/ps-13-browser",
   "version": "0.1.0",
-  "description": "PS-13 Browser \u2014 a visible, fenced browser for AI agents: only approved websites, no passwords in the agent's hands, sign-in and every send/pay/download by the run's person.",
+  "description": "PS-13 Browser — a visible, fenced browser for AI agents: only approved websites, no passwords in the agent's hands, sign-in and every send/pay/download by the run's person.",
   "license": "MIT",
   "type": "module",
   "private": true,
@@ -14,6 +14,7 @@
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
+    "@playwright/mcp": "0.0.86",
     "better-sqlite3": "^13.2.0",
     "express": "^5.3.0"
   },

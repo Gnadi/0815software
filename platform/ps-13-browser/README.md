@@ -82,6 +82,30 @@ Errors: `{ error, details? }`; 422 validation (and what the browser could not
 do, so the model can try again), 403 refused by the rule, 404 not found or
 someone else's, 409 state conflict, 429 all browsers busy.
 
+## Dependencies
+
+One runtime dependency beyond `express` and `better-sqlite3`, written down
+as CLAUDE.md rule 6 asks: **`@playwright/mcp`** (pinned exactly), the
+browser engine the plan chose (AI-AGENTS-BROWSER § 6: open source, runs in
+the stack, no browser vendor sees the pages). It reads pages as text with
+element references and carries out clicks and typing. Writing that from
+scratch — accessible-name snapshots, stable references, actionability waits —
+would be a browser automation library of our own. The service calls only
+`browser_navigate`, `browser_snapshot`, `browser_evaluate` (its own fixed
+functions), `browser_click`, `browser_type`, `browser_select_option` and
+`browser_navigate_back`.
+
+What must not depend on that tool runs over the service's own DevTools
+connection (`server/cdp.ts`, Node's built-in WebSocket): the navigation
+guard — Fetch pauses every document in every tab and frame, redirects
+included, until the rule says yes — the live picture and the person's input.
+
+The Chromium binary comes from the image (`CHROMIUM_PATH`, or the one
+Playwright installed). Running as root, Chromium has no sandbox of its own and
+the container is the only fence: run the service as a user.
+`test/chromium.test.ts` drives the real browser against a local website and
+is skipped where none is installed.
+
 ## Data
 
 `sessions` (ref, caller, person, the pinned rule, company data, times),
