@@ -3,6 +3,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
+import { watchProposals } from './proposals.js';
 
 /**
  * What waits for one person here (docs/NOTIFICATIONS-PLAN.md): their runs
@@ -30,7 +31,16 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
         WHERE e.person = ? AND a.version > e.version AND a.withdrawn_at IS NULL`,
     )
     .all(person) as { id: number; version: number; title: string; updated_at: string }[];
+  const waiting = db
+    .prepare(
+      `SELECT p.id, p.title, p.created_at, json_extract(a.definition, '$.title') AS agent
+         FROM proposals p JOIN runs r ON r.id = p.run_id JOIN agents a ON a.id = r.agent_id
+        WHERE p.person = ? AND (SELECT type FROM proposal_events e WHERE e.proposal_id = p.id ORDER BY e.id DESC LIMIT 1) = 'proposed'
+        ORDER BY p.id DESC`,
+    )
+    .all(person) as { id: number; title: string; created_at: string; agent: string }[];
   const items: InboxItem[] = [
+    ...waiting.map((p) => ({ id: `proposal-${p.id}`, kind: 'proposal', title: `Vorschlag wartet: ${p.title}`, detail: p.agent, at: p.created_at, href: `/proposals/${p.id}`, tone: 'warn' as const })),
     ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Lauf fehlgeschlagen: ${r.title}`, detail: r.reason, at: r.created_at, href: `/runs/${r.id}`, tone: 'bad' as const })),
     ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `Neue Fassung verfügbar: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/', tone: 'warn' as const })),
   ];
@@ -44,6 +54,7 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
  * watching it.
  */
 export function watchModule(db: Database.Database, people: People): void {
+  watchProposals(db, people);
   consume<{ id: number; run_id: number; type: string; reason: string | null }>(db, 'run_events', 'run_events', (e) => {
     if (e.type !== 'failed' && e.type !== 'succeeded') return;
     const run = db

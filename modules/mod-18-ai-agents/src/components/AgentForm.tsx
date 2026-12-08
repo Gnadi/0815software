@@ -153,6 +153,8 @@ export function AgentForm({
                         onChange={(e) => setTools((t) => (e.target.checked ? [...t, a.name] : t.filter((x) => x !== a.name)))}
                       />
                       <span>{a.title}</span>
+                      {/* Never done by the agent itself: it becomes a proposal its person approves. */}
+                      {a.access === 'write' && <span className="badge badge--run-queued mono" title="Der Agent schlägt es nur vor; ausgeführt wird es erst nach Ihrer Freigabe.">schlägt vor</span>}
                     </label>
                   ))}
               </fieldset>

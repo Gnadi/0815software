@@ -13,6 +13,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { createExternal } from '../server/external.js';
+import { collectInbox } from '../server/inbox-rules.js';
 import { createRunner } from '../server/runs.js';
 import type { ModelGateway } from '../server/ai.js';
 
@@ -31,12 +32,18 @@ const graphSeen: string[] = [];
 
 const reply = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body), headers: { get: (n: string) => (n === 'content-type' ? 'application/json' : null) } });
 const braveSeen: string[] = [];
+const drafts: Record<string, unknown>[] = [];
+const toolsSeen: NonNullable<ModelChatInput['tools']>[] = [];
 const microsoft: FetchLike = async (url, init) => {
   if (url.startsWith('https://api.search.brave.com/')) {
     braveSeen.push(new URL(url).searchParams.get('q') ?? '');
     return reply(200, { web: { results: [{ title: 'Förderung', url: 'https://foerder.example/digital', description: 'Bis zu 50 %' }] } });
   }
   if (url.endsWith('/oauth2/v2.0/token')) return reply(200, { access_token: 'ms-token', refresh_token: 'ms-refresh', expires_in: 3600 });
+  if (url === 'https://graph.microsoft.com/v1.0/me/messages' && init.method === 'POST') {
+    drafts.push(JSON.parse(init.body ?? '{}') as Record<string, unknown>);
+    return reply(201, { id: `draft-${drafts.length}`, webLink: 'https://outlook.office.com/draft' });
+  }
   if (url.startsWith('https://graph.microsoft.com/v1.0/me/messages')) {
     graphSeen.push(init.headers.authorization ?? '');
     return reply(200, { value: [{ id: 'm1', subject: 'Angebot Müller', from: { emailAddress: { name: 'Eva', address: 'eva@kunde.example' } }, receivedDateTime: '2026-12-06T09:00:00Z', bodyPreview: '…' }] });
@@ -79,6 +86,7 @@ function stack() {
       return [{ id: 7, label: 'Firmenmodell', personal_data: true, supports_tools: true, demo: false }];
     },
     async chat(input: ModelChatInput): Promise<ModelChatResult> {
+      toolsSeen.push(input.tools ?? []);
       const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
       const last = input.messages[input.messages.length - 1]!;
       // The web search when it is offered, else the first action.
@@ -92,6 +100,7 @@ function stack() {
   const sessions = openSessions(db, auth);
   return {
     app,
+    db,
     integration,
     drain: () => runner.drain(),
     as: (who: string, level: 'view' | 'edit' | 'manage') => `${COOKIE_NAME}=${sessions.create(who, level)}`,
@@ -141,8 +150,8 @@ describe('connectors outside the stack', () => {
 
     expect(await signIn(s, id, ben)).toBe(`${ORIGIN}/?connector=${id}&connected=1`);
     const actions = (await request(s.app).get('/api/actions').set('Cookie', ben).expect(200)).body.actions as { name: string }[];
-    // Writing actions wait for proposals: not offered to an agent yet.
-    expect(actions.map((a) => a.name)).toEqual(['m365.mail_search']);
+    // A writing action is offered too — as one a run only proposes.
+    expect(actions.map((a: { name: string; access?: string }) => `${a.name}:${a.access}`)).toEqual(['m365.mail_draft:write', 'm365.mail_search:read']);
 
     const created = await request(s.app).post('/api/agents').set('Cookie', ben).send(agent(['m365.mail_search'])).expect(201);
     const run = await request(s.app).post(`/api/executions/${created.body.execution.id}/run`).set('Cookie', ben).send({}).expect(202);
@@ -169,6 +178,82 @@ describe('connectors outside the stack', () => {
     // Withdrawn: the next run fails that action with the reason, at once.
     await request(s.app).post(`/api/connectors/${id}/withdraw`).set('Cookie', admin).send({ reason: 'Test' }).expect(200);
     expect((await request(s.app).get('/api/actions').set('Cookie', ben).expect(200)).body.actions).toEqual([]);
+  });
+
+  it('turns a writing action into a proposal its person approves, edits or rejects — nothing is sent before', async () => {
+    const s = stack();
+    const admin = s.as('anna@acme.test', 'manage');
+    const fritz = s.as('fritz@acme.test', 'edit');
+    const id = (await request(s.app).post('/api/connectors').set('Cookie', admin).send({ name: 'M365 d', kind: 'm365_graph' }).expect(201)).body.connector.id as number;
+    await request(s.app).put(`/api/connectors/${id}/settings`).set('Cookie', admin).send({ tenant: 'acme.onmicrosoft.com', client_id: 'app-1' }).expect(200);
+    await request(s.app).post(`/api/connectors/${id}/discover`).set('Cookie', admin).send({}).expect(200);
+    await request(s.app).post(`/api/connectors/${id}/approve`).set('Cookie', admin).send({ actions: [{ name: 'mail_search' }, { name: 'mail_draft' }] }).expect(200);
+    await signIn(s, id, fritz);
+
+    const created = await request(s.app).post('/api/agents').set('Cookie', fritz).send(agent(['m365.mail_draft'])).expect(201);
+    const run = await request(s.app).post(`/api/executions/${created.body.execution.id}/run`).set('Cookie', fritz).send({}).expect(202);
+    const before = drafts.length;
+    await s.drain();
+    const detail = (await request(s.app).get(`/api/runs/${run.body.run.id}`).set('Cookie', fritz).expect(200)).body.run;
+    expect(detail.status).toBe('succeeded');
+    // The model was told it is a proposal, and what came back says so.
+    expect(detail.steps[0].input).toMatch(/Actions marked PROPOSAL change something and are NOT carried out/);
+    expect(toolsSeen.at(-1)?.find((t) => t.name === 'm365__mail_draft')?.description).toMatch(/^PROPOSAL — not carried out until fritz@acme\.test approves it/);
+    expect(detail.steps.find((x: { kind: string }) => x.kind === 'tool').output).toMatch(/waiting_for_approval/);
+    expect(drafts.length).toBe(before);
+
+    const listed = (await request(s.app).get('/api/proposals?status=proposed').set('Cookie', fritz).expect(200)).body;
+    expect(listed.total).toBe(1);
+    const proposal = listed.proposals[0];
+    expect(proposal).toMatchObject({ action: 'm365.mail_draft', title: 'Mailentwurf anlegen', status: 'proposed', arguments: { query: 'Angebot' }, agent_title: 'Post' });
+    // It waits in the person's inbox.
+    const inbox = collectInbox(s.db, 'fritz@acme.test', 'edit');
+    expect(inbox.items.map((i: { id: string }) => i.id)).toContain(`proposal-${proposal.id}`);
+
+    // Someone else's proposal does not exist for them; approving needs edit.
+    expect((await request(s.app).get(`/api/proposals/${proposal.id}`).set('Cookie', admin)).status).toBe(404);
+    expect((await request(s.app).post(`/api/proposals/${proposal.id}/approve`).set('Cookie', admin).send({})).status).toBe(404);
+    expect((await request(s.app).post(`/api/proposals/${proposal.id}/approve`).set('Cookie', s.as('fritz@acme.test', 'view')).send({})).status).toBe(403);
+
+    // As proposed it does not fit the action: PS-05 checks, it fails, nothing is sent.
+    const failed = (await request(s.app).post(`/api/proposals/${proposal.id}/approve`).set('Cookie', fritz).send({}).expect(200)).body.proposal;
+    expect(failed.status).toBe('failed');
+    expect(failed.reason).toMatch(/to is required/);
+    expect(drafts.length).toBe(before);
+
+    // Corrected by the person, approved again: carried out once, with their account.
+    const fixed = { to: ['eva@kunde.example'], subject: 'Ihr Angebot', body: 'Guten Tag, anbei …' };
+    const done = (await request(s.app).post(`/api/proposals/${proposal.id}/approve`).set('Cookie', fritz).send({ arguments: fixed }).expect(200)).body.proposal;
+    expect(done.status).toBe('executed');
+    expect(done.events.map((e: { type: string; actor: string }) => `${e.type}:${e.actor}`)).toEqual([
+      'proposed:runner',
+      'approved:fritz@acme.test',
+      'failed:fritz@acme.test',
+      'approved:fritz@acme.test',
+      'executed:fritz@acme.test',
+    ]);
+    expect(drafts.at(-1)).toMatchObject({ subject: 'Ihr Angebot', toRecipients: [{ emailAddress: { address: 'eva@kunde.example' } }] });
+    expect((await request(s.app).post(`/api/proposals/${proposal.id}/approve`).set('Cookie', fritz).send({})).status).toBe(409);
+    const calls = await s.integration.listGatewayCalls({ run_id: `mod-18:proposal-${proposal.id}` });
+    expect(calls.calls.map((c) => `${c.action}:${c.ok}`)).toEqual(['mail_draft:true', 'mail_draft:false']);
+
+    // A second run: rejected, never sent; rejecting is open to view.
+    const second = await request(s.app).post(`/api/executions/${created.body.execution.id}/run`).set('Cookie', fritz).send({}).expect(202);
+    await s.drain();
+    const next = (await request(s.app).get(`/api/proposals?run_id=${second.body.run.id}`).set('Cookie', fritz).expect(200)).body.proposals[0];
+    const rejected = (await request(s.app).post(`/api/proposals/${next.id}/reject`).set('Cookie', s.as('fritz@acme.test', 'view')).send({ reason: 'nicht nötig' }).expect(200)).body.proposal;
+    expect(rejected).toMatchObject({ status: 'rejected', reason: 'nicht nötig' });
+    expect((await request(s.app).post(`/api/proposals/${next.id}/approve`).set('Cookie', fritz).send({ arguments: fixed })).status).toBe(409);
+  });
+
+  it('PS-05 refuses a writing action that was not approved by its person', async () => {
+    const s = stack();
+    const catalogue = await s.integration.gatewayCatalogue('fritz@acme.test');
+    const draft = catalogue.actions.find((a) => a.action === 'm365.mail_draft' && a.ready)!;
+    const args = { to: ['x@y.example'], subject: 's', body: 'b' };
+    for (const approved_by of [undefined, 'anna@acme.test']) {
+      await expect(s.integration.callAction({ connector_id: draft.connector_id, action: 'mail_draft', arguments: args, person: 'fritz@acme.test', approved_by })).rejects.toMatchObject({ status: 409 });
+    }
   });
 
   it('lets a person remove their own account, and only manage someone else’s', async () => {

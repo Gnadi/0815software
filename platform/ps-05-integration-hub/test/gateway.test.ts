@@ -208,7 +208,7 @@ describe('connector gateway — a remote MCP server', () => {
     expect(db.prepare('SELECT COUNT(*) AS n FROM gateway_accounts').get()).toEqual({ n: 0 });
   });
 
-  it('approves a pinned version, sends only the approved text, and calls it — never a write', async () => {
+  it('approves a pinned version, sends only the approved text, and calls it — a write only once its person approved it', async () => {
     const id = await setUpReference();
     await connectPerson(id, 'admin@firma.example');
     const offered = await request(app).post(`/api/gateway/connectors/${id}/discover`).set(machine).send({ actor: 'admin@firma.example' });
@@ -239,7 +239,10 @@ describe('connector gateway — a remote MCP server', () => {
     expect((await request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'list_orders', arguments: { nope: 1 }, person: 'admin@firma.example' })).status).toBe(422);
     const write = await request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'cancel_order', arguments: { id: '1' }, person: 'admin@firma.example' });
     expect(write.status).toBe(409);
-    expect(write.body.error).toMatch(/proposals/);
+    expect(write.body.error).toMatch(/approved/);
+    // Approved by someone else is no approval: it is the person's own account that writes.
+    const forOther = await request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'cancel_order', arguments: { id: '1' }, person: 'admin@firma.example', approved_by: 'ben@firma.example' });
+    expect(forOther.status).toBe(409);
 
     const calls = await request(app).get('/api/gateway/calls').query({ run_id: 'run-7' }).set(machine);
     expect(calls.body.calls).toHaveLength(1);

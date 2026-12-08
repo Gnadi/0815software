@@ -15,9 +15,15 @@ pro Person und Firmenzugang, Tageslimit, Aufrufprotokoll) und Microsoft 365
 über **Graph** (Aktionspaket) und **Work IQ** (Vorlage) mit gleichen
 Aktionsnamen; MOD-18 bietet freigegebene Aktionen in Formular und Läufen an
 und hat den Bildschirm „Konnektoren“ (anfragen: alle; einrichten, freigeben,
-zurückziehen: nur `manage`). Offen für Phase 2: der Test gegen einen echten
-M365-Tenant (bisher nur nachgestellte Antworten, s. § 13) und die
-Lese-Werkzeuge der übrigen Module. Grundlage ist die Recherche
+zurückziehen: nur `manage`), dazu die Lese-Werkzeuge der übrigen Module.
+Offen für Phase 2 ist nur der Test gegen einen echten M365-Tenant (bisher
+nachgestellte Antworten, s. § 13). Von Phase 3 stehen der Konnektor
+**„Web“** (`web_search`, `web_read` ohne Browser, Website-Regel,
+Firmendaten-Regel) und die **Vorschläge**: eine Schreibaktion im Lauf wird
+ein Vorschlag, den nur die Person des Laufs (mit `edit`) prüft, ändert und
+freigibt; erst dann führt PS-05 ihn mit ihrem Konto aus. Schreibende
+Werkzeuge der 0815-Module folgen mit M3 des MCP-Plans; offen in Phase 3
+sind Ereignis-Auslöser (PS-02) und Push/Badge. Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
 der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut

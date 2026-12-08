@@ -109,8 +109,10 @@ Enforced here, on every call, not only in the module:
   changes an approved action locks it too.
 - **Classification only gets stricter**: a tool the server does not mark
   `readOnlyHint` is offered as `write` and counts as `read` only with an
-  explicit `reviewed_read`. **Writing actions are refused** until proposals
-  exist (phase 3): no run writes straight to a third-party system.
+  explicit `reviewed_read`. **A writing action runs only once approved by
+  its person**: the call must carry `approved_by` equal to `person` (MOD-18
+  sends it when the person approves a proposal), otherwise 409 — no run
+  writes straight to a third-party system.
 - **Sign-in per person** (OAuth 2.1, PKCE S256): Protected Resource Metadata
   (RFC 9728), the authorization server's metadata with its `issuer` checked,
   `resource` (RFC 8707), `iss` on the answer (RFC 9207). Client id: a
@@ -159,7 +161,7 @@ provider marks an approved connector `changed`; the key alone does not.
 | `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |
 | `GET /oauth/client.json` · `GET /oauth/callback` | Public: the client document; the sign-in's return, which redirects to `return_to` with `connected=1` or `error=…`. |
 | `GET /api/gateway/catalogue?person=` | The approved actions as `<prefix>.<name>` with the approved text and schema, and whether this person can use them now (`ready`, `reason`). |
-| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
+| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
 | `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
 
 All `/api/gateway` routes take an admin session or a machine token granted

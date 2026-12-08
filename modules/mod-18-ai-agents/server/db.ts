@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { proposalSchema } from './proposals.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -153,6 +154,7 @@ export function openDb(path: string): Database.Database {
     CREATE TRIGGER IF NOT EXISTS reports_unchanged BEFORE UPDATE OF title, content, run_id, agent_id, owner, created_at ON reports
       BEGIN SELECT RAISE(ABORT, 'a report never changes'); END;
   `);
+  proposalSchema(db);
 
   return db;
 }

@@ -44,6 +44,7 @@ import { demoGateway, type ModelGateway } from './ai.js';
 import type { Connectors } from './connectors.js';
 import { combineHosts, type External } from './external.js';
 import { mountConnectorAdmin, type ConnectorApi } from './connector-admin.js';
+import { mountProposals } from './proposals.js';
 import { MODULE_SLUGS } from './config.js';
 import { interviewTurn } from './interview.js';
 import { executionRow } from './agents.js';
@@ -314,6 +315,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
   // The stack's one address (server/stack.ts): its own OAuth check, screen routes behind the gate.
   mountConnectorAdmin(app, { api: connectorApi, auth, platform });
+  // What agents propose to change, decided by their person (server/proposals.ts).
+  const host = tools ?? connectors;
+  mountProposals(app, { db, auth, platform, executor: host?.execute ? { execute: host.execute.bind(host) } : null });
   mountStack(app, {
     modules: [],
     publicUrl: null,

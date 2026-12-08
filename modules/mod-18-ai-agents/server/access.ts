@@ -41,6 +41,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/reports/:id/share', access: 'view' },
   { method: 'POST', path: '/api/reports/:id/keep', access: 'view' },
   { method: 'DELETE', path: '/api/reports/:id', access: 'view' },
+  // Saying no to what one's own agent proposes is harmless; carrying it out
+  // (approve) changes something with one's own rights, so it needs `edit`.
+  { method: 'POST', path: '/api/proposals/:id/reject', access: 'view' },
   // `edit` (the default for writes): set up, change and publish one's own agents.
   // `manage`: take a published agent out of the catalogue.
   { method: 'POST', path: '/api/agents/:id/withdraw', access: 'manage' },

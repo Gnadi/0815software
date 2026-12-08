@@ -1,6 +1,6 @@
-import type { GatewayAction, GatewayCallResult, IntegrationClient, ToolSpec } from '@0815software/platform-clients';
+import { ServiceError, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
-import type { RunContext } from './runs.js';
+import type { OfferedTool, RunContext } from './runs.js';
 
 /**
  * Connectors outside the stack as an agent's actions (docs/AI-AGENTS-PLAN.md
@@ -21,8 +21,15 @@ export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callActio
 
 export interface External {
   catalogue(person: string): Promise<{ actions: (CatalogueEntry & { ready: boolean; reason: string | null })[]; problems: string[] }>;
-  tools(run: RunContext, names: readonly string[]): Promise<ToolSpec[]>;
+  tools(run: RunContext, names: readonly string[]): Promise<OfferedTool[]>;
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
+  execute(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
+}
+
+function describe(err: unknown): string {
+  const details = err instanceof ServiceError ? ((err.body as { details?: { field: string; message: string }[] } | undefined)?.details ?? []) : [];
+  const message = (err as Error).message;
+  return details.length > 0 ? `${message}: ${details.map((d) => d.message).join('; ')}` : message;
 }
 
 /** The connector a name resolves to for a person: one they can use, Graph before Work IQ, then the oldest. */
@@ -50,14 +57,14 @@ export function createExternal(api: GatewayApi): External {
       }
       return {
         actions: [...pick(actions).values()]
-          // Writing actions wait for proposals (phase 3): not offered to an agent yet.
-          .filter((a) => a.access === 'read')
+          // Writing ones too: a run turns them into proposals (server/proposals.ts).
           .map((a) => ({
             name: a.action,
             module: `connector:${a.connector_id}`,
             module_label: a.connector,
             title: a.title,
             description: a.description,
+            access: a.access,
             ready: a.ready,
             reason: a.reason,
           })),
@@ -74,15 +81,17 @@ export function createExternal(api: GatewayApi): External {
         // Left out: the runner tells the model, and the report says so.
         return [];
       }
-      const usable = new Map([...pick(actions)].filter(([name, a]) => names.includes(name) && a.ready && a.access === 'read'));
+      const usable = new Map([...pick(actions)].filter(([name, a]) => names.includes(name) && a.ready));
       settled.set(run.runId, usable);
       // Only recent runs are remembered; a run's calls follow its tools() within minutes.
       if (settled.size > 200) settled.delete(settled.keys().next().value!);
       return [...usable.values()].map((a) => ({
         name: a.action,
+        title: a.title,
         // Only the approved text, marked as coming from outside.
         description: `${a.connector}: ${a.description}`,
         input_schema: a.input_schema,
+        access: a.access,
       }));
     },
 
@@ -99,6 +108,21 @@ export function createExternal(api: GatewayApi): External {
       });
       // A web search has a price; it goes into the run's cost (invariant 1).
       return { output: result.text, costMicrocents: result.cost_microcents ?? 0 };
+    },
+
+    async execute(person, name, args, ref) {
+      // Resolved anew for the person approving: the connector they can use
+      // NOW, still approved, the action still writing — not what a run saw days ago.
+      const action = pick((await api.gatewayCatalogue(person)).actions).get(name);
+      if (!action) throw new Error(`The action ${name} is no longer approved`);
+      if (!action.ready) throw new Error(action.reason ?? `The action ${name} cannot be used now`);
+      try {
+        const result: GatewayCallResult = await api.callAction({ connector_id: action.connector_id, action: action.name, arguments: args, person, run_id: ref, approved_by: person });
+        return { output: result.text };
+      } catch (err) {
+        // The person corrects the proposal from this: say which field, not just "Validation failed".
+        throw new Error(describe(err));
+      }
     },
   };
 }
@@ -134,6 +158,11 @@ export function combineHosts(modules: Connectors | null, external: External | nu
         return modules.call(run, name, args);
       }
       return external.call(run, name, args);
+    },
+    async execute(person, name, args, ref) {
+      // The modules take writes with their own write tools (MCP plan M3); until then nothing here writes to them.
+      if (isModule(name)) throw new Error(`Writing to ${prefix(name)} is not available to agents yet`);
+      return external.execute(person, name, args, ref);
     },
     async forget(executionId) {
       await modules?.forget(executionId);

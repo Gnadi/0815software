@@ -5,6 +5,8 @@ import type {
   ExecutionView,
   FieldError,
   Me,
+  ProposalDetail,
+  ProposalStatus,
   ModelChoice,
   Report,
   ReportVisibility,
@@ -77,7 +79,7 @@ export const api = {
       first_agent: boolean;
     }>('/api/interview', send('POST', { messages })),
   actions: () =>
-    request<{ available: boolean; actions: { name: string; module: string; module_label: string; title: string; description: string }[]; problems: string[] }>('/api/actions'),
+    request<{ available: boolean; actions: { name: string; module: string; module_label: string; title: string; description: string; access?: 'read' | 'write' }[]; problems: string[] }>('/api/actions'),
   models: () => request<{ models: ModelChoice[]; demo: boolean }>('/api/models'),
   agents: (scope: 'mine' | 'catalogue' | 'all') => request<{ agents: Agent[] }>(`/api/agents?scope=${scope}`),
   agent: (id: number) => request<{ agent: Agent; history: { type: string; detail: unknown; actor: string; at: string }[] }>(`/api/agents/${id}`),
@@ -95,6 +97,12 @@ export const api = {
   runs: (offset = 0) => request<{ runs: RunSummary[]; total: number; limit: number; offset: number }>(`/api/runs?limit=50&offset=${offset}`),
   run: (id: number) => request<{ run: RunDetail }>(`/api/runs/${id}`),
   cancelRun: (id: number) => request<{ run: RunSummary }>(`/api/runs/${id}/cancel`, send('POST')),
+
+  // What agents proposed to change (server/proposals.ts): only ever my own.
+  proposals: (status?: ProposalStatus) => request<{ proposals: ProposalDetail[]; total: number }>(`/api/proposals?limit=100${status ? `&status=${status}` : ''}`),
+  proposal: (id: number) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}`),
+  approveProposal: (id: number, args: Record<string, unknown>) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/approve`, send('POST', { arguments: args })),
+  rejectProposal: (id: number, reason: string) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/reject`, send('POST', { reason })),
 
   reports: (q: string, offset = 0) =>
     request<{ reports: Omit<Report, 'content'>[]; total: number; limit: number; offset: number }>(`/api/reports?limit=50&offset=${offset}&q=${encodeURIComponent(q)}`),

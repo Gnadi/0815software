@@ -1,7 +1,6 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
-import type { ToolSpec } from '@0815software/platform-clients';
-import type { RunContext, ToolHost } from './runs.js';
+import type { OfferedTool, RunContext, ToolHost } from './runs.js';
 
 /**
  * The 0815 modules as an agent's actions (docs/AI-AGENTS-PLAN.md § 5, § 8).
@@ -38,6 +37,8 @@ export interface CatalogueEntry {
   module_label: string;
   title: string;
   description: string;
+  /** `write`: a run proposes it, a person approves (server/proposals.ts). Absent: reads. */
+  access?: 'read' | 'write';
 }
 
 export const ACTION_NAME = /^([a-z0-9][a-z0-9-]*)\.([a-z0-9_]+)$/;
@@ -224,7 +225,7 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
       const modules = modulesOf(names);
       if (modules.length === 0) return [];
       const token = await delegationFor(run, modules);
-      const offered: ToolSpec[] = [];
+      const offered: OfferedTool[] = [];
       for (const slug of modules) {
         const link = bySlug.get(slug)!;
         let listed: McpTool[];
@@ -236,7 +237,9 @@ export function createConnectors(opts: ConnectorOptions): Connectors {
         }
         for (const t of listed) {
           const name = `${slug}.${t.name}`;
-          if (names.includes(name)) offered.push({ name, description: `${link.label}: ${t.description ?? t.title ?? t.name}`, input_schema: t.inputSchema ?? { type: 'object' } });
+          // A tool the module does not mark read-only is proposed, never called (server/proposals.ts).
+          if (names.includes(name))
+            offered.push({ name, title: t.title ?? t.name, description: `${link.label}: ${t.description ?? t.title ?? t.name}`, input_schema: t.inputSchema ?? { type: 'object' }, access: t.annotations?.readOnlyHint === false ? 'write' : 'read' });
         }
       }
       return offered;

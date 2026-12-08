@@ -110,6 +110,30 @@ export interface RunStep {
   at: string;
 }
 
+/** proposed → approved → executed | failed (and approved again); proposed → rejected. */
+export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'failed';
+
+/** What an agent wanted to change, waiting for its person (server/proposals.ts). */
+export interface ProposalDetail {
+  id: number;
+  run_id: number;
+  agent_title: string;
+  person: string;
+  /** `<prefix>.<name>`, e.g. `m365.mail_draft`. */
+  action: string;
+  title: string;
+  /** As the model proposed them; null once RUN_RETENTION_DAYS have passed. */
+  arguments: Record<string, unknown> | null;
+  /** As the person approved them, if they did. */
+  final_arguments: Record<string, unknown> | null;
+  /** Derived from the events, newest wins. */
+  status: ProposalStatus;
+  reason: string | null;
+  created_at: string;
+  decided_at: string | null;
+  events: { type: ProposalStatus; detail: Record<string, unknown> | null; actor: string; at: string }[];
+}
+
 export interface RunDetail extends RunSummary {
   steps: RunStep[];
   events: { type: string; reason: string | null; at: string; actor: string }[];

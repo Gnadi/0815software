@@ -40,6 +40,10 @@ export function moduleSummary(db: Database.Database, context: SummaryContext = {
   const succeeded = count('succeeded');
   const waiting = count('queued') + count('running');
   const agents = (db.prepare('SELECT COUNT(*) AS n FROM agents').get() as { n: number }).n;
+  // A count only: what an agent proposes is its person's business, not the board's.
+  const proposals = (
+    db.prepare("SELECT COUNT(*) AS n FROM proposals p WHERE (SELECT type FROM proposal_events e WHERE e.proposal_id = p.id ORDER BY e.id DESC LIMIT 1) = 'proposed'").get() as { n: number }
+  ).n;
 
   const shared = db
     .prepare(`SELECT id, title, created_at FROM reports WHERE visibility = 'all' AND ${inRange} ORDER BY id DESC LIMIT ?`)
@@ -63,6 +67,7 @@ export function moduleSummary(db: Database.Database, context: SummaryContext = {
       { key: 'succeeded_runs', label: 'Runs', value: String(succeeded), unit: 'succeeded', tone: 'neutral', href: '/runs' },
       { key: 'waiting_runs', label: 'Running', value: String(waiting), unit: 'runs', tone: 'neutral', href: '/runs' },
       { key: 'agents', label: 'Agents', value: String(agents), unit: 'agents', tone: 'neutral', href: '/' },
+      { key: 'proposals_waiting', label: 'Proposals', value: String(proposals), unit: 'waiting', tone: proposals > 0 ? 'warn' : 'neutral', href: '/proposals' },
     ],
     lists: [{ key: 'shared_reports', label: 'Shared reports', items: shared.map(item), href: '/reports' }],
     context: { supported: SUPPORTED, applied },

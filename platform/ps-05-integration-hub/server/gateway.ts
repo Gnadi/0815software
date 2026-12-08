@@ -862,6 +862,13 @@ export interface CallInput {
    * searches — or nothing, if its approval does not allow such runs.
    */
   company_data?: boolean;
+  /**
+   * A writing action is carried out only as a proposal its person approved
+   * (docs/AI-AGENTS-PLAN.md invariant 7): the caller names who approved it,
+   * and that must be the person it runs for — nobody approves a write into
+   * someone else's mailbox.
+   */
+  approved_by?: string | null;
 }
 
 /** The pinned definition no longer matches what would run: lock it until someone approves again. */
@@ -900,8 +907,8 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       if (!action) fail(404, 'The action is not approved for this connector');
       versionNo = version!.version;
       pinned = version!.definition;
-      // Writes go through proposals someone accepts (phase 3) — never straight from a run.
-      if (action!.access === 'write') fail(409, 'Writing actions wait for proposals — not available yet');
+      // Writes go through proposals their person accepts — never straight from a run.
+      if (action!.access === 'write' && (input.approved_by ?? '').toLowerCase() !== person) fail(409, 'A writing action runs only once its person approved it');
       const settings = settingsOf(row);
       if (callsToday(db, row.id, now()) >= (settings.daily_limit ?? DEFAULT_DAILY_LIMIT)) fail(429, 'The daily call limit of this connector is reached');
     }

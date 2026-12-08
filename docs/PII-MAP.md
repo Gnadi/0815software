@@ -151,6 +151,12 @@ content of older steps and deletes reports nobody chose to keep; who, when,
 tokens and cost stay. Someone who leaves has their executions paused at the
 next run (PS-01); erasing them means deleting their agents, executions and
 reports, which takes their runs with them.
+**Proposals** (`proposals`, `proposal_events`) hold what an agent wanted to
+change — the arguments of a writing action, e.g. a mail draft's recipients
+and text — and what the person approved, visible only to that person. The
+same `RUN_RETENTION_DAYS` blanks them (undecided ones expire first); the
+action, who decided and when stay. What the action answered is kept as an
+excerpt of at most 500 characters.
 The delegation an execution reads modules with is kept sealed
 (`execution_delegations`, AES-GCM under `SESSION_SECRET`); PS-01 keeps which
 person delegated which modules to MOD-18 (`delegations`: person, modules,

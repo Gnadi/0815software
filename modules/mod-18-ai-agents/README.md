@@ -50,6 +50,11 @@ Local dev login: `admin` / `admin`.
   there.
 - **Run** — one execution of an execution: queued by the schedule, by hand or
   as a trial; its steps (each model turn, each action) with tokens and cost.
+- **Proposal** — what a run would change (a writing action, e.g.
+  `m365.mail_draft`): the agent does not do it, it proposes it, with a
+  title and the arguments. Its person reads it under *Vorschläge*, may
+  correct the arguments, and approves — only then is it carried out, with
+  their account — or rejects it.
 - **Report** — what a run produced, in Markdown. Private to its person until
   they share it with named people or with everyone.
 
@@ -60,11 +65,13 @@ Local dev login: `admin` / `admin`.
 - `runs` with `run_events` and `run_steps` (both append-only; the status is
   the newest event, the cost the sum of the steps).
 - `reports` (content never changes) and `report_events` (append-only).
+- `proposals` (what was proposed never changes; the approved arguments are
+  set once) and `proposal_events` (append-only; the status is the newest).
 
 ## Invariants the tests pin
 
 Numbered as in the plan; 5 and 12 arrive with the connector gateway (PS-05,
-phase 2), 7 with proposals (phase 3).
+phase 2).
 
 1. **A run's cost is derived** — the sum of its steps' cost at the price
    PS-04 charged then, in microcents; shown in cents rounded up. Nothing
@@ -89,6 +96,18 @@ phase 2), 7 with proposals (phase 3).
    its person's alone…", "the admin withdraws a published agent…";
    connectors: "runs an action as the run's person, through a delegation
    naming only that module")*
+7. **Nothing changes without its person's approval.** A writing action in
+   a run becomes a proposal; the model is told so in the tool's description
+   and gets back `waiting_for_approval`. Only the run's person sees it
+   (404 for anyone else, `manage` included), approving needs `edit`,
+   rejecting only `view`. Approving moves it to `approved` before anything
+   is sent, so a second click gets 409 and it is carried out once; it is
+   resolved anew for the person at that moment (still approved, their
+   account), and PS-05 refuses a writing call unless `approved_by` is the
+   person it runs for. A failed one may be corrected and approved again.
+   Undecided ones expire after `RUN_RETENTION_DAYS`. *(proposals: all four;
+   external: "a writing action becomes a proposal…", "PS-05 refuses a
+   write…")*
 8. **An agent holds no credentials.** A run's delegation belongs to its
    execution, names only the modules the agent uses, is kept sealed under
    `SESSION_SECRET`, and is replaced (the old one revoked at PS-01) when the
@@ -106,11 +125,11 @@ phase 2), 7 with proposals (phase 3).
    "holds the model's proposal…")* Goals that decide
    about people at work (applicants, ratings, dismissals) are refused: that is
    high-risk AI under the AI Act. *(api: "refuses a blank goal…")*
-10. **History is append-only** — versions, agent events, run events, steps
-   and report events refuse UPDATE/DELETE by trigger; a report never changes.
-   The one exception is retention (`RUN_RETENTION_DAYS`): it blanks the
-   content of old steps and removes reports nobody kept, and keeps who, when,
-   tokens and cost. *(api: "a run is its events and its steps…", "retention
+10. **History is append-only** — versions, agent events, run events, steps,
+   report events, proposals and their events refuse UPDATE/DELETE by
+   trigger; a report never changes. The one exception is retention
+   (`RUN_RETENTION_DAYS`): it blanks the content of old steps and proposals
+   and removes reports nobody kept, and keeps who, when, tokens and cost. *(api: "a run is its events and its steps…", "retention
    blanks…")*
 11. **A missing or failing model fails the run with its reason, never a
    demo answer** — with PS-04 configured the demo model does not exist.
@@ -189,6 +208,9 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/executions` · `PATCH /api/executions/:id` | view | yours, with next and last run and cost this month; `schedule`, `paused`, `adopt_version` |
 | `POST /api/executions/:id/run` | view | run now (`{ trial: true }` for a trial) — 202, runs in the background |
 | `GET /api/runs` · `GET /api/runs/:id` · `POST /api/runs/:id/cancel` | view | your runs; one with steps and events; cancel |
+| `GET /api/proposals?status=&run_id=` · `GET /api/proposals/:id` | view | your proposals, newest first; one with its history |
+| `POST /api/proposals/:id/approve` | edit | `{arguments?}` — approve, corrected if need be, and carry out at once (yours only) |
+| `POST /api/proposals/:id/reject` | view | `{reason?}` — say no (yours only) |
 | `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
 | `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |
 | `DELETE /api/reports/:id` | view | delete (owner, or `manage`) |
@@ -203,7 +225,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/connectors/:id/connect` · `DELETE /api/connectors/:id/account` | view | sign in with your own account (`{return_to}` → `authorize_url`); remove it |
 | `POST /mcp/stack` | OAuth (PS-01) | the stack's one MCP address — see below |
 | `GET /.well-known/oauth-protected-resource/mcp/stack` | public | RFC 9728 metadata: this address and PS-01 as its authorization server |
-| `GET /api/inbox` | machine token | failed runs and newer versions waiting for one person |
+| `GET /api/inbox` | machine token | failed runs, proposals and newer versions waiting for one person |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
 
 ## Scripts
@@ -268,7 +290,8 @@ websites the admin's rule allows (all public ones minus a block list, or a
 list). A run whose agent also uses any other action holds company data: PS-05
 then lets it read only the listed websites and never search, or nothing at
 all if the approval says so (`RunContext.companyData`). A search's price goes
-into the run's cost. What reaches the model is only what `manage` approved,
+into the run's cost. An approved **writing** action is offered too, as a
+proposal (invariant 7). What reaches the model is only what `manage` approved,
 the text included; PS-05 pins that version and refuses a call the moment a
 server changes a tool, marking the connector "Änderung wartet auf Prüfung".
 A run calls with its **person**: their own Microsoft account, signed in once
@@ -285,8 +308,10 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
 - **No decisions about people at work.** Agents do not screen applicants,
   rate staff or propose dismissals — high-risk AI under the AI Act, refused
   at validation.
-- **No writes yet.** Agents read and report. Actions that change data come
-  with proposals a person approves (plan phase 3), never directly.
+- **No writes to the 0815 modules yet.** Proposals carry out connector
+  actions (Microsoft 365, approved MCP servers); the modules' own writing
+  tools come with the MCP plan's M3, and a proposal for one fails with that
+  reason until then.
 - **No personal keys at the stack address.** It takes PS-01 OAuth tokens
   only; a personal key still works at the module's own `/mcp`. Apps without
   Client ID Metadata Documents (Copilot Studio's manual OAuth) use those.
@@ -297,9 +322,6 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
   connectors through PS-05 still work, for the local admin. Reading the web
   works without a browser (connector "Web"); the visible browser follows in
   phase 4.
-- **No writing connector actions yet.** An approved writing action (e.g.
-  `m365.mail_draft`) is not offered to agents and PS-05 refuses to call it
-  until proposals exist (phase 3).
 - **No connector of our own making for BMD, SAP or DATEV.** A customer's own
   MCP server for those is approved like any other.
 - **No model keys here.** Models, their prices and budgets live in PS-04,

@@ -118,8 +118,11 @@ export class IntegrationClient extends BaseClient {
     return this.apiGet(`/api/gateway/catalogue${person ? `?person=${enc(person)}` : ''}`);
   }
 
-  /** `company_data`: the run also reads company data — the web connector then reads only listed websites. */
-  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean }): Promise<GatewayCallResult> {
+  /**
+   * `company_data`: the run also reads company data — the web connector then reads only listed websites.
+   * `approved_by`: a writing action runs only as an approved proposal, approved by `person` themself.
+   */
+  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean; approved_by?: string }): Promise<GatewayCallResult> {
     return this.apiPost('/api/gateway/call', input);
   }
 
