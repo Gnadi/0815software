@@ -20,6 +20,7 @@ import {
   type RemoteTool,
 } from './mcp-client.js';
 import { entraEndpoints, fillTemplate, graphScopes, GraphError, M365_ACTIONS, runGraphAction, WORKIQ_TEMPLATE, type ActionMapping } from './m365.js';
+import { DEFAULT_SEARCH_PRICE_MICROCENTS, normalizeSite, SEARCH_PROVIDERS, WEB_ACTIONS, webRead, webRefusal, webSearch, type SearchProvider, type WebRule } from './web.js';
 
 /**
  * The connector gateway (docs/AI-AGENTS-PLAN.md § 6, § 10): the one place an
@@ -42,8 +43,9 @@ export const gatewaySchema = `
     id                INTEGER PRIMARY KEY AUTOINCREMENT,
     name              TEXT    NOT NULL,
     -- 'mcp': any remote MCP server (template 'workiq' for Microsoft's);
-    -- 'm365_graph': the Graph action pack built into this service.
-    kind              TEXT    NOT NULL CHECK (kind IN ('mcp','m365_graph')),
+    -- 'm365_graph': the Graph action pack built into this service;
+    -- 'web': searching and reading the open web (server/web.ts).
+    kind              TEXT    NOT NULL CHECK (kind IN ('mcp','m365_graph','web')),
     template          TEXT    CHECK (template IS NULL OR template IN ('workiq')),
     prefix            TEXT    NOT NULL,
     status            TEXT    NOT NULL DEFAULT 'requested'
@@ -120,12 +122,22 @@ export interface ConnectorSettings {
   /** Who may use a company sign-in (emails). */
   allowed_people?: string[];
   daily_limit?: number;
+  /** Web: who answers web_search (its key is the connector's secret); unset — no searching. */
+  search_provider?: SearchProvider;
+  /** Web: what one search costs, in millionths of a cent — counted into the run's cost. */
+  search_price_microcents?: number;
+  /** Web: `public` (minus the block list) or `list`. */
+  site_rule?: 'public' | 'list';
+  allowed_sites?: string[];
+  blocked_sites?: string[];
+  /** Web: may a run that also reads company data read the web (then only the listed sites)? */
+  with_company_data?: boolean;
 }
 
 interface ConnectorRow {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph';
+  kind: 'mcp' | 'm365_graph' | 'web';
   template: 'workiq' | null;
   prefix: string;
   status: ConnectorStatus;
@@ -166,6 +178,8 @@ export interface Definition {
   url: string | null;
   auth_mode: AuthMode;
   actions: ApprovedAction[];
+  /** Web: the rule for websites, pinned with the version — a new list is a new approval. */
+  web?: WebRule & { search_provider: SearchProvider | null };
 }
 
 const DEFAULT_DAILY_LIMIT = 500;
@@ -273,6 +287,17 @@ function defaultAuthMode(row: ConnectorRow): AuthMode {
   return row.kind === 'm365_graph' || row.template === 'workiq' ? 'person' : 'none';
 }
 
+/** The web rule as the settings say now: what an approval would pin. */
+function webRuleOf(settings: ConnectorSettings): WebRule & { search_provider: SearchProvider | null } {
+  return {
+    rule: settings.site_rule ?? 'public',
+    allowed_sites: [...(settings.allowed_sites ?? [])].sort(),
+    blocked_sites: [...(settings.blocked_sites ?? [])].sort(),
+    with_company_data: settings.with_company_data ?? false,
+    search_provider: settings.search_provider ?? null,
+  };
+}
+
 function callsToday(db: Database.Database, id: number, now: number): number {
   const day = iso(now).slice(0, 10);
   return (db.prepare("SELECT COUNT(*) AS n FROM gateway_calls WHERE connector_id = ? AND test = 0 AND substr(at, 1, 10) = ?").get(id, day) as { n: number }).n;
@@ -292,12 +317,15 @@ export function connectorEvents(db: Database.Database, id: number) {
 // ── Request, set up, withdraw ──────────────────────────────────────────
 
 export function requestConnector(db: Database.Database, input: { name: string; kind: string; template?: unknown; reason?: unknown; actor: string }, now: number) {
-  if (input.kind !== 'mcp' && input.kind !== 'm365_graph') invalid('kind', 'must be mcp or m365_graph');
+  if (input.kind !== 'mcp' && input.kind !== 'm365_graph' && input.kind !== 'web') invalid('kind', 'must be mcp, m365_graph or web');
   const template = input.template === undefined || input.template === null || input.template === '' ? null : input.template;
   if (template !== null && (template !== 'workiq' || input.kind !== 'mcp')) invalid('template', 'only workiq, with kind mcp');
   // Both Microsoft kinds share one prefix: an agent says m365.mail_search,
   // whichever the admin set up (docs/AI-AGENTS-PLAN.md § 5).
-  const prefix = input.kind === 'm365_graph' || template === 'workiq' ? 'm365' : slugPrefix(input.name);
+  // `web` and `m365` belong to the built-in kinds: a remote server named
+  // "Web" must not pass for the connector whose rule keeps company data in.
+  const own = slugPrefix(input.name);
+  const prefix = input.kind === 'm365_graph' || template === 'workiq' ? 'm365' : input.kind === 'web' ? 'web' : own === 'web' || own === 'm365' ? `${own}-mcp` : own;
   const settings: ConnectorSettings = template === 'workiq' ? { url: WORKIQ_TEMPLATE.url } : {};
   const at = iso(now);
   const info = db
@@ -334,6 +362,8 @@ export function configureConnector(deps: GatewayDeps, id: number, b: Record<stri
     if (b.auth_mode !== 'person' && b.auth_mode !== 'company' && b.auth_mode !== 'none') errors.push({ field: 'auth_mode', message: 'must be person, company or none' });
     // Microsoft is signed in per person: no shared mailbox behind an agent.
     else if (row.prefix === 'm365' && b.auth_mode !== 'person') errors.push({ field: 'auth_mode', message: 'Microsoft 365 signs in per person' });
+    // The web is public: nobody signs in, the search key is the connector's.
+    else if (row.kind === 'web' && b.auth_mode !== 'none') errors.push({ field: 'auth_mode', message: 'The web connector does not sign in' });
     else settings.auth_mode = b.auth_mode;
   }
   for (const field of ['tenant', 'client_id'] as const) {
@@ -351,18 +381,58 @@ export function configureConnector(deps: GatewayDeps, id: number, b: Record<stri
     if (!Number.isInteger(b.daily_limit) || (b.daily_limit as number) < 1 || (b.daily_limit as number) > 100_000) errors.push({ field: 'daily_limit', message: 'must be 1 to 100000' });
     else settings.daily_limit = b.daily_limit as number;
   }
+  if (row.kind === 'web') webSettings(settings, b, errors);
   if (errors.length > 0) fail(422, 'Validation failed', errors);
   let secret = row.secret_encrypted;
   if (b.secret === null) secret = null;
   else if (typeof b.secret === 'string' && b.secret !== '') secret = encrypt(key, b.secret);
 
-  const authChanged = settings.auth_mode !== settingsOf(row).auth_mode || settings.url !== settingsOf(row).url || settings.tenant !== settingsOf(row).tenant || settings.client_id !== settingsOf(row).client_id;
+  const before = settingsOf(row);
+  const authChanged =
+    settings.auth_mode !== before.auth_mode ||
+    settings.url !== before.url ||
+    settings.tenant !== before.tenant ||
+    settings.client_id !== before.client_id ||
+    (row.kind === 'web' && canonical(webRuleOf(settings)) !== canonical(webRuleOf(before)));
   // Address or sign-in changed after an approval: what was approved no longer
   // describes what would run, so the connector waits for a new one.
   const status: ConnectorStatus = row.status === 'requested' ? 'draft' : row.status === 'active' && authChanged ? 'changed' : row.status;
   db.prepare('UPDATE gateway_connectors SET settings = ?, secret_encrypted = ?, status = ?, updated_at = ? WHERE id = ?').run(JSON.stringify(settings), secret, status, iso(now()), id);
   event(db, id, 'configured', actor, { fields: Object.keys(b).filter((k) => k !== 'secret' && k !== 'actor'), secret: typeof b.secret === 'string' ? 'replaced' : b.secret === null ? 'removed' : 'kept', status }, now());
   return loadConnector(db, id);
+}
+
+function webSettings(settings: ConnectorSettings, b: Record<string, unknown>, errors: FieldError[]): void {
+  if (b.search_provider !== undefined) {
+    if (b.search_provider === null || b.search_provider === '') delete settings.search_provider;
+    else if (!(SEARCH_PROVIDERS as readonly unknown[]).includes(b.search_provider)) errors.push({ field: 'search_provider', message: `must be ${SEARCH_PROVIDERS.join(' or ')}` });
+    else settings.search_provider = b.search_provider as SearchProvider;
+  }
+  if (b.search_price_microcents !== undefined) {
+    const n = b.search_price_microcents;
+    if (!Number.isInteger(n) || (n as number) < 0 || (n as number) > 100_000_000) errors.push({ field: 'search_price_microcents', message: 'must be 0 to 100000000 (one euro)' });
+    else settings.search_price_microcents = n as number;
+  }
+  if (b.site_rule !== undefined) {
+    if (b.site_rule !== 'public' && b.site_rule !== 'list') errors.push({ field: 'site_rule', message: 'must be public or list' });
+    else settings.site_rule = b.site_rule;
+  }
+  for (const field of ['allowed_sites', 'blocked_sites'] as const) {
+    if (b[field] === undefined) continue;
+    const raw = b[field];
+    if (!Array.isArray(raw) || raw.length > 500 || raw.some((x) => typeof x !== 'string')) {
+      errors.push({ field, message: 'must be a list of at most 500 websites' });
+      continue;
+    }
+    const sites = (raw as string[]).map((x) => ({ x, site: normalizeSite(x) }));
+    const bad = sites.find((e) => e.site === null && e.x.trim() !== '');
+    if (bad) errors.push({ field, message: `${JSON.stringify(bad.x.slice(0, 80))} is not a website (e.g. example.com)` });
+    else settings[field] = [...new Set(sites.map((e) => e.site).filter((x): x is string => x !== null))];
+  }
+  if (b.with_company_data !== undefined) {
+    if (typeof b.with_company_data !== 'boolean') errors.push({ field: 'with_company_data', message: 'must be true or false' });
+    else settings.with_company_data = b.with_company_data;
+  }
 }
 
 export function withdrawConnector(db: Database.Database, id: number, actor: string, reason: string, now: number) {
@@ -562,6 +632,10 @@ async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): P
 
 // ── Discover and approve ─────────────────────────────────────────────────
 
+function webOffer(): OfferedAction[] {
+  return WEB_ACTIONS.map((a) => ({ ...a, remote_tool: null, hash: sha256(canonical(a)) }));
+}
+
 function graphOffer(): OfferedAction[] {
   return M365_ACTIONS.map(({ scopes: _scopes, ...a }) => ({ ...a, remote_tool: null, hash: sha256(canonical(a)) }));
 }
@@ -609,7 +683,11 @@ export async function discover(deps: GatewayDeps, id: number, person: string, ac
   if (row.status === 'withdrawn' || row.status === 'requested') fail(409, row.status === 'withdrawn' ? 'The connector was withdrawn' : 'Set the connector up first');
   let offered: OfferedAction[];
   if (row.kind === 'm365_graph') offered = graphOffer();
-  else {
+  else if (row.kind === 'web') {
+    // Searching needs a provider and its key; without them only reading is offered.
+    const settings = settingsOf(row);
+    offered = webOffer().filter((a) => a.name !== 'web_search' || (settings.search_provider !== undefined && row.secret_encrypted !== null));
+  } else {
     const session = await remoteSession(deps, row, person);
     const tools = await listTools(deps.fetch, session).catch((err: unknown) => fail(502, err instanceof McpError ? err.message : 'tools/list failed'));
     offered = row.template === 'workiq' ? workiqOffer(tools) : tools.map(offerFromTool);
@@ -668,9 +746,21 @@ export function approve(deps: GatewayDeps, id: number, picks: unknown, actor: st
     }
     actions.push({ ...offer, description, access, ...(access === 'read' && offer.access === 'write' ? { reviewed_read: true } : {}) });
   }
-  if (errors.length > 0) fail(422, 'Validation failed', errors);
   const settings = settingsOf(row);
-  const definition: Definition = { url: settings.url ?? null, auth_mode: settings.auth_mode ?? defaultAuthMode(row), actions: actions.sort((a, b) => a.name.localeCompare(b.name)) };
+  let web: Definition['web'];
+  if (row.kind === 'web') {
+    web = webRuleOf(settings);
+    if (web.rule === 'list' && web.allowed_sites.length === 0) errors.push({ field: 'allowed_sites', message: 'the rule "list" needs at least one website' });
+    if (web.with_company_data && web.allowed_sites.length === 0) errors.push({ field: 'allowed_sites', message: 'runs with company data read only listed websites — list at least one' });
+    if (actions.some((a) => a.name === 'web_search') && !web.search_provider) errors.push({ field: 'search_provider', message: 'searching needs a provider' });
+  }
+  if (errors.length > 0) fail(422, 'Validation failed', errors);
+  const definition: Definition = {
+    url: settings.url ?? null,
+    auth_mode: settings.auth_mode ?? defaultAuthMode(row),
+    actions: actions.sort((a, b) => a.name.localeCompare(b.name)),
+    ...(web ? { web } : {}),
+  };
   const text = canonical(definition);
   const hash = sha256(text);
   const version = (latestVersion(db, id)?.version ?? 0) + 1;
@@ -766,6 +856,12 @@ export interface CallInput {
   run_id?: string | null;
   /** The admin's try before approving: against the offered actions, reading only, not counted. */
   test?: boolean;
+  /**
+   * The caller says the run also reads company data (0815 modules, Microsoft
+   * 365). The web connector then reads only listed websites and never
+   * searches — or nothing, if its approval does not allow such runs.
+   */
+  company_data?: boolean;
 }
 
 /** The pinned definition no longer matches what would run: lock it until someone approves again. */
@@ -775,7 +871,7 @@ function lock(db: Database.Database, row: ConnectorRow, action: string, detail: 
   return fail(409, `The connector changed since it was approved (${action}) — it waits for the admin's review`);
 }
 
-export async function call(deps: GatewayDeps, input: CallInput): Promise<{ result: unknown; text: string; bytes: number; version: number | null }> {
+export async function call(deps: GatewayDeps, input: CallInput): Promise<{ result: unknown; text: string; bytes: number; version: number | null; cost_microcents: number }> {
   const { db, fetch, now } = deps;
   const started = now();
   const row = loadConnector(db, input.connector_id);
@@ -787,6 +883,8 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
 
   let action: ApprovedAction | undefined;
   let versionNo: number | null = null;
+  let pinned: Definition | null = null;
+  let cost = 0;
   try {
     if (input.test) {
       if (row.status === 'withdrawn' || row.status === 'requested') fail(409, 'Set the connector up first');
@@ -801,6 +899,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       action = version?.definition.actions.find((a) => a.name === input.action);
       if (!action) fail(404, 'The action is not approved for this connector');
       versionNo = version!.version;
+      pinned = version!.definition;
       // Writes go through proposals someone accepts (phase 3) — never straight from a run.
       if (action!.access === 'write') fail(409, 'Writing actions wait for proposals — not available yet');
       const settings = settingsOf(row);
@@ -811,7 +910,23 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
     const args = input.arguments as Record<string, unknown>;
 
     let result: unknown;
-    if (row.kind === 'm365_graph') {
+    if (row.kind === 'web') {
+      const builtIn = webOffer().find((a) => a.name === action!.name);
+      if (!input.test && (!builtIn || builtIn.hash !== action!.hash)) lock(db, row, action!.name, { reason: 'pack changed' }, now());
+      const settings = settingsOf(row);
+      // A run goes by the rule that was approved; the admin's try by the one being set up.
+      const rule = input.test ? webRuleOf(settings) : pinned!.web!;
+      const companyData = input.company_data === true;
+      const refused = webRefusal(action!.name, rule, companyData);
+      if (refused) fail(409, refused);
+      if (action!.name === 'web_search') {
+        if (!rule.search_provider || !row.secret_encrypted) fail(409, 'No search provider is set up');
+        result = await webSearch(fetch, rule.search_provider!, decrypt(deps.key, row.secret_encrypted!), args as { query: string; count?: number }, rule);
+        cost = settings.search_price_microcents ?? DEFAULT_SEARCH_PRICE_MICROCENTS;
+      } else {
+        result = await webRead(fetch, args.url as string, rule, companyData);
+      }
+    } else if (row.kind === 'm365_graph') {
       // The pack ships with this service: an update that changes an approved action's definition locks it too.
       const builtIn = graphOffer().find((a) => a.name === action!.name);
       if (!builtIn || builtIn.hash !== action!.hash) lock(db, row, action!.name, { reason: 'pack changed' }, now());
@@ -840,7 +955,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       result = { truncated: true, text };
     }
     log(true, null, Buffer.byteLength(text));
-    return { result, text, bytes: Buffer.byteLength(text), version: versionNo };
+    return { result, text, bytes: Buffer.byteLength(text), version: versionNo, cost_microcents: input.test ? 0 : cost };
   } catch (err) {
     log(false, (err as Error).message.slice(0, 300), 0);
     throw err;

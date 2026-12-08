@@ -426,7 +426,7 @@ export interface ConnectorAction {
 export interface GatewayConnector {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph';
+  kind: ConnectorKind;
   template: 'workiq' | null;
   /** Actions are named `<prefix>.<name>`; both Microsoft kinds share `m365`. */
   prefix: string;
@@ -440,11 +440,18 @@ export interface GatewayConnector {
     client_id?: string;
     allowed_people?: string[];
     daily_limit: number;
+    /** Web: who answers web_search; its key is the connector's secret. */
+    search_provider?: 'brave';
+    search_price_microcents?: number;
+    site_rule?: 'public' | 'list';
+    allowed_sites?: string[];
+    blocked_sites?: string[];
+    with_company_data?: boolean;
   };
   has_secret: boolean;
   discovered: ConnectorAction[] | null;
   discovered_at: string | null;
-  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { url: string | null; auth_mode: ConnectorAuthMode; actions: ConnectorAction[] } } | null;
+  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { url: string | null; auth_mode: ConnectorAuthMode; actions: ConnectorAction[]; web?: WebRule } } | null;
   accounts: { person: string; external_account: string | null; connected_at: string }[];
   calls_today: number;
   created_at: string;
@@ -458,11 +465,23 @@ export interface ConnectorEvent {
   at: string;
 }
 
+/** `mcp`: any remote MCP server; `m365_graph`: Microsoft 365 through Graph; `web`: searching and reading the open web. */
+export type ConnectorKind = 'mcp' | 'm365_graph' | 'web';
+
+/** The web connector's approved rule: which websites, and whether runs with company data may read the web (then only the list). */
+export interface WebRule {
+  rule: 'public' | 'list';
+  allowed_sites: string[];
+  blocked_sites: string[];
+  with_company_data: boolean;
+  search_provider: 'brave' | null;
+}
+
 /** An approved action as agents see it. */
 export interface GatewayAction {
   connector_id: number;
   connector: string;
-  kind: 'mcp' | 'm365_graph';
+  kind: ConnectorKind;
   template: 'workiq' | null;
   version: number;
   /** `<prefix>.<name>`, e.g. `m365.mail_search`. */
@@ -485,6 +504,8 @@ export interface GatewayCallResult {
   text: string;
   bytes: number;
   version: number | null;
+  /** What the call cost (a web search), in millionths of a cent; 0 for most. */
+  cost_microcents: number;
 }
 
 export interface GatewayCall {

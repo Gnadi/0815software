@@ -4,6 +4,7 @@ import type {
   GatewayAction,
   GatewayCall,
   GatewayCallResult,
+  ConnectorKind,
   GatewayConnector,
   IntegrationConnection,
   MailFetchResult,
@@ -66,14 +67,23 @@ export class IntegrationClient extends BaseClient {
     return this.apiGet(`/api/gateway/connectors/${enc(id)}`);
   }
 
-  requestConnector(input: { name: string; kind: 'mcp' | 'm365_graph'; template?: 'workiq'; reason?: string; actor: string }): Promise<{ connector: GatewayConnector }> {
+  requestConnector(input: { name: string; kind: ConnectorKind; template?: 'workiq'; reason?: string; actor: string }): Promise<{ connector: GatewayConnector }> {
     return this.apiPost('/api/gateway/connectors', input);
   }
 
   /** `secret`: a string replaces it, null removes it, absent keeps it. */
   configureConnector(
     id: number,
-    input: { url?: string; auth_mode?: 'person' | 'company' | 'none'; tenant?: string | null; client_id?: string | null; secret?: string | null; allowed_people?: string[]; daily_limit?: number; actor: string },
+    input: { url?: string; auth_mode?: 'person' | 'company' | 'none'; tenant?: string | null; client_id?: string | null; secret?: string | null; allowed_people?: string[];
+      daily_limit?: number;
+      search_provider?: 'brave' | null;
+      search_price_microcents?: number;
+      site_rule?: 'public' | 'list';
+      allowed_sites?: string[];
+      blocked_sites?: string[];
+      with_company_data?: boolean;
+      actor: string;
+    },
   ): Promise<{ connector: GatewayConnector }> {
     return this.apiPut(`/api/gateway/connectors/${enc(id)}/settings`, input);
   }
@@ -108,7 +118,8 @@ export class IntegrationClient extends BaseClient {
     return this.apiGet(`/api/gateway/catalogue${person ? `?person=${enc(person)}` : ''}`);
   }
 
-  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string }): Promise<GatewayCallResult> {
+  /** `company_data`: the run also reads company data — the web connector then reads only listed websites. */
+  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean }): Promise<GatewayCallResult> {
     return this.apiPost('/api/gateway/call', input);
   }
 

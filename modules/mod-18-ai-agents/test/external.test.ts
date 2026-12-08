@@ -30,7 +30,12 @@ let hubUrl = '';
 const graphSeen: string[] = [];
 
 const reply = (status: number, body: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(body), headers: { get: (n: string) => (n === 'content-type' ? 'application/json' : null) } });
+const braveSeen: string[] = [];
 const microsoft: FetchLike = async (url, init) => {
+  if (url.startsWith('https://api.search.brave.com/')) {
+    braveSeen.push(new URL(url).searchParams.get('q') ?? '');
+    return reply(200, { web: { results: [{ title: 'Förderung', url: 'https://foerder.example/digital', description: 'Bis zu 50 %' }] } });
+  }
   if (url.endsWith('/oauth2/v2.0/token')) return reply(200, { access_token: 'ms-token', refresh_token: 'ms-refresh', expires_in: 3600 });
   if (url.startsWith('https://graph.microsoft.com/v1.0/me/messages')) {
     graphSeen.push(init.headers.authorization ?? '');
@@ -76,7 +81,9 @@ function stack() {
     async chat(input: ModelChatInput): Promise<ModelChatResult> {
       const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
       const last = input.messages[input.messages.length - 1]!;
-      if (last.role === 'user' && input.tools?.length) return { ...base, text: '', tool_calls: [{ id: 'c1', name: input.tools[0]!.name, arguments: { query: 'Angebot' } }], stop_reason: 'tool_calls' };
+      // The web search when it is offered, else the first action.
+      const pick = input.tools?.find((t) => t.name === 'web__web_search') ?? input.tools?.[0];
+      if (last.role === 'user' && pick) return { ...base, text: '', tool_calls: [{ id: 'c1', name: pick.name, arguments: { query: 'Angebot' } }], stop_reason: 'tool_calls' };
       return { ...base, text: `Gesehen: ${input.messages.filter((m) => m.role === 'tool').map((m) => m.content).join(' | ')}`, tool_calls: [], stop_reason: 'end' };
     },
   };
@@ -174,6 +181,44 @@ describe('connectors outside the stack', () => {
     expect((await request(s.app).delete(`/api/connectors/${id}/accounts/dora@acme.test`).set('Cookie', dora)).status).toBe(403);
     await request(s.app).delete(`/api/connectors/${id}/account`).set('Cookie', dora).expect(204);
     expect((await request(s.app).delete(`/api/connectors/${id}/account`).set('Cookie', dora)).status).toBe(404);
+  });
+
+  it('searches the web for a run without company data, counts the price, and refuses it to a run with', async () => {
+    const s = stack();
+    const admin = s.as('anna@acme.test', 'manage');
+    const eva = s.as('eva@acme.test', 'edit');
+    const id = (await request(s.app).post('/api/connectors').set('Cookie', eva).send({ name: 'Web', kind: 'web', reason: 'Förderungen recherchieren' }).expect(201)).body.connector.id as number;
+    // The rule is the admin's like any approval.
+    expect((await request(s.app).put(`/api/connectors/${id}/settings`).set('Cookie', eva).send({ site_rule: 'public' })).status).toBe(403);
+    await request(s.app)
+      .put(`/api/connectors/${id}/settings`)
+      .set('Cookie', admin)
+      .send({ search_provider: 'brave', secret: 'brave-key', search_price_microcents: 2_000_000, with_company_data: true, allowed_sites: ['wko.at'] })
+      .expect(200);
+    await request(s.app).post(`/api/connectors/${id}/discover`).set('Cookie', admin).send({}).expect(200);
+    await request(s.app).post(`/api/connectors/${id}/approve`).set('Cookie', admin).send({ actions: [{ name: 'web_search' }, { name: 'web_read' }] }).expect(200);
+
+    const research = await request(s.app).post('/api/agents').set('Cookie', eva).send(agent(['web.web_search'])).expect(201);
+    const run = await request(s.app).post(`/api/executions/${research.body.execution.id}/run`).set('Cookie', eva).send({}).expect(202);
+    await s.drain();
+    const detail = (await request(s.app).get(`/api/runs/${run.body.run.id}`).set('Cookie', eva).expect(200)).body.run;
+    expect(detail.status).toBe('succeeded');
+    expect(detail.steps.find((x: { kind: string }) => x.kind === 'tool').output).toContain('foerder.example');
+    // Two cents for the search, in the run's cost (invariant 1).
+    expect(detail.cost_cents).toBe(2);
+    expect(braveSeen).toEqual(['Angebot']);
+
+    // The same search in an agent that may also read company data: refused before Brave hears of it.
+    const m365 = (await request(s.app).post('/api/connectors').set('Cookie', admin).send({ name: 'M365 c', kind: 'm365_graph' }).expect(201)).body.connector.id as number;
+    await request(s.app).put(`/api/connectors/${m365}/settings`).set('Cookie', admin).send({ tenant: 'acme.onmicrosoft.com', client_id: 'app-1' }).expect(200);
+    await request(s.app).post(`/api/connectors/${m365}/discover`).set('Cookie', admin).send({}).expect(200);
+    await request(s.app).post(`/api/connectors/${m365}/approve`).set('Cookie', admin).send({ actions: [{ name: 'mail_search' }] }).expect(200);
+    const mixed = await request(s.app).post('/api/agents').set('Cookie', eva).send(agent(['web.web_search', 'web.web_read', 'm365.mail_search'])).expect(201);
+    const mixedRun = await request(s.app).post(`/api/executions/${mixed.body.execution.id}/run`).set('Cookie', eva).send({}).expect(202);
+    await s.drain();
+    const mixedDetail = (await request(s.app).get(`/api/runs/${mixedRun.body.run.id}`).set('Cookie', eva).expect(200)).body.run;
+    expect(mixedDetail.steps.find((x: { kind: string }) => x.kind === 'tool').output).toMatch(/Searching is not available in a run that also reads company data/);
+    expect(braveSeen).toEqual(['Angebot']);
   });
 
   it('says why without a gateway', async () => {

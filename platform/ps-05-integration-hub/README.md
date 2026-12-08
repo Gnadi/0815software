@@ -134,16 +134,32 @@ Entra app, asking only for the scopes of the approved actions; template
 Work IQ is in preview, and the admin's `discover` shows a mapped tool the
 server does not offer, which then cannot be approved.
 
+**Web** (kind `web`, prefix `web`, `server/web.ts`; docs/AI-AGENTS-BROWSER.md
+§ 4 stage 1): `web.web_search` through a search API — provider-neutral, one
+adapter per provider, Brave Search first, its key the connector's secret,
+each search priced (`search_price_microcents`, default half a cent) into the
+run's cost — and `web.web_read`, a page's title and main text (no scripts,
+menus, footers or hidden elements, at most 20 000 characters, 3 MB fetched at
+most). No sign-in. The admin approves a **rule**, pinned in the version
+(`definition.web`): `public` (every public website minus `blocked_sites`) or
+`list` (`allowed_sites` only), and `with_company_data` — whether a run that
+also reads company data may read the web at all. Such a run (the caller sends
+`company_data: true`) reads **only listed websites and never searches**: a
+query or an address the agent composes would otherwise be a way out for that
+data. Each redirect is judged again, host and rule, before it is followed;
+private addresses never pass the egress guard. Changing the rule or the
+provider marks an approved connector `changed`; the key alone does not.
+
 | Route | |
 | --- | --- |
-| `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
-| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`. Changing address or sign-in of an approved connector marks it `changed`. |
+| `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph\|web, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
+| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`; web: `{ search_provider?: brave, search_price_microcents?, site_rule?: public\|list, allowed_sites?, blocked_sites?, with_company_data? }`. Changing address, sign-in or the web rule of an approved connector marks it `changed`. |
 | `POST /api/gateway/connectors/:id/discover` · `/test` | Read the offer `{ actor, person? }`; try one offered reading action `{ action, arguments, person? }` (logged, not counted). |
 | `POST /api/gateway/connectors/:id/approve` · `/withdraw` | Pin a new version `{ actions: [{ name, access?, description?, reviewed_read? }], actor }`; withdraw `{ reason, actor }` — effective at once. |
 | `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |
 | `GET /oauth/client.json` · `GET /oauth/callback` | Public: the client document; the sign-in's return, which redirects to `return_to` with `connected=1` or `error=…`. |
 | `GET /api/gateway/catalogue?person=` | The approved actions as `<prefix>.<name>` with the approved text and schema, and whether this person can use them now (`ready`, `reason`). |
-| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id? }` → `{ result, text, bytes, version }`. 409 not approved / changed / withdrawn / write / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
+| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
 | `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
 
 All `/api/gateway` routes take an admin session or a machine token granted

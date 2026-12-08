@@ -21,10 +21,14 @@ const STATUS: Record<ConnectorStatus, string> = {
 const KINDS = [
   { value: 'm365_graph', label: 'Microsoft 365 (Graph)' },
   { value: 'workiq', label: 'Microsoft 365 (Work IQ)' },
+  { value: 'web', label: 'Web (suchen und lesen)' },
   { value: 'mcp', label: 'MCP-Server' },
 ] as const;
 
-const kindLabel = (c: { kind: string; template: string | null }) => (c.template === 'workiq' ? 'Microsoft 365 (Work IQ)' : c.kind === 'm365_graph' ? 'Microsoft 365 (Graph)' : 'MCP-Server');
+const kindLabel = (c: { kind: string; template: string | null }) =>
+  c.template === 'workiq' ? 'Microsoft 365 (Work IQ)' : c.kind === 'm365_graph' ? 'Microsoft 365 (Graph)' : c.kind === 'web' ? 'Web' : 'MCP-Server';
+const defaultName = (kind: string) => (kind === 'mcp' ? '' : kind === 'web' ? 'Web' : 'Microsoft 365');
+const sites = (raw: string) => raw.split(/[\s,]+/).filter(Boolean);
 
 function Badge({ status }: { status: ConnectorStatus }) {
   return <span className={`badge badge--connector-${status} mono`}>{STATUS[status]}</span>;
@@ -162,7 +166,7 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
               });
             }}
           >
-            <select className="field__input" value={ask.kind} onChange={(e) => setAsk({ ...ask, kind: e.target.value as typeof ask.kind, name: e.target.value === 'mcp' ? '' : 'Microsoft 365' })}>
+            <select className="field__input" value={ask.kind} onChange={(e) => setAsk({ ...ask, kind: e.target.value as typeof ask.kind, name: defaultName(e.target.value) })}>
               {KINDS.map((k) => (
                 <option key={k.value} value={k.value}>
                   {k.label}
@@ -208,6 +212,12 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       secret: '',
       allowed_people: (c.settings.allowed_people ?? []).join(', '),
       daily_limit: String(c.settings.daily_limit),
+      search_provider: c.settings.search_provider ?? '',
+      search_price_cents: String((c.settings.search_price_microcents ?? 500_000) / 1_000_000),
+      site_rule: c.settings.site_rule ?? 'public',
+      allowed_sites: (c.settings.allowed_sites ?? []).join('\n'),
+      blocked_sites: (c.settings.blocked_sites ?? []).join('\n'),
+      with_company_data: c.settings.with_company_data ? 'yes' : 'no',
     });
     // The offer, pre-set from the approved version where there is one.
     const approved = new Map((c.version?.definition.actions ?? []).map((a) => [a.name, a]));
@@ -231,12 +241,22 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
   const c = data.connector;
   const microsoft = c.prefix === 'm365';
   const generic = c.kind === 'mcp' && c.template === null;
+  const web = c.kind === 'web';
 
   const save = () =>
     void guard(() => {
       const change: Record<string, unknown> = { daily_limit: Number(form.daily_limit) };
       if (generic) Object.assign(change, { url: form.url, auth_mode: form.auth_mode, client_id: form.client_id || null });
       if (microsoft) Object.assign(change, { tenant: form.tenant || null, client_id: form.client_id || null });
+      if (web)
+        Object.assign(change, {
+          search_provider: form.search_provider || null,
+          search_price_microcents: Math.round(Number(form.search_price_cents.replace(',', '.')) * 1_000_000),
+          site_rule: form.site_rule,
+          allowed_sites: sites(form.allowed_sites),
+          blocked_sites: sites(form.blocked_sites),
+          with_company_data: form.with_company_data === 'yes',
+        });
       if (form.auth_mode === 'company') change.allowed_people = form.allowed_people.split(/[\s,]+/).filter(Boolean);
       if (form.secret) change.secret = form.secret;
       return api.configureConnector(id, change);
@@ -245,7 +265,12 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
   const chosen = Object.entries(picks).filter(([, p]) => p.on);
   const approve = () => {
     const lines = chosen.map(([name, p]) => `• ${name} — ${p.access === 'read' ? 'liest' : 'schreibt (erst mit Vorschlägen nutzbar)'}`).join('\n');
-    if (!window.confirm(`Diese Fassung freigeben? Agenten dürfen dann:\n${lines}\n\nDas Modell liest nur die Beschreibungen, die hier stehen.`)) return;
+    // The rule is part of the version: the confirmation says which one is approved.
+    const rule = web
+      ? `\n\nWebsites: ${form.site_rule === 'list' ? `nur die Liste (${sites(form.allowed_sites).length})` : `alle öffentlichen${sites(form.blocked_sites).length ? `, ohne ${sites(form.blocked_sites).length} gesperrte` : ''}`}.` +
+        `\nLäufe mit Firmendaten: ${form.with_company_data === 'yes' ? 'nur die Liste, ohne Suche' : 'kein Web'}.`
+      : '';
+    if (!window.confirm(`Diese Fassung freigeben? Agenten dürfen dann:\n${lines}${rule}\n\nDas Modell liest nur die Beschreibungen, die hier stehen.`)) return;
     void guard(() => api.approveConnector(id, chosen.map(([name, p]) => ({ name, access: p.access, description: p.description, ...(p.reviewed ? { reviewed_read: true } : {}) }))));
   };
 
@@ -255,6 +280,9 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       {input}
       {hint && <span className="field__hint">{hint}</span>}
     </label>
+  );
+  const textarea = (key: string, placeholder = '') => (
+    <textarea className="field__input" rows={4} placeholder={placeholder} value={form[key] ?? ''} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
   );
   const text = (key: string, placeholder = '', type = 'text') => (
     <input className="field__input" type={type} placeholder={placeholder} value={form[key] ?? ''} onChange={(e) => setForm({ ...form, [key]: e.target.value })} />
@@ -287,8 +315,41 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
             </select>,
           )}
         {microsoft && field('tenant', 'Entra-Mandant', text('tenant', 'firma.onmicrosoft.com'))}
+        {web &&
+          field(
+            'site_rule',
+            'Welche Websites',
+            <select className="field__input" value={form.site_rule} onChange={(e) => setForm({ ...form, site_rule: e.target.value })}>
+              <option value="public">alle öffentlichen (mit Sperrliste) — für Recherche</option>
+              <option value="list">nur die Liste</option>
+            </select>,
+            'Eine Regel, nicht jede Website einzeln. Private Adressen sind immer gesperrt.',
+          )}
+        {web && field('allowed_sites', 'Liste erlaubter Websites', textarea('allowed_sites', 'wko.at\nfoerderportal.at'), 'Eine je Zeile; gilt auch für Unterseiten (portal.wko.at).')}
+        {web && form.site_rule === 'public' && field('blocked_sites', 'Sperrliste', textarea('blocked_sites', 'casino.example'))}
+        {web &&
+          field(
+            'with_company_data',
+            'Läufe, die auch Firmendaten lesen',
+            <select className="field__input" value={form.with_company_data} onChange={(e) => setForm({ ...form, with_company_data: e.target.value })}>
+              <option value="no">lesen kein Web</option>
+              <option value="yes">lesen nur die Liste, ohne Suche</option>
+            </select>,
+            'Sonst könnte eine Webseite den Agenten dazu bringen, Firmendaten in eine Adresse oder Suche zu packen.',
+          )}
+        {web &&
+          field(
+            'search_provider',
+            'Websuche',
+            <select className="field__input" value={form.search_provider} onChange={(e) => setForm({ ...form, search_provider: e.target.value })}>
+              <option value="">keine — nur Seiten lesen</option>
+              <option value="brave">Brave Search API</option>
+            </select>,
+          )}
+        {web && form.search_provider && field('secret', 'API-Schlüssel', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
+        {web && form.search_provider && field('search_price_cents', 'Preis je Suche (Cent)', text('search_price_cents', '0.5'), 'Zählt in die Kosten des Laufs.')}
         {(microsoft || form.auth_mode === 'person') && field('client_id', 'App-ID (Client-ID)', text('client_id'), microsoft ? 'Die App-Registrierung der Firma in Entra.' : 'Leer: der Server nimmt die Client-Adresse von PS-05.')}
-        {(microsoft || form.auth_mode !== 'none') &&
+        {!web && (microsoft || form.auth_mode !== 'none') &&
           field('secret', form.auth_mode === 'company' ? 'Token' : 'App-Geheimnis', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
         {form.auth_mode === 'company' && field('allowed_people', 'Wer darf den Firmenzugang nutzen', text('allowed_people', 'anna@firma.at, ben@firma.at'), 'Bei jedem Aufruf geprüft.')}
         {field('daily_limit', 'Aufrufe pro Tag', text('daily_limit', '', 'number'), `Heute: ${c.calls_today}`)}

@@ -108,6 +108,30 @@ export const MIGRATIONS: Migration[] = [
       db.exec(gatewaySchema);
     },
   },
+  {
+    id: 5,
+    name: 'gateway-web-kind',
+    // The connector "Web" (server/web.ts). SQLite cannot change a CHECK, so
+    // a database from migration 4 gets the table rebuilt; versions, accounts
+    // and events point at it by name and keep their rows. One built by the
+    // current gatewaySchema already allows 'web' and is left alone.
+    up(db) {
+      const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gateway_connectors'").get() as { sql: string } | undefined)?.sql ?? '';
+      if (sql.includes("'m365_graph','web'")) return;
+      // Inside the migration's transaction, with the foreign keys of
+      // gateway_versions checked at commit: the rows are put back into a
+      // table of the same name before then. (Renaming a copy would not do —
+      // SQLite counts the rows orphaned by the drop and only a parent row
+      // inserted under the referenced name settles them.)
+      db.pragma('defer_foreign_keys = ON');
+      const create = /CREATE TABLE IF NOT EXISTS gateway_connectors \([\s\S]*?\n  \);/.exec(gatewaySchema)![0];
+      db.exec('CREATE TEMP TABLE gateway_connectors_keep AS SELECT * FROM gateway_connectors');
+      db.exec('DROP TABLE gateway_connectors');
+      db.exec(create);
+      db.exec('INSERT INTO gateway_connectors SELECT * FROM gateway_connectors_keep');
+      db.exec('DROP TABLE gateway_connectors_keep');
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

@@ -115,7 +115,7 @@ export const api = {
   // Connectors outside the stack (server/connector-admin.ts → PS-05).
   connectors: () => request<{ available: boolean; manage?: boolean; connectors: (ConnectorFull | ConnectorPublic)[] }>('/api/connectors'),
   connector: (id: number) => request<{ connector: ConnectorFull; events: { type: string; actor: string; meta: Record<string, unknown>; at: string }[] }>(`/api/connectors/${id}`),
-  requestConnector: (input: { name: string; kind: 'mcp' | 'm365_graph'; template?: 'workiq'; reason: string }) =>
+  requestConnector: (input: { name: string; kind: 'mcp' | 'm365_graph' | 'web'; template?: 'workiq'; reason: string }) =>
     request<{ connector: ConnectorFull }>('/api/connectors', send('POST', input)),
   configureConnector: (id: number, input: Record<string, unknown>) => request<{ connector: ConnectorFull }>(`/api/connectors/${id}/settings`, send('PUT', input)),
   discoverConnector: (id: number) => request<{ offered: ConnectorAction[] }>(`/api/connectors/${id}/discover`, send('POST', {})),
@@ -149,13 +149,26 @@ export interface ConnectorAction {
 export interface ConnectorFull {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph';
+  kind: 'mcp' | 'm365_graph' | 'web';
   template: 'workiq' | null;
   prefix: string;
   status: ConnectorStatus;
   reason: string;
   requested_by: string;
-  settings: { url?: string; auth_mode: 'person' | 'company' | 'none'; tenant?: string; client_id?: string; allowed_people?: string[]; daily_limit: number };
+  settings: {
+    url?: string;
+    auth_mode: 'person' | 'company' | 'none';
+    tenant?: string;
+    client_id?: string;
+    allowed_people?: string[];
+    daily_limit: number;
+    search_provider?: 'brave';
+    search_price_microcents?: number;
+    site_rule?: 'public' | 'list';
+    allowed_sites?: string[];
+    blocked_sites?: string[];
+    with_company_data?: boolean;
+  };
   has_secret: boolean;
   discovered: ConnectorAction[] | null;
   discovered_at: string | null;
@@ -168,7 +181,7 @@ export interface ConnectorFull {
 export interface ConnectorPublic {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph';
+  kind: 'mcp' | 'm365_graph' | 'web';
   template: 'workiq' | null;
   prefix: string;
   status: ConnectorStatus;

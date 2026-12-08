@@ -262,8 +262,13 @@ Pinned in `test/stack.test.ts`; PS-01's half in its `test/authorization.test.ts`
 With `INTEGRATION_URL`, PS-05's connector gateway adds actions next to the
 modules': Microsoft 365 (`m365.mail_search`, `m365.calendar_list`,
 `m365.files_search` …, through Graph or Work IQ — same names, a run takes the
-one the person can use) and any remote MCP server the admin approved
-(`<name>.<tool>`). What reaches the model is only what `manage` approved,
+one the person can use) any remote MCP server the admin approved
+(`<name>.<tool>`), and **Web** — `web.web_search` and `web.web_read`, on the
+websites the admin's rule allows (all public ones minus a block list, or a
+list). A run whose agent also uses any other action holds company data: PS-05
+then lets it read only the listed websites and never search, or nothing at
+all if the approval says so (`RunContext.companyData`). A search's price goes
+into the run's cost. What reaches the model is only what `manage` approved,
 the text included; PS-05 pins that version and refuses a call the moment a
 server changes a tool, marking the connector "Änderung wartet auf Prüfung".
 A run calls with its **person**: their own Microsoft account, signed in once
@@ -289,8 +294,9 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
   modules for the name; matching on the master record follows with PS-11.
 - **No module actions without PS-01.** The 0815 modules are reached only
   through a delegation, so a standalone install has no module actions —
-  connectors through PS-05 still work, for the local admin. Websites follow
-  (plan phases 3–4).
+  connectors through PS-05 still work, for the local admin. Reading the web
+  works without a browser (connector "Web"); the visible browser follows in
+  phase 4.
 - **No writing connector actions yet.** An approved writing action (e.g.
   `m365.mail_draft`) is not offered to agents and PS-05 refuses to call it
   until proposals exist (phase 3).

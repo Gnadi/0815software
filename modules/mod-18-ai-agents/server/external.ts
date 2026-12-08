@@ -22,7 +22,7 @@ export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callActio
 export interface External {
   catalogue(person: string): Promise<{ actions: (CatalogueEntry & { ready: boolean; reason: string | null })[]; problems: string[] }>;
   tools(run: RunContext, names: readonly string[]): Promise<ToolSpec[]>;
-  call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string }>;
+  call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
 }
 
 /** The connector a name resolves to for a person: one they can use, Graph before Work IQ, then the oldest. */
@@ -95,8 +95,10 @@ export function createExternal(api: GatewayApi): External {
         arguments: args,
         person: run.person,
         run_id: `mod-18:run-${run.runId}`,
+        company_data: run.companyData,
       });
-      return { output: result.text };
+      // A web search has a price; it goes into the run's cost (invariant 1).
+      return { output: result.text, costMicrocents: result.cost_microcents ?? 0 };
     },
   };
 }

@@ -605,6 +605,7 @@ export function createApp(opts: AppOptions): express.Express {
       arguments: b.arguments ?? {},
       person: personOf(b.person),
       run_id: typeof b.run_id === 'string' ? b.run_id.slice(0, 100) : null,
+      company_data: b.company_data === true,
     });
     res.json(out);
   });

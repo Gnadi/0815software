@@ -1,7 +1,10 @@
 # KI-Agenten — ein Browser, den der Agent bedient und den man sieht
 
-Status: **Recherche und Einordnung, nicht umgesetzt — Fassung 4.** Stand
-07.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
+Status: **Stufe 1 (Web lesen ohne Browser) gebaut** — Konnektor „Web“ in
+PS-05 (`server/web.ts`) mit Brave Search, `web_read`, Regel „alle
+öffentlichen“/„Liste“ in der freigegebenen Fassung und Regel 3 bei
+Firmendaten; Stufe 2 (sichtbarer Browser, PS-13) offen — **Fassung 4.** Stand
+08.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
 und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**;
 zwei Einsatzzwecke — **Recherche** und **prüfen, ob eine entwickelte
 Umsetzung funktioniert**; der Agent bedient den Browser selbst, **Menschen

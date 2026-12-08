@@ -245,6 +245,11 @@ export interface EgressRequest {
   body?: string | Uint8Array;
   /** Aborts the request — connect, send and the whole response. */
   signal?: AbortSignal;
+  /**
+   * Refuse a response body larger than this: a web page an agent asked for
+   * must not stream gigabytes into this process before anyone can cut it.
+   */
+  maxBytes?: number;
 }
 
 /**
@@ -333,7 +338,16 @@ export function egressFetch(
         },
         (res) => {
           const chunks: Buffer[] = [];
-          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          let received = 0;
+          res.on('data', (chunk: Buffer) => {
+            received += chunk.byteLength;
+            if (init.maxBytes !== undefined && received > init.maxBytes) {
+              req.destroy();
+              reject(new Error(`the response is larger than ${init.maxBytes} bytes`));
+              return;
+            }
+            chunks.push(chunk);
+          });
           res.on('error', reject);
           res.on('aborted', () => reject(new Error('the response was cut off')));
           res.on('end', () => {

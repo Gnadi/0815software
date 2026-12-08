@@ -120,8 +120,8 @@ export function mountConnectorAdmin(app: express.Express, { api, auth, platform 
   // A request names what and why — never credentials (plan § 9).
   app.post('/api/connectors', async (req, res) => {
     const b = body(req);
-    const kind = b.kind === 'm365_graph' || b.kind === 'mcp' ? b.kind : null;
-    if (!kind) throw new DomainError(422, 'Validation failed', [{ field: 'kind', message: 'must be mcp or m365_graph' }]);
+    const kind = b.kind === 'm365_graph' || b.kind === 'mcp' || b.kind === 'web' ? b.kind : null;
+    if (!kind) throw new DomainError(422, 'Validation failed', [{ field: 'kind', message: 'must be mcp, m365_graph or web' }]);
     const out = await through((a) =>
       a.requestConnector({ name: String(b.name ?? ''), kind, template: b.template === 'workiq' ? 'workiq' : undefined, reason: typeof b.reason === 'string' ? b.reason : undefined, actor: actorOf(res, auth) }),
     );

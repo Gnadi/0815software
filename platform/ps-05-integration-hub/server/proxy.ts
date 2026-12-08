@@ -5,7 +5,7 @@ import { checkEgressTarget, egressFetch, enforceEgress, OPEN_EGRESS, type Egress
 /** Injectable HTTP client (returns status + body text) so tests stay offline. */
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
+  init: { method: string; headers: Record<string, string>; body?: string; maxBytes?: number },
 ) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get(name: string): string | null } }>;
 
 /**
