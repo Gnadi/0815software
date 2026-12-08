@@ -54,6 +54,7 @@ import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
 import { mountMcp } from './mcp.js';
 import { mountStack, type StackOptions } from './stack.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
+import { eventCatalogue, receiveEvent } from './events.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
 
@@ -132,9 +133,15 @@ export interface AppOptions {
   connectorApi?: ConnectorApi | null;
   /** The stack's one MCP address (server/stack.ts); without it /mcp/stack answers 404. */
   stack?: Omit<StackOptions, 'db' | 'allowed' | 'audit' | 'ownInbox'> | null;
+  /**
+   * Whether events can start agents (server/events.ts): PS-02 is wired and
+   * this module's address for its deliveries is known. False — the default —
+   * refuses the schedule kind `event` instead of saving one that never fires.
+   */
+  events?: boolean;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors: moduleConnectors = null, external = null, connectorApi = null, runner: givenRunner, stack = null }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors: moduleConnectors = null, external = null, connectorApi = null, runner: givenRunner, stack = null, events = false }: AppOptions): express.Express {
   // The 0815 modules and the approved outside connectors, as one set of actions.
   const connectors = combineHosts(moduleConnectors, external, MODULE_SLUGS);
   const app = express();
@@ -152,6 +159,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
+  // PS-02 delivers events here, signed per type (server/events.ts). Before the
+  // JSON parser: the signature is over the bytes as sent, not a re-encoding.
+  // Outside /api on purpose — no session, no level: the signature is the credential.
+  app.post('/hooks/ps-02', express.text({ type: 'application/json', limit: '64kb' }), (req, res) => {
+    const signature = req.headers['x-signature'];
+    res.json(receiveEvent(db, typeof req.body === 'string' ? req.body : '', typeof signature === 'string' ? signature : undefined));
+  });
   app.use(express.json({ limit: '1mb' }));
 
   // ── Public routes ────────────────────────────────────────────────────
@@ -395,7 +409,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // The form is the confirmation: what is saved is what the person sent
   // here, checked — never what an interview proposed (invariant 9).
+  // An event schedule without PS-02 would be saved and never fire: refused, with the reason.
+  const eventsOn = (schedule: unknown, field: string) => {
+    if (!events && (schedule as { kind?: unknown } | undefined)?.kind === 'event') {
+      fail([{ field: `${field}.kind`, message: 'Starting agents by an event needs the workflow engine (PS-02) in this stack' }]);
+    }
+  };
+  app.get('/api/events', (_req, res) => {
+    res.json(eventCatalogue(events));
+  });
+
   app.post('/api/agents', async (req, res) => {
+    eventsOn(body(req).default_schedule, 'default_schedule');
     const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)));
     const { agent, execution } = createAgent(db, def, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'agent.created', resource: `agent:${agent.id}`, after: agent });
@@ -404,6 +429,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.put('/api/agents/:id', async (req, res) => {
     const id = idParam(req, 'Agent not found');
+    eventsOn(body(req).default_schedule, 'default_schedule');
     const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)));
     const agent = updateAgent(db, id, def, actorOf(res, auth), accessOf(res));
     void platform.audit({ actor: actorOf(res, auth), action: 'agent.changed', resource: `agent:${id}`, after: agent });
@@ -440,6 +466,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.patch('/api/executions/:id', (req, res) => {
+    eventsOn(body(req).schedule, 'schedule');
     const execution = updateExecution(db, idParam(req, 'Execution not found'), body(req), actorOf(res, auth), accessOf(res));
     res.json({ execution: execution.person === actorOf(res, auth) ? view(executionRow(db, execution.id)) : execution });
   });

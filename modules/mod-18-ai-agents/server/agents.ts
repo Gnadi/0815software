@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { Agent, AgentDefinition, Execution, ExecutionView, FieldError, RunSummary, Schedule, Visibility } from '../shared/types.js';
 import { CronError, latestDue, nextAfter, parseCron } from './cron.js';
+import { eventTypeOf } from '../shared/events.js';
 import { mayChangeAgent, maySeeAgent } from './ownership.js';
 
 /** A refusal the API maps to a status code and `{ error, details }`. */
@@ -62,8 +63,25 @@ export function validateSchedule(raw: unknown, field: string, errors: FieldError
     }
     return { kind: 'cron', cron };
   }
-  errors.push({ field: `${field}.kind`, message: 'must be manual, once or cron' });
+  if (o.kind === 'event') {
+    const module = typeof o.module === 'string' ? o.module : '';
+    const action = typeof o.action === 'string' ? o.action : '';
+    if (!eventTypeOf(module, action)) errors.push({ field: `${field}.action`, message: 'is not an event that can start an agent' });
+    return { kind: 'event', module, action };
+  }
+  errors.push({ field: `${field}.kind`, message: 'must be manual, once, cron or event' });
   return { kind: 'manual' };
+}
+
+/**
+ * An event names a record; an agent that cannot read that module would start,
+ * learn nothing, and spend money saying so. So it must use one of its actions.
+ */
+function readsEventModule(schedule: Schedule, tools: readonly string[], field: string, errors: FieldError[]): void {
+  if (schedule.kind !== 'event' || errors.some((e) => e.field.startsWith(field))) return;
+  if (!tools.some((t) => t.startsWith(`${schedule.module}.`))) {
+    errors.push({ field: `${field}.module`, message: 'the agent uses no action of this module, so it could not read what happened' });
+  }
 }
 
 /**
@@ -98,6 +116,7 @@ export function validateDefinition(input: Record<string, unknown>, knownModels: 
     else budget = b;
   }
   const schedule = validateSchedule(input.default_schedule ?? { kind: 'manual' }, 'default_schedule', errors);
+  readsEventModule(schedule, tools, 'default_schedule', errors);
   if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
   return { title, goal, instructions, model_id: modelId as number, tools, run_budget_cents: budget, default_schedule: schedule };
 }
@@ -314,6 +333,7 @@ export function updateExecution(
   const values: unknown[] = [];
   if ('schedule' in input) {
     const schedule = validateSchedule(input.schedule, 'schedule', errors);
+    readsEventModule(schedule, definitionAt(db, execution.agent_id, execution.version).tools, 'schedule', errors);
     sets.push('schedule = ?', 'schedule_since = ?');
     values.push(JSON.stringify(schedule), nowIso());
   }

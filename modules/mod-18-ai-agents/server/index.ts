@@ -15,8 +15,9 @@ import { watchModule } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { demoGateway, ps04Gateway } from './ai.js';
 import { createRunner, purgeOldRuns } from './runs.js';
+import { syncSubscriptions } from './events.js';
 import { createConnectors } from './connectors.js';
-import { IdentityClient, IntegrationClient } from '@0815software/platform-clients';
+import { IdentityClient, IntegrationClient, WorkflowClient } from '@0815software/platform-clients';
 import { combineHosts, createExternal } from './external.js';
 import { MODULE_SLUGS } from './config.js';
 
@@ -108,7 +109,13 @@ const stack = {
 };
 if (config.mcpPublicUrl && !identityForStack) console.warn('[mod-18] MCP_PUBLIC_URL set but no PS-01 (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN) — the stack address stays off');
 
-const app = createApp({ db, gateway, runner, connectors, external, connectorApi: integration, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
+// Agents started by an event (server/events.ts): PS-02 delivers to our own
+// /hooks/ps-02, for the types the executions wait for — kept in step on the tick.
+const workflow =
+  config.workflowUrl && config.workflowCallbackUrl ? new WorkflowClient({ baseUrl: config.workflowUrl, serviceToken: config.platform.serviceToken, timeoutMs: 10_000 }) : null;
+if (config.workflowUrl && !config.workflowCallbackUrl) console.warn('[mod-18] WORKFLOW_URL set but no WORKFLOW_CALLBACK_URL — agents are not started by events');
+
+const app = createApp({ events: workflow !== null, db, gateway, runner, connectors, external, connectorApi: integration, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
 
 
 // Notifications to people and the clock checks behind them
@@ -127,6 +134,7 @@ startWatch(db, people, watchModule);
 let lastPurge = 0;
 const tick = () => {
   runner.tick().catch((err) => console.warn('[mod-18] tick failed:', err));
+  if (workflow) syncSubscriptions(db, workflow, config.workflowCallbackUrl!).catch((err) => console.warn('[mod-18] event subscriptions not in step:', (err as Error).message));
   if (Date.now() - lastPurge < 3_600_000) return;
   lastPurge = Date.now();
   try {

@@ -64,6 +64,8 @@ Local dev login: `admin` / `admin`.
 - `executions` — one per (agent, person).
 - `runs` with `run_events` and `run_steps` (both append-only; the status is
   the newest event, the cost the sum of the steps).
+- `run_causes` — what event started a run (module, action, record, ref);
+  `event_subscriptions` — the types subscribed at PS-02 and their secrets.
 - `reports` (content never changes) and `report_events` (append-only).
 - `proposals` (what was proposed never changes; the approved arguments are
   set once) and `proposal_events` (append-only; the status is the newest).
@@ -77,7 +79,8 @@ phase 2).
    PS-04 charged then, in microcents; shown in cents rounded up. Nothing
    stores a total. *(api: "uses actions, records each step and its cost")*
 2. **At most one run per (execution, scheduled time)** — a unique index; a
-   second tick or a second process cannot run a slot twice. Missed slots are
+   second tick or a second process cannot run a slot twice, and an event
+   delivered twice runs once (slot `event:<ref>`). Missed slots are
    made up **once**, and a new schedule never makes up runs from before it
    was set. *(api: "the clock runs a due slot once…", "a new schedule never
    makes up runs…")*
@@ -140,6 +143,23 @@ Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 skipped, one that happens twice runs once (`test/cron.test.ts`). At most one
 run every 15 minutes.
 
+**Started by an event** (`{kind: 'event', module, action}`, "Bei einem
+Ereignis"): when a module records one of the actions in
+`shared/events.ts` — a ticket arrives, an invoice is paid, an order is
+delivered. The module already reports every write to PS-07; PS-07 forwards it
+to PS-02 as `audit.<module>.<action>` with only `{resource, at, ref}`, and
+PS-02 delivers it to `/hooks/ps-02` here, for the types an execution waits
+for (`server/events.ts` keeps the subscriptions in step on the tick). The
+run's goal names the record (`ticket:42`) and nothing else: the agent reads it
+with its actions and its person's rights, so it must use an action of that
+module. Each delivery is signed with that type's own secret (`subscription.`
++ body, made and kept here); the slot `event:<ref>` runs an event once
+however often it arrives; at most 20 runs per execution in 24 hours, then one
+failed run says so for the day. The employee directory and time tracking
+start no agents: reacting to what a person did at work is monitoring.
+*(events: all five; deploy `agent-events.test.ts` holds each action to the
+module's code)*
+
 ## Users and access levels
 
 Standalone, this module has one login — the local admin — and it manages
@@ -189,6 +209,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `INVENTORY_URL` · `INVOICING_URL` · `DIRECTORY_URL` · `PROCUREMENT_URL` · `REPORTING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` · `SUBSIDIES_URL` · `ORDERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
 | `MCP_PUBLIC_URL` | — | the stack's one MCP address as AI apps reach it (`…/mcp/stack`); PS-01 must list the same value in `OAUTH_RESOURCES`. Unset → `/mcp/stack` answers 404 |
 | `IDENTITY_PUBLIC_URL` | `IDENTITY_URL` | PS-01 as a browser reaches it: where an AI app sends people to sign in |
+| `WORKFLOW_URL` · `WORKFLOW_CALLBACK_URL` | — | PS-02, and this module's `/hooks/ps-02` as PS-02 reaches it inside the stack: agents started by an event (`PLATFORM_SERVICE_TOKEN` granted `subscribe`). Either unset → the form does not offer it and the API refuses it |
 | `INTEGRATION_URL` | — | PS-05, the connector gateway: Microsoft 365 and approved MCP servers as actions (`PLATFORM_SERVICE_TOKEN` granted `connectors`). PS-05 must list this module's origin in `GATEWAY_RETURN_ORIGINS`. Unset → modules only |
 
 ## API
@@ -199,6 +220,8 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/me` | view | who is signed in, and their `access` |
 | `POST /api/interview` | edit | one turn of "Neuer Agent" as a conversation: `{messages, model_id?}` → `{reply, done, draft, notes, next_runs, first_agent}`. Proposes the form, saves nothing |
 | `GET /api/actions` | view | the actions the modules offer the caller now (`available: false` without PS-01 or module URLs), and which modules did not answer |
+| `GET /api/events` | view | what can start an agent here, by module (`available: false` without PS-02) |
+| `POST /hooks/ps-02` | signature | PS-02 delivers an event; checked against the type's own secret, queues a run per waiting execution → `{queued, limited}`. No session: the signature is the credential |
 | `GET /api/models` | view | the models an agent may use (`demo: true` without PS-04) |
 | `GET /api/agents?scope=mine\|catalogue\|all` · `GET /api/agents/:id` | view | own agents; the catalogue; every agent (`manage`) |
 | `POST /api/agents` · `PUT /api/agents/:id` | edit | create (with the owner's execution); a new version (owner) |

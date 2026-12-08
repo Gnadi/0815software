@@ -7,6 +7,12 @@ export interface ServerConfig {
   auth: AuthConfig;
   /** Days to keep audit events; 0 disables retention (keep forever). */
   retentionDays: number;
+  /**
+   * WORKFLOW_URL: PS-02. Set, modules' records are forwarded there as events
+   * (server/forward.ts) with this service's own PLATFORM_SERVICE_TOKEN.
+   * Null: nothing leaves this service.
+   */
+  forward: { url: string; serviceToken: string } | null;
 }
 
 /**
@@ -57,5 +63,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityUrl: env.IDENTITY_URL || undefined,
     },
     retentionDays: numberFromEnv('RETENTION_DAYS', env.RETENTION_DAYS, 0, 0, 3650),
+    forward: env.WORKFLOW_URL ? { url: env.WORKFLOW_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
   };
 }

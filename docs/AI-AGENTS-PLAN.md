@@ -22,8 +22,16 @@ nachgestellte Antworten, s. § 13). Von Phase 3 stehen der Konnektor
 Firmendaten-Regel) und die **Vorschläge**: eine Schreibaktion im Lauf wird
 ein Vorschlag, den nur die Person des Laufs (mit `edit`) prüft, ändert und
 freigibt; erst dann führt PS-05 ihn mit ihrem Konto aus. Schreibende
-Werkzeuge der 0815-Module folgen mit M3 des MCP-Plans; offen in Phase 3
-sind Ereignis-Auslöser (PS-02) und Push/Badge. Grundlage ist die Recherche
+Werkzeuge der 0815-Module folgen mit M3 des MCP-Plans. Dazu die
+**Ereignis-Auslöser**: jedes Modul meldet seine Schreibvorgänge ohnehin an
+PS-07; PS-07 reicht sie als `audit.<Modul>.<Aktion>` nur mit Datensatz,
+Zeit und Verweis an PS-02 weiter, PS-02 stellt sie MOD-18 signiert zu
+(Abonnement je Ereignistyp), und MOD-18 startet die wartenden Agenten —
+einmal je Ereignis, höchstens 20 Läufe am Tag, der Agent liest den
+Datensatz mit den Rechten seiner Person. Push und Badge: Vorschläge zählen
+im Badge und kommen gesammelt, fehlgeschlagene Läufe sofort. Damit ist
+Phase 3 gebaut; als Nächstes Phase 4 (sichtbarer Browser, PS-13).
+Grundlage ist die Recherche
 in [`AI-AGENTS-RESEARCH.md`](./AI-AGENTS-RESEARCH.md). Seit Fassung 4:
 **angebunden wird nur Microsoft 365** (plus jeder entfernte MCP-Server, den
 der Kunde selbst freigibt); eigene Adapter für BMD, SAP oder DATEV baut
@@ -365,7 +373,7 @@ gebremst, und was eine Person braucht (Bestätigung, Anmeldung) erfährt sie
 ### Zeitpläne
 
 Einmalig, Cron mit Zeitzone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`),
-manuell, später Ereignis über PS-02. Tick im Modul wie die MOD-11-
+manuell, bei einem Ereignis (über PS-07 → PS-02, s. MOD-18-README). Tick im Modul wie die MOD-11-
 Erinnerungen; höchstens ein Lauf je `(Ausführung, geplanter Zeitpunkt)`;
 verpasste Termine laufen einmal nach, nicht für jeden Termin. Cron-Parser
 selbst geschrieben, Zeitzonen über `Intl`, Sommerzeit getestet.

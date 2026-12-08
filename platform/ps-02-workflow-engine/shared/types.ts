@@ -87,6 +87,8 @@ export interface Webhook {
   event_type: string;
   url: string;
   active: boolean;
+  /** The service that subscribed for itself (`/api/subscriptions`); null for one the admin set up. */
+  owner: string | null;
   created_at: string;
 }
 

@@ -10,6 +10,7 @@ export interface WebhookRow {
   url: string;
   secret: string;
   active: number;
+  owner: string | null;
   created_at: string;
 }
 
@@ -33,6 +34,7 @@ export function mapWebhook(row: WebhookRow): Webhook {
     event_type: row.event_type,
     url: row.url,
     active: row.active === 1,
+    owner: row.owner ?? null,
     created_at: row.created_at,
   };
 }
@@ -49,6 +51,16 @@ export function mapDelivery(row: DeliveryRow): Delivery {
     created_at: row.created_at,
     updated_at: row.updated_at,
   };
+}
+
+/**
+ * An admin's webhook is signed over the bare body, as it always was. A
+ * service's own subscription is signed over `subscription.<body>`: the
+ * subscriber verifies with code that also signs its own tokens, and a MAC
+ * with a domain of its own can never be mistaken for one of those.
+ */
+export function signatureOf(hook: Pick<WebhookRow, 'owner' | 'secret'>, payload: string): string {
+  return hmacSign(hook.owner ? `subscription.${payload}` : payload, hook.secret);
 }
 
 /** A minimal, injectable HTTP client so tests never touch the network. */
@@ -201,7 +213,7 @@ async function dispatchDue(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'X-Signature': hmacSign(d.payload, hook.secret),
+          'X-Signature': signatureOf(hook, d.payload),
         },
         body: d.payload,
       });

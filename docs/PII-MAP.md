@@ -157,6 +157,13 @@ and text — and what the person approved, visible only to that person. The
 same `RUN_RETENTION_DAYS` blanks them (undecided ones expire first); the
 action, who decided and when stay. What the action answered is kept as an
 excerpt of at most 500 characters.
+**Agents started by an event.** PS-07 forwards each module's audit record to
+PS-02 as an event with only the module, the action, the record's reference
+(`ticket:42`) and the time — never the actor or before/after. PS-02 keeps it
+in its delivery queue like any webhook payload; MOD-18 keeps it with the run
+it started (`run_causes`). A reference can be a customer's or an order's
+number; the employee directory and time tracking start no agents, so no
+event names what a person did at work.
 The delegation an execution reads modules with is kept sealed
 (`execution_delegations`, AES-GCM under `SESSION_SECRET`); PS-01 keeps which
 person delegated which modules to MOD-18 (`delegations`: person, modules,

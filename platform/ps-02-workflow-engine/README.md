@@ -83,6 +83,7 @@ unknown token, 403 for one not granted the scope. Errors are `{ error, details? 
 | `POST /api/login` | none | `{username,password}` → admin token + cookie. |
 | `POST /api/logout` | none | Clear the cookie. |
 | `POST /api/events` | `X-Service-Token` | Ingest an event; matches `event` triggers, enqueues webhooks. Answers `{matched, instance_ids, enqueued, skipped, replayed}` — the fan-out is one transaction, and a trigger whose workflow is disabled is `skipped`, not an error. |
+| `GET/POST /api/subscriptions`, `DELETE /api/subscriptions/:id` | `X-Service-Token` (scope `subscribe`) | A service's own subscriptions: `{event_type, url, secret}` (secret ≥ 32 characters, chosen and kept by the caller, never shown again). Delivered like an admin's webhook — queued, `X-Signature` = hex HMAC-SHA256 of `subscription.` + the body under that secret (a domain of its own; an admin's webhook stays signed over the bare body), retried, egress-checked. A caller sees and removes only its own (another's is 404); the same type and URL again replaces the secret. MOD-18 uses this for agents started by an event. |
 | `POST /api/hooks/:token` | the trigger's own hook secret in the path | Inbound webhook receiver: starts that one `webhook` trigger's workflow with `payload` as input (`idempotency_key` optional). Unknown or disabled is 404; a machine token is not accepted. |
 
 ### Admin

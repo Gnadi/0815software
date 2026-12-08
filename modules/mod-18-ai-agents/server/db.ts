@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { eventSchema } from './events.js';
 import { proposalSchema } from './proposals.js';
 
 /**
@@ -21,6 +22,7 @@ import { proposalSchema } from './proposals.js';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  allowEventRuns(db);
   db.pragma('foreign_keys = ON');
 
   db.exec(`
@@ -74,7 +76,7 @@ export function openDb(path: string): Database.Database {
       agent_id       INTEGER NOT NULL,
       version        INTEGER NOT NULL,
       person         TEXT    NOT NULL,
-      trigger        TEXT    NOT NULL CHECK (trigger IN ('schedule', 'manual', 'trial')),
+      trigger        TEXT    NOT NULL CHECK (trigger IN ('schedule', 'manual', 'trial', 'event')),
       scheduled_for  TEXT,
       created_at     TEXT    NOT NULL
     );
@@ -155,6 +157,29 @@ export function openDb(path: string): Database.Database {
       BEGIN SELECT RAISE(ABORT, 'a report never changes'); END;
   `);
   proposalSchema(db);
+  eventSchema(db);
 
   return db;
+}
+
+/**
+ * A database from before event triggers refuses `trigger = 'event'`: its runs
+ * table is rebuilt with the new CHECK, rows and ids kept. SQLite's own
+ * procedure, with foreign keys OFF — with them on, the DROP would cascade
+ * and take every run's events and steps with it. The schema below then puts
+ * the indexes and triggers back.
+ */
+function allowEventRuns(db: Database.Database): void {
+  const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get() as { sql: string } | undefined;
+  if (!table || table.sql.includes("'event'")) return;
+  db.pragma('foreign_keys = OFF');
+  db.transaction(() => {
+    db.exec(table.sql.replace(/^CREATE TABLE "?runs"?/, 'CREATE TABLE runs_rebuilt').replace("CHECK (trigger IN ('schedule', 'manual', 'trial'))", "CHECK (trigger IN ('schedule', 'manual', 'trial', 'event'))"));
+    db.exec('INSERT INTO runs_rebuilt SELECT * FROM runs');
+    db.exec('DROP TABLE runs');
+    db.exec('ALTER TABLE runs_rebuilt RENAME TO runs');
+    const broken = db.pragma('foreign_key_check') as unknown[];
+    // Thrown inside the transaction, so the database stays as it was.
+    if (broken.length > 0) throw new Error(`Rebuilding runs would leave ${broken.length} broken references — the database was not changed`);
+  })();
 }

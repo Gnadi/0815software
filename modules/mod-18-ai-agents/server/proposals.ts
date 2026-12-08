@@ -223,7 +223,10 @@ export function watchProposals(db: Database.Database, people: People): void {
     people.notify({
       kind: 'proposal-waiting',
       category: 'approvals',
-      urgency: 'now',
+      // Collected, not at once (docs/NOTIFICATIONS-PLAN.md rule 3): nothing
+      // harms while it waits — it is not carried out until approved — and the
+      // badge counts it until it is decided.
+      urgency: 'digest',
       recipients: [p.person],
       // Lock-screen safe: what the agent wants to do can name a customer.
       title: 'An agent proposes an action',

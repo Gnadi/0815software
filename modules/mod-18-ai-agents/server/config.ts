@@ -57,6 +57,14 @@ export interface ServerConfig {
    * agents use the 0815 modules only, and the connectors screen says why.
    */
   integrationUrl?: string;
+  /**
+   * WORKFLOW_URL: PS-02, which delivers module events to agents waiting for
+   * them (server/events.ts). Needs WORKFLOW_CALLBACK_URL — this module's own
+   * `/hooks/ps-02` as PS-02 reaches it, inside the stack. Either unset: no
+   * agent is started by an event, and the form does not offer it.
+   */
+  workflowUrl?: string;
+  workflowCallbackUrl?: string;
 }
 
 /**
@@ -188,6 +196,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     mcpPublicUrl: publicUrl('MCP_PUBLIC_URL', env.MCP_PUBLIC_URL),
     identityPublicUrl: publicUrl('IDENTITY_PUBLIC_URL', env.IDENTITY_PUBLIC_URL),
     integrationUrl: publicUrl('INTEGRATION_URL', env.INTEGRATION_URL),
+    workflowUrl: publicUrl('WORKFLOW_URL', env.WORKFLOW_URL),
+    workflowCallbackUrl: publicUrl('WORKFLOW_CALLBACK_URL', env.WORKFLOW_CALLBACK_URL),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       // PS-03, for notifications to people (server/people.ts).

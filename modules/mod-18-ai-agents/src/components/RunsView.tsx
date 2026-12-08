@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { RunDetail, RunSummary } from '../../shared/types';
+import { eventLabel } from '../../shared/events';
 import { api } from '../api';
 import { cents, Head, makeGuard, StatusBadge, when } from './common';
 
-const TRIGGER: Record<RunSummary['trigger'], string> = { schedule: 'Zeitplan', manual: 'Von Hand', trial: 'Probelauf' };
+const TRIGGER: Record<RunSummary['trigger'], string> = { schedule: 'Zeitplan', manual: 'Von Hand', trial: 'Probelauf', event: 'Ereignis' };
 
 /** My runs, newest first. Only ever my own: a run carries what I could see. */
 export function RunsView({ open, onAuthLost }: { open: (id: number) => void; onAuthLost: () => void }) {
@@ -141,6 +142,11 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
             </div>
           </div>
           {run.reason && <div className="resource__error mono">{run.reason}</div>}
+          {run.cause && (
+            <p className="field__hint">
+              Gestartet durch {eventLabel(run.cause.module, run.cause.action)} — Datensatz <span className="mono">{run.cause.resource}</span>, {when(run.cause.at)}
+            </p>
+          )}
           <h2 className="section-title mono">SCHRITTE</h2>
           {run.steps.length === 0 && <div className="table__empty">Noch keine Schritte.</div>}
           {run.steps.map((s) => (

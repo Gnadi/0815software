@@ -1,5 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { WireMessage, ToolSpec } from '@0815software/platform-clients';
+import { eventLabel } from '../shared/events.js';
+import { causeOf } from './events.js';
 import type { AgentDefinition, RunDetail, RunStatus, RunStep, RunSummary, RunTrigger } from '../shared/types.js';
 import { agentRow, definitionAt, DomainError, dueSlot, executionRow, nowIso, runnableBy } from './agents.js';
 import { ModelError, type ModelGateway } from './ai.js';
@@ -80,7 +82,7 @@ function lastEvent(db: Database.Database, runId: number): { type: RunStatus; rea
   return db.prepare('SELECT type, reason, at FROM run_events WHERE run_id = ? ORDER BY id DESC LIMIT 1').get(runId) as { type: RunStatus; reason: string | null; at: string };
 }
 
-function addEvent(db: Database.Database, runId: number, type: RunStatus, actor: string, reason: string | null = null): void {
+export function addEvent(db: Database.Database, runId: number, type: RunStatus, actor: string, reason: string | null = null): void {
   db.prepare('INSERT INTO run_events (run_id, type, reason, actor, at) VALUES (?, ?, ?, ?, ?)').run(runId, type, reason, actor, nowIso());
 }
 
@@ -126,7 +128,7 @@ export function getRun(db: Database.Database, id: number, actor: string): RunDet
     .prepare('SELECT seq, kind, name, input, output, prompt_tokens, completion_tokens, cost_microcents, at FROM run_steps WHERE run_id = ? ORDER BY seq')
     .all(id) as RunStep[];
   const events = db.prepare('SELECT type, reason, at, actor FROM run_events WHERE run_id = ? ORDER BY id').all(id) as RunDetail['events'];
-  return { ...summary(db, row), steps, events };
+  return { ...summary(db, row), steps, events, cause: causeOf(db, id) };
 }
 
 export function listRuns(db: Database.Database, person: string, filter: { executionId?: number; status?: RunStatus; limit: number; offset: number }): { runs: RunSummary[]; total: number } {
@@ -205,6 +207,16 @@ export interface Runner {
   tick(now?: number): Promise<void>;
 }
 
+/**
+ * The goal, and for a run an event started, which record it was about — as
+ * a pointer to read with the actions, never as content: the event carries none.
+ */
+function startedBy(db: Database.Database, runId: number, goal: string): string {
+  const cause = causeOf(db, runId);
+  if (!cause) return goal;
+  return `${goal}\n\nThis run was started by an event: ${eventLabel(cause.module, cause.action)} — record ${JSON.stringify(cause.resource)} at ${cause.at}. Read that record with your ${cause.module} actions before you act; if you cannot find it, say so in the report.`;
+}
+
 export function createRunner(opts: RunnerOptions): Runner {
   const { db, gateway } = opts;
   const tools = opts.tools ?? noTools;
@@ -258,7 +270,7 @@ export function createRunner(opts: RunnerOptions): Runner {
           missing.length ? `\nNot available in this run: ${missing.join(', ')}. Say so in the report if it matters.` : '',
         ].join('\n'),
       },
-      { role: 'user', content: def.goal },
+      { role: 'user', content: startedBy(db, run.id, def.goal) },
     ];
     const toolSpecs = [...wire.entries()].map(([name, t]) => ({
       name,

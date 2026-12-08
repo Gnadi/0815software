@@ -15,7 +15,9 @@ export interface FieldError {
 export type Schedule =
   | { kind: 'manual' }
   | { kind: 'once'; at: string }
-  | { kind: 'cron'; cron: string };
+  | { kind: 'cron'; cron: string }
+  /** When a module records `action` (shared/events.ts), through PS-07 and PS-02. */
+  | { kind: 'event'; module: string; action: string };
 
 export const VISIBILITIES = ['private', 'published'] as const;
 export type Visibility = (typeof VISIBILITIES)[number];
@@ -73,7 +75,7 @@ export interface ExecutionView extends Execution {
 
 export const RUN_STATUSES = ['queued', 'running', 'succeeded', 'failed', 'cancelled'] as const;
 export type RunStatus = (typeof RUN_STATUSES)[number];
-export const RUN_TRIGGERS = ['schedule', 'manual', 'trial'] as const;
+export const RUN_TRIGGERS = ['schedule', 'manual', 'trial', 'event'] as const;
 export type RunTrigger = (typeof RUN_TRIGGERS)[number];
 
 export interface RunSummary {
@@ -137,6 +139,8 @@ export interface ProposalDetail {
 export interface RunDetail extends RunSummary {
   steps: RunStep[];
   events: { type: string; reason: string | null; at: string; actor: string }[];
+  /** For a run an event started: which record, in which module (server/events.ts). */
+  cause: { module: string; action: string; resource: string; at: string } | null;
 }
 
 export const REPORT_VISIBILITIES = ['private', 'people', 'all'] as const;

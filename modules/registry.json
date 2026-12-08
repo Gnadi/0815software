@@ -107,7 +107,12 @@
         "SESSION_SECRET",
         "ADMIN_PASSWORD"
       ],
-      "callsModules": false
+      "callsModules": false,
+      "grants": {
+        "ps-02-workflow-engine": [
+          "events"
+        ]
+      }
     },
     {
       "id": "ps-08-payments",
@@ -1363,6 +1368,7 @@
         "required": [],
         "optional": [
           "ps-01-identity",
+          "ps-02-workflow-engine",
           "ps-03-notification-hub",
           "ps-04-ai-platform",
           "ps-05-integration-hub",
@@ -1424,6 +1430,9 @@
           "grants",
           "login"
         ],
+        "ps-02-workflow-engine": [
+          "subscribe"
+        ],
         "ps-03-notification-hub": [
           "events"
         ],
@@ -1446,7 +1455,8 @@
           "AGENT_MAX_PARALLEL_RUNS",
           "RUN_RETENTION_DAYS",
           "MCP_PUBLIC_URL",
-          "IDENTITY_PUBLIC_URL"
+          "IDENTITY_PUBLIC_URL",
+          "WORKFLOW_CALLBACK_URL"
         ],
         "secrets": [
           "ADMIN_PASSWORD",

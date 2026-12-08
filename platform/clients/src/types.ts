@@ -37,6 +37,15 @@ export interface WorkflowEvent {
   payload?: Record<string, unknown>;
   idempotency_key?: string;
 }
+/** A subscription a service made for itself at PS-02. */
+export interface WorkflowSubscription {
+  id: number;
+  event_type: string;
+  url: string;
+  active: boolean;
+  owner: string | null;
+  created_at: string;
+}
 export interface RunWorkflowInput {
   input?: Record<string, unknown>;
   idempotency_key?: string;

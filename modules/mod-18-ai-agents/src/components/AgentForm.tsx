@@ -36,6 +36,9 @@ export function AgentForm({
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
   const [cron, setCron] = useState(initial.kind === 'cron' ? initial.cron : 'CRON_TZ=Europe/Vienna 45 7 * * 1-5');
   const [once, setOnce] = useState(initial.kind === 'once' ? initial.at.slice(0, 16) : '');
+  // "module/action", e.g. "support-tickets/ticket.created".
+  const [onEvent, setOnEvent] = useState(initial.kind === 'event' ? `${initial.module}/${initial.action}` : '');
+  const [events, setEvents] = useState<Awaited<ReturnType<typeof api.events>> | null>(null);
   const [tools, setTools] = useState<string[]>(start?.tools ?? []);
   const [actions, setActions] = useState<Awaited<ReturnType<typeof api.actions>> | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -51,6 +54,10 @@ export function AgentForm({
       })
       .catch((err) => (err instanceof ApiError && err.status === 401 ? onAuthLost() : setError(err instanceof ApiError ? err.message : 'Modelle nicht abrufbar')));
     api
+      .events()
+      .then(setEvents)
+      .catch(() => setEvents({ available: false, sources: [] }));
+    api
       .actions()
       .then(setActions)
       .catch(() => setActions({ available: false, actions: [], problems: ['Die Aktionen konnten nicht geladen werden'] }));
@@ -64,7 +71,15 @@ export function AgentForm({
     const trial = ((event.nativeEvent as SubmitEvent).submitter as HTMLElement | null)?.dataset.trial === 'yes';
     setErrors({});
     setError('');
-    const schedule: Schedule = kind === 'manual' ? { kind } : kind === 'once' ? { kind, at: once ? new Date(once).toISOString() : '' } : { kind, cron };
+    const [eventModule = '', eventAction = ''] = onEvent.split('/');
+    const schedule: Schedule =
+      kind === 'manual'
+        ? { kind }
+        : kind === 'once'
+          ? { kind, at: once ? new Date(once).toISOString() : '' }
+          : kind === 'event'
+            ? { kind, module: eventModule, action: eventAction }
+            : { kind, cron };
     const def: AgentDefinition = {
       title,
       goal,
@@ -85,7 +100,7 @@ export function AgentForm({
       onDone({ saved: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      if (err instanceof ApiError && err.details.length) setErrors(Object.fromEntries(err.details.map((d) => [d.field, d.message])));
+      if (err instanceof ApiError && err.details.length) setErrors(Object.fromEntries(err.details.map((d) => [d.field.split('.')[0]!, d.message])));
       setError(err instanceof ApiError ? err.message : 'Speichern fehlgeschlagen');
     }
   }
@@ -178,11 +193,30 @@ export function AgentForm({
               <option value="manual">Nur von Hand</option>
               <option value="once">Einmal</option>
               <option value="cron">Wiederkehrend (Cron)</option>
+              {(events?.available || kind === 'event') && <option value="event">Bei einem Ereignis</option>}
             </select>
             {kind === 'once' && <input className="field__input" type="datetime-local" value={once} onChange={(e) => setOnce(e.target.value)} />}
             {kind === 'cron' && <input className="field__input mono" value={cron} onChange={(e) => setCron(e.target.value)} />}
+            {kind === 'event' && (
+              <select className="field__input" value={onEvent} onChange={(e) => setOnEvent(e.target.value)}>
+                <option value="">— Ereignis wählen —</option>
+                {events?.sources.map((s) => (
+                  <optgroup key={s.slug} label={s.label}>
+                    {s.events.map((ev) => (
+                      <option key={ev.action} value={`${s.slug}/${ev.action}`}>
+                        {ev.label}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            )}
           </div>,
-          kind === 'cron' ? 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Höchstens alle 15 Minuten.' : undefined,
+          kind === 'cron'
+            ? 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Höchstens alle 15 Minuten.'
+            : kind === 'event'
+              ? 'Der Agent startet, wenn das im Modul passiert, und liest den Datensatz mit seinen Aktionen — wählen Sie dafür eine Aktion dieses Moduls. Höchstens 20 Läufe am Tag.'
+              : undefined,
         )}
         <div className="form__actions">
           <button className="btn btn--primary" type="submit" disabled={title.trim() === '' || goal.trim() === '' || modelId === null}>

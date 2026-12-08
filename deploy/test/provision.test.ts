@@ -297,11 +297,34 @@ describe('secrets', () => {
 describe('connector gateway', () => {
   it('gives PS-05 its public address and lets sign-ins return only to the module that drives connectors', () => {
     const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-12-support-tickets', '--all-services'));
-    const env = plan.services.find((s: any) => s.service.id === 'ps-05-integration-hub').env;
+    const env = plan.services.find((s: any) => s.service.id === 'ps-05-integration-hub')!.env;
     const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents');
     expect(env.SELF_BASE_URL).toMatch(/^https:\/\/[^/]+\/integrations$/);
     expect(env.GATEWAY_RETURN_ORIGINS).toBe(agents.url);
     expect(env.SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:connectors');
+  });
+});
+
+describe('agents started by an event', () => {
+  it('wires PS-07 → PS-02 → MOD-18 inside the stack, each with only its own scope', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-12-support-tickets', '--all-services'));
+    const env = (id: string) => plan.services.find((s: any) => s.service.id === id)!.env;
+    const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents');
+    expect(env('ps-07-audit-log').WORKFLOW_URL).toBe('http://ps02:4002');
+    expect(env('ps-07-audit-log').IDENTITY_URL).toBe('http://ps01:4001');
+    expect(env('ps-02-workflow-engine').SERVICE_CALLERS).toContain('ps-07-audit-log:${PS07_PLATFORM_SERVICE_TOKEN}:events');
+    expect(env('ps-02-workflow-engine').SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:subscribe');
+    // Its own address as PS-02 reaches it, on a host PS-02's egress allows.
+    expect(agents.env.WORKFLOW_URL).toBe('http://ps02:4002');
+    expect(agents.env.WORKFLOW_CALLBACK_URL).toBe(`http://${agents.subdomain}:3018/hooks/ps-02`);
+    expect(env('ps-02-workflow-engine').EGRESS_ALLOW_HOSTS.split(',')).toContain(agents.subdomain);
+    expect(plan.modules.find((m: any) => m.mod.id === 'mod-12-support-tickets').env.WORKFLOW_CALLBACK_URL).toBeUndefined();
+  });
+
+  it('forwards nothing from PS-07 in a stack without PS-02', () => {
+    const plan = planStack(args('--modules', 'mod-12-support-tickets'));
+    expect(plan.services.map((s: any) => s.service.id)).not.toContain('ps-02-workflow-engine');
+    expect(plan.services.find((s: any) => s.service.id === 'ps-07-audit-log')!.env.WORKFLOW_URL).toBeUndefined();
   });
 });
 

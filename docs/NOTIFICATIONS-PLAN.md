@@ -167,6 +167,19 @@ Tabelle sagt, was sinnvoll ist, nicht was schon existiert.
 | Frist (Antrag, Verwendungsnachweis, Abruf) in 14 / 3 Tagen | Zuständige:r | G | ✔ |
 | Frist überschritten | Zuständige:r und Geschäftsführung | S | ✔ |
 
+### MOD-18 KI-Agenten
+
+| Anlass | Empfänger | Stufe | Badge |
+| --- | --- | --- | --- |
+| Ein Agent schlägt eine Änderung vor (Vorschlag wartet) | die Person des Laufs | G | ✔ |
+| Lauf fehlgeschlagen (auch: Tageslimit für Ereignis-Läufe erreicht) | die Person des Laufs | S | ✔ |
+| Bericht fertig | die Person des Laufs | G | – |
+| Neue Fassung eines genutzten Agenten | wer ihn nutzt | – | ✔ |
+
+Probeläufe benachrichtigen nicht über das Ergebnis: die Person schaut zu. Ein
+Vorschlag aus einem Probelauf wartet trotzdem auf ihre Entscheidung und zählt
+mit.
+
 ### MOD-08 Berichte
 
 | Anlass | Empfänger | Stufe | Badge |

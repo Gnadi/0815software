@@ -339,6 +339,12 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (mod.constraints.supportsSso && serviceById.has('ps-01-identity')) {
       env.IDENTITY_ORG = '${IDENTITY_ORG}';
     }
+    // A module that takes PS-02 deliveries (registry env WORKFLOW_CALLBACK_URL)
+    // is told its own address as PS-02 reaches it: inside the stack, on the
+    // module hosts PS-02's egress allows — never the public URL.
+    if (mod.env.optional.includes('WORKFLOW_CALLBACK_URL') && serviceById.has('ps-02-workflow-engine')) {
+      env.WORKFLOW_CALLBACK_URL = `http://${subdomain}:${mod.defaultPort}/hooks/ps-02`;
+    }
     // The signed acceptance link must be the customer-facing URL, never an
     // internal container hostname.
     if (mod.constraints.needsPublicBaseUrl) env.PUBLIC_BASE_URL = url;
@@ -420,6 +426,10 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     } else if (serviceById.has('ps-01-identity')) {
       // Identity seam on: PS-01-issued sessions are accepted by this service.
       env.IDENTITY_URL = internalUrlOf(serviceById.get('ps-01-identity'));
+    }
+    if (service.id === 'ps-07-audit-log' && serviceById.has('ps-02-workflow-engine')) {
+      // Modules' activity as events for PS-02 (PS-07 server/forward.ts).
+      env.WORKFLOW_URL = internalUrlOf(serviceById.get('ps-02-workflow-engine'));
     }
     return { service, name, prefix, env, volume: `${name}-data` };
   });

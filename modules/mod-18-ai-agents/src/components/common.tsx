@@ -1,3 +1,4 @@
+import { eventLabel } from '../../shared/events';
 import type { RunStatus, Schedule } from '../../shared/types';
 import { ApiError } from '../api';
 
@@ -24,6 +25,7 @@ export function makeGuard(onAuthLost: () => void, setError: (message: string) =>
 export function describeSchedule(s: Schedule): string {
   if (s.kind === 'manual') return 'Nur von Hand';
   if (s.kind === 'once') return `Einmal am ${when(s.at)}`;
+  if (s.kind === 'event') return `Bei Ereignis · ${eventLabel(s.module, s.action)}`;
   return s.cron;
 }
 
