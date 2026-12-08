@@ -22,12 +22,13 @@ const KINDS = [
   { value: 'm365_graph', label: 'Microsoft 365 (Graph)' },
   { value: 'workiq', label: 'Microsoft 365 (Work IQ)' },
   { value: 'web', label: 'Web (suchen und lesen)' },
+  { value: 'browser', label: 'Browser (sichtbar, mit Anmeldung durch die Person)' },
   { value: 'mcp', label: 'MCP-Server' },
 ] as const;
 
 const kindLabel = (c: { kind: string; template: string | null }) =>
-  c.template === 'workiq' ? 'Microsoft 365 (Work IQ)' : c.kind === 'm365_graph' ? 'Microsoft 365 (Graph)' : c.kind === 'web' ? 'Web' : 'MCP-Server';
-const defaultName = (kind: string) => (kind === 'mcp' ? '' : kind === 'web' ? 'Web' : 'Microsoft 365');
+  c.template === 'workiq' ? 'Microsoft 365 (Work IQ)' : c.kind === 'm365_graph' ? 'Microsoft 365 (Graph)' : c.kind === 'web' ? 'Web' : c.kind === 'browser' ? 'Browser' : 'MCP-Server';
+const defaultName = (kind: string) => (kind === 'mcp' ? '' : kind === 'web' ? 'Web' : kind === 'browser' ? 'Browser' : 'Microsoft 365');
 const sites = (raw: string) => raw.split(/[\s,]+/).filter(Boolean);
 
 function Badge({ status }: { status: ConnectorStatus }) {
@@ -218,6 +219,8 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       allowed_sites: (c.settings.allowed_sites ?? []).join('\n'),
       blocked_sites: (c.settings.blocked_sites ?? []).join('\n'),
       with_company_data: c.settings.with_company_data ? 'yes' : 'no',
+      login_sites: (c.settings.login_sites ?? []).join('\n'),
+      self_confirm_logins: c.settings.self_confirm_logins ? 'yes' : 'no',
     });
     // The offer, pre-set from the approved version where there is one.
     const approved = new Map((c.version?.definition.actions ?? []).map((a) => [a.name, a]));
@@ -241,17 +244,24 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
   const c = data.connector;
   const microsoft = c.prefix === 'm365';
   const generic = c.kind === 'mcp' && c.template === null;
-  const web = c.kind === 'web';
+  const browser = c.kind === 'browser';
+  // The browser has the web's site rule, without searching, plus the login list.
+  const web = c.kind === 'web' || browser;
+  const search = c.kind === 'web';
 
   const save = () =>
     void guard(() => {
       const change: Record<string, unknown> = { daily_limit: Number(form.daily_limit) };
       if (generic) Object.assign(change, { url: form.url, auth_mode: form.auth_mode, client_id: form.client_id || null });
       if (microsoft) Object.assign(change, { tenant: form.tenant || null, client_id: form.client_id || null });
-      if (web)
+      if (search)
         Object.assign(change, {
           search_provider: form.search_provider || null,
           search_price_microcents: Math.round(Number(form.search_price_cents.replace(',', '.')) * 1_000_000),
+        });
+      if (browser) Object.assign(change, { login_sites: sites(form.login_sites), self_confirm_logins: form.self_confirm_logins === 'yes' });
+      if (web)
+        Object.assign(change, {
           site_rule: form.site_rule,
           allowed_sites: sites(form.allowed_sites),
           blocked_sites: sites(form.blocked_sites),
@@ -268,7 +278,10 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
     // The rule is part of the version: the confirmation says which one is approved.
     const rule = web
       ? `\n\nWebsites: ${form.site_rule === 'list' ? `nur die Liste (${sites(form.allowed_sites).length})` : `alle öffentlichen${sites(form.blocked_sites).length ? `, ohne ${sites(form.blocked_sites).length} gesperrte` : ''}`}.` +
-        `\nLäufe mit Firmendaten: ${form.with_company_data === 'yes' ? 'nur die Liste, ohne Suche' : 'kein Web'}.`
+        `\nLäufe mit Firmendaten: ${form.with_company_data === 'yes' ? 'nur die Liste, ohne Suche' : 'kein Web'}.` +
+        (browser
+          ? `\nAnmelden (nur durch die Person selbst): ${sites(form.login_sites).length ? sites(form.login_sites).join(', ') : 'nirgends'}${form.self_confirm_logins === 'yes' ? ' — weitere bestätigt die Person selbst' : ''}.`
+          : '')
       : '';
     if (!window.confirm(`Diese Fassung freigeben? Agenten dürfen dann:\n${lines}${rule}\n\nDas Modell liest nur die Beschreibungen, die hier stehen.`)) return;
     void guard(() => api.approveConnector(id, chosen.map(([name, p]) => ({ name, access: p.access, description: p.description, ...(p.reviewed ? { reviewed_read: true } : {}) }))));
@@ -337,7 +350,23 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
             </select>,
             'Sonst könnte eine Webseite den Agenten dazu bringen, Firmendaten in eine Adresse oder Suche zu packen.',
           )}
-        {web &&
+        {browser &&
+          field(
+            'login_sites',
+            'Anmelde-Websites',
+            textarea('login_sites', 'portal.wko.at\nfinanzonline.bmf.gv.at'),
+            'Genau diese Adressen, eine je Zeile. Nur hier darf die Person den Browser übernehmen und sich anmelden — der Agent selbst nie. Sonst könnte eine nachgemachte Seite ein Passwort abgreifen.',
+          )}
+        {browser &&
+          field(
+            'self_confirm_logins',
+            'Andere Anmelde-Websites',
+            <select className="field__input" value={form.self_confirm_logins} onChange={(e) => setForm({ ...form, self_confirm_logins: e.target.value })}>
+              <option value="no">nicht erlaubt</option>
+              <option value="yes">die Person bestätigt sie selbst (mit der echten Adresse vor Augen)</option>
+            </select>,
+          )}
+        {search &&
           field(
             'search_provider',
             'Websuche',
@@ -346,8 +375,8 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
               <option value="brave">Brave Search API</option>
             </select>,
           )}
-        {web && form.search_provider && field('secret', 'API-Schlüssel', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
-        {web && form.search_provider && field('search_price_cents', 'Preis je Suche (Cent)', text('search_price_cents', '0.5'), 'Zählt in die Kosten des Laufs.')}
+        {search && form.search_provider && field('secret', 'API-Schlüssel', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
+        {search && form.search_provider && field('search_price_cents', 'Preis je Suche (Cent)', text('search_price_cents', '0.5'), 'Zählt in die Kosten des Laufs.')}
         {(microsoft || form.auth_mode === 'person') && field('client_id', 'App-ID (Client-ID)', text('client_id'), microsoft ? 'Die App-Registrierung der Firma in Entra.' : 'Leer: der Server nimmt die Client-Adresse von PS-05.')}
         {!web && (microsoft || form.auth_mode !== 'none') &&
           field('secret', form.auth_mode === 'company' ? 'Token' : 'App-Geheimnis', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}

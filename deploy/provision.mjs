@@ -431,6 +431,11 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // Modules' activity as events for PS-02 (PS-07 server/forward.ts).
       env.WORKFLOW_URL = internalUrlOf(serviceById.get('ps-02-workflow-engine'));
     }
+    if (service.id === 'ps-13-browser') env.CHROMIUM_PATH = '/usr/bin/chromium-browser';
+    if (service.id === 'ps-05-integration-hub' && serviceById.has('ps-13-browser')) {
+      // The browser connector opens its sessions there (PS-05 server/browser.ts).
+      env.BROWSER_URL = internalUrlOf(serviceById.get('ps-13-browser'));
+    }
     return { service, name, prefix, env, volume: `${name}-data` };
   });
 
@@ -535,6 +540,10 @@ export function renderCompose(plan, buildContext) {
       healthcheck: HEALTHCHECK(service.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(env.IDENTITY_URL ? { depends_on: ['ps01'] } : {}),
+      // Browsers must never slow 0815 down (AI-AGENTS-BROWSER § 6): PS-13 gets
+      // a hard ceiling of its own, and Chromium the shared memory it needs —
+      // Docker's 64 MB default makes pages crash rather than slow.
+      ...(service.id === 'ps-13-browser' ? { mem_limit: '2g', cpus: 1.5, shm_size: '1gb' } : {}),
     };
   }
 
@@ -778,6 +787,17 @@ const ALERT_RULES = [
     summary: 'PS-12 audit chain does not hold',
     description:
       'The hash chain over this service\'s own payment history no longer verifies. Note the gauge runs the LINKS-ONLY pass, so this fired without even re-reading the records: run GET /api/audit/chain for the full verdict.',
+  },
+  {
+    service: 'ps-13-browser',
+    metric: 'ps13_open_sessions',
+    name: 'BrowsersAllBusy',
+    expr: 'ps13_open_sessions >= ps13_max_sessions',
+    for: '30m',
+    severity: 'warning',
+    summary: 'PS-13 has had every browser busy for half an hour',
+    description:
+      'Agent runs that want a browser are being refused (429) until one closes. Either runs are waiting long on their people, or BROWSER_MAX_SESSIONS is too low for this stack — raise it only if the host has the memory (about 300 MB per browser).',
   },
   {
     service: 'ps-05-integration-hub',

@@ -33,10 +33,12 @@ export interface RunContext {
    * invoice must not be able to plan the way out.
    */
   companyData: boolean;
+  /** Whether its person cancelled the run — a call waiting on them stops waiting. */
+  cancelled?: () => boolean;
 }
 
 /** Whether these actions reach company data: everything but the web connector does. */
-export const readsCompanyData = (names: readonly string[]): boolean => names.some((n) => !n.startsWith('web.'));
+export const readsCompanyData = (names: readonly string[]): boolean => names.some((n) => !n.startsWith('web.') && !n.startsWith('browser.'));
 
 /** An action as a run is offered it: `write` ones become proposals, never calls. */
 export interface OfferedTool extends ToolSpec {
@@ -51,6 +53,8 @@ export interface ToolHost {
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
   /** Carry out an approved proposal for its person (server/proposals.ts); absent — writing is not possible here. */
   execute?(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
+  /** The run is over, however it ended: what it held open (a browser) closes. */
+  finish?(run: RunContext): Promise<void>;
 }
 
 export const noTools: ToolHost = {
@@ -239,7 +243,7 @@ export function createRunner(opts: RunnerOptions): Runner {
     return def.run_budget_cents !== null && runCostMicrocents(db, runId) > def.run_budget_cents * 1_000_000;
   }
 
-  async function process(run: RunRow): Promise<void> {
+  async function process(run: RunRow, held: { context: RunContext | null }): Promise<void> {
     addEvent(db, run.id, 'running', 'runner');
     const def = definitionAt(db, run.agent_id, run.version);
     if (!runnableBy(db, run.agent_id, run.person)) throw new ModelError('The agent is no longer in the catalogue — its owner made it private or an admin withdrew it');
@@ -254,7 +258,14 @@ export function createRunner(opts: RunnerOptions): Runner {
       if (verdict.status === 'unreachable') throw new ModelError('The identity service could not confirm the person’s access — the run did not start');
     }
 
-    const context: RunContext = { person: run.person, executionId: run.execution_id, runId: run.id, companyData: readsCompanyData(def.tools) };
+    const context: RunContext = {
+      person: run.person,
+      executionId: run.execution_id,
+      runId: run.id,
+      companyData: readsCompanyData(def.tools),
+      cancelled: () => lastEvent(db, run.id).type === 'cancelled',
+    };
+    held.context = context;
     const offered = def.tools.length ? await tools.tools(context, def.tools) : [];
     const wire = new Map(offered.map((t) => [t.name.replace('.', '__'), t]));
     const missing = def.tools.filter((t) => !offered.some((o) => o.name === t));
@@ -335,14 +346,16 @@ export function createRunner(opts: RunnerOptions): Runner {
 
   async function start(run: RunRow): Promise<void> {
     active.add(run.id);
+    const held: { context: RunContext | null } = { context: null };
     try {
-      await process(run);
+      await process(run, held);
       if (lastEvent(db, run.id).type === 'running') addEvent(db, run.id, 'succeeded', 'runner');
     } catch (err) {
       if (!(err instanceof Stop) && lastEvent(db, run.id).type !== 'cancelled') {
         addEvent(db, run.id, 'failed', 'runner', err instanceof ModelError ? err.message : `Unexpected error: ${(err as Error).message}`);
       }
     } finally {
+      if (held.context && tools.finish) await tools.finish(held.context).catch(() => undefined);
       active.delete(run.id);
       opts.onFinished?.(summary(db, run));
     }

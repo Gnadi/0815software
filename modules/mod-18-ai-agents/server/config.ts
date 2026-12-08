@@ -65,6 +65,13 @@ export interface ServerConfig {
    */
   workflowUrl?: string;
   workflowCallbackUrl?: string;
+  /**
+   * BROWSER_URL: PS-13, whose browser the browser connector drives — the
+   * screen where the run's person watches, signs in and says yes
+   * (server/screens.ts). Unset: the screen says why, and a run waiting for
+   * its person can only be answered once it is set.
+   */
+  browserUrl?: string;
 }
 
 /**
@@ -197,6 +204,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     identityPublicUrl: publicUrl('IDENTITY_PUBLIC_URL', env.IDENTITY_PUBLIC_URL),
     integrationUrl: publicUrl('INTEGRATION_URL', env.INTEGRATION_URL),
     workflowUrl: publicUrl('WORKFLOW_URL', env.WORKFLOW_URL),
+    browserUrl: publicUrl('BROWSER_URL', env.BROWSER_URL),
     workflowCallbackUrl: publicUrl('WORKFLOW_CALLBACK_URL', env.WORKFLOW_CALLBACK_URL),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,

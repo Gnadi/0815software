@@ -84,6 +84,9 @@ export function createApp(opts: AppOptions): express.Express {
   const sessions = new Sessions({ db, engine: opts.engine, maxSessions: opts.maxSessions ?? 2, maxMinutes: opts.maxMinutes ?? 60, now });
   opts.onSessions?.(sessions);
   gauges.push({ name: 'ps13_open_sessions', help: 'Browser sessions open now', value: () => sessions.openCount });
+  // The ceiling beside the count, so an alert can say "every browser busy"
+  // without copying BROWSER_MAX_SESSIONS into the rule.
+  gauges.push({ name: 'ps13_max_sessions', help: 'Browser sessions allowed at once', value: () => opts.maxSessions ?? 2 });
 
   /**
    * Only machines: the agent's side (scope `sessions`, the connector gateway)

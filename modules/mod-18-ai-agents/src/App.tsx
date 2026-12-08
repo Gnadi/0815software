@@ -12,6 +12,7 @@ import { Login } from './components/Login';
 import { ProposalDetailView, ProposalsView } from './components/ProposalsView';
 import { ReportDetailView, ReportsView } from './components/ReportsView';
 import { RunDetailView, RunsView } from './components/RunsView';
+import { ScreenDetailView, ScreensView } from './components/ScreensView';
 
 type View =
   | { name: 'mine' }
@@ -25,24 +26,27 @@ type View =
   | { name: 'form'; agent: Agent | null; draft?: Draft | null }
   | { name: 'run'; id: number }
   | { name: 'report'; id: number }
-  | { name: 'proposal'; id: number };
+  | { name: 'proposal'; id: number }
+  | { name: 'screens' }
+  | { name: 'screen'; id: number };
 
-/** The shell's and the inbox's links (`/runs/7`, `/reports/3`, `/proposals/2`) open the record. */
+/** The shell's and the inbox's links (`/runs/7`, `/reports/3`, `/proposals/2`, `/screens/4`) open the record. */
 function initialView(): View {
   // Back from signing in at a connector (PS-05 adds ?connector=…).
   if (new URLSearchParams(window.location.search).has('connector')) return { name: 'connectors' };
-  const m = /^\/(runs|reports|proposals)(?:\/(\d+))?\/?$/.exec(window.location.pathname);
+  const m = /^\/(runs|reports|proposals|screens)(?:\/(\d+))?\/?$/.exec(window.location.pathname);
   if (!m) return { name: 'mine' };
-  if (!m[2]) return { name: m[1] as 'runs' | 'reports' | 'proposals' };
+  if (!m[2]) return { name: m[1] as 'runs' | 'reports' | 'proposals' | 'screens' };
   const id = Number(m[2]);
-  return m[1] === 'runs' ? { name: 'run', id } : m[1] === 'reports' ? { name: 'report', id } : { name: 'proposal', id };
+  return m[1] === 'runs' ? { name: 'run', id } : m[1] === 'reports' ? { name: 'report', id } : m[1] === 'screens' ? { name: 'screen', id } : { name: 'proposal', id };
 }
 
-const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'reports' | 'connectors' | 'ai'; label: string }[] = [
+const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'screens' | 'reports' | 'connectors' | 'ai'; label: string }[] = [
   { name: 'mine', label: 'Meine Agenten' },
   { name: 'catalogue', label: 'Firmen-Agenten' },
   { name: 'runs', label: 'Läufe' },
   { name: 'proposals', label: 'Vorschläge' },
+  { name: 'screens', label: 'Browser' },
   { name: 'reports', label: 'Berichte' },
   { name: 'connectors', label: 'Konnektoren' },
   { name: 'ai', label: 'KI-Apps' },
@@ -75,7 +79,7 @@ export function App() {
   if (loggedOut) return <Login onSuccess={() => void load()} />;
   if (!me) return <div className="boot mono">LOADING…</div>;
 
-  const section = view.name === 'form' || view.name === 'interview' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name === 'proposal' ? 'proposals' : view.name;
+  const section = view.name === 'form' || view.name === 'interview' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name === 'proposal' ? 'proposals' : view.name === 'screen' ? 'screens' : view.name;
 
   return (
     <AccessProvider level={me.access}>
@@ -122,6 +126,10 @@ export function App() {
           {view.name === 'proposals' && <ProposalsView open={(id) => setView({ name: 'proposal', id })} onAuthLost={onAuthLost} />}
           {view.name === 'proposal' && (
             <ProposalDetailView key={view.id} id={view.id} back={() => setView({ name: 'proposals' })} openRun={(id) => setView({ name: 'run', id })} onAuthLost={onAuthLost} />
+          )}
+          {view.name === 'screens' && <ScreensView open={(id) => setView({ name: 'screen', id })} onAuthLost={onAuthLost} />}
+          {view.name === 'screen' && (
+            <ScreenDetailView key={view.id} id={view.id} back={() => setView({ name: 'screens' })} openRun={(id) => setView({ name: 'run', id })} onAuthLost={onAuthLost} />
           )}
           {view.name === 'reports' && <ReportsView open={(id) => setView({ name: 'report', id })} onAuthLost={onAuthLost} />}
           {view.name === 'report' && <ReportDetailView key={view.id} id={view.id} me={me.username} back={() => setView({ name: 'reports' })} onAuthLost={onAuthLost} />}

@@ -125,7 +125,7 @@ describe('registry document', () => {
 
   it('covers every Platform Service, exactly once, in catalogue order', () => {
     const ids = services.map((s: any) => s.id);
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(13);
     expect([...ids].sort()).toEqual(ids);
     for (const svc of services) expect(svc.n).toBe(`PS-${svc.id.slice(3, 5)}`);
   });

@@ -1,0 +1,140 @@
+import type express from 'express';
+import type { AccessRule, BrowserClient, BrowserInput } from '@0815software/platform-clients';
+import { ServiceError } from '@0815software/platform-clients';
+import type { AuthConfig } from './auth.js';
+import { actorOf } from './auth.js';
+import { DomainError } from './agents.js';
+import type { PlatformHooks } from './platform.js';
+
+/**
+ * The browser's screen (docs/AI-AGENTS-BROWSER.md § 4b): the person whose run
+ * it is watches the browser live, takes over to sign in, says yes or no to
+ * what would leave, pauses or stops it. PS-13 holds the browser and refuses
+ * everyone but that person; this module only ever asks for the signed-in
+ * person — never someone else, never the admin on another's behalf.
+ *
+ * `view` suffices for all of it: whoever may run a published agent for
+ * themselves must be able to sign in for it and say no to it.
+ */
+export const SCREEN_ACCESS_RULES: readonly AccessRule[] = [
+  { method: 'POST', path: '/api/screens/:id/takeover', access: 'view' },
+  { method: 'POST', path: '/api/screens/:id/input', access: 'view' },
+  { method: 'POST', path: '/api/screens/:id/give-back', access: 'view' },
+  { method: 'POST', path: '/api/screens/:id/confirm', access: 'view' },
+  { method: 'POST', path: '/api/screens/:id/pause', access: 'view' },
+  { method: 'POST', path: '/api/screens/:id/resume', access: 'view' },
+  { method: 'POST', path: '/api/screens/:id/stop', access: 'view' },
+];
+
+export type ScreenApi = Pick<BrowserClient, 'sessions' | 'view' | 'frame' | 'takeOver' | 'input' | 'giveBack' | 'confirm' | 'pause' | 'resume' | 'stop'>;
+
+/** `<connector>:mod-18:run-<id>` — the ref PS-05 gives a run's session — to the run. */
+export function runOfRef(ref: string): number | null {
+  const m = /:mod-18:run-(\d+)$/.exec(ref);
+  return m ? Number(m[1]) : null;
+}
+
+const idOf = (req: express.Request) => {
+  const n = Number(req.params.id);
+  if (!Number.isInteger(n) || n <= 0) throw new DomainError(404, 'Browser not found');
+  return n;
+};
+const body = (req: express.Request) => (req.body ?? {}) as Record<string, unknown>;
+
+function inputOf(raw: unknown): BrowserInput {
+  const e = (raw ?? {}) as Record<string, unknown>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  if (e.type === 'click' && n(e.x) !== null && n(e.y) !== null) return { type: 'click', x: n(e.x)!, y: n(e.y)! };
+  if (e.type === 'scroll' && n(e.dy) !== null) return { type: 'scroll', x: n(e.x) ?? 0, y: n(e.y) ?? 0, dy: n(e.dy)! };
+  if (e.type === 'key' && typeof e.key === 'string' && e.key.length <= 20) return { type: 'key', key: e.key };
+  if (e.type === 'text' && typeof e.text === 'string' && e.text.length <= 500) return { type: 'text', text: e.text };
+  throw new DomainError(422, 'Validation failed', [{ field: 'event', message: 'is a click, scroll, key or text' }]);
+}
+
+export function mountScreens(app: express.Express, { api, auth, platform }: { api: ScreenApi | null; auth: AuthConfig; platform: PlatformHooks }): void {
+  const through = async <T>(work: (api: ScreenApi) => Promise<T>): Promise<T> => {
+    if (!api) throw new DomainError(503, 'No browser service: set BROWSER_URL to PS-13');
+    try {
+      return await work(api);
+    } catch (err) {
+      if (err instanceof ServiceError) throw new DomainError(err.status >= 500 ? 502 : err.status, err.message);
+      throw new DomainError(502, `The browser service did not answer: ${(err as Error).message}`);
+    }
+  };
+  // Who did what with the browser; what they typed is nowhere.
+  const audit = (res: express.Response, action: string, id: number, after?: unknown) =>
+    void platform.audit({ actor: actorOf(res, auth), action: `browser.${action}`, resource: `browser:${id}`, after });
+
+  app.get('/api/screens', async (_req, res) => {
+    if (!api) {
+      res.json({ available: false, screens: [] });
+      return;
+    }
+    const { sessions } = await through((a) => a.sessions(actorOf(res, auth)));
+    res.json({ available: true, screens: sessions.map((s) => ({ ...s, run_id: runOfRef(s.ref) })) });
+  });
+
+  app.get('/api/screens/:id', async (req, res) => {
+    const { session } = await through((a) => a.view(idOf(req), actorOf(res, auth)));
+    res.json({ screen: { ...session, run_id: runOfRef(session.ref) } });
+  });
+
+  app.get('/api/screens/:id/frame', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(await through((a) => a.frame(idOf(req), actorOf(res, auth))));
+  });
+
+  app.post('/api/screens/:id/takeover', async (req, res) => {
+    const id = idOf(req);
+    const confirmSite = body(req).confirm_site === true;
+    const out = await through((a) => a.takeOver(id, actorOf(res, auth), confirmSite));
+    audit(res, 'taken_over', id, { host: out.session.host, confirmed_site: confirmSite });
+    res.json(out);
+  });
+
+  // Passed on, recorded nowhere: this is where a password goes through.
+  app.post('/api/screens/:id/input', async (req, res) => {
+    const id = idOf(req);
+    const event = inputOf(body(req).event);
+    await through((a) => a.input(id, actorOf(res, auth), event));
+    res.status(204).end();
+  });
+
+  app.post('/api/screens/:id/give-back', async (req, res) => {
+    const id = idOf(req);
+    const out = await through((a) => a.giveBack(id, actorOf(res, auth)));
+    audit(res, 'given_back', id);
+    res.json(out);
+  });
+
+  app.post('/api/screens/:id/confirm', async (req, res) => {
+    const id = idOf(req);
+    const approve = body(req).approve;
+    if (typeof approve !== 'boolean') throw new DomainError(422, 'Validation failed', [{ field: 'approve', message: 'must be true or false' }]);
+    const what = (await through((a) => a.view(id, actorOf(res, auth)))).session.waiting?.what ?? null;
+    const out = await through((a) => a.confirm(id, actorOf(res, auth), approve));
+    audit(res, approve ? 'confirmed' : 'declined', id, { what });
+    res.json(out);
+  });
+
+  app.post('/api/screens/:id/pause', async (req, res) => {
+    const id = idOf(req);
+    const out = await through((a) => a.pause(id, actorOf(res, auth)));
+    audit(res, 'paused', id);
+    res.json(out);
+  });
+
+  app.post('/api/screens/:id/resume', async (req, res) => {
+    const id = idOf(req);
+    const out = await through((a) => a.resume(id, actorOf(res, auth)));
+    audit(res, 'resumed', id);
+    res.json(out);
+  });
+
+  app.post('/api/screens/:id/stop', async (req, res) => {
+    const id = idOf(req);
+    await through((a) => a.stop(id, actorOf(res, auth)));
+    audit(res, 'stopped', id);
+    res.json({ ok: true });
+  });
+}

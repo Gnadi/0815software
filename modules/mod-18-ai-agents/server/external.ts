@@ -1,4 +1,4 @@
-import { ServiceError, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
+import { ServiceError, type BrowserActResult, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
 
@@ -17,13 +17,30 @@ import type { OfferedTool, RunContext } from './runs.js';
  */
 
 /** The part of the PS-05 client this needs — the tests answer it themselves. */
-export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'>;
+export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'> & Partial<Pick<IntegrationClient, 'browserWait' | 'browserClose'>>;
+
+/**
+ * A browser action waits for its person (docs/AI-AGENTS-BROWSER.md § 4b):
+ * to sign in, or to say yes before something is sent, downloaded or paid.
+ * The run waits with it — at most this long, then the agent is told and goes
+ * on without; the browser stays open for the person until the run ends.
+ */
+export const BROWSER_WAIT_MS = 15 * 60_000;
+
+export interface ExternalOptions {
+  /** Tell the person their browser waits for them (PS-03); the screen is `/screens/<session>`. */
+  onBrowserWait?: (run: RunContext, wait: { session: number; wait: number; reason: string; text: string }) => void;
+  /** How long a run waits for its person; tests shorten it. */
+  browserWaitMs?: number;
+  now?: () => number;
+}
 
 export interface External {
   catalogue(person: string): Promise<{ actions: (CatalogueEntry & { ready: boolean; reason: string | null })[]; problems: string[] }>;
   tools(run: RunContext, names: readonly string[]): Promise<OfferedTool[]>;
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
   execute(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
+  finish(run: RunContext): Promise<void>;
 }
 
 function describe(err: unknown): string {
@@ -42,7 +59,31 @@ function pick(actions: GatewayAction[]): Map<string, GatewayAction> {
   return chosen;
 }
 
-export function createExternal(api: GatewayApi): External {
+const runRef = (run: RunContext) => `mod-18:run-${run.runId}`;
+
+export function createExternal(api: GatewayApi, options: ExternalOptions = {}): External {
+  const now = options.now ?? Date.now;
+  const waitMs = options.browserWaitMs ?? BROWSER_WAIT_MS;
+  // The browser connectors a run used: closed when it ends.
+  const browsers = new Map<number, Set<number>>();
+
+  /** Wait for the person's answer, as long as the run is alive and the limit allows. */
+  async function untilAnswered(run: RunContext, action: GatewayAction, first: BrowserActResult): Promise<BrowserActResult> {
+    let result = first;
+    const until = now() + waitMs;
+    options.onBrowserWait?.(run, { session: first.session ?? 0, wait: first.wait ?? 0, reason: first.reason ?? 'stuck', text: first.text });
+    while (result.status === 'waiting' && result.wait !== undefined) {
+      if (run.cancelled?.()) return { status: 'declined', text: 'The run was cancelled' };
+      const left = until - now();
+      if (left <= 0 || !api.browserWait) return { status: 'declined', text: `${first.text} — the person did not answer within ${Math.round(waitMs / 60_000)} minutes; go on without it, and say so in the report` };
+      const answer = await api.browserWait({ connector_id: action.connector_id, person: run.person, run_id: runRef(run), wait: result.wait, timeout_ms: Math.min(20_000, left) });
+      // Given back on a page that still wants a sign-in: a new wait, told again.
+      if (answer.result.status === 'waiting' && answer.result.wait !== result.wait) options.onBrowserWait?.(run, { session: first.session ?? 0, wait: answer.result.wait ?? 0, reason: answer.result.reason ?? 'stuck', text: answer.result.text });
+      result = { ...answer.result, session: first.session };
+    }
+    return result;
+  }
+
   // What tools() settled for a run: the connector behind each name. A call
   // never resolves a name anew — the run uses what it was offered.
   const settled = new Map<number, Map<string, GatewayAction>>();
@@ -103,11 +144,28 @@ export function createExternal(api: GatewayApi): External {
         action: action.name,
         arguments: args,
         person: run.person,
-        run_id: `mod-18:run-${run.runId}`,
+        run_id: runRef(run),
         company_data: run.companyData,
       });
+      if (action.kind === 'browser') {
+        browsers.set(run.runId, (browsers.get(run.runId) ?? new Set()).add(action.connector_id));
+        const first = result.result as BrowserActResult;
+        const settled = first.status === 'waiting' ? await untilAnswered(run, action, first) : first;
+        // The page, or why not: the model reads text, not our envelope.
+        return { output: settled.status === 'done' ? settled.text : JSON.stringify({ status: settled.status, note: settled.text }) };
+      }
       // A web search has a price; it goes into the run's cost (invariant 1).
       return { output: result.text, costMicrocents: result.cost_microcents ?? 0 };
+    },
+
+    async finish(run) {
+      const used = browsers.get(run.runId);
+      browsers.delete(run.runId);
+      for (const connectorId of used ?? []) {
+        // Best effort: PS-13 closes it after its time anyway.
+        await api.browserClose?.({ connector_id: connectorId, person: run.person, run_id: runRef(run) }).catch(() => undefined);
+      }
+      settled.delete(run.runId);
     },
 
     async execute(person, name, args, ref) {
@@ -166,6 +224,9 @@ export function combineHosts(modules: Connectors | null, external: External | nu
     },
     async forget(executionId) {
       await modules?.forget(executionId);
+    },
+    async finish(run) {
+      await external.finish(run);
     },
   };
 }

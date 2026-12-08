@@ -101,6 +101,18 @@ export const api = {
   run: (id: number) => request<{ run: RunDetail }>(`/api/runs/${id}`),
   cancelRun: (id: number) => request<{ run: RunSummary }>(`/api/runs/${id}/cancel`, send('POST')),
 
+  // My agents' browsers (server/screens.ts → PS-13): only ever my own.
+  screens: () => request<{ available: boolean; screens: ScreenSummary[] }>('/api/screens'),
+  screen: (id: number) => request<{ screen: Screen }>(`/api/screens/${id}`),
+  screenFrame: (id: number) => request<{ frame: string | null; type: string }>(`/api/screens/${id}/frame`),
+  takeOver: (id: number, confirmSite = false) => request<{ session: Screen }>(`/api/screens/${id}/takeover`, send('POST', { confirm_site: confirmSite })),
+  screenInput: (id: number, event: ScreenInput) => request<void>(`/api/screens/${id}/input`, send('POST', { event })),
+  giveBack: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/give-back`, send('POST', {})),
+  confirmScreen: (id: number, approve: boolean) => request<{ session: Screen }>(`/api/screens/${id}/confirm`, send('POST', { approve })),
+  pauseScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/pause`, send('POST', {})),
+  resumeScreen: (id: number) => request<{ session: Screen }>(`/api/screens/${id}/resume`, send('POST', {})),
+  stopScreen: (id: number) => request<{ ok: true }>(`/api/screens/${id}/stop`, send('POST', {})),
+
   // What agents proposed to change (server/proposals.ts): only ever my own.
   proposals: (status?: ProposalStatus) => request<{ proposals: ProposalDetail[]; total: number }>(`/api/proposals?limit=100${status ? `&status=${status}` : ''}`),
   proposal: (id: number) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}`),
@@ -126,7 +138,7 @@ export const api = {
   // Connectors outside the stack (server/connector-admin.ts → PS-05).
   connectors: () => request<{ available: boolean; manage?: boolean; connectors: (ConnectorFull | ConnectorPublic)[] }>('/api/connectors'),
   connector: (id: number) => request<{ connector: ConnectorFull; events: { type: string; actor: string; meta: Record<string, unknown>; at: string }[] }>(`/api/connectors/${id}`),
-  requestConnector: (input: { name: string; kind: 'mcp' | 'm365_graph' | 'web'; template?: 'workiq'; reason: string }) =>
+  requestConnector: (input: { name: string; kind: 'mcp' | 'm365_graph' | 'web' | 'browser'; template?: 'workiq'; reason: string }) =>
     request<{ connector: ConnectorFull }>('/api/connectors', send('POST', input)),
   configureConnector: (id: number, input: Record<string, unknown>) => request<{ connector: ConnectorFull }>(`/api/connectors/${id}/settings`, send('PUT', input)),
   discoverConnector: (id: number) => request<{ offered: ConnectorAction[] }>(`/api/connectors/${id}/discover`, send('POST', {})),
@@ -160,7 +172,7 @@ export interface ConnectorAction {
 export interface ConnectorFull {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph' | 'web';
+  kind: 'mcp' | 'm365_graph' | 'web' | 'browser';
   template: 'workiq' | null;
   prefix: string;
   status: ConnectorStatus;
@@ -179,6 +191,8 @@ export interface ConnectorFull {
     allowed_sites?: string[];
     blocked_sites?: string[];
     with_company_data?: boolean;
+    login_sites?: string[];
+    self_confirm_logins?: boolean;
   };
   has_secret: boolean;
   discovered: ConnectorAction[] | null;
@@ -192,7 +206,7 @@ export interface ConnectorFull {
 export interface ConnectorPublic {
   id: number;
   name: string;
-  kind: 'mcp' | 'm365_graph' | 'web';
+  kind: 'mcp' | 'm365_graph' | 'web' | 'browser';
   template: 'workiq' | null;
   prefix: string;
   status: ConnectorStatus;
@@ -220,3 +234,24 @@ export interface Connection {
   created_at: string;
   last_used_at: string | null;
 }
+
+export type ScreenState = 'working' | 'needs_person' | 'confirm' | 'taken_over' | 'paused' | 'closed';
+
+export interface ScreenSummary {
+  id: number;
+  ref: string;
+  run_id: number | null;
+  state: ScreenState;
+  created_at: string;
+}
+
+export interface Screen extends ScreenSummary {
+  person: string;
+  url: string | null;
+  host: string | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  closes_at: string;
+  events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
+}
+
+export type ScreenInput = { type: 'click'; x: number; y: number } | { type: 'scroll'; x: number; y: number; dy: number } | { type: 'key'; key: string } | { type: 'text'; text: string };

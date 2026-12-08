@@ -17,7 +17,7 @@ import { demoGateway, ps04Gateway } from './ai.js';
 import { createRunner, purgeOldRuns } from './runs.js';
 import { syncSubscriptions } from './events.js';
 import { createConnectors } from './connectors.js';
-import { IdentityClient, IntegrationClient, WorkflowClient } from '@0815software/platform-clients';
+import { BrowserClient, IdentityClient, IntegrationClient, WorkflowClient } from '@0815software/platform-clients';
 import { combineHosts, createExternal } from './external.js';
 import { MODULE_SLUGS } from './config.js';
 
@@ -69,9 +69,39 @@ const connectors =
       })
     : null;
 if (!connectors && config.modules.length > 0) console.warn('[mod-18] module URLs set but no PS-01 (IDENTITY_URL, IDENTITY_ORG, PLATFORM_SERVICE_TOKEN) — agents get no actions');
+// Notifications to people and the clock checks behind them
+// (server/inbox-rules.ts) — only with PS-03 wired; otherwise nothing runs.
+const people = buildPeople({
+  module: MODULE_SLUG,
+  notificationUrl: config.platform.notificationUrl,
+  identityUrl: config.sso.identityUrl,
+  identityOrg: config.sso.identityOrg,
+  serviceToken: config.platform.serviceToken,
+});
+startWatch(db, people, watchModule);
+
 // Connectors outside the stack, approved in PS-05 (server/external.ts).
 const integration = config.integrationUrl ? new IntegrationClient({ baseUrl: config.integrationUrl, serviceToken: config.platform.serviceToken, timeoutMs: 60_000 }) : null;
-const external = integration ? createExternal(integration) : null;
+const external = integration
+  ? createExternal(integration, {
+      // The browser waits for its person: told at once — a run is held up,
+      // and a sign-in or a yes cannot wait for the evening digest.
+      onBrowserWait: (run, wait) =>
+        people.notify({
+          kind: 'browser-waiting',
+          category: 'approvals',
+          urgency: 'now',
+          recipients: [run.person],
+          // Lock-screen safe: the page can name a customer.
+          title: wait.reason === 'confirm' ? 'Your agent asks for a yes' : 'Your agent’s browser needs you',
+          detail: wait.text,
+          href: `/screens/${wait.session}`,
+          key: `browser-${wait.session}-${wait.wait}`,
+        }),
+    })
+  : null;
+// PS-13's live view (server/screens.ts): only ever the signed-in person's own browser.
+const screens = config.browserUrl ? new BrowserClient({ baseUrl: config.browserUrl, serviceToken: config.platform.serviceToken, timeoutMs: 15_000 }) : null;
 const runner = createRunner({ db, gateway, check: checkSession, maxParallel: config.maxParallelRuns, tools: combineHosts(connectors, external, MODULE_SLUGS) ?? undefined });
 
 // The stack's one MCP address (server/stack.ts): PS-01 vouches for the AI
@@ -115,19 +145,10 @@ const workflow =
   config.workflowUrl && config.workflowCallbackUrl ? new WorkflowClient({ baseUrl: config.workflowUrl, serviceToken: config.platform.serviceToken, timeoutMs: 10_000 }) : null;
 if (config.workflowUrl && !config.workflowCallbackUrl) console.warn('[mod-18] WORKFLOW_URL set but no WORKFLOW_CALLBACK_URL — agents are not started by events');
 
-const app = createApp({ events: workflow !== null, db, gateway, runner, connectors, external, connectorApi: integration, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
+const app = createApp({ events: workflow !== null, db, gateway, runner, connectors, external, connectorApi: integration, screens, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
 
 
-// Notifications to people and the clock checks behind them
-// (server/inbox-rules.ts) — only with PS-03 wired; otherwise nothing runs.
-const people = buildPeople({
-  module: MODULE_SLUG,
-  notificationUrl: config.platform.notificationUrl,
-  identityUrl: config.sso.identityUrl,
-  identityOrg: config.sso.identityOrg,
-  serviceToken: config.platform.serviceToken,
-});
-startWatch(db, people, watchModule);
+
 
 // The clock: queue what is due (a missed slot once, never a backlog), then
 // run it. The retention purge needs no more than an hourly look.

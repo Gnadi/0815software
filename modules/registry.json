@@ -78,7 +78,12 @@
         "WEBHOOK_SECRET",
         "INTEGRATION_ENCRYPTION_KEY"
       ],
-      "callsModules": false
+      "callsModules": false,
+      "grants": {
+        "ps-13-browser": [
+          "sessions"
+        ]
+      }
     },
     {
       "id": "ps-06-file-storage",
@@ -183,6 +188,20 @@
         "SESSION_SECRET",
         "ADMIN_PASSWORD",
         "EBICS_KEY_SECRET"
+      ],
+      "callsModules": false
+    },
+    {
+      "id": "ps-13-browser",
+      "n": "PS-13",
+      "label": "Browser",
+      "defaultPort": 4013,
+      "routePrefix": "/browser",
+      "urlEnv": "BROWSER_URL",
+      "tickDriven": false,
+      "secrets": [
+        "SESSION_SECRET",
+        "ADMIN_PASSWORD"
       ],
       "callsModules": false
     }
@@ -1372,7 +1391,8 @@
           "ps-03-notification-hub",
           "ps-04-ai-platform",
           "ps-05-integration-hub",
-          "ps-07-audit-log"
+          "ps-07-audit-log",
+          "ps-13-browser"
         ]
       },
       "peers": {
@@ -1444,6 +1464,9 @@
         ],
         "ps-07-audit-log": [
           "events"
+        ],
+        "ps-13-browser": [
+          "watch"
         ]
       },
       "env": {

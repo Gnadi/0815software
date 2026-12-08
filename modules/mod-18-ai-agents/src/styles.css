@@ -1002,3 +1002,26 @@ select.field__input {
   white-space: pre-wrap;
   font-size: 12px;
 }
+
+/* The agent's browser, live (ScreensView). */
+.screen {
+  margin: 16px 0;
+  border: 1px solid var(--line, #ccc);
+  background: #f6f6f4;
+  outline: none;
+  max-width: 1280px;
+}
+.screen--mine {
+  border: 2px solid var(--accent, #c2410c);
+}
+.screen--mine:focus {
+  box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.25);
+}
+.screen__picture {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.screen--mine .screen__picture {
+  cursor: pointer;
+}

@@ -726,3 +726,22 @@ describe('PLACEHOLDER value', () => {
     expect(PLACEHOLDER).toBe('FILL-ME-IN');
   });
 });
+
+describe('the visible browser (PS-13)', () => {
+  it('lets PS-05 open sessions there, with the scope the registry grants, and fences it in', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services'));
+    const svc = (id: string) => plan.services.find((s: any) => s.service.id === id)!;
+    expect(svc('ps-05-integration-hub').env.BROWSER_URL).toBe('http://ps13:4013');
+    expect(svc('ps-13-browser').env.SERVICE_CALLERS).toContain('ps-05-integration-hub:${PS05_PLATFORM_SERVICE_TOKEN}:sessions');
+    expect(svc('ps-13-browser').env.SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:watch');
+    expect(plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents').env.BROWSER_URL).toBe('http://ps13:4013');
+    const compose = renderCompose(plan, '..');
+    expect(compose).toMatch(/mem_limit: "2g"/);
+    expect(compose).toMatch(/shm_size: "1gb"/);
+  });
+
+  it('gives PS-05 no browser in a stack without PS-13', () => {
+    const plan = planStack(args('--modules', 'mod-12-support-tickets'));
+    expect(plan.services.find((s: any) => s.service.id === 'ps-05-integration-hub')?.env.BROWSER_URL).toBeUndefined();
+  });
+});

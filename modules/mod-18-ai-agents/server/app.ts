@@ -45,6 +45,7 @@ import type { Connectors } from './connectors.js';
 import { combineHosts, type External } from './external.js';
 import { mountConnectorAdmin, type ConnectorApi } from './connector-admin.js';
 import { mountProposals } from './proposals.js';
+import { mountScreens, type ScreenApi } from './screens.js';
 import { MODULE_SLUGS } from './config.js';
 import { interviewTurn } from './interview.js';
 import { executionRow } from './agents.js';
@@ -127,6 +128,8 @@ export interface AppOptions {
   connectors?: Connectors | null;
   /** The background runner; built here from the gateway when not given. */
   runner?: Runner;
+  /** PS-13's live view for the browser connector (server/screens.ts); null without BROWSER_URL. */
+  screens?: ScreenApi | null;
   /** Approved connectors outside the stack (server/external.ts, PS-05); null without INTEGRATION_URL. */
   external?: External | null;
   /** PS-05 for the connectors screen (server/connector-admin.ts); null without INTEGRATION_URL. */
@@ -141,7 +144,7 @@ export interface AppOptions {
   events?: boolean;
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors: moduleConnectors = null, external = null, connectorApi = null, runner: givenRunner, stack = null, events = false }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true, gateway = demoGateway, tools, connectors: moduleConnectors = null, external = null, connectorApi = null, screens = null, runner: givenRunner, stack = null, events = false }: AppOptions): express.Express {
   // The 0815 modules and the approved outside connectors, as one set of actions.
   const connectors = combineHosts(moduleConnectors, external, MODULE_SLUGS);
   const app = express();
@@ -332,6 +335,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What agents propose to change, decided by their person (server/proposals.ts).
   const host = tools ?? connectors;
   mountProposals(app, { db, auth, platform, executor: host?.execute ? { execute: host.execute.bind(host) } : null });
+  mountScreens(app, { api: screens, auth, platform });
   mountStack(app, {
     modules: [],
     publicUrl: null,
