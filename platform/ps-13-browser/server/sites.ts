@@ -37,6 +37,24 @@ function privateHost(host: string): boolean {
   return !host.includes('.');
 }
 
+/**
+ * What a page may fetch besides documents — images, scripts, XHR — comes
+ * from anywhere public (CDNs are the norm), but never from inside the
+ * network: the browser shares a network with the stack's own services, and
+ * a page must not be able to send them requests through it.
+ */
+export function resourceRefusal(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'not a web address';
+  }
+  if (parsed.protocol === 'data:' || parsed.protocol === 'blob:') return null;
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:' && parsed.protocol !== 'wss:' && parsed.protocol !== 'ws:') return `${parsed.protocol} addresses are not fetched`;
+  return privateHost(parsed.hostname.toLowerCase()) ? `${parsed.hostname} is not a public address` : null;
+}
+
 /** Why the session may not load `url`, or null when it may. */
 export function visitRefusal(url: string, rule: SiteRule, companyData: boolean): string | null {
   let parsed: URL;

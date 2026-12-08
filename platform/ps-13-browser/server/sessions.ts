@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { ActResult, HelpReason, PersonInput, SessionState, SessionView, SiteRule } from '../shared/types.js';
 import type { Engine, Tab, Target } from './engine.js';
 import { DomainError } from './errors.js';
-import { isIdentityProvider, mayLogin, visitRefusal } from './sites.js';
+import { isIdentityProvider, mayLogin, resourceRefusal, visitRefusal } from './sites.js';
 
 /**
  * Browser sessions: one per agent run, a fresh browser each, closed after
@@ -314,7 +314,7 @@ export class Sessions {
       if (cookies.length > 0) storageState = JSON.stringify({ cookies });
     }
     try {
-      this.live.set(id, { tab: await this.opts.engine.open({ allow, storageState }), wait: null, signedIn: new Set(), remembered: [] });
+      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [] });
     } catch (err) {
       this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
       throw new DomainError(503, 'The browser did not start');

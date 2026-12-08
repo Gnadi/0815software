@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SiteRule } from '../shared/types.js';
-import { isIdentityProvider, mayLogin, parseRule, visitRefusal } from '../server/sites.js';
+import { isIdentityProvider, mayLogin, parseRule, resourceRefusal, visitRefusal } from '../server/sites.js';
 
 const PUBLIC: SiteRule = { rule: 'public', allowed_sites: ['portal.example.at'], blocked_sites: ['evil.example'], login_sites: ['portal.example.at'], self_confirm_logins: false };
 
@@ -12,6 +12,15 @@ describe('where a session may go', () => {
     expect(visitRefusal('file:///etc/passwd', PUBLIC, false)).toMatch(/file: addresses/);
     expect(visitRefusal('javascript:alert(1)', PUBLIC, false)).toMatch(/javascript: addresses/);
     expect(visitRefusal('about:blank', PUBLIC, false)).toBeNull();
+  });
+
+  it('lets a page fetch from anywhere public, never from inside the network', () => {
+    for (const url of ['http://ps05:4005/api/gateway/call', 'http://172.18.0.4/', 'ws://localhost:9222/devtools', 'http://[fd00::1]/', 'file:///etc/passwd']) {
+      expect(resourceRefusal(url), url).not.toBeNull();
+    }
+    for (const url of ['https://cdn.example.net/app.js', 'data:image/png;base64,AA==', 'blob:https://shop.example/1', 'wss://push.example.com/']) {
+      expect(resourceRefusal(url), url).toBeNull();
+    }
   });
 
   it('anywhere public but the block list — or only the list, with company data or a list rule', () => {

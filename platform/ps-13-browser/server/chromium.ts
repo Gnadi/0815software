@@ -215,7 +215,7 @@ async function waitForFile(path: string, timeoutMs: number, exited: () => boolea
 export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
   const actionTimeout = opts.actionTimeoutMs ?? 45_000;
   return {
-    async open({ allow, storageState }) {
+    async open({ allow, reachable, storageState }) {
       const executable = opts.executablePath ?? defaultChromium();
       const profile = mkdtempSync(join(tmpdir(), 'ps13-'));
       const args = [
@@ -259,7 +259,8 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
         const pages: string[] = [];
         const guard = async (sessionId: string, type: string) => {
           if (type === 'page' || type === 'iframe') {
-            await c.send('Fetch.enable', { patterns: [{ urlPattern: '*', resourceType: 'Document', requestStage: 'Request' }] }, sessionId);
+            // Every request, not only documents: a page's own fetches must not reach the stack's network.
+            await c.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] }, sessionId);
             await c.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true }, sessionId);
             if (type === 'page') {
               await c.send('Page.enable', {}, sessionId);
@@ -281,9 +282,10 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
         c.on('Fetch.requestPaused', (p, sessionId) => {
           const url = (p.request as { url: string }).url;
           const requestId = p.requestId as string;
+          const document = p.resourceType === 'Document';
           const ok = (() => {
             try {
-              return allow(url);
+              return document ? allow(url) : (reachable?.(url) ?? true);
             } catch {
               return false;
             }

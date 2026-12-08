@@ -19,15 +19,24 @@ const PAGES: Record<string, string> = {
   '/login': `<form action="/in"><input name="user" aria-label="Benutzer"><input type="password" name="pw" aria-label="Passwort"><button>Anmelden</button></form>`,
   '/found': '<p>Ergebnisse</p>',
   '/in': '<p>Willkommen</p>',
+  '/inside': `<p>Seite</p><img src="/internal/pixel.png"><script>fetch('/internal/api', { method: 'POST' }).catch(() => {});</script><img src="/public.png">`,
+  '/whoami': '<p>?</p>',
 };
 
 let server: http.Server;
 let base: string;
 const blocked: string[] = [];
+const hits: string[] = [];
 
 beforeAll(async () => {
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0]!;
+    hits.push(path);
+    if (path === '/in') res.setHeader('Set-Cookie', 'sid=angemeldet; Path=/; Max-Age=3600');
+    if (path === '/whoami') {
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<p>${req.headers.cookie ?? 'niemand'}</p>`);
+      return;
+    }
     if (path === '/away') {
       res.writeHead(302, { Location: 'http://blocked.invalid/' }).end();
       return;
@@ -91,6 +100,34 @@ describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
       expect(JSON.parse(await tab.storageState())).toHaveProperty('cookies');
     } finally {
       await tab.close();
+    }
+  });
+
+  it('keeps a page’s own requests off the inside of the network, and restores a remembered sign-in', { timeout: 90_000 }, async () => {
+    const allow = (url: string) => url === 'about:blank' || url.startsWith(base);
+    // Stand-in for "not a public address": the test server is the only one there is.
+    const reachable = (url: string) => !new URL(url).pathname.startsWith('/internal/');
+    const first = await chromiumEngine().open({ allow, reachable });
+    let state = '';
+    try {
+      hits.length = 0;
+      await first.navigate(`${base}/inside`);
+      await new Promise((r) => setTimeout(r, 500));
+      expect(hits).toContain('/public.png');
+      expect(hits.filter((h) => h.startsWith('/internal/'))).toEqual([]);
+
+      await first.navigate(`${base}/in`);
+      state = await first.storageState();
+      expect(state).toContain('angemeldet');
+    } finally {
+      await first.close();
+    }
+    const again = await chromiumEngine().open({ allow, storageState: state });
+    try {
+      await again.navigate(`${base}/whoami`);
+      expect(await again.snapshot()).toMatch(/sid=angemeldet/);
+    } finally {
+      await again.close();
     }
   });
 });

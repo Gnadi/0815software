@@ -58,5 +58,10 @@ export interface Engine {
    * `allow` is asked for EVERY document the browser is about to load —
    * typed, clicked, redirected — and the engine refuses what it rejects.
    */
-  open(options: { allow: (url: string) => boolean; storageState?: string }): Promise<Tab>;
+  open(options: {
+    allow: (url: string) => boolean;
+    /** Asked for every other request a page makes (images, scripts, XHR); unset — all go. */
+    reachable?: (url: string) => boolean;
+    storageState?: string;
+  }): Promise<Tab>;
 }
