@@ -142,7 +142,12 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
     const box = el.getBoundingClientRect();
     return { x: Math.round(((e.clientX - box.left) / box.width) * el.naturalWidth), y: Math.round(((e.clientY - box.top) / box.height) * el.naturalHeight) };
   };
-  const send = (event: Parameters<typeof api.screenInput>[1]) => void api.screenInput(id, event).catch((err) => setError((err as Error).message));
+  // One after another: sent side by side, fast typing would reach the page
+  // out of order — a password with two letters swapped.
+  const queue = useRef<Promise<unknown>>(Promise.resolve());
+  const send = (event: Parameters<typeof api.screenInput>[1]) => {
+    queue.current = queue.current.then(() => api.screenInput(id, event)).catch((err) => setError((err as Error).message));
+  };
 
   const w = screen?.waiting;
   return (
@@ -225,6 +230,12 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
             if (SPECIAL.has(e.key)) send({ type: 'key', key: e.key });
             else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) send({ type: 'text', text: e.key });
             else return;
+            e.preventDefault();
+          }} onPaste={(e) => {
+            // From a password manager, say: it cannot fill a browser that is not the person's own.
+            if (!mine) return;
+            const text = e.clipboardData.getData('text/plain');
+            for (let i = 0; i < text.length; i += 500) send({ type: 'text', text: text.slice(i, i + 500) });
             e.preventDefault();
           }}>
             {frame ? (

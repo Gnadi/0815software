@@ -10,7 +10,7 @@ export interface FakePage {
   captcha?: boolean;
   /** Signing in here sets this cookie (name=value), as a real site would. */
   cookie?: string;
-  elements?: Record<string, Partial<Target> & { goes?: string }>;
+  elements?: Record<string, Partial<Target> & { goes?: string; breaks?: boolean }>;
 }
 
 /**
@@ -55,6 +55,7 @@ export function fakeEngine(web: Record<string, FakePage>) {
         },
         async click(ref) {
           log.push(`click ${ref}`);
+          if (element(ref).breaks) throw new Error(`element ${ref} is gone`);
           const to = element(ref).goes;
           if (to) go(to);
         },

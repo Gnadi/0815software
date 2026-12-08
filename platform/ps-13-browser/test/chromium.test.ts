@@ -15,7 +15,7 @@ const PAGES: Record<string, string> = {
   '/': `<h1>Shop</h1>
     <a href="/login">Anmelden</a> <a href="/away">Weg</a> <a href="/list.pdf">Preisliste</a>
     <form action="/found"><input name="q" aria-label="Suche"><button>Suchen</button></form>
-    <button id="buy">Jetzt kaufen</button>`,
+    <button id="buy">Jetzt kaufen</button> <button type="button">Konto löschen</button> <a href="/x">Vertrag kündigen</a>`,
   '/login': `<form action="/in"><input name="user" aria-label="Benutzer"><input type="password" name="pw" aria-label="Passwort"><button>Anmelden</button></form>`,
   '/found': '<p>Ergebnisse</p>',
   '/in': '<p>Willkommen</p>',
@@ -76,6 +76,8 @@ describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
       expect(await tab.inspect(refOf(snap, 'Jetzt kaufen'))).toMatchObject({ pays: true });
       expect(await tab.inspect(refOf(snap, 'Suchen'))).toMatchObject({ submits: true });
       expect(await tab.inspect(refOf(snap, 'Preisliste'))).toMatchObject({ download: true });
+      expect(await tab.inspect(refOf(snap, 'Konto löschen'))).toMatchObject({ submits: true });
+      expect(await tab.inspect(refOf(snap, 'Vertrag kündigen'))).toMatchObject({ submits: true });
 
       // A redirect off the rule: stopped at the hop, not only at the start.
       blocked.length = 0;

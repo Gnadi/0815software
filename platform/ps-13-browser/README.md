@@ -48,7 +48,10 @@ and what the approved rule says. Notifying the person is the caller's job.
    address (recorded per person). *Pinned by* “lets only the run's person
    take over”, “refuses a sign-in on a website off the login list”.
 4. **A yes before anything leaves.** Sending a form, downloading, paying or
-   ordering waits for the person's yes; a yes carries it out exactly once, a
+   ordering — and a button or link that deletes, cancels, withdraws or
+   agrees to something — waits for the person's yes. Recognised from the
+   element (form, link target, its words), so a site that hides an order
+   behind an unlabelled control can slip past; a yes carries it out exactly once, a
    no tells the agent so. Taking over cannot side-step an open question.
    *Pinned by* “asks before sending, paying or downloading”.
 5. **What the person types goes to the browser and nowhere else** — not

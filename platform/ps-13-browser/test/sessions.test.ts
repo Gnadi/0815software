@@ -28,6 +28,7 @@ const WEB: Record<string, FakePage> = {
       e4: { label: 'Price list', download: true },
       e5: { label: 'Login', goes: 'https://login.shop.example/' },
       e6: { label: 'Out', goes: 'https://evil.example/' },
+      e7: { label: 'Bestellen', pays: true, breaks: true },
     },
   },
   'https://shop.example/q': { text: 'Results' },
@@ -315,5 +316,18 @@ describe('the ceiling on browsers', () => {
     build(1);
     const both = await Promise.all([1, 2].map((n) => request(app).post('/api/sessions').set(AGENT).send({ ref: `run:${n}`, person: PERSON, rule: RULE })));
     expect(both.map((r) => r.status).sort()).toEqual([201, 429]);
+  });
+});
+
+describe('when the browser fails after the person answered', () => {
+  it('still tells the agent, instead of leaving it waiting', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const asked = (await act(id, 'click', { ref: 'e7' })).body.result;
+    expect(asked).toMatchObject({ status: 'waiting', reason: 'confirm' });
+    await person(id, 'confirm', { approve: true }).expect(200);
+    const answer = await request(app).get(`/api/sessions/${id}/waits/${asked.wait}`).query({ timeout_ms: 100 }).set(AGENT);
+    expect(answer.body.result).toMatchObject({ status: 'declined', text: expect.stringMatching(/could not go on: element e7 is gone/) });
+    expect((await view(id)).state).toBe('working');
   });
 });

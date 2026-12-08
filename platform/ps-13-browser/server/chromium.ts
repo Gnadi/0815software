@@ -157,11 +157,14 @@ const INSPECT = `(el) => {
   const isButton = el.tagName === 'BUTTON' || (el.tagName === 'INPUT' && ['submit', 'image', 'button'].includes(type)) || el.getAttribute('role') === 'button';
   const submitsForm = !!form && ((el.tagName === 'BUTTON' && (el.type || 'submit') === 'submit') || (el.tagName === 'INPUT' && ['submit', 'image'].includes(type)));
   const sendWords = /\\b(senden|absenden|abschicken|einreichen|speichern|veröffentlichen|posten|send|submit|save|post|publish|apply|confirm|bestätigen)\\b/i;
+  // What deletes, cancels or agrees to something changes it as surely as a
+  // form does — on a button or a link alike.
+  const changeWords = /(löschen|entfernen|kündigen|stornieren|widerrufen|zurückziehen|abbestellen|akzeptieren|zustimmen|einverstanden|unterschreiben|signieren|delete|remove|cancel|revoke|withdraw|unsubscribe|accept|agree|sign\b)/i;
   const link = el.closest('a');
   const href = link ? (link.getAttribute('href') || '') : '';
   return {
     secret,
-    submits: submitsForm || (isButton && sendWords.test(label)),
+    submits: submitsForm || (isButton && sendWords.test(label)) || ((isButton || !!link) && changeWords.test(label)),
     download: !!link && (link.hasAttribute('download') || /\\.(pdf|zip|csv|xlsx?|docx?|pptx?|exe|dmg|msi|apk)(\\?|#|$)/i.test(href)),
     upload: (el.tagName === 'INPUT' && type === 'file') || !!(el.querySelector && el.querySelector('input[type=file]')) || (el.tagName === 'LABEL' && !!el.control && el.control.type === 'file'),
     pays: /(kaufen|bezahlen|zahlungspflichtig|kostenpflichtig|bestellen|buchen|\\bpay\\b|\\bbuy\\b|purchase|checkout|place order|order now|book now)/i.test(label),

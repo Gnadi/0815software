@@ -492,6 +492,22 @@ export class Sessions {
     for (const l of wait.listeners.splice(0)) l(result);
   }
 
+  /**
+   * Answer a wait with what `work` yields — or, when the browser fails on
+   * the way (a stale element, a page that went away), with why. The wait is
+   * already taken: left unanswered, the agent would wait for nothing.
+   */
+  private async settle(id: number, wait: Wait, work: () => Promise<ActResult>): Promise<void> {
+    let result: ActResult;
+    try {
+      result = await work();
+    } catch (err) {
+      result = { status: 'declined', text: `The browser could not go on: ${(err as Error).message.slice(0, 300)}` };
+      this.event(id, 'failed', { reason: result.text }, 'service');
+    }
+    this.resolve(id, wait, result);
+  }
+
   /** Take the open wait off before anything runs: a second click cannot answer it twice. */
   private take(live: Live): Wait | null {
     const wait = live.wait;
@@ -551,7 +567,7 @@ export class Sessions {
     if (remember) await this.remember(row, live);
     this.event(id, 'given_back', null, row.person);
     const wait = this.take(live);
-    if (wait) this.resolve(id, wait, await this.after(row, live, 'The person operated the browser and gave it back.'));
+    if (wait) await this.settle(id, wait, () => this.after(row, live, 'The person operated the browser and gave it back.'));
     return this.viewOf(row);
   }
 
@@ -615,10 +631,12 @@ export class Sessions {
     this.event(id, 'confirmed', { what: wait.what }, row.person);
     const { action, args } = wait.pending!;
     const ref = args.ref as string;
-    if (action === 'click') await live.tab.click(ref);
-    else await live.tab.type(ref, String(args.text ?? ''), args.submit === true);
-    this.event(id, 'action', { action, confirmed: true }, row.person);
-    this.resolve(id, wait, await this.after(row, live, `Done after the person said yes: ${wait.what}.`));
+    await this.settle(id, wait, async () => {
+      if (action === 'click') await live.tab.click(ref);
+      else await live.tab.type(ref, String(args.text ?? ''), args.submit === true);
+      this.event(id, 'action', { action, confirmed: true }, row.person);
+      return this.after(row, live, `Done after the person said yes: ${wait.what}.`);
+    });
     return this.viewOf(row);
   }
 
@@ -634,7 +652,7 @@ export class Sessions {
     const live = this.tab(id);
     if (this.state(id) !== 'paused') throw new DomainError(409, 'The browser is not paused');
     this.event(id, 'resumed', null, row.person);
-    if (live.wait?.reason === 'stuck') this.resolve(id, this.take(live)!, await this.after(row, live, 'The person let the agent go on.'));
+    if (live.wait?.reason === 'stuck') await this.settle(id, this.take(live)!, () => this.after(row, live, 'The person let the agent go on.'));
     return this.viewOf(row);
   }
 
