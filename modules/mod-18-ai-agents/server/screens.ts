@@ -32,8 +32,6 @@ export const SCREEN_ACCESS_RULES: readonly AccessRule[] = [
 /** PS-05's remembered sign-ins (docs/AI-AGENTS-BROWSER.md § 4b), always the signed-in person's own. */
 export type SignInApi = Pick<IntegrationClient, 'listBrowserSignIns' | 'forgetBrowserSignIn'>;
 
-/** The name this module gives PS-05 for an agent — remembered sign-ins are bound to it. */
-export const agentRef = (agentId: number) => `mod-18:agent-${agentId}`;
 
 export type ScreenApi = Pick<BrowserClient, 'sessions' | 'view' | 'frame' | 'takeOver' | 'input' | 'giveBack' | 'confirm' | 'pause' | 'resume' | 'stop'>;
 

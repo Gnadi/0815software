@@ -135,7 +135,7 @@ is skipped where none is installed.
 `session_events` (what happened: opened, visited, refused, action,
 needs_person, taken_over, given_back, confirm_asked, confirmed, declined,
 paused, resumed, closed, sign_in_remembered, sign_ins_loaded — addresses,
-hosts and element labels, never typed text or a cookie),
+hosts and element labels, never typed text or a cookie; also sign_in_not_remembered),
 `person_login_sites` (websites a person confirmed for signing in). See
 [`docs/PII-MAP.md`](../../docs/PII-MAP.md).
 

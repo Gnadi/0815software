@@ -293,4 +293,27 @@ describe('remembering a sign-in (§ 4b)', () => {
     await open({ ref: 'run:2', storage_state: state, rule: { ...RULE, login_sites: [] } });
     expect(fake.opened.at(-1)!.storageState).toBeUndefined();
   });
+
+  it('loads a sign-in cookie set on a parent domain of a login website', async () => {
+    const state = JSON.stringify({ cookies: [{ name: 'ESTS', value: 'x', domain: '.shop.example', expires: -1 }] });
+    await open({ storage_state: state });
+    expect(JSON.parse(fake.opened.at(-1)!.storageState!).cookies.map((c: { name: string }) => c.name)).toEqual(['ESTS']);
+  });
+
+  it('still gives the browser back when there is nothing to remember', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    await act(id, 'request_help', { reason: 'stuck' });
+    await person(id, 'takeover').expect(200);
+    expect((await person(id, 'give-back', { remember: true })).status).toBe(200);
+    expect((await view(id)).events.map((e: { type: string }) => e.type)).toContain('sign_in_not_remembered');
+  });
+});
+
+describe('the ceiling on browsers', () => {
+  it('holds when runs ask at the same moment', async () => {
+    build(1);
+    const both = await Promise.all([1, 2].map((n) => request(app).post('/api/sessions').set(AGENT).send({ ref: `run:${n}`, person: PERSON, rule: RULE })));
+    expect(both.map((r) => r.status).sort()).toEqual([201, 429]);
+  });
 });

@@ -176,6 +176,8 @@ const hostOf = (url: string | null) => {
 
 export class Sessions {
   private readonly live = new Map<number, Live>();
+  /** Browsers being started: they count against the ceiling before they exist. */
+  private starting = 0;
   private nextWait = 1;
   private readonly db: Database.Database;
   private readonly now: () => number;
@@ -286,7 +288,7 @@ export class Sessions {
       return this.viewOf(existing);
     }
     // A fixed number of browsers: the rest of the stack must never feel them (§ 4c).
-    if (this.live.size >= this.opts.maxSessions) throw new DomainError(429, `All ${this.opts.maxSessions} browsers are busy — try again shortly`);
+    if (this.live.size + this.starting >= this.opts.maxSessions) throw new DomainError(429, `All ${this.opts.maxSessions} browsers are busy — try again shortly`);
     const created = this.now();
     const id = Number(
       this.db
@@ -301,23 +303,31 @@ export class Sessions {
     // Remembered sign-ins come back only for websites this person may sign
     // in to under THIS rule: an admin who took a site off the login list
     // ended its remembered sign-ins with it.
-    const loginHosts = (host: string) => mayLogin(host, input.rule, !!this.db.prepare('SELECT 1 FROM person_login_sites WHERE caller = ? AND person = ? AND host = ?').get(input.caller, person, host));
+    // A cookie counts for a login website when the browser would send it
+    // there — its own host or a parent domain (`.microsoftonline.com`), as
+    // `remember` collected it.
+    const confirmed = input.rule.self_confirm_logins
+      ? (this.db.prepare('SELECT host FROM person_login_sites WHERE caller = ? AND person = ?').all(input.caller, person) as { host: string }[]).map((r) => r.host)
+      : [];
+    const loginHosts = [...input.rule.login_sites, ...confirmed];
     let storageState: string | undefined;
     const loaded = new Set<string>();
     if (input.storageState) {
       const cookies = cookiesOf(input.storageState).filter((c) => {
-        const d = c.domain.replace(/^\./, '').toLowerCase();
-        if (!loginHosts(d)) return false;
-        loaded.add(d);
-        return true;
+        const hosts = loginHosts.filter((h) => cookieFor(c, h));
+        for (const h of hosts) loaded.add(h);
+        return hosts.length > 0;
       });
       if (cookies.length > 0) storageState = JSON.stringify({ cookies });
     }
+    this.starting++;
     try {
       this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [] });
     } catch (err) {
       this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
       throw new DomainError(503, 'The browser did not start');
+    } finally {
+      this.starting--;
     }
     this.event(id, 'opened', { ref: input.ref, company_data: input.companyData }, input.caller);
     if (loaded.size > 0) this.event(id, 'sign_ins_loaded', { hosts: [...loaded].sort() }, input.caller);
@@ -536,6 +546,8 @@ export class Sessions {
     const row = this.personRow(id, person);
     const live = this.tab(id);
     if (this.state(id) !== 'taken_over') throw new DomainError(409, 'The browser is not taken over');
+    // Remembering is a convenience: when there is nothing to keep, the
+    // browser still goes back — the history says what was (not) remembered.
     if (remember) await this.remember(row, live);
     this.event(id, 'given_back', null, row.person);
     const wait = this.take(live);
@@ -554,7 +566,10 @@ export class Sessions {
     const here = hostOf((await live.tab.state()).url);
     const hosts = new Set(live.signedIn);
     if (here && mayLogin(here, rule, this.confirmedSite(row, here))) hosts.add(here);
-    if (hosts.size === 0) throw new DomainError(409, 'Nothing to remember: you did not sign in on a website of the login list');
+    if (hosts.size === 0) {
+      this.event(row.id, 'sign_in_not_remembered', { reason: 'no website of the login list' }, row.person);
+      return;
+    }
     const cookies = cookiesOf(await live.tab.storageState());
     const limit = this.now() + REMEMBER_DAYS * 86_400_000;
     const kept: string[] = [];
@@ -568,7 +583,10 @@ export class Sessions {
       live.remembered.push({ host, state: JSON.stringify({ cookies: own }), expires_at: iso(ends) });
       kept.push(host);
     }
-    if (kept.length === 0) throw new DomainError(409, 'Nothing to remember: the website set no sign-in cookies');
+    if (kept.length === 0) {
+      this.event(row.id, 'sign_in_not_remembered', { reason: 'the website set no sign-in cookies' }, row.person);
+      return;
+    }
     this.event(row.id, 'sign_in_remembered', { hosts: kept }, row.person);
   }
 

@@ -1,7 +1,6 @@
 import { ServiceError, type BrowserActResult, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
-import { agentRef } from './screens.js';
 
 /**
  * Connectors outside the stack as an agent's actions (docs/AI-AGENTS-PLAN.md
@@ -63,6 +62,8 @@ function pick(actions: GatewayAction[]): Map<string, GatewayAction> {
 }
 
 const runRef = (run: RunContext) => `mod-18:run-${run.runId}`;
+/** The name this module gives PS-05 for an agent — remembered sign-ins are bound to it. */
+export const agentRef = (agentId: number) => `mod-18:agent-${agentId}`;
 
 export function createExternal(api: GatewayApi, options: ExternalOptions = {}): External {
   const now = options.now ?? Date.now;
@@ -73,13 +74,24 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
   /** Wait for the person's answer, as long as the run is alive and the limit allows. */
   async function untilAnswered(run: RunContext, action: GatewayAction, first: BrowserActResult): Promise<BrowserActResult> {
     let result = first;
+    let failures = 0;
     const until = now() + waitMs;
     options.onBrowserWait?.(run, { session: first.session ?? 0, wait: first.wait ?? 0, reason: first.reason ?? 'stuck', text: first.text });
     while (result.status === 'waiting' && result.wait !== undefined) {
       if (run.cancelled?.()) return { status: 'declined', text: 'The run was cancelled' };
       const left = until - now();
       if (left <= 0 || !api.browserWait) return { status: 'declined', text: `${first.text} — the person did not answer within ${Math.round(waitMs / 60_000)} minutes; go on without it, and say so in the report` };
-      const answer = await api.browserWait({ connector_id: action.connector_id, person: run.person, run_id: runRef(run), wait: result.wait, timeout_ms: Math.min(20_000, left) });
+      let answer: { result: BrowserActResult };
+      try {
+        answer = await api.browserWait({ connector_id: action.connector_id, person: run.person, run_id: runRef(run), wait: result.wait, timeout_ms: Math.min(20_000, left) });
+        failures = 0;
+      } catch (err) {
+        // One dropped long-poll must not throw away a person's half-done
+        // sign-in; three in a row mean PS-05 or PS-13 is really gone.
+        if (++failures >= 3) throw err;
+        await new Promise((r) => setTimeout(r, 1_000));
+        continue;
+      }
       // Given back on a page that still wants a sign-in: a new wait, told again.
       if (answer.result.status === 'waiting' && answer.result.wait !== result.wait) options.onBrowserWait?.(run, { session: first.session ?? 0, wait: answer.result.wait ?? 0, reason: answer.result.reason ?? 'stuck', text: answer.result.text });
       result = { ...answer.result, session: first.session };
