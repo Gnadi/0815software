@@ -3,6 +3,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { FieldError, Report, ReportVisibility } from '../shared/types.js';
 import { agentRow, DomainError, nowIso } from './agents.js';
 import { mayDeleteReport, maySeeReport } from './ownership.js';
+import { dropRunFiles } from './run-files.js';
 
 /**
  * The archive of what agents produced. A report never changes (a trigger
@@ -159,5 +160,7 @@ export function deleteReport(db: Database.Database, id: number, actor: string, l
   if (!mayDeleteReport(report, actor, level)) throw new DomainError(404, 'Report not found');
   event(db, id, 'deleted', actor, { owner: row.owner });
   db.prepare('DELETE FROM reports WHERE id = ?').run(id);
+  // Its attachments are part of it.
+  dropRunFiles(db, row.run_id);
   return { id, owner: row.owner, title: row.title };
 }

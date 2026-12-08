@@ -1,6 +1,7 @@
 import { BaseClient } from './http.js';
 import type {
   BrowserActResult,
+  BrowserFile,
   BrowserSignIn,
   ConnectorEvent,
   GatewayAction,
@@ -134,6 +135,11 @@ export class IntegrationClient extends BaseClient {
   /** A browser action waits for its person: their answer, long-polled (at most 25 s a call). */
   browserWait(input: { connector_id: number; person: string; run_id: string; wait: number; timeout_ms?: number }): Promise<{ result: BrowserActResult }> {
     return this.apiPost('/api/gateway/browser/wait', input);
+  }
+
+  /** The files the run's browser downloaded, handed on once (take them before closing). */
+  takeBrowserFiles(input: { connector_id: number; person: string; run_id: string }): Promise<{ files: BrowserFile[] }> {
+    return this.apiPost('/api/gateway/browser/files/take', input);
   }
 
   /** The run is over: its browser closes. */

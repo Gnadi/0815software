@@ -39,6 +39,7 @@ import {
   runnableBy,
 } from './agents.js';
 import { cancelRun, createRunner, isPaused, resumeRun, executionCostThisMonth, getRun, lastRunOf, listRuns, queueRun, type Runner, type ToolHost } from './runs.js';
+import { listRunFiles, runFile, sendRunFile } from './run-files.js';
 import { changesSince, deleteReport, getReport, keepReport, listReports, previousInSeries, shareReport } from './reports.js';
 import { demoGateway, type ModelGateway } from './ai.js';
 import type { Connectors } from './connectors.js';
@@ -563,9 +564,26 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const report = getReport(db, idParam(req, 'Report not found'), actorOf(res, auth));
     const previous = previousInSeries(db, report);
     res.json({
-      report,
+      report: { ...report, files: listRunFiles(db, report.run_id) },
       previous: previous ? { id: previous.id, created_at: previous.created_at, changes: changesSince(previous.content, report.content) } : null,
     });
+  });
+
+  // A downloaded file: for whoever may see the report (or the run, below),
+  // only ever as a download (server/run-files.ts).
+  const fileOf = (runId: number, req: Request) => {
+    const id = Number(req.params.fid);
+    const file = Number.isInteger(id) && id > 0 ? runFile(db, runId, id) : null;
+    if (!file) throw new DomainError(404, 'File not found');
+    return file;
+  };
+  app.get('/api/reports/:id/files/:fid', (req, res) => {
+    const report = getReport(db, idParam(req, 'Report not found'), actorOf(res, auth));
+    sendRunFile(res, fileOf(report.run_id, req));
+  });
+  app.get('/api/runs/:id/files/:fid', (req, res) => {
+    const run = getRun(db, idParam(req, 'Run not found'), actorOf(res, auth));
+    sendRunFile(res, fileOf(run.id, req));
   });
 
   app.post('/api/reports/:id/share', (req, res) => {

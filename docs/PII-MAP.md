@@ -23,7 +23,7 @@ one customer's stack.
 | **PS-09 Search** | Indexed titles/bodies/facets (mirror of source records, may be personal) | Index is an upsert mirror; `DELETE /api/index/:collection/:id` removes a document. Re-index from source is the source of truth. |
 | **PS-10 Number** | None (sequence counters only) | n/a |
 | **PS-11 Customers** | Party master data for customers **and suppliers**: name, contact person, email, VAT id, postal address, IBAN/BIC — this is the **primary** copy for the modules that consume it (MOD-04, MOD-06, MOD-10, MOD-13), not a mirror. Also the stack owner's own `self` party, which is company data rather than personal | `POST /api/parties/:id/erase` anonymizes name/contact/email/VAT id/address/bank details in place and archives the party, keeping the row, its id and its `party_refs` so every module's foreign reference stays valid (the same stance PS-01 takes for users). `POST /api/parties/:id/archive` retires a party without erasing it; archived parties are never matched by `resolve`. A merged-away party keeps its row as a redirect, so erasing the **survivor** is what removes the identity. |
-| **PS-13 Browser** | Per session: the person it belongs to, the caller's run reference, the pinned site rule, and its **history** (`session_events`: addresses visited or refused, element labels clicked, who took over, gave back, said yes or no, which hosts a sign-in was remembered for or loaded on). **Never** what the person typed, never a password or a cookie. `person_login_sites`: websites a person confirmed for signing in. The live picture is not stored. Remembered cookies pass through in memory only, until PS-05 takes them | Sessions close with their run or after `BROWSER_MAX_MINUTES`, and the browser's profile (cookies, cache) is deleted with it; the history stays as the record of who did what in whose browser, for `BROWSER_RETENTION_DAYS` (default 90, as MOD-18's runs), then goes with the session. |
+| **PS-13 Browser** | Per session: the person it belongs to, the caller's run reference, the pinned site rule, and its **history** (`session_events`: addresses visited or refused, element labels clicked, who took over, gave back, said yes or no, which hosts a sign-in was remembered for or loaded on, a downloaded file's name, type, size and hash). **Never** what the person typed, never a password, a cookie or a file's content. `person_login_sites`: websites a person confirmed for signing in. The live picture is not stored. Remembered cookies pass through in memory only, until PS-05 takes them | Sessions close with their run or after `BROWSER_MAX_MINUTES`, and the browser's profile (cookies, cache) is deleted with it; the history stays as the record of who did what in whose browser, for `BROWSER_RETENTION_DAYS` (default 90, as MOD-18's runs), then goes with the session. |
 
 ## Modules
 
@@ -152,6 +152,13 @@ content of older steps and deletes reports nobody chose to keep; who, when,
 tokens and cost stay. Someone who leaves has their executions paused at the
 next run (PS-01); erasing them means deleting their agents, executions and
 reports, which takes their runs with them.
+**Attachments** (`run_files`) are files a run's browser downloaded after its
+person's yes — an invoice, a price list, a statement, so they can name
+anyone. Visible to the run's person and to whoever may see the report;
+deleted with the report, and by the same `RUN_RETENTION_DAYS` unless the
+report is kept. PS-05 passes them through without storing them; PS-13 holds
+them in memory until they are taken (its history keeps name, type, size and
+hash only).
 **Proposals** (`proposals`, `proposal_events`) hold what an agent wanted to
 change — the arguments of a writing action, e.g. a mail draft's recipients
 and text — and what the person approved, visible only to that person. The

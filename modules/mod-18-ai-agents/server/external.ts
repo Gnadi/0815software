@@ -1,4 +1,4 @@
-import { ServiceError, type BrowserActResult, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
+import { ServiceError, type BrowserActResult, type BrowserFile, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
 import { BrowserGone, PauseRun, type BrowserPause } from './pauses.js';
@@ -18,7 +18,7 @@ import { BrowserGone, PauseRun, type BrowserPause } from './pauses.js';
  */
 
 /** The part of the PS-05 client this needs — the tests answer it themselves. */
-export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'> & Partial<Pick<IntegrationClient, 'browserWait' | 'browserClose'>>;
+export type GatewayApi = Pick<IntegrationClient, 'gatewayCatalogue' | 'callAction'> & Partial<Pick<IntegrationClient, 'browserWait' | 'browserClose' | 'takeBrowserFiles'>>;
 
 /**
  * A browser action waits for its person (docs/AI-AGENTS-BROWSER.md § 4b):
@@ -39,6 +39,8 @@ export interface ExternalOptions {
   /** How often a run asks again while every browser is busy; tests shorten it. */
   browserBusyRetryMs?: number;
   now?: () => number;
+  /** Attach what the run's browser downloaded to the run (server/run-files.ts). */
+  keepFiles?: (run: RunContext, files: BrowserFile[]) => void;
 }
 
 export interface External {
@@ -244,6 +246,16 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
       const used = browsers.get(run.runId);
       browsers.delete(run.runId);
       for (const connectorId of used ?? []) {
+        // The downloads first: closing the browser forgets them. A failure here
+        // loses the attachment, never the run — the report says what it found.
+        const taken = await api.takeBrowserFiles?.({ connector_id: connectorId, person: run.person, run_id: runRef(run) }).catch(() => null);
+        if (taken && taken.files.length > 0) {
+          try {
+            options.keepFiles?.(run, taken.files);
+          } catch (err) {
+            console.warn('[mod-18] keeping a run’s downloads failed:', (err as Error).message);
+          }
+        }
         // Best effort: PS-13 closes it after its time anyway.
         await api.browserClose?.({ connector_id: connectorId, person: run.person, run_id: runRef(run) }).catch(() => undefined);
       }

@@ -1,3 +1,4 @@
+import { admit, safeName, type KeptFile } from './files.js';
 import type Database from 'better-sqlite3';
 import type { ActResult, HelpReason, PersonInput, SessionState, SessionView, SiteRule } from '../shared/types.js';
 import type { Engine, Tab, Target } from './engine.js';
@@ -65,6 +66,11 @@ interface Live {
    * encrypted, by the caller — never in this service's database.
    */
   remembered: RememberedSignIn[];
+  /**
+   * Files that came down after a yes and passed `admit` (server/files.ts),
+   * waiting for the caller to take them (once). In memory only.
+   */
+  files: KeptFile[];
 }
 
 /** One website's cookies, for later runs (docs/AI-AGENTS-BROWSER.md § 4b). */
@@ -338,7 +344,7 @@ export class Sessions {
     }
     this.starting++;
     try {
-      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [] });
+      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [], files: [] });
     } catch (err) {
       this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
       throw new DomainError(503, 'The browser did not start');
@@ -443,7 +449,36 @@ export class Sessions {
   }
 
   /** After an action: a sign-in page stops the agent; otherwise the page as text. */
-  private async after(row: SessionRow, live: Live, said: string): Promise<ActResult> {
+  /**
+   * What came down since the last look. Only a download the person said yes
+   * to (or started themselves while operating the browser) may leave, and
+   * only as a file `admit` accepts; anything else is discarded and recorded —
+   * name and reason, never the content. The agent learns the name and size.
+   */
+  private async collect(row: SessionRow, live: Live, confirmed: boolean): Promise<string> {
+    const got = (await live.tab.downloads?.().catch(() => [])) ?? [];
+    const said: string[] = [];
+    for (const d of got) {
+      const verdict = !confirmed
+        ? { refused: 'started without the person’s yes', name: safeName(d.name) }
+        : d.content === null
+          ? { refused: d.refused ?? 'it did not come down', name: safeName(d.name) }
+          : admit(d.name, d.content, live.files);
+      if ('file' in verdict) {
+        live.files.push(verdict.file);
+        this.event(row.id, 'downloaded', { name: verdict.file.name, type: verdict.file.type, size: verdict.file.size, sha256: verdict.file.sha256 }, 'service');
+        said.push(`Downloaded “${verdict.file.name}” (${verdict.file.type}, ${Math.ceil(verdict.file.size / 1024)} KB): it is attached to the report; its content is not shown to you.`);
+      } else {
+        this.event(row.id, 'download_discarded', { name: verdict.name, reason: verdict.refused }, 'service');
+        said.push(`A download “${verdict.name}” was discarded: ${verdict.refused}.`);
+      }
+    }
+    return said.join('\n');
+  }
+
+  private async after(row: SessionRow, live: Live, said: string, confirmed = false): Promise<ActResult> {
+    const files = await this.collect(row, live, confirmed);
+    if (files) said = said ? `${said}\n${files}` : files;
     const page = await live.tab.state();
     const host = hostOf(page.url);
     const reason: HelpReason | null = page.oneTimeCode ? 'second_factor' : page.captcha ? 'captcha' : page.password || page.status === 401 || isIdentityProvider(page.url) ? 'login' : null;
@@ -610,9 +645,11 @@ export class Sessions {
     // Remembering is a convenience: when there is nothing to keep, the
     // browser still goes back — the history says what was (not) remembered.
     if (remember) await this.remember(row, live);
+    // What the person downloaded themselves is theirs to keep: their own click is the yes.
+    const downloaded = await this.collect(row, live, true);
     this.event(id, 'given_back', null, row.person);
     const wait = this.take(live);
-    if (wait) await this.settle(id, wait, () => this.after(row, live, 'The person operated the browser and gave it back.'));
+    if (wait) await this.settle(id, wait, () => this.after(row, live, ['The person operated the browser and gave it back.', downloaded].filter(Boolean).join('\n')));
     return this.viewOf(row);
   }
 
@@ -652,6 +689,17 @@ export class Sessions {
   }
 
   /** The caller collects the sign-ins its person asked to remember — once. */
+  /** The files that came down, handed to the caller once — for the run's report. */
+  takeFiles(id: number, caller: string): KeptFile[] {
+    const row = this.row(id);
+    if (row.caller !== caller) throw new DomainError(404, 'Session not found');
+    const live = this.live.get(id);
+    if (!live) return [];
+    const out = live.files;
+    live.files = [];
+    return out;
+  }
+
   takeRemembered(id: number, caller: string): RememberedSignIn[] {
     const row = this.row(id);
     if (row.caller !== caller) throw new DomainError(404, 'Session not found');
@@ -680,7 +728,7 @@ export class Sessions {
       if (action === 'click') await live.tab.click(ref);
       else await live.tab.type(ref, String(args.text ?? ''), args.submit === true);
       this.event(id, 'action', { action, confirmed: true }, row.person);
-      return this.after(row, live, `Done after the person said yes: ${wait.what}.`);
+      return this.after(row, live, `Done after the person said yes: ${wait.what}.`, true);
     });
     return this.viewOf(row);
   }

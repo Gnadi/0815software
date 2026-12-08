@@ -13,7 +13,7 @@ import type { Tab } from '../server/engine.js';
 
 const PAGES: Record<string, string> = {
   '/': `<h1>Shop</h1>
-    <a href="/login">Anmelden</a> <a href="/away">Weg</a> <a href="/list.pdf">Preisliste</a>
+    <a href="/login">Anmelden</a> <a href="/away">Weg</a> <a href="/list.pdf">Preisliste</a> <a href="/big.pdf">Riesig</a>
     <form action="/found"><input name="q" aria-label="Suche"><button>Suchen</button></form>
     <button id="buy">Jetzt kaufen</button> <button type="button">Konto löschen</button> <a href="/x">Vertrag kündigen</a>`,
   '/login': `<form action="/in"><input name="user" aria-label="Benutzer"><input type="password" name="pw" aria-label="Passwort"><button>Anmelden</button></form>`,
@@ -35,6 +35,11 @@ beforeAll(async () => {
     if (path === '/in') res.setHeader('Set-Cookie', 'sid=angemeldet; Path=/; Max-Age=3600');
     if (path === '/whoami') {
       res.writeHead(200, { 'Content-Type': 'text/html' }).end(`<p>${req.headers.cookie ?? 'niemand'}</p>`);
+      return;
+    }
+    if (path === '/list.pdf' || path === '/big.pdf') {
+      const body = path === '/big.pdf' ? Buffer.concat([Buffer.from('%PDF-1.4\n'), Buffer.alloc(11 * 1024 * 1024, 0x20)]) : Buffer.from('%PDF-1.4\nPreisliste\n%%EOF\n');
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `attachment; filename="${path.slice(1)}"` }).end(body);
       return;
     }
     if (path === '/away') {
@@ -130,6 +135,36 @@ describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
       expect(await again.snapshot()).toMatch(/sid=angemeldet/);
     } finally {
       await again.close();
+    }
+  });
+
+  it('hands back what a click downloaded, and cancels a download past the limit', { timeout: 90_000 }, async () => {
+    const allow = (url: string) => url === 'about:blank' || url.startsWith(base);
+    const tab = await chromiumEngine().open({ allow });
+    try {
+      await tab.navigate(`${base}/`);
+      const snap = await tab.snapshot();
+      await tab.click(refOf(snap, 'Preisliste')).catch(() => undefined);
+      let got: Awaited<ReturnType<NonNullable<Tab['downloads']>>> = [];
+      for (let i = 0; i < 50 && got.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 100));
+        got = await tab.downloads!();
+      }
+      expect(got).toHaveLength(1);
+      expect(got[0]!.name).toBe('list.pdf');
+      expect(got[0]!.content?.subarray(0, 5).toString()).toBe('%PDF-');
+
+      await tab.click(refOf(snap, 'Riesig')).catch(() => undefined);
+      let big: typeof got = [];
+      for (let i = 0; i < 100 && big.length === 0; i += 1) {
+        await new Promise((r) => setTimeout(r, 100));
+        big = await tab.downloads!();
+      }
+      expect(big).toHaveLength(1);
+      expect(big[0]!.content).toBeNull();
+      expect(big[0]!.refused).toMatch(/larger/);
+    } finally {
+      await tab.close();
     }
   });
 });

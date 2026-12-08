@@ -78,6 +78,21 @@ and what the approved rule says. Notifying the person is the caller's job.
    current rule lets the person sign in to are loaded. The history records
    *that* something was remembered or loaded, and for which hosts — never a
    cookie. *Pinned by* “remembering a sign-in” in `test/sessions.test.ts`.
+9. **A download leaves only after a yes, and only as a harmless kind of
+   file.** Chromium saves into the session's own folder under its own id,
+   never a name the website chose, and cancels a download past 10 MB while
+   it comes down. A file is kept only when the person said yes to the click
+   that started it (or downloaded it themselves while they had taken over),
+   and only when its first bytes make it a PDF, PNG, JPEG, CSV, plain text,
+   XML without a document type declaration, or a DOCX/XLSX/PPTX without
+   macros or ActiveX — never a program, script, web page, SVG or archive.
+   At most 5 files and 25 MB a session, held in memory until the caller
+   takes them, once; the folder copy is deleted as it is read. The history
+   records name, type, size and SHA-256, or why a file was discarded — the
+   agent is told only that a file is attached, never its content. *Pinned
+   by* `test/files.test.ts`, “lets a file leave only after a yes” in
+   `test/sessions.test.ts`, and the real-Chromium test (“hands back what a
+   click downloaded, and cancels a download past the limit”).
 
 ## API
 
@@ -91,6 +106,7 @@ readiness and metrics.
 | `POST /api/sessions/:id/act` | sessions | `{action, arguments}` → `{status: done, text}` · `{status: waiting, wait, reason}` · `{status: declined}`. |
 | `GET /api/sessions/:id/waits/:wait?timeout_ms=` | sessions | Long-poll (≤ 25 s) for the person's answer. A session that closed meanwhile answers `{status: declined, ended: true}` — a caller whose run paused starts again rather than resumes. |
 | `POST /api/sessions/:id/sign-ins/take` | sessions | The sign-ins its person asked to remember, `[{host, state, expires_at}]` — handed over once. |
+| `POST /api/sessions/:id/files/take` | sessions | What the browser downloaded after a yes, `[{name, type, size, sha256, content}]` (content base64) — handed over once; take before closing. |
 | `DELETE /api/sessions/:id` | sessions | The run is over. |
 | `GET /api/people/sessions?person=` | watch | That person's sessions. |
 | `GET /api/sessions/:id/view?person=` | watch | State, address, what it waits for, history. |
@@ -142,8 +158,8 @@ is skipped where none is installed.
 `sessions` (ref, caller, person, the pinned rule, company data, times),
 `session_events` (what happened: opened, visited, refused, action,
 needs_person, taken_over, given_back, confirm_asked, confirmed, declined,
-paused, resumed, closed, sign_in_remembered, sign_ins_loaded — addresses,
-hosts and element labels, never typed text or a cookie; also sign_in_not_remembered),
+paused, resumed, closed, sign_in_remembered, sign_ins_loaded, downloaded, download_discarded — addresses,
+hosts, element labels and a downloaded file's name, type, size and hash, never typed text, a cookie or a file's content; also sign_in_not_remembered),
 `person_login_sites` (websites a person confirmed for signing in). See
 [`docs/PII-MAP.md`](../../docs/PII-MAP.md).
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { RunDetail, RunSummary } from '../../shared/types';
 import { eventLabel } from '../../shared/events';
 import { api } from '../api';
-import { cents, Head, makeGuard, StatusBadge, when } from './common';
+import { Attachments, cents, Head, makeGuard, StatusBadge, when } from './common';
 
 const TRIGGER: Record<RunSummary['trigger'], string> = { schedule: 'Zeitplan', manual: 'Von Hand', trial: 'Probelauf', event: 'Ereignis' };
 
@@ -152,6 +152,7 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
               Gestartet durch {eventLabel(run.cause.module, run.cause.action)} — Datensatz <span className="mono">{run.cause.resource}</span>, {when(run.cause.at)}
             </p>
           )}
+          <Attachments files={run.files} base={`/api/runs/${run.id}`} />
           <h2 className="section-title mono">SCHRITTE</h2>
           {run.steps.length === 0 && <div className="table__empty">Noch keine Schritte.</div>}
           {run.steps.map((s) => (

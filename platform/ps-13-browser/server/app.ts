@@ -160,6 +160,12 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ sign_ins: sessions.takeRemembered(idOf(req), res.locals.caller) });
   });
 
+  // The files that came down after a yes, handed over once — for the run's report.
+  app.post('/api/sessions/:id/files/take', machine('sessions'), (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ files: sessions.takeFiles(idOf(req), res.locals.caller).map((f) => ({ name: f.name, type: f.type, size: f.size, sha256: f.sha256, content: f.content.toString('base64') })) });
+  });
+
   app.delete('/api/sessions/:id', machine('sessions'), async (req, res) => {
     await sessions.closeForCaller(idOf(req), res.locals.caller);
     res.json({ ok: true });

@@ -47,6 +47,7 @@ const fakePs13: typeof fetch = async (input, init) => {
     remembered = [];
     return json(200, { sign_ins: out });
   }
+  if (url.pathname === '/api/sessions/7/files/take') return json(200, { files: [{ name: 'list.pdf', type: 'application/pdf', size: 9, sha256: 'ab', content: Buffer.from('%PDF-1.4\n').toString('base64') }] });
   if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
   return json(404, { error: 'Session not found' });
 };
@@ -139,6 +140,22 @@ describe('the browser connector', () => {
     expect((await request(app).post('/api/gateway/browser/wait').set(machine).send({ connector_id: id, person: 'max@firma.at', run_id: 'mod-18:run-1', wait: 3 })).status).toBe(404);
     expect((await request(app).post('/api/gateway/browser/close').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1' })).status).toBe(200);
     expect(ps13.at(-1)).toMatchObject({ method: 'DELETE', path: '/api/sessions/7' });
+  });
+
+  it('hands on what the run downloaded, only to that run, and keeps none of it', async () => {
+    const { id } = await browserConnector({});
+    await act(id, 'open', { url: 'https://portal.example.at/' });
+    const other = await request(app).post('/api/gateway/browser/files/take').set(machine).send({ connector_id: id, person: 'max@firma.at', run_id: 'mod-18:run-1' });
+    expect(other.status).toBe(404);
+    const took = await request(app).post('/api/gateway/browser/files/take').set(machine).send({ connector_id: id, person: 'anna@firma.at', run_id: 'mod-18:run-1' });
+    expect(took.status).toBe(200);
+    expect(took.headers['cache-control']).toBe('no-store');
+    expect(took.body.files).toEqual([expect.objectContaining({ name: 'list.pdf', type: 'application/pdf' })]);
+    expect(ps13.at(-1)).toMatchObject({ method: 'POST', path: '/api/sessions/7/files/take' });
+    // Neither the file nor its base64 lands anywhere in this service's database.
+    const stored = db.serialize();
+    expect(stored.includes(Buffer.from('%PDF-1.4'))).toBe(false);
+    expect(stored.includes(Buffer.from(Buffer.from('%PDF-1.4\n').toString('base64')))).toBe(false);
   });
 
   it('keeps company data in: refused unless approved, and then only the list', async () => {

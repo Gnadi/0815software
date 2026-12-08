@@ -298,3 +298,24 @@ export async function browserClose(db: Database.Database, seam: BrowserSeam | nu
   await collectSignIns(db, seam, own, now()).catch(() => undefined);
   await ps13(seam, 'DELETE', `/api/sessions/${own.session_id}`);
 }
+
+/** A file the run's browser downloaded after its person's yes (PS-13 checked its kind and size). */
+export interface BrowserFile {
+  name: string;
+  type: string;
+  size: number;
+  sha256: string;
+  /** Base64. */
+  content: string;
+}
+
+/**
+ * The files the run's browser kept, handed on once — PS-13 forgets them as it
+ * hands them over, and so does this service: nothing of them is stored here.
+ */
+export async function browserTakeFiles(db: Database.Database, seam: BrowserSeam | null, input: { connectorId: number; person: string; runId: string }): Promise<BrowserFile[]> {
+  if (!seam) return [];
+  const own = ownSession(db, input.connectorId, input.person, input.runId);
+  const { files } = await ps13<{ files: BrowserFile[] }>(seam, 'POST', `/api/sessions/${own.session_id}/files/take`, {});
+  return files;
+}

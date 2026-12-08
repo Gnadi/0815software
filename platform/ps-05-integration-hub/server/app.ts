@@ -55,7 +55,7 @@ import {
   withdrawConnector,
   type GatewayDeps,
 } from './gateway.js';
-import { browserClose, browserWait, forgetSignIns, listSignIns, type BrowserSeam } from './browser.js';
+import { browserClose, browserTakeFiles, browserWait, forgetSignIns, listSignIns, type BrowserSeam } from './browser.js';
 
 export interface AppOptions {
   db: Database.Database;
@@ -635,6 +635,10 @@ export function createApp(opts: AppOptions): express.Express {
   app.post('/api/gateway/browser/close', async (req, res) => {
     await browserClose(db, gateway.browser ?? null, browserRun(body(req)), () => nowIso(now()));
     res.json({ ok: true });
+  });
+  app.post('/api/gateway/browser/files/take', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ files: await browserTakeFiles(db, gateway.browser ?? null, browserRun(body(req))) });
   });
   // A person's remembered sign-ins: theirs to see and to delete, one by one
   // or all at once (when they leave). The caller names the person, as for

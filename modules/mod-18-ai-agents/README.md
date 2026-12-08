@@ -69,6 +69,9 @@ Local dev login: `admin` / `admin`.
 - `run_causes` — what event started a run (module, action, record, ref);
   `event_subscriptions` — the types subscribed at PS-02 and their secrets.
 - `reports` (content never changes) and `report_events` (append-only).
+- `run_files` — what a run's browser downloaded after its person's yes, the
+  report's attachments: deleted with the report, purged with the run's
+  retention unless the report is kept.
 - `proposals` (what was proposed never changes; the approved arguments are
   set once) and `proposal_events` (append-only; the status is the newest).
 
@@ -167,6 +170,14 @@ phase 2).
    under "Meine KI-Apps"; when PS-01 reports them disabled or erased
    (`identity.person_left` through PS-02, delivered to `/hooks/ps-02`), every
    one of theirs is deleted at PS-05 at once. *(browser: "waits for its person to sign in…"; events: "a person who left")*
+   **What the browser downloaded becomes the report's attachment** — only
+   after the person's yes (PS-13), taken before the browser closes, checked
+   here once more by its bytes against the same short list (PDF, PNG, JPEG,
+   CSV, text, XML without DTD, DOCX/XLSX/PPTX without macros), at most 5
+   per run. It is served only as a download (`Content-Disposition:
+   attachment`, `nosniff`, a sandbox policy, never cached; text as
+   `application/octet-stream`), to the run's person and to whoever may see
+   the report, and goes with the report. *(run-files: all five)*
 
 Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 7:45 stays 7:45 across summer time, a local time that does not exist is
@@ -269,6 +280,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
 | `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |
 | `DELETE /api/reports/:id` | view | delete (owner, or `manage`) |
+| `GET /api/reports/:id/files/:fid` · `GET /api/runs/:id/files/:fid` | view | a downloaded attachment, as a download — for whoever may see the report; the run's only for its person |
 | `GET /api/stack` | view | the stack address: `endpoint`, whether it answers and why not (`blockers`), offered modules, allowed apps; apps that tried (`manage` only) |
 | `PUT /api/stack/settings` | manage | `{modules?: [slug] \| null, apps?: [{client_id, name}]}` — which modules are offered, which AI apps may connect |
 | `GET /api/stack/connections` · `/all` | view · manage | "Meine KI-Apps": the caller's connected apps; everyone's (`manage`) |

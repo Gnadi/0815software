@@ -19,6 +19,7 @@ import { PERSON_LEFT, syncSubscriptions } from './events.js';
 import { createConnectors } from './connectors.js';
 import { BrowserClient, IdentityClient, IntegrationClient, WorkflowClient } from '@0815software/platform-clients';
 import { combineHosts, createExternal } from './external.js';
+import { keepRunFiles } from './run-files.js';
 import { MODULE_SLUGS } from './config.js';
 
 const config = configFromEnv();
@@ -84,6 +85,11 @@ startWatch(db, people, watchModule);
 const integration = config.integrationUrl ? new IntegrationClient({ baseUrl: config.integrationUrl, serviceToken: config.platform.serviceToken, timeoutMs: 60_000 }) : null;
 const external = integration
   ? createExternal(integration, {
+      // Downloads after the person's yes become the report's attachments (server/run-files.ts).
+      keepFiles: (run, files) => {
+        const { refused } = keepRunFiles(db, run.runId, files, new Date().toISOString());
+        for (const r of refused) console.warn(`[mod-18] run ${run.runId}: a download was not kept (${r.reason})`);
+      },
       // The browser waits for its person: told at once — a run is held up,
       // and a sign-in or a yes cannot wait for the evening digest.
       onBrowserWait: (run, wait) =>

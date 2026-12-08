@@ -10,7 +10,7 @@ export interface FakePage {
   captcha?: boolean;
   /** Signing in here sets this cookie (name=value), as a real site would. */
   cookie?: string;
-  elements?: Record<string, Partial<Target> & { goes?: string; breaks?: boolean }>;
+  elements?: Record<string, Partial<Target> & { goes?: string; breaks?: boolean; file?: { name: string; content: Buffer } }>;
 }
 
 /**
@@ -27,6 +27,7 @@ export function fakeEngine(web: Record<string, FakePage>) {
       const cookies: { name: string; value: string; domain: string; expires: number }[] = storageState ? JSON.parse(storageState).cookies : [];
       let url = 'about:blank';
       const history: string[] = [];
+      const downloaded: { name: string; content: Buffer }[] = [];
       const page = () => web[url] ?? {};
       const go = (to: string) => {
         if (!allow(to)) {
@@ -56,6 +57,8 @@ export function fakeEngine(web: Record<string, FakePage>) {
         async click(ref) {
           log.push(`click ${ref}`);
           if (element(ref).breaks) throw new Error(`element ${ref} is gone`);
+          const file = element(ref).file;
+          if (file) downloaded.push(file);
           const to = element(ref).goes;
           if (to) go(to);
         },
@@ -88,6 +91,9 @@ export function fakeEngine(web: Record<string, FakePage>) {
             }
             go(page().elements!.signin!.goes!);
           }
+        },
+        async downloads() {
+          return downloaded.splice(0);
         },
         async storageState() {
           return JSON.stringify({ cookies });

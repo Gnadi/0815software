@@ -141,6 +141,17 @@ export interface RunDetail extends RunSummary {
   events: { type: string; reason: string | null; at: string; actor: string }[];
   /** For a run an event started: which record, in which module (server/events.ts). */
   cause: { module: string; action: string; resource: string; at: string } | null;
+  files: RunFile[];
+}
+
+/** A file a run's browser downloaded after its person's yes, attached to the run's report. */
+export interface RunFile {
+  id: number;
+  name: string;
+  type: string;
+  size: number;
+  sha256: string;
+  created_at: string;
 }
 
 export const REPORT_VISIBILITIES = ['private', 'people', 'all'] as const;
@@ -159,6 +170,8 @@ export interface Report {
   shared_with: string[];
   kept: boolean;
   created_at: string;
+  /** What its run's browser downloaded (only on the single report, not in lists). */
+  files?: RunFile[];
 }
 
 /** A model a person can choose for an agent. */

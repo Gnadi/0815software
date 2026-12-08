@@ -1,11 +1,12 @@
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import type { PersonInput } from '../shared/types.js';
 import { Cdp } from './cdp.js';
 import type { Engine, PageState, Tab, Target } from './engine.js';
+import { MAX_FILE_BYTES } from './files.js';
 
 /**
  * The real engine: one Chromium per session, an empty profile in a temp
@@ -249,7 +250,13 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
         mcp?.kill();
         cdp?.close();
         chrome.kill('SIGKILL');
-        rmSync(profile, { recursive: true, force: true });
+        // Chromium's helpers can still be writing a moment after the kill
+        // (a cancelled download, the profile): retry, and never let closing fail.
+        try {
+          rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+        } catch (err) {
+          console.warn('[ps-13] could not remove a closed browser’s folder:', (err as Error).message);
+        }
       };
 
       try {
@@ -311,6 +318,29 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
         const m = mcp;
         await m.request('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'ps-13-browser', version: '1' } }, 20_000);
         m.notify('notifications/initialized');
+
+        // Downloads into this session's own folder, named by Chromium's id —
+        // never a name a website chose. Set after Playwright MCP attached, so
+        // this is the behaviour in force. One past the size limit is cancelled
+        // while it comes down, so it never fills the disk.
+        const downloadDir = join(profile, 'downloads');
+        mkdirSync(downloadDir, { recursive: true });
+        const names = new Map<string, string>();
+        const finished: { name: string; guid: string | null; refused?: string }[] = [];
+        c.on('Browser.downloadWillBegin', (p) => names.set(p.guid as string, String(p.suggestedFilename ?? 'download')));
+        c.on('Browser.downloadProgress', (p) => {
+          const guid = p.guid as string;
+          const name = names.get(guid);
+          // Progress keeps coming after the cancel: a download counts once.
+          if (name === undefined) return;
+          if (p.state === 'inProgress' && (p.receivedBytes as number) > MAX_FILE_BYTES) {
+            names.delete(guid);
+            finished.push({ name, guid: null, refused: `larger than ${MAX_FILE_BYTES / 1024 / 1024} MB` });
+            void c.send('Browser.cancelDownload', { guid }).catch(() => undefined);
+          } else if (p.state === 'completed' && names.delete(guid)) finished.push({ name, guid });
+          else if (p.state === 'canceled') names.delete(guid);
+        });
+        await c.send('Browser.setDownloadBehavior', { behavior: 'allowAndName', downloadPath: downloadDir, eventsEnabled: true });
 
         const tool = async (name: string, args: Record<string, unknown>): Promise<string> => {
           const r = await m.request('tools/call', { name, arguments: args }, actionTimeout);
@@ -384,6 +414,21 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
             } else {
               await c.send('Input.insertText', { text: event.text }, page());
             }
+          },
+          async downloads() {
+            return finished.splice(0).map((d) => {
+              if (!d.guid) return { name: d.name, content: null, refused: d.refused };
+              const path = join(downloadDir, d.guid);
+              try {
+                // Read once, then gone: the session's folder holds nothing it handed on.
+                if (statSync(path).size > MAX_FILE_BYTES) return { name: d.name, content: null, refused: `larger than ${MAX_FILE_BYTES / 1024 / 1024} MB` };
+                return { name: d.name, content: readFileSync(path) };
+              } catch {
+                return { name: d.name, content: null, refused: 'it could not be read' };
+              } finally {
+                rmSync(path, { force: true });
+              }
+            });
           },
           async storageState() {
             const { cookies } = await c.send<{ cookies: unknown[] }>('Storage.getCookies', {});

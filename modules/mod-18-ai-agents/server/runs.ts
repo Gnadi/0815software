@@ -8,6 +8,7 @@ import { ModelError, type ModelGateway } from './ai.js';
 import type { SessionCheck } from './auth.js';
 import { createReport } from './reports.js';
 import { createProposal, purgeOldProposals } from './proposals.js';
+import { listRunFiles, purgeOldRunFiles } from './run-files.js';
 import { BrowserGone, dropPause, PauseRun, savePause, takePause, type BrowserPause, type PendingCall } from './pauses.js';
 
 /**
@@ -141,7 +142,7 @@ export function getRun(db: Database.Database, id: number, actor: string): RunDet
     .prepare('SELECT seq, kind, name, input, output, prompt_tokens, completion_tokens, cost_microcents, at FROM run_steps WHERE run_id = ? ORDER BY seq')
     .all(id) as RunStep[];
   const events = db.prepare('SELECT type, reason, at, actor FROM run_events WHERE run_id = ? ORDER BY id').all(id) as RunDetail['events'];
-  return { ...summary(db, row), steps, events, cause: causeOf(db, id) };
+  return { ...summary(db, row), steps, events, cause: causeOf(db, id), files: listRunFiles(db, id) };
 }
 
 export function listRuns(db: Database.Database, person: string, filter: { executionId?: number; status?: RunStatus; limit: number; offset: number }): { runs: RunSummary[]; total: number } {
@@ -488,6 +489,8 @@ export function purgeOldRuns(db: Database.Database, days: number, now = Date.now
   purgeOldProposals(db, days, now);
   // A run paused that long will not go on: its browser closed long ago. Resumed anyway, it starts afresh.
   db.prepare('DELETE FROM run_pauses WHERE created_at < ?').run(cutoff);
+  // Downloaded files go with their run's text, unless someone kept the report.
+  purgeOldRunFiles(db, cutoff);
   const doomed = db.prepare('SELECT id FROM reports WHERE kept = 0 AND created_at < ?').all(cutoff) as { id: number }[];
   for (const { id } of doomed) {
     db.prepare('INSERT INTO report_events (report_id, type, detail, actor, at) VALUES (?, ?, ?, ?, ?)').run(id, 'purged', JSON.stringify({ days }), 'retention', nowIso(now));

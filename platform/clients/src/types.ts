@@ -520,6 +520,16 @@ export interface BrowserActResult {
   ended?: true;
 }
 
+/** A file the run's browser downloaded after its person's yes; PS-13 checked its kind and size. */
+export interface BrowserFile {
+  name: string;
+  type: string;
+  size: number;
+  sha256: string;
+  /** Base64. */
+  content: string;
+}
+
 /** Derived from a browser session's events (PS-13). */
 export type BrowserSessionState = 'working' | 'needs_person' | 'confirm' | 'taken_over' | 'paused' | 'closed';
 

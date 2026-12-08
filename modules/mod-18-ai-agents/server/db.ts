@@ -2,6 +2,7 @@ import Database from 'better-sqlite3';
 import { eventSchema } from './events.js';
 import { proposalSchema } from './proposals.js';
 import { pauseSchema } from './pauses.js';
+import { runFileSchema } from './run-files.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -161,6 +162,7 @@ export function openDb(path: string): Database.Database {
   proposalSchema(db);
   eventSchema(db);
   pauseSchema(db);
+  runFileSchema(db);
 
   return db;
 }

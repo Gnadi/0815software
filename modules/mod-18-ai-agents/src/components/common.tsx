@@ -1,5 +1,5 @@
 import { eventLabel } from '../../shared/events';
-import type { RunStatus, Schedule } from '../../shared/types';
+import type { RunFile, RunStatus, Schedule } from '../../shared/types';
 import { ApiError } from '../api';
 
 /** Shared bits of the MOD-18 screens. */
@@ -60,5 +60,32 @@ export function Head({ eyebrow, title, children }: { eyebrow: string; title: str
       </div>
       {children && <div className="resource__actions">{children}</div>}
     </header>
+  );
+}
+
+/**
+ * What a run's browser downloaded. Links that save, never open here: the
+ * server sends them as attachments (server/run-files.ts).
+ */
+export function Attachments({ files, base }: { files: readonly RunFile[] | undefined; base: string }) {
+  if (!files || files.length === 0) return null;
+  const size = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
+  return (
+    <>
+      <h2 className="section-title mono">ANHÄNGE</h2>
+      <p className="field__hint">Vom Browser des Agenten heruntergeladen, nachdem du zugestimmt hast. Geprüft auf Dateiart und Größe — öffne sie trotzdem nur, wenn du die Quelle kennst.</p>
+      <ul className="attachments">
+        {files.map((f) => (
+          <li key={f.id}>
+            <a href={`${base}/files/${f.id}`} download={f.name} rel="noopener">
+              {f.name}
+            </a>{' '}
+            <span className="mono field__hint">
+              {size(f.size)} · SHA-256 {f.sha256.slice(0, 12)}…
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

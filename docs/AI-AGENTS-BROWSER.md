@@ -20,7 +20,12 @@ jemand in PS-01 deaktiviert oder gelöscht, löscht PS-05 sofort alle für ihn
 gemerkten Anmeldungen (Ereignis `identity.person_left` über PS-02 an MOD-18). Antwortet
 30 Minuten niemand, **pausiert** der Lauf: der Browser bleibt offen, der Lauf
 geht weiter, sobald die Person zurückgibt oder „Fortsetzen“ drückt — ist der
-Browser bis dahin zu, startet er neu. **Offen:** Test gegen echte
+Browser bis dahin zu, startet er neu. **Downloads** nach dem Ja der Person
+hängen am Bericht: nur PDF, PNG, JPEG, CSV, Text, XML ohne DTD und
+DOCX/XLSX/PPTX ohne Makros (an den ersten Bytes erkannt, in PS-13 und in
+MOD-18 noch einmal geprüft), höchstens 10 MB je Datei, 5 Dateien und 25 MB
+je Lauf; ausgeliefert nur als Download, nie im Browser geöffnet; sie gehen
+mit dem Bericht. **Offen:** Test gegen echte
 Portale; `browser_screenshot` für Bildmodelle
 und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
 sind gesperrt); eine öffentliche Adresse,
@@ -441,6 +446,7 @@ Freigabe von PS-13.
 | Live-Ansicht | Der Agent bedient den Browser; die Person sieht zu, bestätigt per Knopf und **übernimmt, wo nötig — vor allem zum Anmelden** (§ 4b). |
 | Websuche | **Anbieterneutral**, zuerst **Brave Search API**. |
 | Gemerkte Anmeldungen | Höchstens **30 Tage**. |
+| Downloads | **Müssen funktionieren, mit Blick auf Sicherheit** — als **Anhang an den Bericht** (nur ungefährliche Dateiarten, nur nach dem Ja der Person). |
 | Welche Websites | Der Admin gibt einmal mit einer **Regel** frei: „alle öffentlichen Websites“ (mit Sperrliste) für Recherche oder eine Liste. Streng bleibt es nur bei **Firmendaten im selben Lauf** (nur Liste) und beim **Anmelden** (Anmelde-Liste). |
 | Neue Anmelde-Websites | Der Admin kann erlauben, dass Personen sie selbst bestätigen — **Standard aus**; jede Bestätigung sieht der Admin und kann sperren. |
 | Wer übernimmt | **Nur die Person, für die der Lauf läuft** — auch bei Firmenzugängen. |

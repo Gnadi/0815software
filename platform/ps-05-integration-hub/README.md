@@ -181,6 +181,7 @@ days; the next session of that agent for that person starts with them. Every cli
 | `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by?, agent? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
 | `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
 | `POST /api/gateway/browser/wait` · `/close` | `{ connector_id, person, run_id, wait?, timeout_ms? }` — the person's answer to a browser action, long-polled (≤ 25 s); the run's browser closes. |
+| `POST /api/gateway/browser/files/take` | `{ connector_id, person, run_id }` — what the run's browser downloaded after its person's yes, handed on once and never stored here. |
 | `GET /api/gateway/browser/sign-ins?person=` · `DELETE …/sign-ins/:id?person=` · `DELETE …/sign-ins?person=` | A person's remembered sign-ins (agent, host, until when — never the cookies); delete one; delete all of them (when they leave). |
 
 All `/api/gateway` routes take an admin session or a machine token granted

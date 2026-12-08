@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Report } from '../../shared/types';
 import { useCan } from '../access';
 import { api } from '../api';
-import { Head, makeGuard, when } from './common';
+import { Attachments, Head, makeGuard, when } from './common';
 
 const VISIBILITY: Record<Report['visibility'], string> = { private: 'PRIVAT', people: 'GETEILT', all: 'ALLE' };
 
@@ -148,6 +148,7 @@ export function ReportDetailView({ id, me, back, onAuthLost }: { id: number; me:
             </div>
           )}
           <pre className="report">{report.content}</pre>
+          <Attachments files={report.files} base={`/api/reports/${report.id}`} />
           {data?.previous && (data.previous.changes.added.length > 0 || data.previous.changes.removed.length > 0) && (
             <>
               <h2 className="section-title mono">SEIT DEM BERICHT VOM {when(data.previous.created_at)}</h2>

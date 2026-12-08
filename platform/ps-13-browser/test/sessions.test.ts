@@ -25,10 +25,13 @@ const WEB: Record<string, FakePage> = {
       e1: { label: 'Search', goes: 'https://shop.example/q' },
       e2: { label: 'Search field', submits: true, goes: 'https://shop.example/q' },
       e3: { label: 'Buy now', pays: true, goes: 'https://shop.example/paid' },
-      e4: { label: 'Price list', download: true },
+      e4: { label: 'Price list', download: true, file: { name: '../Preisliste 2027.pdf', content: Buffer.from('%PDF-1.7\n1 0 obj\n') } },
       e5: { label: 'Login', goes: 'https://login.shop.example/' },
       e6: { label: 'Out', goes: 'https://evil.example/' },
       e7: { label: 'Bestellen', pays: true, breaks: true },
+      // Starts a download without looking like it (a server sends Content-Disposition: attachment).
+      e8: { label: 'Details', file: { name: 'details.pdf', content: Buffer.from('%PDF-1.4 sneaky') } },
+      e9: { label: 'Tool', download: true, file: { name: 'setup.pdf', content: Buffer.concat([Buffer.from('MZ'), Buffer.alloc(64)]) } },
     },
   },
   'https://shop.example/q': { text: 'Results' },
@@ -206,6 +209,39 @@ describe('a browser session', () => {
     expect((await request(app).get(`/api/sessions/${id}/waits/${send.wait}`).set(AGENT)).body.result).toMatchObject({ status: 'declined' });
     expect(fake.log.some((l) => l.startsWith('type e2'))).toBe(false);
     expect((await act(id, 'click', { ref: 'e4' })).body.result.reason).toBe('confirm');
+  });
+
+  it('lets a file leave only after a yes, only of a kind a report carries, and only once', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const asked = (await act(id, 'click', { ref: 'e4' })).body.result;
+    await person(id, 'confirm', { approve: true }).expect(200);
+    const done = (await request(app).get(`/api/sessions/${id}/waits/${asked.wait}`).set(AGENT)).body.result;
+    // The agent learns the name and the size — never the content.
+    expect(done.text).toMatch(/Downloaded “Preisliste 2027\.pdf” \(application\/pdf, 1 KB\): it is attached to the report/);
+    expect(done.text).not.toContain('%PDF');
+
+    // No yes, no file: a click that happens to download keeps nothing.
+    expect((await act(id, 'click', { ref: 'e8' })).body.result.text).toMatch(/discarded: started without the person’s yes/);
+    // A yes is not enough for a program, whatever it calls itself.
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const tool = (await act(id, 'click', { ref: 'e9' })).body.result;
+    await person(id, 'confirm', { approve: true }).expect(200);
+    expect((await request(app).get(`/api/sessions/${id}/waits/${tool.wait}`).set(AGENT)).body.result.text).toMatch(/“setup\.pdf” was discarded: a program/);
+
+    const events = (await view(id)).events.filter((e: { type: string }) => e.type.startsWith('download'));
+    expect(events.map((e: { type: string; detail: { name: string } }) => [e.type, e.detail.name])).toEqual([
+      ['downloaded', 'Preisliste 2027.pdf'],
+      ['download_discarded', 'details.pdf'],
+      ['download_discarded', 'setup.pdf'],
+    ]);
+    expect(JSON.stringify(events)).not.toContain('%PDF');
+
+    // Handed to its caller once; nobody else's to take.
+    expect((await request(app).post(`/api/sessions/${id}/files/take`).set(VIEW)).status).toBe(403);
+    const taken = (await request(app).post(`/api/sessions/${id}/files/take`).set(AGENT).expect(200)).body.files;
+    expect(taken).toEqual([{ name: 'Preisliste 2027.pdf', type: 'application/pdf', size: 17, sha256: expect.stringMatching(/^[0-9a-f]{64}$/), content: Buffer.from('%PDF-1.7\n1 0 obj\n').toString('base64') }]);
+    expect((await request(app).post(`/api/sessions/${id}/files/take`).set(AGENT).expect(200)).body.files).toEqual([]);
   });
 
   it('pauses for its person, and the agent waits without changing what the person did', async () => {

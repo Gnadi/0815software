@@ -47,6 +47,12 @@ export interface Tab {
   frame(): Promise<Buffer | null>;
   /** A person's input while they operate it. */
   input(event: PersonInput): Promise<void>;
+  /**
+   * Downloads that finished since the last call, taken: the service decides
+   * what may leave (server/files.ts). An engine cancels one past the size
+   * limit itself, so a huge file never fills the disk.
+   */
+  downloads?(): Promise<{ name: string; content: Buffer | null; refused?: string }[]>;
   /** Cookies and storage of the sites signed in to (Playwright storage state), for "remember". */
   storageState(): Promise<string>;
   close(): Promise<void>;
