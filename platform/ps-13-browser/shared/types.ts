@@ -1,0 +1,59 @@
+/** PS-13 Browser — wire types shared by the service and its client. */
+
+/**
+ * Where a session may go, as the approval of the browser connector says
+ * (PS-05 pins it; AI-AGENTS-BROWSER § 4, rules 1–3).
+ */
+export interface SiteRule {
+  /** `public`: any public website except the block list; `list`: only the listed ones. */
+  rule: 'public' | 'list';
+  allowed_sites: string[];
+  blocked_sites: string[];
+  /** Where a person may take over to sign in — exact hostnames (§ 4b). */
+  login_sites: string[];
+  /** Whether a person may confirm a website not on the login list for themselves (default false). */
+  self_confirm_logins: boolean;
+}
+
+/**
+ * Derived from the session's events: `working` (the agent acts),
+ * `needs_person` (sign-in, second factor, captcha, or the agent asked),
+ * `confirm` (send, download or pay waits for a yes), `taken_over` (the person
+ * operates it), `paused`, `closed`.
+ */
+export type SessionState = 'working' | 'needs_person' | 'confirm' | 'taken_over' | 'paused' | 'closed';
+
+export type HelpReason = 'login' | 'second_factor' | 'captcha' | 'stuck';
+
+export interface SessionView {
+  id: number;
+  ref: string;
+  person: string;
+  state: SessionState;
+  /** Where the browser is now — from the browser, never from the agent. */
+  url: string | null;
+  host: string | null;
+  /** What it waits for, when it waits. */
+  waiting: { reason: HelpReason | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  created_at: string;
+  closes_at: string;
+  events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
+}
+
+/** What the agent asked for, and what it got. */
+export type ActResult =
+  | { status: 'done'; text: string }
+  | { status: 'waiting'; wait: number; reason: HelpReason | 'confirm'; text: string }
+  | { status: 'declined'; text: string };
+
+/** A person's input while they operate the browser — forwarded, never logged. */
+export type PersonInput =
+  | { type: 'click'; x: number; y: number }
+  | { type: 'scroll'; x: number; y: number; dy: number }
+  | { type: 'key'; key: string }
+  | { type: 'text'; text: string };
+
+export interface FieldError {
+  field: string;
+  message: string;
+}

@@ -1,0 +1,563 @@
+import type Database from 'better-sqlite3';
+import type { ActResult, HelpReason, PersonInput, SessionState, SessionView, SiteRule } from '../shared/types.js';
+import type { Engine, Tab, Target } from './engine.js';
+import { DomainError } from './errors.js';
+import { isIdentityProvider, mayLogin, visitRefusal } from './sites.js';
+
+/**
+ * Browser sessions: one per agent run, a fresh browser each, closed after
+ * the run or at the latest after BROWSER_MAX_MINUTES (AI-AGENTS-BROWSER § 4).
+ *
+ * The rules live here, not in a prompt (§ "Regeln"):
+ *
+ * - **Only where the rule allows.** Every document the browser is about to
+ *   load is asked about — typed, clicked or redirected — and a run that holds
+ *   company data opens only the listed websites.
+ * - **No secrets in the agent's hands.** It never types into a password or
+ *   one-time-code field. A sign-in, second factor or captcha — whether the
+ *   model says so or the page shows it — stops the agent until its person
+ *   has taken over, signed in, and given it back; and taking over to sign in
+ *   is allowed only on the login list.
+ * - **A yes before anything leaves.** Sending a form, downloading, paying:
+ *   the agent's call waits until its person says yes or no.
+ * - **Only the run's person** watches, takes over, confirms — not the admin,
+ *   not a colleague (§ 4b). Another person's session is a 404.
+ * - **While the person operates it the agent sees nothing**, and what the
+ *   person types is passed to the browser and nowhere else.
+ *
+ * A session's state is derived from its events (append-only); the browser
+ * itself and the calls waiting on a person live only in this process — a
+ * restart ends every session, and says so.
+ */
+
+export interface SessionsOptions {
+  db: Database.Database;
+  engine: Engine;
+  maxSessions: number;
+  maxMinutes: number;
+  now?: () => number;
+}
+
+/** The longest page text handed to the agent. */
+const MAX_TEXT = 20_000;
+
+interface Wait {
+  id: number;
+  reason: HelpReason | 'confirm';
+  host: string | null;
+  what: string | null;
+  /** The call a yes carries out. */
+  pending: { action: string; args: Record<string, unknown> } | null;
+  result: ActResult | null;
+  listeners: ((r: ActResult) => void)[];
+}
+
+interface Live {
+  tab: Tab;
+  wait: Wait | null;
+}
+
+interface SessionRow {
+  id: number;
+  ref: string;
+  caller: string;
+  person: string;
+  rule: string;
+  company_data: number;
+  created_at: string;
+  closes_at: string;
+}
+
+const STATE_OF: Record<string, SessionState> = {
+  opened: 'working',
+  needs_person: 'needs_person',
+  confirm_asked: 'confirm',
+  taken_over: 'taken_over',
+  given_back: 'working',
+  confirmed: 'working',
+  declined: 'working',
+  paused: 'paused',
+  resumed: 'working',
+  closed: 'closed',
+};
+
+export function sessionSchema(db: Database.Database): void {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS sessions (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      ref           TEXT    NOT NULL,
+      caller        TEXT    NOT NULL,
+      person        TEXT    NOT NULL,
+      rule          TEXT    NOT NULL,
+      company_data  INTEGER NOT NULL,
+      created_at    TEXT    NOT NULL,
+      closes_at     TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_ref ON sessions(caller, ref);
+    CREATE INDEX IF NOT EXISTS idx_sessions_person ON sessions(person, id);
+    CREATE TRIGGER IF NOT EXISTS sessions_unchanged BEFORE UPDATE ON sessions
+      BEGIN SELECT RAISE(ABORT, 'a session never changes — its events say what happened'); END;
+
+    -- What happened, in order: the record of who opened what, who took over,
+    -- who said yes. Never the person's keystrokes, never a password.
+    CREATE TABLE IF NOT EXISTS session_events (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      session_id  INTEGER NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      type        TEXT    NOT NULL,
+      detail      TEXT,
+      actor       TEXT    NOT NULL,
+      at          TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_session_events ON session_events(session_id, id);
+    CREATE TRIGGER IF NOT EXISTS session_events_no_update BEFORE UPDATE ON session_events
+      BEGIN SELECT RAISE(ABORT, 'session_events is append-only'); END;
+
+    -- Sign-in websites a person confirmed for themselves, where the approval allows that.
+    CREATE TABLE IF NOT EXISTS person_login_sites (
+      caller        TEXT NOT NULL,
+      person        TEXT NOT NULL,
+      host          TEXT NOT NULL,
+      confirmed_at  TEXT NOT NULL,
+      PRIMARY KEY (caller, person, host)
+    );
+  `);
+}
+
+const iso = (ms: number) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
+const hostOf = (url: string | null) => {
+  try {
+    return url ? new URL(url).hostname : null;
+  } catch {
+    return null;
+  }
+};
+
+export class Sessions {
+  private readonly live = new Map<number, Live>();
+  private nextWait = 1;
+  private readonly db: Database.Database;
+  private readonly now: () => number;
+
+  constructor(private readonly opts: SessionsOptions) {
+    this.db = opts.db;
+    this.now = opts.now ?? Date.now;
+    sessionSchema(this.db);
+    // Whatever was open before a restart has no browser any more.
+    for (const { id } of this.db.prepare('SELECT id FROM sessions').all() as { id: number }[]) {
+      if (this.state(id) !== 'closed') this.event(id, 'closed', { reason: 'the browser service restarted' }, 'service');
+    }
+  }
+
+  // ── Record ───────────────────────────────────────────────────────────
+
+  private event(id: number, type: string, detail: Record<string, unknown> | null, actor: string): void {
+    this.db.prepare('INSERT INTO session_events (session_id, type, detail, actor, at) VALUES (?, ?, ?, ?, ?)').run(id, type, detail ? JSON.stringify(detail) : null, actor, iso(this.now()));
+  }
+
+  private state(id: number): SessionState {
+    const types = this.db.prepare('SELECT type FROM session_events WHERE session_id = ? ORDER BY id DESC').all(id) as { type: string }[];
+    for (const { type } of types) if (STATE_OF[type]) return STATE_OF[type]!;
+    return 'working';
+  }
+
+  private row(id: number): SessionRow {
+    const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as SessionRow | undefined;
+    if (!row) throw new DomainError(404, 'Session not found');
+    return row;
+  }
+
+  /** The caller's own session (the agent side). */
+  private ownRow(id: number, caller: string): SessionRow {
+    const row = this.row(id);
+    if (row.caller !== caller) throw new DomainError(404, 'Session not found');
+    return row;
+  }
+
+  /** The run's person's session (the live view): anyone else's is not there. */
+  private personRow(id: number, person: string): SessionRow {
+    const row = this.row(id);
+    if (row.person !== person.toLowerCase()) throw new DomainError(404, 'Session not found');
+    return row;
+  }
+
+  private ruleOf(row: SessionRow): SiteRule {
+    return JSON.parse(row.rule) as SiteRule;
+  }
+
+  private tab(id: number): Live {
+    const live = this.live.get(id);
+    if (!live || this.state(id) === 'closed') throw new DomainError(409, 'The browser session has ended');
+    return live;
+  }
+
+  async view(id: number, person: string): Promise<SessionView> {
+    return this.viewOf(this.personRow(id, person));
+  }
+
+  /** The agent side sees the same — it is how it learns the person gave the browser back. */
+  async viewForCaller(id: number, caller: string): Promise<SessionView> {
+    return this.viewOf(this.ownRow(id, caller));
+  }
+
+  private async viewOf(row: SessionRow): Promise<SessionView> {
+    const state = this.state(row.id);
+    const live = this.live.get(row.id);
+    const url = live && state !== 'closed' ? (await live.tab.state().catch(() => null))?.url ?? null : null;
+    const wait = live?.wait;
+    const events = (this.db.prepare('SELECT type, detail, actor, at FROM session_events WHERE session_id = ? ORDER BY id').all(row.id) as { type: string; detail: string | null; actor: string; at: string }[]).map(
+      (e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as Record<string, unknown>) : null }),
+    );
+    return {
+      id: row.id,
+      ref: row.ref,
+      person: row.person,
+      state,
+      url,
+      host: hostOf(url),
+      waiting: wait
+        ? {
+            reason: wait.reason,
+            host: wait.host,
+            what: wait.what,
+            login_allowed: wait.reason === 'confirm' || wait.host === null ? null : mayLogin(wait.host, this.ruleOf(row), this.confirmedSite(row, wait.host)),
+          }
+        : null,
+      created_at: row.created_at,
+      closes_at: row.closes_at,
+      events,
+    };
+  }
+
+  list(person: string): { id: number; ref: string; state: SessionState; created_at: string }[] {
+    const rows = this.db.prepare('SELECT * FROM sessions WHERE person = ? ORDER BY id DESC LIMIT 50').all(person.toLowerCase()) as SessionRow[];
+    return rows.map((r) => ({ id: r.id, ref: r.ref, state: this.state(r.id), created_at: r.created_at }));
+  }
+
+  // ── The agent's side ─────────────────────────────────────────────────
+
+  /** A session for one run: the same one again while it is open. */
+  async open(input: { caller: string; ref: string; person: string; rule: SiteRule; companyData: boolean }): Promise<SessionView> {
+    const person = input.person.toLowerCase();
+    const existing = this.db.prepare('SELECT * FROM sessions WHERE caller = ? AND ref = ? ORDER BY id DESC LIMIT 1').get(input.caller, input.ref) as SessionRow | undefined;
+    if (existing && this.state(existing.id) !== 'closed' && this.live.has(existing.id)) {
+      if (existing.person !== person) throw new DomainError(409, 'This run already has a browser for someone else');
+      return this.viewOf(existing);
+    }
+    // A fixed number of browsers: the rest of the stack must never feel them (§ 4c).
+    if (this.live.size >= this.opts.maxSessions) throw new DomainError(429, `All ${this.opts.maxSessions} browsers are busy — try again shortly`);
+    const created = this.now();
+    const id = Number(
+      this.db
+        .prepare('INSERT INTO sessions (ref, caller, person, rule, company_data, created_at, closes_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(input.ref, input.caller, person, JSON.stringify(input.rule), input.companyData ? 1 : 0, iso(created), iso(created + this.opts.maxMinutes * 60_000)).lastInsertRowid,
+    );
+    const allow = (url: string) => {
+      const refusal = visitRefusal(url, input.rule, input.companyData);
+      if (refusal) this.event(id, 'refused', { url: url.slice(0, 300), reason: refusal }, 'rule');
+      return refusal === null;
+    };
+    try {
+      this.live.set(id, { tab: await this.opts.engine.open({ allow }), wait: null });
+    } catch (err) {
+      this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
+      throw new DomainError(503, 'The browser did not start');
+    }
+    this.event(id, 'opened', { ref: input.ref, company_data: input.companyData }, input.caller);
+    return this.viewOf(this.row(id));
+  }
+
+  /** One action of the agent. Waits on its person rather than doing what needs one. */
+  async act(id: number, caller: string, action: string, args: Record<string, unknown>): Promise<ActResult> {
+    try {
+      return await this.actOn(id, caller, action, args);
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      // A stale reference, a page that went away: the model reads why and tries again.
+      throw new DomainError(422, `The browser could not do that: ${(err as Error).message.slice(0, 300)}`);
+    }
+  }
+
+  private async actOn(id: number, caller: string, action: string, args: Record<string, unknown>): Promise<ActResult> {
+    const row = this.ownRow(id, caller);
+    const live = this.tab(id);
+    if (live.wait) return this.waiting(live.wait);
+    const state = this.state(id);
+    // Paused or in the person's hands: the agent waits until it is given back.
+    // No event — the state stays what the person made it.
+    if (state !== 'working') return this.waitFor(row, live, 'stuck', null, state === 'paused' ? 'The person has paused the browser' : 'The person is operating the browser', null, false);
+
+    const ref = () => {
+      const r = args.ref;
+      if (typeof r !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(r)) throw new DomainError(422, 'Validation failed', [{ field: 'ref', message: 'is an element reference from the page text, like e12' }]);
+      return r;
+    };
+    switch (action) {
+      case 'open': {
+        const url = typeof args.url === 'string' ? args.url.trim() : '';
+        const refusal = visitRefusal(url, this.ruleOf(row), row.company_data === 1);
+        if (refusal) {
+          this.event(id, 'refused', { url: url.slice(0, 300), reason: refusal }, 'rule');
+          throw new DomainError(403, `Not opened: ${refusal}`);
+        }
+        this.event(id, 'visited', { url: url.slice(0, 300) }, caller);
+        await live.tab.navigate(url);
+        return this.after(row, live, 'Opened.');
+      }
+      case 'read':
+        return this.after(row, live, '');
+      case 'back':
+        await live.tab.back();
+        return this.after(row, live, 'Went back.');
+      case 'click': {
+        const r = ref();
+        const target = await live.tab.inspect(r);
+        if (target.upload) throw new DomainError(403, 'Uploading a file needs a person — the agent has no files to give');
+        const ask = this.needsYes(target);
+        if (ask) return this.ask(row, live, ask, { action, args: { ref: r } });
+        await live.tab.click(r);
+        this.event(id, 'action', { action, label: target.label.slice(0, 120) }, caller);
+        return this.after(row, live, `Clicked ${target.label || r}.`);
+      }
+      case 'type': {
+        const r = ref();
+        const text = typeof args.text === 'string' ? args.text.slice(0, 2_000) : '';
+        const submit = args.submit === true;
+        const target = await live.tab.inspect(r);
+        // Never, whatever it read somewhere: a manipulated agent cannot sign in as anyone.
+        if (target.secret) {
+          this.event(id, 'refused', { reason: `typing into a ${target.secret} field` }, 'rule');
+          throw new DomainError(403, 'The agent never types into password or code fields — ask the person to sign in (request_help)');
+        }
+        if (submit) return this.ask(row, live, `Send the form with “${target.label || r}”`, { action, args: { ref: r, text, submit } });
+        await live.tab.type(r, text, false);
+        this.event(id, 'action', { action, label: target.label.slice(0, 120) }, caller);
+        return this.after(row, live, `Typed into ${target.label || r}.`);
+      }
+      case 'select': {
+        const r = ref();
+        const values = Array.isArray(args.values) ? args.values.filter((v): v is string => typeof v === 'string').slice(0, 20) : [];
+        await live.tab.select(r, values);
+        this.event(id, 'action', { action }, caller);
+        return this.after(row, live, 'Selected.');
+      }
+      case 'request_help': {
+        const reason = (['login', 'second_factor', 'captcha', 'stuck'] as const).find((x) => x === args.reason) ?? 'stuck';
+        const page = await live.tab.state();
+        return this.waitFor(row, live, reason, hostOf(page.url), typeof args.note === 'string' ? args.note.slice(0, 300) : null, null);
+      }
+      default:
+        throw new DomainError(422, `Unknown action ${action}`);
+    }
+  }
+
+  /** Sending, downloading, paying: what the person is asked, or null. */
+  private needsYes(t: Target): string | null {
+    if (t.pays) return `Pay or order: “${t.label}”`;
+    if (t.submits) return `Send the form with “${t.label}”`;
+    if (t.download) return `Download “${t.label}”`;
+    return null;
+  }
+
+  /** After an action: a sign-in page stops the agent; otherwise the page as text. */
+  private async after(row: SessionRow, live: Live, said: string): Promise<ActResult> {
+    const page = await live.tab.state();
+    const host = hostOf(page.url);
+    const reason: HelpReason | null = page.oneTimeCode ? 'second_factor' : page.captcha ? 'captcha' : page.password || page.status === 401 || isIdentityProvider(page.url) ? 'login' : null;
+    // Seen by the service, not by the model: a page cannot talk the agent past it.
+    if (reason) return this.waitFor(row, live, reason, host, null, null);
+    const text = await live.tab.snapshot();
+    return { status: 'done', text: `${said}${said ? '\n' : ''}Page: ${page.url}\n\n${text.slice(0, MAX_TEXT)}` };
+  }
+
+  private ask(row: SessionRow, live: Live, what: string, pending: { action: string; args: Record<string, unknown> }): Promise<ActResult> {
+    return this.waitFor(row, live, 'confirm', null, what, pending);
+  }
+
+  private async waitFor(row: SessionRow, live: Live, reason: HelpReason | 'confirm', host: string | null, what: string | null, pending: Wait['pending'], record = true): Promise<ActResult> {
+    const wait: Wait = { id: this.nextWait++, reason, host, what, pending, result: null, listeners: [] };
+    live.wait = wait;
+    if (!record) return this.waiting(wait);
+    if (reason === 'confirm') this.event(row.id, 'confirm_asked', { what }, 'service');
+    else this.event(row.id, 'needs_person', { reason, host, note: what }, 'service');
+    return this.waiting(wait);
+  }
+
+  private waiting(wait: Wait): ActResult {
+    const text =
+      wait.reason === 'confirm'
+        ? `Waiting for the person to confirm: ${wait.what}`
+        : wait.reason === 'stuck'
+          ? 'Waiting for the person to look at the browser'
+          : `Waiting for the person to sign in${wait.host ? ` at ${wait.host}` : ''} (${wait.reason.replace('_', ' ')})`;
+    return { status: 'waiting', wait: wait.id, reason: wait.reason, text };
+  }
+
+  /** The outcome of a wait, once there is one — long-polled by the agent's side, at most `timeoutMs`. */
+  async outcome(id: number, caller: string, waitId: number, timeoutMs: number): Promise<ActResult> {
+    this.ownRow(id, caller);
+    const live = this.live.get(id);
+    const wait = live?.wait?.id === waitId ? live.wait : (this.done.get(id)?.id === waitId ? this.done.get(id) : undefined);
+    if (!wait) {
+      if (this.state(id) === 'closed') return { status: 'declined', text: 'The browser session has ended' };
+      throw new DomainError(404, 'No such wait');
+    }
+    if (wait.result) return wait.result;
+    return new Promise<ActResult>((resolve) => {
+      const timer = setTimeout(() => resolve(this.waiting(wait)), timeoutMs);
+      wait.listeners.push((r) => {
+        clearTimeout(timer);
+        resolve(r);
+      });
+    });
+  }
+
+  /** The last answered wait of each session, so a poll arriving after the answer still gets it. */
+  private readonly done = new Map<number, Wait>();
+
+  /**
+   * Answer a wait. The answer may itself be a new wait — given back on a page
+   * that still asks for a sign-in — and the agent then learns which one.
+   */
+  private resolve(id: number, wait: Wait, result: ActResult): void {
+    wait.result = result;
+    this.done.set(id, wait);
+    for (const l of wait.listeners.splice(0)) l(result);
+  }
+
+  /** Take the open wait off before anything runs: a second click cannot answer it twice. */
+  private take(live: Live): Wait | null {
+    const wait = live.wait;
+    live.wait = null;
+    return wait;
+  }
+
+  // ── The person's side ────────────────────────────────────────────────
+
+  private confirmedSite(row: SessionRow, host: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM person_login_sites WHERE caller = ? AND person = ? AND host = ?').get(row.caller, row.person, host);
+  }
+
+  /**
+   * The person operates the browser. To sign in only on the login list —
+   * or, where the approval allows it, on a website they confirm for
+   * themselves, with the real address in front of them (`confirm_site`).
+   */
+  async takeOver(id: number, person: string, confirmSite: boolean): Promise<SessionView> {
+    const row = this.personRow(id, person);
+    const live = this.tab(id);
+    if (live.wait?.reason === 'confirm') throw new DomainError(409, 'Answer the question first: ' + live.wait.what);
+    const signIn = live.wait && live.wait.reason !== 'stuck';
+    if (signIn) {
+      const page = await live.tab.state();
+      const host = hostOf(page.url) ?? live.wait!.host ?? '';
+      const rule = this.ruleOf(row);
+      if (!mayLogin(host, rule, this.confirmedSite(row, host))) {
+        if (!(rule.self_confirm_logins && confirmSite)) {
+          throw new DomainError(409, `${host} is not on the list of sign-in websites — signing in here could hand your password to a copy of the real page`);
+        }
+        this.db.prepare('INSERT OR IGNORE INTO person_login_sites (caller, person, host, confirmed_at) VALUES (?, ?, ?, ?)').run(row.caller, row.person, host, iso(this.now()));
+        this.event(id, 'login_site_confirmed', { host }, row.person);
+      }
+    }
+    if (this.state(id) === 'taken_over') return this.viewOf(row);
+    this.event(id, 'taken_over', null, row.person);
+    return this.viewOf(row);
+  }
+
+  /** Forwarded to the browser while the person operates it; recorded nowhere. */
+  async input(id: number, person: string, event: PersonInput): Promise<void> {
+    this.personRow(id, person);
+    const live = this.tab(id);
+    if (this.state(id) !== 'taken_over') throw new DomainError(409, 'Take over the browser first');
+    await live.tab.input(event);
+  }
+
+  /** The person hands the browser back: the agent goes on from the page as it is now. */
+  async giveBack(id: number, person: string): Promise<SessionView> {
+    const row = this.personRow(id, person);
+    const live = this.tab(id);
+    if (this.state(id) !== 'taken_over') throw new DomainError(409, 'The browser is not taken over');
+    this.event(id, 'given_back', null, row.person);
+    const wait = this.take(live);
+    if (wait) this.resolve(id, wait, await this.after(row, live, 'The person operated the browser and gave it back.'));
+    return this.viewOf(row);
+  }
+
+  /** Yes or no to a send, download or payment. A yes carries it out, once. */
+  async confirm(id: number, person: string, approve: boolean): Promise<SessionView> {
+    const row = this.personRow(id, person);
+    const live = this.tab(id);
+    if (!live.wait || live.wait.reason !== 'confirm' || !live.wait.pending) throw new DomainError(409, 'Nothing waits for a yes');
+    const wait = this.take(live)!;
+    if (!approve) {
+      this.event(id, 'declined', { what: wait.what }, row.person);
+      this.resolve(id, wait, { status: 'declined', text: `The person said no to: ${wait.what}` });
+      return this.viewOf(row);
+    }
+    this.event(id, 'confirmed', { what: wait.what }, row.person);
+    const { action, args } = wait.pending!;
+    const ref = args.ref as string;
+    if (action === 'click') await live.tab.click(ref);
+    else await live.tab.type(ref, String(args.text ?? ''), args.submit === true);
+    this.event(id, 'action', { action, confirmed: true }, row.person);
+    this.resolve(id, wait, await this.after(row, live, `Done after the person said yes: ${wait.what}.`));
+    return this.viewOf(row);
+  }
+
+  async pause(id: number, person: string): Promise<SessionView> {
+    const row = this.personRow(id, person);
+    this.tab(id);
+    if (this.state(id) === 'working') this.event(id, 'paused', null, row.person);
+    return this.viewOf(row);
+  }
+
+  async resume(id: number, person: string): Promise<SessionView> {
+    const row = this.personRow(id, person);
+    const live = this.tab(id);
+    if (this.state(id) !== 'paused') throw new DomainError(409, 'The browser is not paused');
+    this.event(id, 'resumed', null, row.person);
+    if (live.wait?.reason === 'stuck') this.resolve(id, this.take(live)!, await this.after(row, live, 'The person let the agent go on.'));
+    return this.viewOf(row);
+  }
+
+  /** The live picture, for the person only. */
+  async frame(id: number, person: string): Promise<Buffer | null> {
+    this.personRow(id, person);
+    return this.tab(id).tab.frame();
+  }
+
+  /** End it: the run is over, its person stopped it, or its time is up. */
+  async close(id: number, actor: string, reason: string): Promise<void> {
+    const live = this.live.get(id);
+    this.live.delete(id);
+    if (this.state(id) !== 'closed') this.event(id, 'closed', { reason }, actor);
+    if (live?.wait) this.resolve(id, this.take(live)!, { status: 'declined', text: `The browser session has ended: ${reason}` });
+    await live?.tab.close().catch(() => undefined);
+  }
+
+  async closeForCaller(id: number, caller: string): Promise<void> {
+    this.ownRow(id, caller);
+    await this.close(id, caller, 'the run is over');
+  }
+
+  async closeForPerson(id: number, person: string): Promise<void> {
+    const row = this.personRow(id, person);
+    await this.close(id, row.person, 'stopped by its person');
+  }
+
+  /** Close what ran past its time. */
+  async sweep(): Promise<number> {
+    let closed = 0;
+    for (const id of [...this.live.keys()]) {
+      if (Date.parse(this.row(id).closes_at) <= this.now()) {
+        await this.close(id, 'service', 'its time was up');
+        closed += 1;
+      }
+    }
+    return closed;
+  }
+
+  get openCount(): number {
+    return this.live.size;
+  }
+}

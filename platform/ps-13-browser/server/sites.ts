@@ -1,0 +1,129 @@
+import type { SiteRule } from '../shared/types.js';
+
+/**
+ * Where a browser session may go (AI-AGENTS-BROWSER § 4, rules 1 and 3) and
+ * where a person may sign in (§ 4b). The same rule as PS-05's web connector:
+ * `public` minus a block list for research, or a list; a run that also holds
+ * company data reads only the list, whatever the rule says, so a page cannot
+ * talk the agent into carrying data off to an address it made up.
+ */
+
+/** `https://Portal.Example.at/x` → `portal.example.at`; null when it is not a hostname. */
+export function normalizeSite(raw: string): string | null {
+  let host = raw.trim().toLowerCase();
+  if (host === '') return null;
+  if (/^[a-z][a-z0-9+.-]*:\/\//.test(host)) {
+    try {
+      host = new URL(host).hostname;
+    } catch {
+      return null;
+    }
+  }
+  host = host.replace(/^\*\./, '').replace(/\/.*$/, '').replace(/\.$/, '');
+  return /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(host) ? host : null;
+}
+
+/** A site and its subdomains. */
+export function siteMatches(host: string, sites: readonly string[]): boolean {
+  const h = host.toLowerCase().replace(/\.$/, '');
+  return sites.some((s) => h === s || h.endsWith(`.${s}`));
+}
+
+/** IP literals and names that only mean something inside a network: never, whatever the rule. */
+function privateHost(host: string): boolean {
+  if (host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) return true;
+  if (/^\[?[0-9a-f:]+\]?$/i.test(host) && host.includes(':')) return true; // IPv6 literal
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return true; // IPv4 literal: an address, not a website
+  return !host.includes('.');
+}
+
+/** Why the session may not load `url`, or null when it may. */
+export function visitRefusal(url: string, rule: SiteRule, companyData: boolean): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return 'not a web address';
+  }
+  // about:blank is where every tab starts; data: and file: carry no website.
+  if (parsed.href === 'about:blank') return null;
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return `${parsed.protocol} addresses are not opened`;
+  const host = parsed.hostname.toLowerCase();
+  if (privateHost(host)) return `${host} is not a public website`;
+  if (companyData || rule.rule === 'list') {
+    if (siteMatches(host, rule.allowed_sites)) return null;
+    return companyData ? `${host} is not on the list of websites — a run that also reads company data opens only those` : `${host} is not on the list of approved websites`;
+  }
+  return siteMatches(host, rule.blocked_sites) ? `${host} is on the block list` : null;
+}
+
+/**
+ * Sign-in services a portal sends people to: reaching one is a sign-in page
+ * whatever the page looks like. They still need their own login-list entry.
+ */
+export const IDENTITY_PROVIDERS = [
+  'login.microsoftonline.com',
+  'login.live.com',
+  'accounts.google.com',
+  'appleid.apple.com',
+  'id.atlassian.com',
+  'github.com/login',
+  'auth0.com',
+  'okta.com',
+];
+
+export function isIdentityProvider(url: string): boolean {
+  try {
+    const u = new URL(url);
+    const hostPath = `${u.hostname}${u.pathname}`;
+    return IDENTITY_PROVIDERS.some((p) => (p.includes('/') ? hostPath.startsWith(p) : siteMatches(u.hostname, [p])));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sign-in only on the login list, exact hostname — reading anywhere is not
+ * signing in anywhere (§ 4b, phishing through the agent). A site the person
+ * confirmed for themselves counts only where the approval allows that.
+ */
+export function mayLogin(host: string, rule: SiteRule, confirmedByPerson: boolean): boolean {
+  if (rule.login_sites.includes(host.toLowerCase())) return true;
+  return rule.self_confirm_logins && confirmedByPerson;
+}
+
+/** A rule as it arrives: checked, hostnames normalised; throws with the field at fault. */
+export function parseRule(raw: unknown): SiteRule {
+  const o = (raw ?? {}) as Record<string, unknown>;
+  const list = (key: string): string[] => {
+    const v = o[key];
+    if (v === undefined) return [];
+    if (!Array.isArray(v) || v.length > 500) throw new RuleError(key, 'must be a list of at most 500 websites');
+    const out: string[] = [];
+    for (const item of v) {
+      const host = typeof item === 'string' ? normalizeSite(item) : null;
+      if (!host) throw new RuleError(key, `"${String(item).slice(0, 60)}" is not a website`);
+      out.push(host);
+    }
+    return [...new Set(out)];
+  };
+  if (o.rule !== 'public' && o.rule !== 'list') throw new RuleError('rule', 'must be public or list');
+  const rule: SiteRule = {
+    rule: o.rule,
+    allowed_sites: list('allowed_sites'),
+    blocked_sites: list('blocked_sites'),
+    login_sites: list('login_sites'),
+    self_confirm_logins: o.self_confirm_logins === true,
+  };
+  if (rule.rule === 'list' && rule.allowed_sites.length === 0) throw new RuleError('allowed_sites', 'a list rule needs at least one website');
+  return rule;
+}
+
+export class RuleError extends Error {
+  constructor(
+    readonly field: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}

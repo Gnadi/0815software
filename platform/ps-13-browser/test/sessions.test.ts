@@ -1,0 +1,250 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import request from 'supertest';
+import type { Express } from 'express';
+import { createApp } from '../server/app.js';
+import { openDb } from '../server/db.js';
+import { serviceCaller } from '../server/callers.js';
+import type { Sessions } from '../server/sessions.js';
+import { fakeEngine, type FakePage } from './fake-engine.js';
+
+/**
+ * The browser's rules (AI-AGENTS-BROWSER § 4): only where the approval
+ * allows, never a password in the agent's hands, a sign-in only by the run's
+ * person and only on the login list, a yes before anything leaves — and the
+ * service, not the model, sees the sign-in page.
+ */
+
+const AGENT = { 'X-Service-Token': 'gateway-token' };
+const VIEW = { 'X-Service-Token': 'agents-token' };
+const PERSON = 'ada@acme.test';
+
+const WEB: Record<string, FakePage> = {
+  'https://shop.example/': {
+    text: 'Shop [ref=e1] Search [ref=e2] Buy now [ref=e3] Price list [ref=e4] Login [ref=e5]',
+    elements: {
+      e1: { label: 'Search', goes: 'https://shop.example/q' },
+      e2: { label: 'Search field', submits: true, goes: 'https://shop.example/q' },
+      e3: { label: 'Buy now', pays: true, goes: 'https://shop.example/paid' },
+      e4: { label: 'Price list', download: true },
+      e5: { label: 'Login', goes: 'https://login.shop.example/' },
+      e6: { label: 'Out', goes: 'https://evil.example/' },
+    },
+  },
+  'https://shop.example/q': { text: 'Results' },
+  'https://shop.example/paid': { text: 'Thank you' },
+  'https://login.shop.example/': {
+    text: 'Sign in [ref=p1]',
+    password: true,
+    elements: { p1: { label: 'Password', secret: 'password' }, signin: { goes: 'https://shop.example/q' } },
+  },
+  'https://fake-login.example/': { text: 'Sign in', password: true },
+};
+
+const RULE = { rule: 'public', allowed_sites: [], blocked_sites: ['evil.example'], login_sites: ['login.shop.example'], self_confirm_logins: false };
+
+let app: Express;
+let fake: ReturnType<typeof fakeEngine>;
+let sessions: Sessions;
+let clock: number;
+
+function build(maxSessions = 2, web = WEB) {
+  fake = fakeEngine(web);
+  clock = Date.parse('2026-12-08T08:00:00Z');
+  app = createApp({
+    db: openDb(':memory:'),
+    auth: {
+      username: 'admin',
+      password: 'p',
+      secret: 's',
+      ttlHours: 1,
+      secureCookie: false,
+      callers: [serviceCaller('ps-05-connectors', 'gateway-token', ['sessions']), serviceCaller('mod-18-ai-agents', 'agents-token', ['watch'])],
+    },
+    engine: fake.engine,
+    maxSessions,
+    maxMinutes: 60,
+    now: () => clock,
+    onSessions: (s) => (sessions = s),
+  });
+}
+
+beforeEach(() => build());
+
+async function open(over: Record<string, unknown> = {}) {
+  const res = await request(app).post('/api/sessions').set(AGENT).send({ ref: 'run:1', person: PERSON, rule: RULE, ...over });
+  expect(res.status).toBe(201);
+  return res.body.session.id as number;
+}
+const act = async (id: number, action: string, args: Record<string, unknown> = {}) => request(app).post(`/api/sessions/${id}/act`).set(AGENT).send({ action, arguments: args });
+const person = (id: number, what: string, send: Record<string, unknown> = {}, who = PERSON) => request(app).post(`/api/sessions/${id}/${what}`).set(VIEW).send({ person: who, ...send });
+const view = async (id: number) => (await request(app).get(`/api/sessions/${id}/view`).query({ person: PERSON }).set(VIEW).expect(200)).body.session;
+
+describe('a browser session', () => {
+  it('opens only where the rule allows, a redirect included', async () => {
+    const id = await open();
+    expect((await act(id, 'open', { url: 'https://evil.example/' })).status).toBe(403);
+    expect((await act(id, 'open', { url: 'http://localhost:4001/' })).status).toBe(403);
+    expect((await act(id, 'open', { url: 'file:///etc/passwd' })).status).toBe(403);
+    const ok = await act(id, 'open', { url: 'https://shop.example/' });
+    expect(ok.body.result).toMatchObject({ status: 'done' });
+    expect(ok.body.result.text).toMatch(/Page: https:\/\/shop.example\/\n\nShop/);
+    // A link that leads off the rule is refused by the browser, not the model.
+    await act(id, 'click', { ref: 'e6' });
+    expect(fake.log).toContain('blocked https://evil.example/');
+    expect((await view(id)).events.filter((e: { type: string }) => e.type === 'refused')).toHaveLength(4);
+  });
+
+  it('with company data, opens only the listed websites', async () => {
+    const id = await open({ company_data: true, rule: { ...RULE, allowed_sites: ['shop.example'] } });
+    expect((await act(id, 'open', { url: 'https://other.example/' })).status).toBe(403);
+    expect((await act(id, 'open', { url: 'https://shop.example/' })).body.result.status).toBe('done');
+  });
+
+  it('is one per run, and only as many browsers as configured', async () => {
+    build(1);
+    const id = await open();
+    expect(await open()).toBe(id);
+    expect((await request(app).post('/api/sessions').set(AGENT).send({ ref: 'run:2', person: PERSON, rule: RULE })).status).toBe(429);
+    await request(app).delete(`/api/sessions/${id}`).set(AGENT).expect(200);
+    expect(fake.log).toContain('closed');
+    expect(await open({ ref: 'run:2' })).not.toBe(id);
+  });
+
+  it('never lets the agent type a password, and stops it at a sign-in page', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const login = await act(id, 'click', { ref: 'e5' });
+    expect(login.body.result).toMatchObject({ status: 'waiting', reason: 'login' });
+    expect((await view(id)).state).toBe('needs_person');
+    // Still waiting: no other action while the person is needed.
+    expect((await act(id, 'read')).body.result.status).toBe('waiting');
+    expect(fake.log.some((l) => l.startsWith('type'))).toBe(false);
+  });
+
+  it('refuses a password field even before any sign-in was detected', async () => {
+    const shop = WEB['https://shop.example/']!;
+    build(2, { ...WEB, 'https://shop.example/': { ...shop, elements: { ...shop.elements, e7: { label: 'PIN', secret: 'one_time_code' } } } });
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const res = await act(id, 'type', { ref: 'e7', text: '123456' });
+    expect(res.status).toBe(403);
+    // What the browser cannot do goes back to the agent as a reason, not a crash.
+    const missing = await act(id, 'click', { ref: 'e99' });
+    expect(missing.status).toBe(422);
+    expect(missing.body.error).toMatch(/no element e99/);
+  });
+
+  it('lets only the run’s person take over to sign in, only on the login list, and goes on after giving back', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const wait = (await act(id, 'click', { ref: 'e5' })).body.result.wait as number;
+
+    // Someone else — a colleague, the admin — sees nothing.
+    expect((await person(id, 'takeover', {}, 'max@acme.test')).status).toBe(404);
+    expect((await request(app).get(`/api/sessions/${id}/frame`).query({ person: 'max@acme.test' }).set(VIEW)).status).toBe(404);
+    // The agent's token cannot watch, the watcher's cannot act.
+    expect((await request(app).get(`/api/sessions/${id}/view`).query({ person: PERSON }).set(AGENT)).status).toBe(403);
+    expect((await request(app).post(`/api/sessions/${id}/act`).set(VIEW).send({ action: 'read' })).status).toBe(403);
+
+    expect((await view(id)).waiting).toMatchObject({ reason: 'login', host: 'login.shop.example', login_allowed: true });
+    expect((await person(id, 'input', { event: { type: 'key', key: 'Enter' } })).status).toBe(409);
+    expect((await person(id, 'takeover')).body.session.state).toBe('taken_over');
+    expect((await person(id, 'input', { event: { type: 'text', text: 'geheim' } })).status).toBe(204);
+    await person(id, 'input', { event: { type: 'key', key: 'Enter' } });
+
+    const polled = request(app).get(`/api/sessions/${id}/waits/${wait}`).query({ timeout_ms: 2000 }).set(AGENT);
+    const back = await person(id, 'give-back');
+    expect(back.body.session.state).toBe('working');
+    const outcome = (await polled).body.result;
+    expect(outcome).toMatchObject({ status: 'done' });
+    expect(outcome.text).toMatch(/Page: https:\/\/shop.example\/q/);
+
+    // What the person typed went to the browser and nowhere else.
+    const events = JSON.stringify((await view(id)).events);
+    expect(events).not.toMatch(/geheim/);
+    expect((await view(id)).events.map((e: { type: string }) => e.type)).toEqual(expect.arrayContaining(['needs_person', 'taken_over', 'given_back']));
+  });
+
+  it('refuses a sign-in on a website off the login list, unless the approval lets the person confirm it', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://fake-login.example/' });
+    expect((await view(id)).waiting).toMatchObject({ reason: 'login', login_allowed: false });
+    const no = await person(id, 'takeover', { confirm_site: true });
+    expect(no.status).toBe(409);
+    expect(no.body.error).toMatch(/not on the list of sign-in websites/);
+
+    build();
+    const id2 = await open({ rule: { ...RULE, self_confirm_logins: true } });
+    await act(id2, 'open', { url: 'https://fake-login.example/' });
+    expect((await person(id2, 'takeover')).status).toBe(409);
+    expect((await person(id2, 'takeover', { confirm_site: true })).status).toBe(200);
+    expect((await view(id2)).events.find((e: { type: string }) => e.type === 'login_site_confirmed')).toMatchObject({ detail: { host: 'fake-login.example' }, actor: PERSON });
+  });
+
+  it('asks before sending, paying or downloading, and carries a yes out once', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const pay = (await act(id, 'click', { ref: 'e3' })).body.result;
+    expect(pay).toMatchObject({ status: 'waiting', reason: 'confirm' });
+    expect(fake.log).not.toContain('click e3');
+    expect((await view(id)).state).toBe('confirm');
+    // Taking over cannot side-step the question.
+    expect((await person(id, 'takeover')).status).toBe(409);
+
+    expect((await person(id, 'confirm', { approve: true })).status).toBe(200);
+    expect((await person(id, 'confirm', { approve: true })).status).toBe(409);
+    expect(fake.log.filter((l) => l === 'click e3')).toHaveLength(1);
+    const done = (await request(app).get(`/api/sessions/${id}/waits/${pay.wait}`).set(AGENT)).body.result;
+    expect(done.text).toMatch(/Thank you/);
+
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const send = (await act(id, 'type', { ref: 'e2', text: 'Schrauben', submit: true })).body.result;
+    expect(send.reason).toBe('confirm');
+    await person(id, 'confirm', { approve: false });
+    expect((await request(app).get(`/api/sessions/${id}/waits/${send.wait}`).set(AGENT)).body.result).toMatchObject({ status: 'declined' });
+    expect(fake.log.some((l) => l.startsWith('type e2'))).toBe(false);
+    expect((await act(id, 'click', { ref: 'e4' })).body.result.reason).toBe('confirm');
+  });
+
+  it('pauses for its person, and the agent waits without changing what the person did', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    expect((await person(id, 'pause')).body.session.state).toBe('paused');
+    const wait = (await act(id, 'read')).body.result;
+    expect(wait.status).toBe('waiting');
+    expect((await view(id)).state).toBe('paused');
+    await person(id, 'resume');
+    expect((await request(app).get(`/api/sessions/${id}/waits/${wait.wait}`).set(AGENT)).body.result.status).toBe('done');
+  });
+
+  it('ends when its person stops it or its time is up, and a waiting agent learns so', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const wait = (await act(id, 'click', { ref: 'e3' })).body.result.wait;
+    await person(id, 'stop');
+    expect((await request(app).get(`/api/sessions/${id}/waits/${wait}`).set(AGENT)).body.result).toMatchObject({ status: 'declined' });
+    expect((await act(id, 'read')).status).toBe(409);
+
+    const id2 = await open({ ref: 'run:2' });
+    clock += 61 * 60_000;
+    expect(await sessions.sweep()).toBe(1);
+    expect((await view(id2)).state).toBe('closed');
+  });
+
+  it('closes what a restart left open, and says so', async () => {
+    const db = openDb(':memory:');
+    const opts = { db, auth: { username: 'a', password: 'p', secret: 's', ttlHours: 1, secureCookie: false, callers: [serviceCaller('ps-05-connectors', 'gateway-token', ['sessions'])] }, engine: fakeEngine(WEB).engine };
+    const first = createApp(opts);
+    const id = (await request(first).post('/api/sessions').set(AGENT).send({ ref: 'run:1', person: PERSON, rule: RULE })).body.session.id;
+    const second = createApp(opts);
+    const after = (await request(second).get(`/api/sessions/${id}`).set(AGENT)).body.session;
+    expect(after.state).toBe('closed');
+    expect(after.events.at(-1)).toMatchObject({ type: 'closed', detail: { reason: 'the browser service restarted' } });
+  });
+
+  it('refuses a rule it cannot read', async () => {
+    const res = await request(app).post('/api/sessions').set(AGENT).send({ ref: 'run:1', person: PERSON, rule: { ...RULE, rule: 'anywhere' } });
+    expect(res.status).toBe(422);
+    expect(res.body.details[0].field).toMatch(/^rule\./);
+  });
+});
