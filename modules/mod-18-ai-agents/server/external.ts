@@ -32,8 +32,10 @@ export const BROWSER_WAIT_MS = 30 * 60_000;
 export interface ExternalOptions {
   /** Tell the person their browser waits for them (PS-03); the screen is `/screens/<session>`. */
   onBrowserWait?: (run: RunContext, wait: { session: number; wait: number; reason: string; text: string }) => void;
-  /** How long a run waits for its person; tests shorten it. */
+  /** How long a run waits for its person, or for a free browser; tests shorten it. */
   browserWaitMs?: number;
+  /** How often a run asks again while every browser is busy; tests shorten it. */
+  browserBusyRetryMs?: number;
   now?: () => number;
 }
 
@@ -43,6 +45,13 @@ export interface External {
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
   execute(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
   finish(run: RunContext): Promise<void>;
+}
+
+/** PS-05 says every browser is busy (429 marked `browser: busy`) — not the daily limit, which also is 429. */
+function browsersBusy(err: unknown): boolean {
+  if (!(err instanceof ServiceError) || err.status !== 429) return false;
+  const details = (err.body as { details?: { field: string; message: string }[] } | undefined)?.details ?? [];
+  return details.some((d) => d.field === 'browser' && d.message === 'busy');
 }
 
 function describe(err: unknown): string {
@@ -68,6 +77,7 @@ export const agentRef = (agentId: number) => `mod-18:agent-${agentId}`;
 export function createExternal(api: GatewayApi, options: ExternalOptions = {}): External {
   const now = options.now ?? Date.now;
   const waitMs = options.browserWaitMs ?? BROWSER_WAIT_MS;
+  const busyRetryMs = options.browserBusyRetryMs ?? 10_000;
   // The browser connectors a run used: closed when it ends.
   const browsers = new Map<number, Set<number>>();
 
@@ -154,15 +164,41 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
     async call(run, name, args) {
       const action = settled.get(run.runId)?.get(name);
       if (!action) throw new Error(`The action ${name} is not available in this run`);
-      const result: GatewayCallResult = await api.callAction({
-        connector_id: action.connector_id,
-        action: action.name,
-        arguments: args,
-        person: run.person,
-        run_id: runRef(run),
-        company_data: run.companyData,
-        ...(run.agentId !== undefined ? { agent: agentRef(run.agentId) } : {}),
-      });
+      const ask = () =>
+        api.callAction({
+          connector_id: action.connector_id,
+          action: action.name,
+          arguments: args,
+          person: run.person,
+          run_id: runRef(run),
+          company_data: run.companyData,
+          ...(run.agentId !== undefined ? { agent: agentRef(run.agentId) } : {}),
+        });
+      let result: GatewayCallResult;
+      if (action.kind !== 'browser') result = await ask();
+      else {
+        // Every browser busy: the run waits its turn rather than telling the
+        // model "no browser" — which invites it to improvise a way round.
+        const until = now() + waitMs;
+        for (;;) {
+          try {
+            result = await ask();
+            break;
+          } catch (err) {
+            if (!browsersBusy(err)) throw err;
+            if (run.cancelled?.()) return { output: JSON.stringify({ status: 'declined', note: 'The run was cancelled' }) };
+            if (now() >= until) {
+              return {
+                output: JSON.stringify({
+                  status: 'declined',
+                  note: `No browser became free within ${Math.round(waitMs / 60_000)} minutes. Stop here: do not try to reach the website another way; say in the report that the browser was busy.`,
+                }),
+              };
+            }
+            await new Promise((r) => setTimeout(r, busyRetryMs));
+          }
+        }
+      }
       if (action.kind === 'browser') {
         browsers.set(run.runId, (browsers.get(run.runId) ?? new Set()).add(action.connector_id));
         const first = result.result as BrowserActResult;

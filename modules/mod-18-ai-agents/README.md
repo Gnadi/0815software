@@ -144,7 +144,7 @@ phase 2).
    person sees the screen, takes over, answers, pauses or stops it; anyone
    else, the admin included, gets 404. What they type goes to the browser
    and is audited nowhere; the run gets the page as it is after they give it
-   back, and its browser closes when the run ends. Giving back with
+   back, and its browser closes when the run ends. When every browser is busy the run waits its turn (up to 30 minutes) instead of telling the model there is none; after that the agent is told to stop and say so, not to find another way. *(browser-wait: "every browser busy")* Giving back with
    "merken" keeps the sign-in for this agent's later runs (cookies only,
    encrypted in PS-05, 30 days at most); the person sees and deletes them
    under "Meine KI-Apps". *(browser: "waits for its person to sign in…")*

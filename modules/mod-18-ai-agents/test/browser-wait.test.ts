@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { GatewayAction } from '@0815software/platform-clients';
+import { ServiceError, type GatewayAction } from '@0815software/platform-clients';
 import { createExternal, type GatewayApi } from '../server/external.js';
 
 /**
@@ -46,5 +46,47 @@ describe('waiting on the person', () => {
     const host = createExternal(api(10));
     await host.tools(RUN, ['browser.open']);
     await expect(host.call(RUN, 'browser.open', { url: 'https://x.example/' })).rejects.toThrow(/socket hang up/);
+  });
+});
+
+describe('every browser busy', () => {
+  const BUSY = () => new ServiceError(429, 'All 2 browsers are busy — try again shortly', { error: 'All 2 browsers are busy', details: [{ field: 'browser', message: 'busy' }] });
+  const DAILY = () => new ServiceError(429, 'The daily call limit of this connector is reached', { error: 'The daily call limit of this connector is reached' });
+
+  function gateway(errors: (() => Error)[]): GatewayApi & { calls: number } {
+    const out = {
+      calls: 0,
+      async gatewayCatalogue() {
+        return { actions: [ACTION] };
+      },
+      async callAction() {
+        const next = errors[out.calls++];
+        if (next) throw next();
+        return { result: { status: 'done', text: 'Page' }, text: '', bytes: 0, version: 1, cost_microcents: 0 };
+      },
+    };
+    return out as unknown as GatewayApi & { calls: number };
+  }
+
+  it('waits its turn, then goes on', async () => {
+    const g = gateway([BUSY, BUSY]);
+    const host = createExternal(g, { browserBusyRetryMs: 1 });
+    await host.tools(RUN, ['browser.open']);
+    expect(await host.call(RUN, 'browser.open', { url: 'https://x.example/' })).toEqual({ output: 'Page' });
+    expect(g.calls).toBe(3);
+  });
+
+  it('tells the agent to stop, not to improvise, when none becomes free', async () => {
+    let clock = 0;
+    const host = createExternal(gateway(Array(1000).fill(BUSY)), { browserBusyRetryMs: 1, browserWaitMs: 60_000, now: () => (clock += 10_000) });
+    await host.tools(RUN, ['browser.open']);
+    const { output } = await host.call(RUN, 'browser.open', { url: 'https://x.example/' });
+    expect(JSON.parse(output)).toMatchObject({ status: 'declined', note: expect.stringMatching(/do not try to reach the website another way/) });
+  });
+
+  it('does not wait out the daily limit, which is also a 429', async () => {
+    const host = createExternal(gateway([DAILY]), { browserBusyRetryMs: 1 });
+    await host.tools(RUN, ['browser.open']);
+    await expect(host.call(RUN, 'browser.open', { url: 'https://x.example/' })).rejects.toThrow(/daily call limit/);
   });
 });

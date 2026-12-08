@@ -215,7 +215,10 @@ async function ps13<T>(seam: BrowserSeam, method: string, path: string, body?: u
   const answer = (await res.json().catch(() => ({}))) as { error?: string; details?: unknown };
   // 403 (the rule), 409 (state), 422 (what the browser could not do) and 429
   // (all browsers busy) carry a reason the model can act on.
-  if (!res.ok) fail([403, 404, 409, 422, 429].includes(res.status) ? res.status : 502, answer.error ?? `The browser service answered ${res.status}`);
+  // "All browsers busy" is marked as such: the caller waits for a free one,
+  // where the daily call limit (also 429) means stop.
+  if (res.status === 429) fail(429, answer.error ?? 'All browsers are busy', [{ field: 'browser', message: 'busy' }]);
+  if (!res.ok) fail([403, 404, 409, 422].includes(res.status) ? res.status : 502, answer.error ?? `The browser service answered ${res.status}`);
   return answer as T;
 }
 

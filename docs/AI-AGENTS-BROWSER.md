@@ -11,9 +11,10 @@ mit Login-Liste; in MOD-18 wartet der Lauf auf seine Person (sofortige
 Benachrichtigung), der Bildschirm „Browser“ mit Übernehmen, Ja/Nein,
 Pausieren, Stoppen; gemerkte Anmeldungen (Cookies, verschlüsselt in PS-05,
 höchstens 30 Tage, „Meine KI-Apps → Gespeicherte Anmeldungen“);
-Bereitstellung mit eigenen Ressourcengrenzen. **Offen:** Test gegen echte
-Portale; eine Schlange bei vollen Browsern (heute antwortet PS-13 „alle
-belegt“ und der Agent erfährt es); nach 30 Minuten ohne Antwort geht der
+Bereitstellung mit eigenen Ressourcengrenzen. Sind alle Browser belegt,
+wartet der Lauf auf einen freien (höchstens 30 Minuten) und sagt danach im
+Bericht, dass keiner frei wurde — der Agent sucht keinen Umweg. **Offen:** Test gegen echte
+Portale; nach 30 Minuten ohne Antwort geht der
 Lauf ohne weiter, statt zu pausieren; `browser_screenshot` für Bildmodelle
 und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
 sind gesperrt); gemerkte Anmeldungen beim Austritt automatisch löschen (die

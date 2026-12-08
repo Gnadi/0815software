@@ -30,6 +30,7 @@ let db: Database.Database;
 let app: Express;
 let ps13: { method: string; path: string; body: unknown; token: string | null }[];
 let next: Record<string, unknown>;
+let busy = false;
 let remembered: { host: string; state: string; expires_at: string }[];
 
 const fakePs13: typeof fetch = async (input, init) => {
@@ -37,12 +38,14 @@ const fakePs13: typeof fetch = async (input, init) => {
   const body = init?.body ? JSON.parse(String(init.body)) : undefined;
   ps13.push({ method: init?.method ?? 'GET', path: url.pathname + url.search, body, token: new Headers(init?.headers).get('x-service-token') });
   const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { 'Content-Type': 'application/json' } });
+  if (url.pathname === '/api/sessions' && init?.method === 'POST' && busy) return json(429, { error: 'All 2 browsers are busy — try again shortly' });
   if (url.pathname === '/api/sessions' && init?.method === 'POST') return json(201, { session: { id: 7 } });
   if (url.pathname === '/api/sessions/7/act') return json(200, { result: next });
   if (url.pathname.startsWith('/api/sessions/7/waits/')) return json(200, { result: { status: 'done', text: 'Signed in. Page: https://portal.example.at/' } });
   if (url.pathname === '/api/sessions/7/sign-ins/take') {
     const out = remembered;
     remembered = [];
+  busy = false;
     return json(200, { sign_ins: out });
   }
   if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
@@ -216,5 +219,15 @@ describe('remembered sign-ins (§ 4b)', () => {
   it('refuses an agent that is not a plain reference', async () => {
     const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
     expect((await act(id, 'open', { url: 'https://portal.example.at/' }, { agent: 'Robert; DROP' })).status).toBe(422);
+  });
+});
+
+describe('every browser busy', () => {
+  it('says so in a way the caller can tell from the daily limit', async () => {
+    const { id } = await browserConnector({ login_sites: ['portal.example.at'] });
+    busy = true;
+    const res = await act(id, 'open', { url: 'https://portal.example.at/' });
+    expect(res.status).toBe(429);
+    expect(res.body.details).toEqual([{ field: 'browser', message: 'busy' }]);
   });
 });
