@@ -167,7 +167,7 @@ ends. **Remembered sign-ins**: when the person gives the browser back with
 "remember", this service collects the website's cookies from PS-13 once and
 keeps them AES-256-GCM encrypted in `gateway_browser_sign_ins`, bound to
 person + agent (`agent`, the caller's name for it) + website, for at most 30
-days; the next session of that agent for that person starts with them.
+days; the next session of that agent for that person starts with them. Every click and page is a call, so a browser connector's daily limit starts at 5 000 (others: 500); the admin sets it per connector.
 
 | Route | |
 | --- | --- |

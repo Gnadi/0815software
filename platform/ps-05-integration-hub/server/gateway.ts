@@ -191,6 +191,13 @@ export interface Definition {
 }
 
 const DEFAULT_DAILY_LIMIT = 500;
+/**
+ * A browser counts every click and every page as a call — one run easily
+ * makes 30 to 50 — so its connector starts far higher. The admin sets
+ * either one per connector (`daily_limit`).
+ */
+const DEFAULT_BROWSER_DAILY_LIMIT = 5_000;
+const defaultDailyLimit = (row: { kind: string }) => (row.kind === 'browser' ? DEFAULT_BROWSER_DAILY_LIMIT : DEFAULT_DAILY_LIMIT);
 const STATE_TTL_MS = 10 * 60 * 1000;
 const MAX_RESULT = 100_000;
 const NAME_RE = /^[a-z][a-z0-9_]{0,59}$/;
@@ -281,7 +288,7 @@ export function mapConnector(db: Database.Database, row: ConnectorRow, now: numb
     status: row.status,
     reason: row.reason,
     requested_by: row.requested_by,
-    settings: { ...settings, auth_mode: settings.auth_mode ?? defaultAuthMode(row), daily_limit: settings.daily_limit ?? DEFAULT_DAILY_LIMIT },
+    settings: { ...settings, auth_mode: settings.auth_mode ?? defaultAuthMode(row), daily_limit: settings.daily_limit ?? defaultDailyLimit(row) },
     has_secret: row.secret_encrypted !== null,
     discovered: row.discovered ? (JSON.parse(row.discovered) as OfferedAction[]) : null,
     discovered_at: row.discovered_at,
@@ -971,7 +978,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       // Writes go through proposals their person accepts — never straight from a run.
       if (action!.access === 'write' && (input.approved_by ?? '').toLowerCase() !== person) fail(409, 'A writing action runs only once its person approved it');
       const settings = settingsOf(row);
-      if (callsToday(db, row.id, now()) >= (settings.daily_limit ?? DEFAULT_DAILY_LIMIT)) fail(429, 'The daily call limit of this connector is reached');
+      if (callsToday(db, row.id, now()) >= (settings.daily_limit ?? defaultDailyLimit(row))) fail(429, 'The daily call limit of this connector is reached');
     }
     const problem = checkArguments(action!.input_schema, input.arguments);
     if (problem) fail(422, 'Validation failed', [{ field: 'arguments', message: problem }]);

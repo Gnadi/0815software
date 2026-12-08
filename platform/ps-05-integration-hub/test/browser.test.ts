@@ -45,7 +45,6 @@ const fakePs13: typeof fetch = async (input, init) => {
   if (url.pathname === '/api/sessions/7/sign-ins/take') {
     const out = remembered;
     remembered = [];
-  busy = false;
     return json(200, { sign_ins: out });
   }
   if (url.pathname === '/api/sessions/7' && init?.method === 'DELETE') return json(200, { ok: true });
@@ -61,6 +60,7 @@ beforeEach(() => {
   db = openDb(':memory:');
   ps13 = [];
   remembered = [];
+  busy = false;
   next = { status: 'done', text: 'Page: https://portal.example.at/\n\nStart [ref=e1]' };
   app = build();
 });
@@ -229,5 +229,19 @@ describe('every browser busy', () => {
     const res = await act(id, 'open', { url: 'https://portal.example.at/' });
     expect(res.status).toBe(429);
     expect(res.body.details).toEqual([{ field: 'browser', message: 'busy' }]);
+  });
+});
+
+describe('the daily limit of a browser connector', () => {
+  it('starts high — every click is a call — and the admin sets it', async () => {
+    const { id, approved } = await browserConnector({ login_sites: ['portal.example.at'] });
+    expect(approved.body.connector.settings.daily_limit).toBe(5000);
+    await request(app).put(`/api/gateway/connectors/${id}/settings`).set(machine).send({ actor: 'boss@firma.at', daily_limit: 1 }).expect(200);
+    const first = await act(id, 'read', {});
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const over = await act(id, 'read', {});
+    expect(over.status).toBe(429);
+    // The daily limit is not "browsers busy": the caller must not wait it out.
+    expect(over.body.details ?? []).toEqual([]);
   });
 });
