@@ -442,7 +442,8 @@ Freigabe von PS-13.
   Phishing-Schutz und gemerkten Anmeldungen rund 1–1,5 Wochen davon; Tests
   gegen lokale Testseiten mit Anmeldeformular, Captcha-Attrappe, falscher
   Anmeldeseite und eingebauten Injection-Versuchen).
-- Betrieb: ein zusätzlicher Container mit 2–4 GB RAM; jedes Modell mit
+- Betrieb: ein zusätzlicher Container, 0,5 GB + 0,4 GB je gleichzeitigem
+  Browser, mindestens 2 GB (`provision.mjs --browsers`, [SERVER-SIZING](./SERVER-SIZING.md)); jedes Modell mit
   Werkzeugen genügt, Bildmodelle sind optional.
 
 ## 6. Entscheidungen

@@ -114,6 +114,10 @@ Optional:
                         When the named module publishes a report_* view
                         contract, the consumer is restricted to those views
                         automatically (SOURCE_VIEWS_ONLY=true).
+  --browsers <n>        Browsers PS-13 may run at once (1–20, default 2). Sets
+                        BROWSER_MAX_SESSIONS and sizes PS-13's memory ceiling
+                        to match: 0.5 GB plus 0.4 GB per browser, at least 2 GB
+                        (docs/SERVER-SIZING.md).
   --all-services        Include every Platform Service, not just the ones the
                         selection references.
   --force               Overwrite a non-empty --out.
@@ -123,7 +127,21 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers']);
+
+/** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
+const DEFAULT_BROWSERS = 2;
+
+/**
+ * PS-13's memory ceiling in MB for n browsers at once. Measured (SERVER-SIZING
+ * § 2): the first Chromium with its Playwright MCP ~400 MB, each further one
+ * ~225 MB on a plain page; portals with heavy scripts weigh more, so 400 MB
+ * each plus 512 MB for the service. Too low a ceiling does not make a run wait
+ * for a free browser: the kernel kills Chromium mid-run. 2 GB stays the floor.
+ */
+export function browserMemoryMb(browsers) {
+  return Math.max(2048, 512 + 400 * browsers);
+}
 
 /** Parse argv into options. Throws a usage error on anything unrecognised. */
 export function parseArgs(argv) {
@@ -163,6 +181,11 @@ export function parseArgs(argv) {
     .filter(Boolean);
   if (moduleIds.length === 0) fail('--modules is empty');
 
+  const browsers = raw['--browsers'] === undefined ? DEFAULT_BROWSERS : Number(raw['--browsers']);
+  if (!Number.isInteger(browsers) || browsers < 1 || browsers > 20) {
+    fail(`--browsers "${raw['--browsers']}" must be a whole number from 1 to 20`);
+  }
+
   return {
     help: false,
     customer,
@@ -172,6 +195,7 @@ export function parseArgs(argv) {
     out: raw['--out'],
     acmeEmail: raw['--acme-email'],
     sourceDb: raw['--source-db'],
+    browsers,
     allServices: raw['--all-services'] === true,
     force: raw['--force'] === true,
   };
@@ -433,7 +457,10 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // Modules' activity as events for PS-02 (PS-07 server/forward.ts).
       env.WORKFLOW_URL = internalUrlOf(serviceById.get('ps-02-workflow-engine'));
     }
-    if (service.id === 'ps-13-browser') env.CHROMIUM_PATH = '/usr/bin/chromium-browser';
+    if (service.id === 'ps-13-browser') {
+      env.CHROMIUM_PATH = '/usr/bin/chromium-browser';
+      env.BROWSER_MAX_SESSIONS = String(options.browsers ?? DEFAULT_BROWSERS);
+    }
     if (service.id === 'ps-05-integration-hub' && serviceById.has('ps-13-browser')) {
       // The browser connector opens its sessions there (PS-05 server/browser.ts).
       env.BROWSER_URL = internalUrlOf(serviceById.get('ps-13-browser'));
@@ -548,7 +575,7 @@ export function renderCompose(plan, buildContext) {
       // Chromium runs as root without its own sandbox there, so the container
       // is the fence: no capabilities, no privilege gained by any child.
       ...(service.id === 'ps-13-browser'
-        ? { mem_limit: '2g', cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
+        ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
         : {}),
     };
   }
@@ -803,7 +830,7 @@ const ALERT_RULES = [
     severity: 'warning',
     summary: 'PS-13 has had every browser busy for half an hour',
     description:
-      'Agent runs that want a browser are being refused (429) until one closes. Either runs are waiting long on their people, or BROWSER_MAX_SESSIONS is too low for this stack — raise it only if the host has the memory (about 300 MB per browser).',
+      'Agent runs that want a browser are being refused (429) until one closes. Either runs are waiting long on their people, or BROWSER_MAX_SESSIONS is too low for this stack — re-provision with a higher --browsers only if the host has the memory (about 400 MB per browser, docs/SERVER-SIZING.md).',
   },
   {
     service: 'ps-05-integration-hub',

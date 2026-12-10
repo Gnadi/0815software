@@ -93,6 +93,10 @@ What it decides for you:
   PS-07, PS-08, PS-10 and PS-11 — seven, not twelve. Services nobody references
   are not started. `--all-services` overrides this when you want the full
   platform available for later.
+- **The browser's memory.** With PS-13 in the stack, `--browsers <n>` (1–20,
+  default 2) sets how many browsers run at once and gives the container
+  0.5 GB + 0.4 GB per browser, at least 2 GB. Size the host to match:
+  [`SERVER-SIZING.md`](./SERVER-SIZING.md).
 - **Fresh secrets.** Every one generated with `randomBytes(32).toString('hex')`:
   per-service `SESSION_SECRET`, `ADMIN_PASSWORD`, `WEBHOOK_SECRET`,
   `SIGNING_SECRET`, PS-04's `AI_ENCRYPTION_KEY`, PS-05's `INTEGRATION_ENCRYPTION_KEY`, PS-12's

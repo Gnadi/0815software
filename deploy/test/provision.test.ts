@@ -24,6 +24,7 @@ import {
   renderEnv,
   renderManifest,
   writeStack,
+  browserMemoryMb,
 } from '../provision.mjs';
 import { services as registryServices } from '../../modules/registry.mjs';
 
@@ -745,9 +746,20 @@ describe('the visible browser (PS-13)', () => {
     expect(svc('ps-13-browser').env.SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:watch');
     expect(plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents').env.BROWSER_URL).toBe('http://ps13:4013');
     const compose = renderCompose(plan, '..');
-    expect(compose).toMatch(/mem_limit: "2g"/);
+    expect(svc('ps-13-browser').env.BROWSER_MAX_SESSIONS).toBe('2');
+    expect(compose).toMatch(/mem_limit: "2048m"/);
     expect(compose).toMatch(/shm_size: "1gb"/);
     expect(compose).toMatch(/cap_drop:\n\s+- "ALL"/);
+  });
+
+  it('grows the memory ceiling with the browsers it may run, so Chromium is not killed mid-run', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services', '--browsers', '10'));
+    expect(plan.services.find((s: any) => s.service.id === 'ps-13-browser')!.env.BROWSER_MAX_SESSIONS).toBe('10');
+    expect(renderCompose(plan, '..')).toMatch(/mem_limit: "4512m"/);
+    expect(browserMemoryMb(1)).toBe(2048);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--browsers', '0')).toThrow(/1 to 20/);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--browsers', '21')).toThrow(/1 to 20/);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--browsers', '2.5')).toThrow(/1 to 20/);
   });
 
   it('gives PS-05 no browser in a stack without PS-13', () => {

@@ -124,6 +124,7 @@ the EN 16931 and XRechnung schematrons (`npm run einvoice:validate`).
 | Customer master data | `docs/CUSTOMER-MASTER-DATA.md`, PS-11 |
 | Reporting views (`report_*`) | `docs/REPORTING-CONTRACT.md` |
 | Deploying a customer stack | `docs/PROVISIONING.md`, `deploy/` |
+| Server size for a customer, vs. other SME products | `docs/SERVER-SIZING.md` |
 | Backups, off-host targets, restore | `docs/BACKUP-RESTORE.md`, `deploy/backup.mjs` |
 | What personal data lives where | `docs/PII-MAP.md` |
 | Mobile use, two-factor sign-in, push & badge | `docs/MOBILE-PLAN.md`, `docs/NOTIFICATIONS-PLAN.md`, PS-01 README |
