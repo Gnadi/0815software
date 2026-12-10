@@ -59,6 +59,49 @@ link it prints. On a server without a desktop, forward the port —
 `ssh -L 8815:127.0.0.1:8815 <server>` — and open the link on your machine.
 `--port <n>` and `--no-open` change the defaults.
 
+### Without Node: the assistant as an image
+
+A Windows or macOS machine with Docker Desktop, or a bare Linux host, needs
+neither Node nor a checkout. A release (`v*` tag, [`images.yml`](../.github/workflows/images.yml))
+also builds `ghcr.io/gnadi/0815software-setup:<version>`
+([`setup.Dockerfile`](./setup.Dockerfile)). The images are private, so sign in
+first with a GitHub token that may read packages:
+
+```sh
+docker login ghcr.io
+
+# Linux / macOS — --user so the files it writes belong to you, not root
+docker run --rm -it -p 127.0.0.1:8815:8815 -v "$PWD/stacks:/stacks" \
+  --user "$(id -u):$(id -g)" -e SETUP_HOST_DIR="$PWD/stacks" \
+  ghcr.io/gnadi/0815software-setup:1.2.0
+```
+
+```powershell
+# Windows PowerShell
+docker run --rm -it -p 127.0.0.1:8815:8815 -v "${PWD}\stacks:/stacks" `
+  -e SETUP_HOST_DIR="${PWD}\stacks" ghcr.io/gnadi/0815software-setup:1.2.0
+```
+
+Open the link it prints. In the container the assistant differs in what it
+cannot reach, by design:
+
+- **No Docker socket.** Whoever holds the socket controls the host, so the
+  assistant starts nothing: the last step shows the `docker login`,
+  `docker compose pull` and `up -d` to run in the stack's folder (with the
+  host path from `SETUP_HOST_DIR`, backslashes on Windows), then checks each
+  module's public `/api/health` and says which answer.
+- **Only the mounted folder.** Stacks go below `/stacks`; a folder outside it
+  is refused, because it would vanish with the container.
+- **Release images only.** A stack it writes pulls the images of the
+  assistant's own version (there are no sources to build from), so the
+  version field is preset and required.
+- **No trial run, no backup test.** Both need the module packages; the backup
+  page writes `backup.env`, and the backup itself still runs on the host
+  (`backup.sh` and its cron line, [Backups](#backups)).
+
+The `Host` check accepts any loopback port (the published one may differ from
+8815) and still refuses a LAN address or a domain.
+
 ## Provisioning a customer stack
 
 ```sh

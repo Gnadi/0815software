@@ -36,7 +36,7 @@ describe('image names', () => {
 describe('the build matrix', () => {
   it('builds exactly one image per service and module in the registry, with a Dockerfile that exists', () => {
     const matrix = buildMatrix();
-    expect(matrix.map((m: { id: string }) => m.id).sort()).toEqual([...services.map((s) => s.id), ...modules.map((m) => m.id)].sort());
+    expect(matrix.map((m: { id: string }) => m.id).sort()).toEqual([...services.map((s) => s.id), ...modules.map((m) => m.id), 'setup'].sort());
     for (const entry of matrix) expect(existsSync(join(ROOT, entry.dockerfile))).toBe(true);
   });
 

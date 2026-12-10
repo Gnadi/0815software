@@ -31,11 +31,16 @@ export function imageRef(id, { registry = DEFAULT_IMAGE_REGISTRY, version }) {
   return `${registry}-${id}:${version}`;
 }
 
+/** The setup assistant's image (deploy/setup.Dockerfile): released with the stack it writes. */
+export const SETUP_IMAGE = 'setup';
+
 /** Every image a release consists of, with how to build it. */
 export function buildMatrix() {
   return [
     ...services.map((s) => ({ id: s.id, dockerfile: 'deploy/Dockerfile', arg: `SERVICE=${s.id}` })),
     ...modules.map((m) => ({ id: m.id, dockerfile: 'deploy/module.Dockerfile', arg: `MODULE=${m.id}` })),
+    // Same version as the images it points stacks at: setup 1.2.0 writes stacks on 1.2.0.
+    { id: SETUP_IMAGE, dockerfile: 'deploy/setup.Dockerfile', arg: 'SETUP=1' },
   ];
 }
 

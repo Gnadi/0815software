@@ -86,7 +86,7 @@ jobs:
         run: |
           ref="$(node deploy/images.mjs ref "$ID" "$VERSION")"
           echo "REF=$ref" >> "$GITHUB_ENV"
-          docker build -f "$DOCKERFILE" --build-arg "$BUILD_ARG" \
+          docker build -f "$DOCKERFILE" --build-arg "$BUILD_ARG" --build-arg "VERSION=$VERSION" \
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \

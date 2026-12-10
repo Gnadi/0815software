@@ -19,6 +19,7 @@ const T = {
     'welcome.how2': 'Sie tragen Domain und Firmendaten ein. Alle Passwörter und Schlüssel werden sicher und neu erzeugt.',
     'welcome.how3': 'Der Assistent schreibt den fertigen Stack (Docker Compose, Caddy, .env) in einen Ordner und richtet die Backups ein.',
     'welcome.how4': 'Ein Probelauf prüft alles ohne Docker; danach starten Sie den Stack mit einem Klick oder auf dem Server.',
+    'welcome.how4c': 'Sie starten den Stack mit einem kopierten Befehl; der Assistent prüft danach, ob jedes Modul antwortet.',
     'welcome.system': 'Ihr System',
     'welcome.node': 'Node.js {v}', 'welcome.nodeOld': 'Node.js {v} — bitte auf Version 22 oder neuer aktualisieren',
     'welcome.docker': 'Docker Compose gefunden ({v})', 'welcome.noDocker': 'Docker nicht gefunden — nur zum Starten auf diesem Rechner nötig. Erzeugen, Prüfen und Backups funktionieren auch ohne.',
@@ -108,6 +109,14 @@ const T = {
     'launch.dockerGo': 'Stack starten', 'launch.dockerPs': 'Status anzeigen',
     'launch.noDocker': 'Auf diesem Rechner ist kein Docker. Kopieren Sie den Ordner auf den Server (zusammen mit diesem Repository) und führen Sie dort aus:',
     'launch.urls': 'Die Module des Kunden', 'launch.urlsText': 'Sobald der Stack läuft und DNS stimmt, sind die Module hier erreichbar:',
+    'welcome.container': 'Läuft als Container (Version {v}) — auf diesem Rechner wird nur Docker gebraucht.',
+    'welcome.mounted': 'Stacks landen im eingebundenen Ordner: {v}',
+    'server.imageFixed': 'Der Assistent läuft als Container und hat kein Repository zum Bauen: Der Stack verwendet die fertigen Images. Standard ist seine eigene Version {v}.',
+    'backup.containerNote': 'Im Container kann der Assistent die Ziele nicht testen und den nächtlichen Lauf nicht einrichten. Bis der Backup-Container fertig ist, läuft das Backup auf dem Server über deploy/backup.sh — dafür braucht der Server derzeit noch Node und dieses Repository.',
+    'launch.containerLead': 'Der Assistent hat bewusst keinen Zugriff auf Docker — sonst hätte er die Kontrolle über den ganzen Rechner. Starten Sie den Stack mit diesen Befehlen; den Status prüft der Assistent danach über das Internet, so wie ihn auch ein Browser sieht.',
+    'launch.run': 'Stack starten', 'launch.runText': 'Auf dem Rechner, auf dem der Stack laufen soll, im Terminal (PowerShell unter Windows):',
+    'launch.status': 'Status prüfen', 'launch.statusText': 'Fragt bei jedem Modul /api/health über seine öffentliche Adresse ab — klappt, sobald DNS stimmt, Caddy ein Zertifikat hat und der Container läuft.',
+    'launch.statusGo': 'Jetzt prüfen', 'launch.statusOk': 'antwortet', 'launch.statusBad': 'antwortet nicht ({v})',
     'job.running': 'Läuft …', 'job.ok': 'Erfolgreich abgeschlossen', 'job.failed': 'Fehlgeschlagen (Code {c})', 'job.again': 'Erneut ausführen',
     'nav.needValid': 'Bitte die markierten Felder prüfen.', 'nav.needModules': 'Mindestens ein Modul auswählen.', 'nav.needGenerate': 'Erst den Stack erzeugen.', 'nav.needOverwrite': 'Bestätigen, dass der Ordner überschrieben werden darf.',
     'sum.title': 'Ihr Stack', 'sum.empty': 'Noch nichts ausgewählt.', 'sum.modules': 'Module', 'sum.services': 'Plattformdienste', 'sum.domain': 'Domain', 'sum.memory': 'Arbeitsspeicher (Richtwert)', 'sum.open': 'Offene Firmendaten',
@@ -131,6 +140,7 @@ const T = {
     'welcome.how2': 'You enter the domain and company details. Every password and key is generated fresh and securely.',
     'welcome.how3': 'The assistant writes the finished stack (Docker Compose, Caddy, .env) into a folder and sets up backups.',
     'welcome.how4': 'A trial run checks everything without Docker; then you start the stack with one click or on the server.',
+    'welcome.how4c': 'You start the stack with one copied command; the assistant then checks that every module answers.',
     'welcome.system': 'Your system',
     'welcome.node': 'Node.js {v}', 'welcome.nodeOld': 'Node.js {v} — please update to version 22 or newer',
     'welcome.docker': 'Docker Compose found ({v})', 'welcome.noDocker': 'Docker not found — only needed to start the stack on this machine. Generating, checking and backups work without it.',
@@ -220,6 +230,14 @@ const T = {
     'launch.dockerGo': 'Start the stack', 'launch.dockerPs': 'Show status',
     'launch.noDocker': 'There is no Docker on this machine. Copy the folder to the server (together with this repository) and run there:',
     'launch.urls': 'The customer’s modules', 'launch.urlsText': 'Once the stack runs and DNS is right, the modules are here:',
+    'welcome.container': 'Running as a container (version {v}) — this machine needs nothing but Docker.',
+    'welcome.mounted': 'Stacks go into the mounted folder: {v}',
+    'server.imageFixed': 'The assistant runs as a container and has no repository to build from: the stack uses the release images. The default is its own version {v}.',
+    'backup.containerNote': 'In the container the assistant cannot test the targets or set up the nightly run. Until the backup container is done, backups run on the server through deploy/backup.sh — which for now still needs Node and this repository there.',
+    'launch.containerLead': 'The assistant has no access to Docker on purpose — that would be control of the whole machine. Start the stack with these commands; the assistant then checks its status over the internet, as a browser sees it.',
+    'launch.run': 'Start the stack', 'launch.runText': 'On the machine the stack is to run on, in a terminal (PowerShell on Windows):',
+    'launch.status': 'Check status', 'launch.statusText': 'Asks each module for /api/health at its public address — works once DNS is right, Caddy has a certificate and the container runs.',
+    'launch.statusGo': 'Check now', 'launch.statusOk': 'answers', 'launch.statusBad': 'does not answer ({v})',
     'job.running': 'Running …', 'job.ok': 'Finished successfully', 'job.failed': 'Failed (code {c})', 'job.again': 'Run again',
     'nav.needValid': 'Please check the marked fields.', 'nav.needModules': 'Select at least one module.', 'nav.needGenerate': 'Generate the stack first.', 'nav.needOverwrite': 'Confirm that the folder may be overwritten.',
     'sum.title': 'Your stack', 'sum.empty': 'Nothing selected yet.', 'sum.modules': 'Modules', 'sum.services': 'Platform Services', 'sum.domain': 'Domain', 'sum.memory': 'Memory (guideline)', 'sum.open': 'Missing company details',
@@ -270,6 +288,13 @@ function restore() {
 
 const t = (key, vars = {}) => (T[S.lang][key] ?? T.en[key] ?? key).replace(/\{(\w+)\}/g, (_, k) => (vars[k] ?? ''));
 const tl = (obj) => (obj ? obj[S.lang] || obj.en || '' : '');
+/** A path inside the container as the operator's own machine names it (SETUP_HOST_DIR), so commands can be pasted. */
+const hostPath = (p) => {
+  const env = CAT?.environment;
+  if (!p || !env?.container || !env.hostDir || !p.startsWith(env.defaultsDir)) return p;
+  const sep = env.hostDir.includes('\\') ? '\\' : '/';
+  return env.hostDir.replace(/[\\/]$/, '') + p.slice(env.defaultsDir.length).split('/').join(sep);
+};
 
 // ── DOM helpers ──────────────────────────────────────────────────────────────
 
@@ -519,18 +544,22 @@ function renderWelcome(root) {
     h('p', { class: 'lead' }, t('welcome.lead')),
     h('div', { class: 'btn-row' },
       h('button', { class: 'btn primary', type: 'button', onclick: () => {
-        Object.assign(S, { form: blankForm(), settings: {}, customerTouched: false, overwrite: false, keepSecrets: true, result: null, stackDir: null, passSaved: false });
+        Object.assign(S, { form: { ...blankForm(), imageVersion: env.container ? env.imageVersion : '' }, settings: {}, customerTouched: false, overwrite: false, keepSecrets: true, result: null, stackDir: null, passSaved: false });
         PREVIEW = null;
         go('customer');
       } }, t('welcome.start'), ' →')),
     h('h2', {}, t('welcome.how')),
     h('div', { class: 'cards' },
-      ['how1', 'how2', 'how3', 'how4'].map((k, i) => h('div', { class: 'card' }, h('h3', {}, h('span', { class: 'badge accent' }, String(i + 1))), h('p', { class: 'small' }, t(`welcome.${k}`))))),
+      ['how1', 'how2', 'how3', 'how4'].map((k, i) => h('div', { class: 'card' }, h('h3', {}, h('span', { class: 'badge accent' }, String(i + 1))), h('p', { class: 'small' }, t(`welcome.${k === 'how4' && env.container ? 'how4c' : k}`))))),
     h('h2', {}, t('welcome.system')),
-    h('div', { class: 'checks' },
-      row(env.node.ok ? 'ok' : 'bad', t(env.node.ok ? 'welcome.node' : 'welcome.nodeOld', { v: env.node.version })),
-      row(env.docker ? 'ok' : 'warn', env.docker ? t('welcome.docker', { v: env.docker.replace(/^Docker Compose version\s*/i, '') }) : t('welcome.noDocker')),
-      row('ok', t('welcome.os', { v: osName }))),
+    env.container
+      ? h('div', { class: 'checks' },
+        row('ok', t('welcome.container', { v: env.imageVersion || '—' })),
+        row('ok', t('welcome.mounted', { v: env.hostDir || env.defaultsDir })))
+      : h('div', { class: 'checks' },
+        row(env.node.ok ? 'ok' : 'bad', t(env.node.ok ? 'welcome.node' : 'welcome.nodeOld', { v: env.node.version })),
+        row(env.docker ? 'ok' : 'warn', env.docker ? t('welcome.docker', { v: env.docker.replace(/^Docker Compose version\s*/i, '') }) : t('welcome.noDocker')),
+        row('ok', t('welcome.os', { v: osName }))),
   );
   if (CAT.stacks.length > 0) {
     root.append(
@@ -747,7 +776,9 @@ function renderServer(root) {
   const outInput = textInput('out', S.form.out, (v) => { S.form.out = v.trim(); changed(); }, { placeholder: PREVIEW?.ok ? PREVIEW.plan.out : '' });
   const folderHelp = h('div', { class: 'help' });
   const imageNote = h('div');
-  dynamic.push(() => imageNote.replaceChildren(PREVIEW?.ok && PREVIEW.plan.images ? h('div', { class: 'callout info' }, t('server.imagePrivate')) : ''));
+  dynamic.push(() => imageNote.replaceChildren(
+    CAT.environment.container ? h('div', { class: 'callout info' }, t('server.imageFixed', { v: CAT.environment.imageVersion })) : '',
+    PREVIEW?.ok && PREVIEW.plan.images ? h('div', { class: 'callout info' }, t('server.imagePrivate')) : ''));
   root.append(
     h('h2', {}, t('server.dns')), h('p', { class: 'muted small' }, t('server.dnsHelp')),
     h('div', { class: 'field' }, h('label', { for: 'ip' }, t('server.ip'), h('span', { class: 'optional' }, ' ', t('optional'))),
@@ -778,7 +809,7 @@ function renderServer(root) {
     size.replaceChildren(h('div', { class: 'card' },
       h('h3', {}, t('server.sizeText', { gb: p.memory.recommendGb })),
       h('p', { class: 'small muted' }, t('server.sizeDetail', { p: p.memory.processes, mb: p.memory.mb }))));
-    folderHelp.textContent = t('server.folderHelp', { d: p.out });
+    folderHelp.textContent = t('server.folderHelp', { d: hostPath(p.out) });
     outInput.placeholder = p.out;
     const key = `${p.folder}|${p.hasEnv}|${S.overwrite}|${S.keepSecrets}|${S.lang}`;
     if (key === folderKey) return;
@@ -817,7 +848,7 @@ function renderGenerate(root) {
       row(t('generate.domain'), p.domain),
       row(t('generate.modules'), h('div', { class: 'chips' }, p.modules.map((m) => h('span', { class: 'badge accent', title: m.url }, m.n)))),
       row(t('generate.services'), h('div', { class: 'chips' }, p.services.map((s) => h('span', { class: 'badge', title: s.label }, s.n)))),
-      row(t('generate.folder'), h('span', { class: 'mono small' }, p.out)),
+      row(t('generate.folder'), h('span', { class: 'mono small' }, hostPath(p.out))),
       row(t('generate.open'), open.length > 0 ? h('span', { class: 'badge warn' }, open.map((s) => T[S.lang][`set.${s.name}`] ?? s.name).join(', ')) : t('generate.none'))))));
   });
   const button = h('button', { class: 'btn primary', type: 'button', onclick: doGenerate }, S.result ? t('generate.regen') : t('generate.go'));
@@ -832,7 +863,7 @@ function renderGenerate(root) {
       return h('div', { class: 'inline', style: 'justify-content:flex-end' }, span, toggle, copyBtn(pw));
     };
     result.replaceChildren(
-      h('div', { class: 'callout ok' }, h('strong', {}, t('generate.done')), t('generate.doneText', { n: r.files.length, d: r.dir }), r.kept > 0 ? ` ${t('generate.kept', { k: r.kept, f: r.fresh })}` : ''),
+      h('div', { class: 'callout ok' }, h('strong', {}, t('generate.done')), t('generate.doneText', { n: r.files.length, d: hostPath(r.dir) }), r.kept > 0 ? ` ${t('generate.kept', { k: r.kept, f: r.fresh })}` : ''),
       h('div', { class: 'callout warn' }, t('generate.secretFile')),
       r.credentials.length > 0 ? h('h2', {}, t('generate.creds')) : '',
       r.credentials.length > 0 ? h('p', { class: 'muted small' }, t('generate.credsHelp')) : '',
@@ -938,7 +969,7 @@ function drawBackup(body) {
       passBox.textContent = b.passphrase;
       status.replaceChildren(h('div', { class: 'callout ok' }, t('backup.saved')));
       drawList();
-      testJob.replaceChildren(jobPanel('backup-check', t('backup.test')));
+      if (!CAT.environment.container) testJob.replaceChildren(jobPanel('backup-check', t('backup.test')));
     } catch (err) {
       status.replaceChildren(h('div', { class: 'callout bad' }, err.message));
     } finally {
@@ -956,15 +987,45 @@ function drawBackup(body) {
     field({ id: 'hb', label: t('backup.heartbeat'), help: t('backup.heartbeatHelp'), optional: true, input: h('input', { id: 'hb', type: 'url', value: b.heartbeatUrl, placeholder: 'https://hc-ping.com/…', oninput: (e) => (b.heartbeatUrl = e.target.value.trim()) }) }),
     h('details', {}, h('summary', { class: 'muted' }, t('backup.keep')), h('div', { class: 'grid2', style: 'margin-top:14px' }, ['daily', 'weekly', 'monthly', 'local'].map(keepField))),
     h('div', { class: 'btn-row' }, saveBtn), status, testJob,
-    h('h2', {}, t('backup.cron')), h('p', { class: 'muted small' }, t('backup.cronText')),
-    h('div', { class: 'inline' }, h('code', { class: 'secret', style: 'flex:1' }, b.cron), copyBtn(b.cron)),
+    ...(CAT.environment.container
+      ? [h('div', { class: 'callout warn' }, t('backup.containerNote'))]
+      : [h('h2', {}, t('backup.cron')), h('p', { class: 'muted small' }, t('backup.cronText')),
+        h('div', { class: 'inline' }, h('code', { class: 'secret', style: 'flex:1' }, b.cron), copyBtn(b.cron))]),
   );
-  if (b.targets.length > 0) testJob.replaceChildren(jobPanel('backup-check', t('backup.test')));
+  if (b.targets.length > 0 && !CAT.environment.container) testJob.replaceChildren(jobPanel('backup-check', t('backup.test')));
 }
 
 // ── 8 Launch ─────────────────────────────────────────────────────────────────
 
+/** The stack's status as the internet sees it: each module's /api/health, fetched by the assistant. */
+function statusCard() {
+  const result = h('div');
+  const button = h('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    button.disabled = true;
+    result.replaceChildren(h('span', { class: 'inline' }, h('span', { class: 'spinner' }), t('job.running')));
+    try {
+      const { results } = await api('/api/status', { dir: S.stackDir });
+      result.replaceChildren(h('div', { class: 'checks' }, results.map((r) => h('div', { class: `checkrow ${r.ok ? 'ok' : 'bad'}` }, h('span', { class: 'dot' }),
+        h('span', { class: 'what' }, h('span', { class: 'badge accent' }, r.n), ' ', h('span', { class: 'mono small' }, r.url)),
+        h('span', { class: 'small' }, r.ok ? t('launch.statusOk') : t('launch.statusBad', { v: r.status ?? r.error }))))));
+    } catch (err) {
+      result.replaceChildren(h('div', { class: 'callout bad' }, err.message));
+    } finally {
+      button.disabled = false;
+    }
+  } }, t('launch.statusGo'));
+  return h('div', { class: 'card' }, h('h3', {}, t('launch.status')), h('p', { class: 'small muted' }, t('launch.statusText')), h('div', { class: 'btn-row' }, button), result);
+}
+
 function renderLaunch(root) {
+  if (CAT.environment.container) {
+    const dir = hostPath(S.stackDir);
+    const cmd = `cd "${dir}"\ndocker login ghcr.io\ndocker compose pull\ndocker compose up -d\ndocker compose ps`;
+    root.append(h('h1', {}, t('launch.title')), h('p', { class: 'lead' }, t('launch.containerLead')),
+      h('div', { class: 'card' }, h('h3', {}, t('launch.run')), h('p', { class: 'small muted' }, t('launch.runText')), h('pre', { class: 'log' }, cmd), copyBtn(cmd)),
+      statusCard());
+    return;
+  }
   root.append(h('h1', {}, t('launch.title')), h('p', { class: 'lead' }, t('launch.lead')));
   const installInfo = h('p', { class: 'small' });
   dynamic.push(() => {
@@ -986,6 +1047,7 @@ function renderLaunch(root) {
     h('div', { class: 'card' }, h('h3', {}, t('launch.install')), h('p', { class: 'small muted' }, t('launch.installText')), installInfo, jobPanel('install', t('launch.installGo'), () => runPreview())),
     h('div', { class: 'card' }, h('h3', {}, t('launch.smoke')), h('p', { class: 'small muted' }, t('launch.smokeText')), jobPanel('smoke', t('launch.smokeGo'))),
     dockerCard,
+    statusCard(),
   );
   const urls = h('div');
   root.append(urls);

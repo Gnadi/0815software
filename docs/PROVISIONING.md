@@ -82,7 +82,9 @@ a registry entry.
 browser. It walks through every step of this document — selection, settings,
 DNS, generating, backups, the smoke test and `docker compose up` — and calls
 the same functions as the command below
-([`deploy/README.md`](../deploy/README.md#the-setup-assistant)).
+([`deploy/README.md`](../deploy/README.md#the-setup-assistant)). Without Node, the
+same assistant runs as the release image `0815software-setup`, with no Docker
+access ([how](../deploy/README.md#without-node-the-assistant-as-an-image)).
 
 **On the command line:**
 

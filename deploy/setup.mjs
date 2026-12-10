@@ -107,11 +107,31 @@ export function catalogue(copy = readCopy()) {
   };
 }
 
+// ── Where it runs ────────────────────────────────────────────────────────────
+
+/**
+ * In its own image (deploy/setup.Dockerfile) the assistant has no repository
+ * to build from, no Docker and no host paths: it writes into the one folder
+ * mounted at /stacks, and the stacks it writes pull the release images of its
+ * own version. Read per call, not at import, so the tests can switch it.
+ */
+export function mode() {
+  const container = process.env.SETUP_IN_CONTAINER === '1';
+  return {
+    container,
+    stacksRoot: resolve(process.env.SETUP_STACKS_DIR || (container ? '/stacks' : join(REPO_ROOT, 'customers'))),
+    // The version this image was built as: the release a stack it writes runs.
+    imageVersion: process.env.SETUP_IMAGE_VERSION || '',
+    // What /stacks is on the host, only to show the operator paths they can use.
+    hostDir: process.env.SETUP_HOST_DIR || '',
+  };
+}
+
 // ── Options from the form ────────────────────────────────────────────────────
 
-/** Where a stack goes when the form leaves the folder blank: <repo>/customers/<slug>. */
+/** Where a stack goes when the form leaves the folder blank: <stacks folder>/<slug>. */
 export function defaultOut(customer) {
-  return join(REPO_ROOT, 'customers', customer || 'new-customer');
+  return join(mode().stacksRoot, customer || 'new-customer');
 }
 
 /**
@@ -208,6 +228,14 @@ export function fieldErrors(form) {
   if (unknown.length > 0) errors.push({ field: 'modules', message: `unknown module ${unknown.join(', ')}` });
   if (form.acmeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.acmeEmail).trim())) {
     errors.push({ field: 'acmeEmail', message: `"${form.acmeEmail}" is not an email address` });
+  }
+  const { container, stacksRoot } = mode();
+  if (container) {
+    // Nothing to build from in the image: a stack it writes must pull a release.
+    if (!form.imageVersion) errors.push({ field: 'imageVersion', message: 'a release version is required here — the container has no repository to build from' });
+    // Only the mounted folder survives the container; anything else is gone with it.
+    const out = resolve(form.out || defaultOut(form.customer));
+    if (out !== stacksRoot && !out.startsWith(`${stacksRoot}/`)) errors.push({ field: 'out', message: `the folder must be inside ${stacksRoot}, the folder mounted from your computer` });
   }
   return errors;
 }
@@ -350,7 +378,7 @@ export function loadStack(dir) {
 }
 
 /** Stacks under <repo>/customers, newest first — the "continue where you left off" list. */
-export function listStacks(root = join(REPO_ROOT, 'customers')) {
+export function listStacks(root = mode().stacksRoot) {
   if (!existsSync(root)) return [];
   const out = [];
   for (const name of readdirSync(root)) {
@@ -447,6 +475,9 @@ const ANSI = /\u001b\[[0-9;?]*[A-Za-z]/g;
  * ever passed to a shell.
  */
 export function commandsFor(kind, dir) {
+  // The image holds no Docker, no npm and no repository to boot from source;
+  // the page shows the commands to run on the host instead.
+  if (mode().container) throw new ProvisionError('commands are not run from the setup container — run them on the host');
   const abs = stackDirOf(dir);
   const node = process.execPath;
   // npm is npm.cmd on Windows, which Node only starts through a shell; the
@@ -559,14 +590,45 @@ function probe(cmd, args) {
 
 export function environment() {
   const major = Number(process.versions.node.split('.')[0]);
+  const m = mode();
   return {
     platform: process.platform,
     node: { version: process.versions.node, ok: major >= 22 },
-    docker: probe('docker', ['compose', 'version']),
+    docker: m.container ? null : probe('docker', ['compose', 'version']),
+    container: m.container,
+    imageVersion: m.imageVersion,
+    hostDir: m.hostDir,
     repo: REPO_ROOT,
     imageRegistry: DEFAULT_IMAGE_REGISTRY,
-    defaultsDir: join(REPO_ROOT, 'customers'),
+    defaultsDir: m.stacksRoot,
   };
+}
+
+// ── Status ───────────────────────────────────────────────────────────────────
+
+/**
+ * Whether each URL answers /api/health — the stack's status as a browser sees
+ * it, through DNS, TLS and Caddy, with no access to Docker. That is the
+ * point: the assistant never holds the Docker socket (which would be control
+ * of the host), so what it can say is what anyone on the internet can see.
+ */
+export async function checkHealth(targets, { timeoutMs = 6000 } = {}) {
+  return Promise.all(
+    targets.map(async ({ n, url }) => {
+      try {
+        const res = await fetch(`${url.replace(/\/$/, '')}/api/health`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
+        return { n, url, ok: res.ok, status: res.status };
+      } catch (err) {
+        const cause = /** @type {any} */ (err)?.cause?.code ?? /** @type {any} */ (err)?.name ?? 'error';
+        return { n, url, ok: false, status: null, error: String(cause) };
+      }
+    }),
+  );
+}
+
+export function statusTargets(dir) {
+  const manifest = JSON.parse(readFileSync(join(stackDirOf(dir), 'manifest.json'), 'utf8'));
+  return manifest.modules.map((m) => ({ n: m.n, url: m.url }));
 }
 
 // ── HTTP ─────────────────────────────────────────────────────────────────────
@@ -627,8 +689,11 @@ export function createSetupServer({ token = randomBytes(24).toString('hex'), cop
     try {
       // DNS rebinding: a hostile page whose name resolves to 127.0.0.1 would
       // reach this server as same-origin. Only our own host names are served.
+      // Any port: published from a container, the browser's port is the
+      // host's, not the one listened on. The name must still be loopback, so
+      // a request by LAN address or by a rebinding domain is refused.
       const host = String(req.headers.host ?? '');
-      if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}` && host !== `[::1]:${port}`) {
+      if (!/^(?:127\.0\.0\.1|localhost|\[::1\]):\d+$/.test(host)) {
         return send(res, 421, { error: 'unexpected Host header' });
       }
       const url = new URL(req.url ?? '/', `http://${host}`);
@@ -669,6 +734,12 @@ export function createSetupServer({ token = randomBytes(24).toString('hex'), cop
         case 'POST /api/backup/save':
           try {
             return send(res, 200, saveBackup(body.dir, body.backup ?? {}));
+          } catch (err) {
+            return send(res, 422, { error: err.message });
+          }
+        case 'POST /api/status':
+          try {
+            return send(res, 200, { results: await checkHealth(statusTargets(body.dir)) });
           } catch (err) {
             return send(res, 422, { error: err.message });
           }
@@ -737,29 +808,43 @@ function main(argv) {
       return;
     } else throw new Error(`unknown argument "${argv[i]}" — try --help`);
   }
+  const { container } = mode();
+  // Inside the container the port must be reachable from Docker's port
+  // publishing, so it listens on every interface of the container; the
+  // documented `-p 127.0.0.1:8815:8815` keeps it on the host's loopback, and
+  // the Host check refuses anything that does not call it 127.0.0.1/localhost.
+  const bind = container ? '0.0.0.0' : '127.0.0.1';
+  if (container) open = false;
   const { server, token } = createSetupServer();
   const announce = () => {
     const address = server.address();
     const actual = address && typeof address === 'object' ? address.port : port;
     const link = `http://127.0.0.1:${actual}/?t=${token}`;
-    console.log(`\n  0815software setup assistant\n\n  Open:  ${link}\n`);
-    console.log(`  On a server without a browser, forward the port from your computer:`);
-    console.log(`    ssh -L ${actual}:127.0.0.1:${actual} <server>   and open the link there.\n`);
+    console.log(`\n  0815software setup assistant${container ? ` ${mode().imageVersion}` : ''}\n\n  Open:  ${link}\n`);
+    if (container) {
+      console.log('  (If you published another port with -p, use that one in the link.)\n');
+    } else {
+      console.log(`  On a server without a browser, forward the port from your computer:`);
+      console.log(`    ssh -L ${actual}:127.0.0.1:${actual} <server>   and open the link there.\n`);
+    }
     console.log('  Stop with Ctrl+C.\n');
     if (open) openBrowser(link);
   };
   server.once('error', (err) => {
     if (/** @type {NodeJS.ErrnoException} */ (err).code === 'EADDRINUSE' && port !== 0) {
       console.log(`  Port ${port} is busy — picking a free one.`);
-      server.listen(0, '127.0.0.1', announce);
+      server.listen(0, bind, announce);
       return;
     }
     throw err;
   });
-  server.listen(port, '127.0.0.1', announce);
+  server.listen(port, bind, announce);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // As PID 1 in a container Node gets no default signal handling: without
+  // these, Ctrl+C and `docker stop` would wait for the kill timeout.
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
   try {
     main(process.argv.slice(2));
   } catch (err) {
