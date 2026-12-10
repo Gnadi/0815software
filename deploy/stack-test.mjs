@@ -15,7 +15,7 @@
  * pushed (.github/workflows/images.yml).
  *
  * The data it checks is MOD-03's: a product written through the API, signed in
- * through PS-01 — so a restore that brought back the identity service but not
+ * through PS-01 as the first owner the generated .env names — so a restore that brought back the identity service but not
  * the module (or the other way round) fails. Steps:
  *
  *   1. provision a stack on --from-version (or --image-version) and start it;
@@ -36,19 +36,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildMatrix, imageRef, VERSION } from './images.mjs';
+import { parseDotEnv } from './provision.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 
 /** The module whose data is checked; anything in --modules comes on top. */
 export const DATA_MODULE = 'mod-03-inventory-management';
-
-/**
- * A fresh PS-01 seeds this organization and owner (smoke-stack.mjs signs in
- * the same way). The stack is provisioned for that org so the owner's
- * module permissions apply.
- */
-const SEEDED = { org: 'acme', email: 'owner@acme.test', password: 'demo-owner' };
 
 /** Compose reads this file beside docker-compose.yml on every call — backup.mjs's included. */
 export const OVERRIDE_FILE = 'docker-compose.override.yml';
@@ -179,7 +173,6 @@ function provision(dir, opts, version, { again = false } = {}) {
     join(HERE, 'provision.mjs'),
     '--customer', 'stacktest',
     '--domain', 'stacktest.example.test',
-    '--org', SEEDED.org,
     '--acme-email', 'ops@example.test',
     '--modules', opts.modules.join(','),
     '--image-version', version,
@@ -218,14 +211,21 @@ function assertImages(dir, manifest) {
   console.log(`  ✓ ${want.size} containers on ${manifest.images.version}`);
 }
 
-async function api(port) {
+/** The first owner PS-01 creates from the generated .env — the same sign-in a customer gets. */
+function ownerOf(dir) {
+  const env = parseDotEnv(readFileSync(join(dir, '.env'), 'utf8'));
+  if (!env.OWNER_EMAIL || !env.PS01_OWNER_PASSWORD) throw new StackTestError('the generated .env names no first owner');
+  return { email: env.OWNER_EMAIL, password: env.PS01_OWNER_PASSWORD };
+}
+
+async function api(port, owner) {
   const base = `http://127.0.0.1:${port}`;
   const health = await fetch(`${base}/api/health`);
   if (!health.ok) throw new StackTestError(`${DATA_MODULE} /api/health answered ${health.status}`);
   const login = await fetch(`${base}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username: SEEDED.email, password: SEEDED.password }),
+    body: JSON.stringify({ username: owner.email, password: owner.password }),
   });
   if (!login.ok) throw new StackTestError(`sign-in through PS-01 answered ${login.status}: ${await login.text()}`);
   const cookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
@@ -244,8 +244,8 @@ async function api(port) {
   };
 }
 
-async function expectSkus(port, present, absent = []) {
-  const skus = await (await api(port)).skus();
+async function expectSkus(port, owner, present, absent = []) {
+  const skus = await (await api(port, owner)).skus();
   for (const sku of present) if (!skus.has(sku)) throw new StackTestError(`product ${sku} is gone`);
   for (const sku of absent) if (skus.has(sku)) throw new StackTestError(`product ${sku} is still there — the restore did not replace the data`);
   console.log(`  ✓ ${present.join(', ')} there${absent.length ? `, ${absent.join(', ')} not` : ''}`);
@@ -288,7 +288,7 @@ async function main(argv) {
     step('start and wait for every healthcheck');
     up(dir);
     assertImages(dir, manifest);
-    await (await api(opts.port)).create(a);
+    await (await api(opts.port, ownerOf(dir))).create(a);
 
     if (opts.from) {
       step('back up before the update, as the stack README says');
@@ -298,18 +298,18 @@ async function main(argv) {
       if (opts.build) build(manifest);
       up(dir);
       assertImages(dir, manifest);
-      await expectSkus(opts.port, [a]);
+      await expectSkus(opts.port, ownerOf(dir), [a]);
     }
 
     step('back up, then lose every volume');
     backup(dir, 'run');
-    await (await api(opts.port)).create(b);
+    await (await api(opts.port, ownerOf(dir))).create(b);
     compose(dir, ['down', '-v']);
 
     step('restore the archive');
     backup(dir, 'restore', '--apply', '--yes');
     up(dir);
-    await expectSkus(opts.port, [a], [b]);
+    await expectSkus(opts.port, ownerOf(dir), [a], [b]);
     ok = true;
     console.log(`\n✓ stack test passed on ${opts.version}${opts.from ? ` (updated from ${opts.from})` : ''}`);
   } catch (err) {

@@ -149,6 +149,7 @@ export function argvOf(form) {
   add('--out', form.out || defaultOut(form.customer));
   add('--org', form.org);
   add('--acme-email', form.acmeEmail);
+  add('--owner-email', form.ownerEmail);
   add('--source-db', form.sourceDb);
   add('--browsers', form.browsers);
   add('--image-version', form.imageVersion);
@@ -160,10 +161,11 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
+  if (/^OWNER_EMAIL/.test(message)) return 'ownerEmail';
   const setting = /^([A-Z][A-Z0-9_]+) /.exec(message)?.[1];
   return setting ? `setting:${setting}` : null;
 }
@@ -228,6 +230,9 @@ export function fieldErrors(form) {
   if (unknown.length > 0) errors.push({ field: 'modules', message: `unknown module ${unknown.join(', ')}` });
   if (form.acmeEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.acmeEmail).trim())) {
     errors.push({ field: 'acmeEmail', message: `"${form.acmeEmail}" is not an email address` });
+  }
+  if (form.ownerEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(form.ownerEmail).trim())) {
+    errors.push({ field: 'ownerEmail', message: `"${form.ownerEmail}" is not an email address` });
   }
   const { container, stacksRoot } = mode();
   if (container) {
@@ -335,6 +340,8 @@ export function generate(form, { overwrite = false, keepSecrets = true, settings
     credentials: plan.modules
       .filter(({ mod }) => mod.env.secrets.includes('ADMIN_PASSWORD'))
       .map(({ mod, url, prefix }) => ({ id: mod.id, n: mod.n, title: mod.title, url, user: 'admin', password: plan.secrets[`${prefix}ADMIN_PASSWORD`] })),
+    // The first owner PS-01 creates on its first start: the sign-in for every SSO module.
+    owner: plan.settings.OWNER_EMAIL ? { email: plan.settings.OWNER_EMAIL, password: plan.secrets.PS01_OWNER_PASSWORD } : null,
     sso: plan.modules.filter(({ mod }) => mod.constraints.supportsSso).map(({ mod }) => mod.n),
     org: plan.org,
   };
@@ -354,6 +361,7 @@ export function loadStack(dir) {
     org: manifest.identityOrg === manifest.customer ? '' : manifest.identityOrg,
     domain: manifest.domain,
     acmeEmail: env.ACME_EMAIL && env.ACME_EMAIL !== PLACEHOLDER ? env.ACME_EMAIL : '',
+    ownerEmail: env.OWNER_EMAIL ?? '',
     modules: manifest.modules.map((m) => m.id),
     sourceDb: manifest.modules.find((m) => m.sourceDb)?.sourceDb ?? '',
     browsers: browsers ? Number(browsers) : undefined,

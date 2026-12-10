@@ -29,6 +29,10 @@ x-service: &service
     SERVICE_CALLERS: "demo:${SERVICE_TOKEN}:directory,events,send,extract,chat,objects:invoices,objects:documents,objects:mod-12-attachments,buckets,intents,intents:confirm,index,next,sequences,parties,parties:write,self"
     SESSION_SECRET: ${SESSION_SECRET}
     ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    # A public demo: PS-01 loads the acme/globex tenants whose passwords the
+    # hub page prints. A customer stack never sets this (provision.mjs gives
+    # it a first owner instead), and production loads no demo data without it.
+    DEMO_DATA: "true"
   healthcheck: &hc
     test: ["CMD", "wget", "-qO-", "http://localhost:4001/api/health"]
     interval: 15s

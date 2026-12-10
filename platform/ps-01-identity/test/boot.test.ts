@@ -172,6 +172,9 @@ describe('a correctly configured boot', () => {
         NODE_ENV: 'production',
         SESSION_SECRET: 'a'.repeat(64),
         SERVICE_CALLERS: `mod-04-invoice-billing:${'c'.repeat(64)}:directory`,
+        OWNER_ORG: 'blaustern',
+        OWNER_EMAIL: 'owner@blaustern.example',
+        OWNER_PASSWORD: 'o'.repeat(32),
         PORT: String(port),
       },
       true,
@@ -188,6 +191,15 @@ describe('a correctly configured boot', () => {
 
     const guarded = await fetchWhenUp(`http://127.0.0.1:${port}/api/users`);
     expect(guarded.status).toBe(401);
+  }, 40_000);
+
+  it('refuses an empty production database with no first owner', async () => {
+    const res = await boot(
+      { NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(64), SERVICE_CALLERS: '', PORT: String(await freePort()) },
+      false,
+    );
+    expect(res.code).not.toBe(0);
+    expect(res.stderr).toMatch(/no first owner — set OWNER_ORG, OWNER_EMAIL and OWNER_PASSWORD/);
   }, 40_000);
 
   it('warns out loud when the offline mock IdP is left enabled', async () => {

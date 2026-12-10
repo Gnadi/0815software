@@ -11,7 +11,8 @@
       "urlEnv": "IDENTITY_URL",
       "tickDriven": false,
       "secrets": [
-        "SESSION_SECRET"
+        "SESSION_SECRET",
+        "OWNER_PASSWORD"
       ],
       "callsModules": false,
       "grants": {

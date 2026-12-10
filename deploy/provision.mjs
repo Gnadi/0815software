@@ -108,6 +108,8 @@ Required:
 
 Optional:
   --org <slug>          PS-01 organization slug (default: the customer slug).
+  --owner-email <email> Sign-in of the organization's first owner, created by
+                        PS-01 on its first start (default: admin@<domain>).
   --acme-email <email>  Email Caddy registers with the ACME CA for TLS.
   --source-db <id>      Point a module that accepts a source database at another
                         selected module's volume (mounted read-only). Optional:
@@ -138,7 +140,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email']);
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
 const DEFAULT_BROWSERS = 2;
@@ -197,6 +199,9 @@ export function parseArgs(argv) {
     fail(`--browsers "${raw['--browsers']}" must be a whole number from 1 to 20`);
   }
 
+  const ownerEmail = raw['--owner-email']?.trim().toLowerCase();
+  if (ownerEmail !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) fail(`--owner-email "${ownerEmail}" is not an email address`);
+
   const imageVersion = raw['--image-version']?.replace(/^v/, '');
   if (imageVersion !== undefined && !IMAGE_VERSION.test(imageVersion)) {
     fail(`--image-version "${raw['--image-version']}" is not a release version like 1.2.0`);
@@ -215,6 +220,7 @@ export function parseArgs(argv) {
     moduleIds,
     out: raw['--out'],
     acmeEmail: raw['--acme-email'],
+    ownerEmail,
     sourceDb: raw['--source-db'],
     browsers,
     allServices: raw['--all-services'] === true,
@@ -359,6 +365,10 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   addSetting('PLATFORM_DOMAIN', options.domain);
   addSetting('IDENTITY_ORG', options.org);
   addSetting('ACME_EMAIL', options.acmeEmail ?? PLACEHOLDER);
+  // PS-01 creates the organization and this first owner on its first start
+  // (with PS01_OWNER_PASSWORD) — production loads no demo accounts. Only a
+  // sign-in name: nothing is sent to it, so a default under the domain works.
+  if (serviceById.has('ps-01-identity')) addSetting('OWNER_EMAIL', options.ownerEmail ?? `admin@${options.domain}`);
 
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
@@ -468,6 +478,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
         .join(' ');
     }
     if (service.id === 'ps-01-identity') {
+      env.OWNER_ORG = '${IDENTITY_ORG}';
+      env.OWNER_EMAIL = '${OWNER_EMAIL}';
       env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
       // Security events to the person (new device, factor off, …) go through PS-03.
       if (serviceById.has('ps-03-notification-hub')) env.NOTIFICATION_URL = internalUrlOf(serviceById.get('ps-03-notification-hub'));
@@ -608,7 +620,7 @@ export function fillSettings(plan, values = {}) {
     const value = String(raw ?? '').trim();
     if (value === '' || value === PLACEHOLDER) continue;
     formatEnvValue(name, value);
-    if (name === 'ACME_EMAIL' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`ACME_EMAIL "${value}" is not an email address`);
+    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
     settings[name] = value;
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
@@ -636,6 +648,9 @@ export function carryOver(plan, existingEnvText) {
   const settings = { ...plan.settings };
   for (const name of Object.keys(settings)) {
     if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
+    // PS-01 read it once, on the first start; a different value now would
+    // name an owner who does not exist. The .env keeps saying who it is.
+    if (name === 'OWNER_EMAIL' && old[name]) settings[name] = old[name];
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
   return { plan: { ...plan, secrets, settings, placeholders }, kept };
@@ -1386,7 +1401,7 @@ ${
         .map(({ mod }) => mod.n)
         .join(
           ', ',
-        )} delegate login to PS-01 when it is reachable: create users in the \`${plan.org}\` organization and grant them \`platform:admin\`. The local passwords above stay valid as the break-glass path when PS-01 is down.`
+        )} delegate login to PS-01 when it is reachable. On its first start PS-01 creates the \`${plan.org}\` organization with one owner — sign in as \`${plan.settings.OWNER_EMAIL}\` with \`PS01_OWNER_PASSWORD\` from \`.env\`, change that password, and add everyone else from there. PS-01 reads both only once: editing them later changes nothing. It loads no demo accounts in production. The local passwords above stay valid as the break-glass path when PS-01 is down.`
     : ''
 }${
     localModules.length > 0

@@ -13,7 +13,7 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 
 function manifestFor(extra: string[] = []) {
   const options = provisionArgs([
-    '--customer', 'stacktest', '--domain', 'stacktest.example.test', '--org', 'acme',
+    '--customer', 'stacktest', '--domain', 'stacktest.example.test',
     '--modules', [DATA_MODULE, ...extra].join(','), '--image-version', '1.2.0', '--out', '/tmp/unused',
   ]);
   return JSON.parse(renderManifest(planStack(options)));

@@ -44,11 +44,19 @@ Requires Node 20+.
 ```sh
 cd platform/ps-01-identity
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot
 npm run dev:api     # API on http://localhost:4001
 ```
 
-Seeded demo tenants (two orgs, to demonstrate isolation):
+Seeded demo tenants (two orgs, to demonstrate isolation) — in development
+only. In production (`NODE_ENV=production`) an empty database gets the
+customer's organization and one owner from `OWNER_ORG`, `OWNER_EMAIL` and
+`OWNER_PASSWORD` (all three or none, password ≥ 16 characters; created while
+that organization does not exist, never touched afterwards). With neither those
+nor `DEMO_DATA=true` the service refuses to start on an empty database, and it
+warns at every start while demo accounts are active in a production database.
+`DEMO_DATA=false` turns the demo tenants off in development too.
+
 
 | Org      | Email               | Password      | Role   |
 | -------- | ------------------- | ------------- | ------ |

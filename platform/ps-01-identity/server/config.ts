@@ -49,6 +49,53 @@ export interface ServerConfig {
    * `/api/directory/holders`, scope `directory`.
    */
   callers: ServiceCaller[];
+  /**
+   * The customer's own organization and its first owner (OWNER_ORG,
+   * OWNER_EMAIL, OWNER_PASSWORD), created on start while that organization
+   * does not exist yet — never touched afterwards. Null when unset.
+   */
+  firstOwner: FirstOwner | null;
+  /**
+   * Whether the demo tenants (acme, globex — with passwords printed in every
+   * README) are loaded into an empty database. On by default outside
+   * production; in production only with DEMO_DATA=true, for a public demo.
+   */
+  demoData: boolean;
+}
+
+export interface FirstOwner {
+  org: string;
+  orgName: string;
+  email: string;
+  password: string;
+}
+
+/** Shorter than this and a generated stack's password was cut off somewhere. */
+export const MIN_OWNER_PASSWORD = 16;
+
+/**
+ * All of OWNER_ORG, OWNER_EMAIL and OWNER_PASSWORD, or none: half of them is
+ * a typo, and starting without the owner would leave a stack nobody can sign
+ * in to — or one whose only accounts are the demo ones.
+ */
+function firstOwnerFromEnv(env: NodeJS.ProcessEnv): FirstOwner | null {
+  const org = env.OWNER_ORG?.trim() ?? '';
+  const email = env.OWNER_EMAIL?.trim() ?? '';
+  const password = env.OWNER_PASSWORD ?? '';
+  const given = [org, email, password].filter((v) => v !== '').length;
+  if (given === 0) return null;
+  if (given < 3) throw new Error('OWNER_ORG, OWNER_EMAIL and OWNER_PASSWORD go together — set all three or none');
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(org)) throw new Error(`OWNER_ORG "${org}" must be a lowercase slug`);
+  if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error(`OWNER_EMAIL "${email}" is not an email address`);
+  if (password.length < MIN_OWNER_PASSWORD) throw new Error(`OWNER_PASSWORD must be at least ${MIN_OWNER_PASSWORD} characters`);
+  return { org, orgName: env.OWNER_ORG_NAME?.trim() || org, email: email.toLowerCase(), password };
+}
+
+function demoDataFromEnv(env: NodeJS.ProcessEnv): boolean {
+  const raw = (env.DEMO_DATA ?? '').trim();
+  if (raw === '') return env.NODE_ENV !== 'production';
+  if (raw === 'true' || raw === 'false') return raw === 'true';
+  throw new Error(`DEMO_DATA must be true or false — got ${JSON.stringify(raw)}`);
 }
 
 /**
@@ -157,5 +204,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
+    firstOwner: firstOwnerFromEnv(env),
+    demoData: demoDataFromEnv(env),
   };
 }

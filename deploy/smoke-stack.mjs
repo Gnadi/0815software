@@ -36,12 +36,12 @@ import { peerParticipants, planCallers } from './provision.mjs';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /**
- * A fresh PS-01 database seeds one organization with an owner who holds
- * platform:admin. A generated stack uses the customer's own org, but a smoke
- * boot has only the seeded one — so the SSO seam is exercised against that.
+ * The first owner PS-01 creates on start (OWNER_*), as a provisioned stack's
+ * .env gives it — production loads no demo accounts. The password is fresh per
+ * run, like every other secret here.
  */
-const SEEDED_ORG = 'acme';
-const SEEDED_OWNER = { email: 'owner@acme.test', password: 'demo-owner' };
+const SEEDED_ORG = 'smoke';
+const SEEDED_OWNER = { email: 'owner@smoke.test', password: randomBytes(24).toString('hex') };
 
 /** Values every boot guard refuses under NODE_ENV=production. */
 const KNOWN_DEFAULTS = new Set([
@@ -382,6 +382,9 @@ async function bootStack(stack) {
       LOGIN_RATE_LIMIT_RPM: SMOKE_LOGIN_RATE_LIMIT_RPM,
     };
     for (const name of service.secrets) env[name] = freshSecret();
+    if (service.id === 'ps-01-identity') {
+      Object.assign(env, { OWNER_ORG: SEEDED_ORG, OWNER_EMAIL: SEEDED_OWNER.email, OWNER_PASSWORD: SEEDED_OWNER.password });
+    }
     if (service.id !== 'ps-01-identity' && stack.services.some((s) => s.id === 'ps-01-identity')) {
       env.IDENTITY_URL = `http://127.0.0.1:${serviceById('ps-01-identity').defaultPort}`;
     }
@@ -486,7 +489,7 @@ async function serviceAdminToken(url, password) {
   return typeof body.token === 'string' ? body.token : null;
 }
 
-/** A PS-01 session token for the seeded owner, who holds platform:admin. */
+/** A PS-01 session token for the stack's first owner, who holds platform:admin. */
 async function identityOwnerToken(url) {
   const res = await fetch(`${url}/api/login`, {
     method: 'POST',
@@ -765,7 +768,7 @@ async function main(argv) {
   if (hasIdentity && downstream) {
     const token = await identityOwnerToken(booted.urls.get('ps-01-identity'));
     if (!token) {
-      fail('PS-01 issues a session for the seeded owner', 'login did not return a token');
+      fail('PS-01 issues a session for the first owner', 'login did not return a token');
     } else {
       const res = await fetch(`${booted.urls.get(downstream.id)}/api/health`, {
         headers: { Authorization: `Bearer ${token}` },

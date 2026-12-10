@@ -32,6 +32,8 @@ const T = {
     'customer.slug': 'Kurzname', 'customer.slugHelp': 'Benennt den Stack und den Ordner. Nur Kleinbuchstaben, Ziffern und Bindestriche, z. B. „blaustern“.',
     'customer.domain': 'Domain', 'customer.domainHelp': 'Unter dieser Domain erreicht der Kunde alles. Jedes Modul bekommt eine eigene Subdomain, z. B. invoicing.{d}.',
     'customer.acme': 'E-Mail für Zertifikate', 'customer.acmeHelp': 'Let’s Encrypt schreibt hierhin, wenn ein HTTPS-Zertifikat Probleme macht. Eine Adresse Ihres Betriebs, nicht des Kunden.',
+    'customer.owner': 'Anmeldung des ersten Owners', 'customer.ownerHelp': 'Mit dieser Adresse meldet sich der Kunde das erste Mal an und legt alle weiteren Personen an. Standard: admin@{d}. Es wird nichts dorthin gesendet.',
+    'generate.owner': 'Erste Anmeldung', 'generate.ownerHelp': 'Die Benutzerverwaltung legt diesen Owner beim ersten Start an — Demo-Konten gibt es im Betrieb nicht. Mit diesem Zugang in einem Modul anmelden, das Passwort ändern und die übrigen Personen anlegen.',
     'customer.advanced': 'Erweitert', 'customer.org': 'Organisation in der Benutzerverwaltung', 'customer.orgHelp': 'Standard: der Kurzname. Nur ändern, wenn der Kunde schon eine andere Organisation hat.',
     'modules.title': 'Welche Module hat der Kunde?',
     'modules.lead': 'Jedes Modul ist eine eigene Anwendung. Wählen Sie, was lizenziert ist — später dazunehmen geht jederzeit.',
@@ -153,6 +155,8 @@ const T = {
     'customer.slug': 'Short name', 'customer.slugHelp': 'Names the stack and its folder. Lowercase letters, digits and dashes only, e.g. “blaustern”.',
     'customer.domain': 'Domain', 'customer.domainHelp': 'The customer reaches everything under this domain. Each module gets a subdomain of its own, e.g. invoicing.{d}.',
     'customer.acme': 'Email for certificates', 'customer.acmeHelp': 'Let’s Encrypt writes here when an HTTPS certificate has a problem. An address of yours, not the customer’s.',
+    'customer.owner': 'First owner’s sign-in', 'customer.ownerHelp': 'The customer signs in with this address the first time and adds everyone else. Default: admin@{d}. Nothing is sent to it.',
+    'generate.owner': 'First sign-in', 'generate.ownerHelp': 'Identity management creates this owner on its first start — a live stack has no demo accounts. Sign in to a module with it, change the password and add everyone else.',
     'customer.advanced': 'Advanced', 'customer.org': 'Organization in identity management', 'customer.orgHelp': 'Default: the short name. Only change it if the customer already has a different organization.',
     'modules.title': 'Which modules does the customer have?',
     'modules.lead': 'Each module is an application of its own. Pick what is licensed — adding more later is always possible.',
@@ -254,7 +258,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, imageVersion: '', imageRegistry: '', out: '' });
+const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, imageVersion: '', imageRegistry: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -387,7 +391,7 @@ const folderNeedsConfirm = () => PREVIEW?.ok && ['stack', 'other'].includes(PREV
 
 const STEPS = [
   { id: 'welcome', render: renderWelcome, ready: () => null },
-  { id: 'customer', render: renderCustomer, ready: () => (S.form.customer && S.form.domain && fieldOk('customer', 'domain', 'acmeEmail', 'org') ? null : t('nav.needValid')) },
+  { id: 'customer', render: renderCustomer, ready: () => (S.form.customer && S.form.domain && fieldOk('customer', 'domain', 'acmeEmail', 'ownerEmail', 'org') ? null : t('nav.needValid')) },
   { id: 'modules', render: renderModules, ready: () => (S.form.modules.length > 0 && fieldOk('modules') ? null : t('nav.needModules')) },
   { id: 'platform', render: renderPlatform, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
   { id: 'company', render: renderCompany, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
@@ -608,6 +612,13 @@ function renderCustomer(root) {
   }, { autocomplete: 'organization', spellcheck: 'true' });
   const domainHelp = h('div', { class: 'help' });
   dynamic.push(() => { domainHelp.textContent = t('customer.domainHelp', { d: S.form.domain || 'erp.beispiel.at' }); });
+  const ownerInput = h('input', { id: 'owner', type: 'email', value: S.form.ownerEmail, placeholder: `admin@${S.form.domain || 'erp.beispiel.at'}`, oninput: (e) => { S.form.ownerEmail = e.target.value.trim(); changed(); } });
+  const ownerField = field({ id: 'owner', label: t('customer.owner'), help: t('customer.ownerHelp', { d: S.form.domain || 'erp.beispiel.at' }), optional: true, errorField: 'ownerEmail', input: ownerInput });
+  dynamic.push(() => {
+    ownerInput.placeholder = `admin@${S.form.domain || 'erp.beispiel.at'}`;
+    const help = ownerField.querySelector('.help');
+    if (help) help.textContent = t('customer.ownerHelp', { d: S.form.domain || 'erp.beispiel.at' });
+  });
   const domain = field({ id: 'domain', label: t('customer.domain'), errorField: 'domain', input: textInput('domain', S.form.domain, (v) => { S.form.domain = v.trim().toLowerCase(); changed(); }, { placeholder: 'erp.beispiel.at', inputmode: 'url' }) });
   domain.insertBefore(domainHelp, domain.querySelector('.error'));
   root.append(
@@ -617,6 +628,7 @@ function renderCustomer(root) {
     field({ id: 'customer', label: t('customer.slug'), help: t('customer.slugHelp'), errorField: 'customer', input: slug }),
     domain,
     field({ id: 'acme', label: t('customer.acme'), help: t('customer.acmeHelp'), errorField: 'acmeEmail', input: h('input', { id: 'acme', type: 'email', value: S.form.acmeEmail, placeholder: 'it@ihre-firma.at', oninput: (e) => { S.form.acmeEmail = e.target.value.trim(); changed(); } }) }),
+    ownerField,
     h('details', {}, h('summary', { class: 'muted' }, t('customer.advanced')),
       h('div', { style: 'margin-top:14px' }, field({ id: 'org', label: t('customer.org'), help: t('customer.orgHelp'), optional: true, errorField: 'org', input: textInput('org', S.form.org, (v) => { S.form.org = v.trim(); changed(); }, { placeholder: S.form.customer || '' }) }))),
   );
@@ -865,6 +877,11 @@ function renderGenerate(root) {
     result.replaceChildren(
       h('div', { class: 'callout ok' }, h('strong', {}, t('generate.done')), t('generate.doneText', { n: r.files.length, d: hostPath(r.dir) }), r.kept > 0 ? ` ${t('generate.kept', { k: r.kept, f: r.fresh })}` : ''),
       h('div', { class: 'callout warn' }, t('generate.secretFile')),
+      r.owner ? h('h2', {}, t('generate.owner')) : '',
+      r.owner ? h('p', { class: 'muted small' }, t('generate.ownerHelp')) : '',
+      r.owner ? h('div', { class: 'table-wrap' }, h('table', {},
+        h('thead', {}, h('tr', {}, h('th', {}, t('generate.user')), h('th', {}, t('generate.password')))),
+        h('tbody', {}, h('tr', {}, h('td', { class: 'mono' }, r.owner.email, ' ', copyBtn(r.owner.email)), h('td', {}, pwCell(r.owner.password)))))) : '',
       r.credentials.length > 0 ? h('h2', {}, t('generate.creds')) : '',
       r.credentials.length > 0 ? h('p', { class: 'muted small' }, t('generate.credsHelp')) : '',
       r.credentials.length > 0 ? h('div', { class: 'table-wrap' }, h('table', {},

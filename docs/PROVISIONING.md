@@ -226,6 +226,17 @@ docker compose ps            # every container should become healthy
 DNS for the platform domain **and every module subdomain** must point at the host
 before the first start, or Caddy cannot complete the ACME challenge.
 
+**The first sign-in.** On its first start PS-01 creates the customer's
+organization (`IDENTITY_ORG`) with one owner: `OWNER_EMAIL` (default
+`admin@<domain>`, or `--owner-email`) and `PS01_OWNER_PASSWORD`, both in
+`.env`. Sign in to any module with them, change the password, add everyone
+else. PS-01 reads them once — editing them later changes nothing, and a
+re-provision keeps them. Production loads **no demo accounts**: an empty
+database with no owner refuses to start, and only `DEMO_DATA=true` (the public
+demo, `deploy/demo`) brings the acme/globex tenants back. A stack provisioned
+before this started with them; PS-01 now names them in its log at every start
+until they are disabled.
+
 ### Phones, push and two-factor sign-in
 
 Reaching the stack from outside the office is the point of serving it over
