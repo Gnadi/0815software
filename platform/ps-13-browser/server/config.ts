@@ -1,5 +1,6 @@
 import type { AuthConfig } from './auth.js';
 import { parseServiceCallers } from './callers.js';
+import { normalizeOrigin } from './sites.js';
 
 export interface ServerConfig {
   port: number;
@@ -11,6 +12,12 @@ export interface ServerConfig {
   maxMinutes: number;
   /** BROWSER_RETENTION_DAYS: how long an ended session's history is kept (default 90). */
   retentionDays: number;
+  /**
+   * BROWSER_PREVIEW_ORIGINS: preview addresses inside the network a check
+   * agent may open (comma-separated origins). Unset, none — whatever an
+   * approval names. Never list the stack's own services.
+   */
+  previewOrigins: string[];
   /** CHROMIUM_PATH: the browser binary; unset, the one Playwright installed. */
   chromiumPath?: string;
 }
@@ -47,6 +54,16 @@ function numberFromEnv(
   return value;
 }
 
+/** A list of exact origins; one that is not refuses the start rather than opening something else. */
+function originsFromEnv(name: string, raw: string | undefined): string[] {
+  if (raw === undefined || raw.trim() === '') return [];
+  return raw.split(',').map((part) => {
+    const origin = normalizeOrigin(part);
+    if (!origin || part.trim().replace(/\/$/, '').toLowerCase() !== origin) throw new Error(`${name}: ${JSON.stringify(part.trim())} is not an origin like http://preview.firma.intern:3000`);
+    return origin;
+  });
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     port: numberFromEnv('PORT', env.PORT, 4013, 1, 65535),
@@ -65,6 +82,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     maxSessions: numberFromEnv('BROWSER_MAX_SESSIONS', env.BROWSER_MAX_SESSIONS, 2, 1, 20),
     maxMinutes: numberFromEnv('BROWSER_MAX_MINUTES', env.BROWSER_MAX_MINUTES, 60, 5, 480),
     retentionDays: numberFromEnv('BROWSER_RETENTION_DAYS', env.BROWSER_RETENTION_DAYS, 90, 1, 3650),
+    previewOrigins: originsFromEnv('BROWSER_PREVIEW_ORIGINS', env.BROWSER_PREVIEW_ORIGINS),
     chromiumPath: env.CHROMIUM_PATH || undefined,
   };
 }

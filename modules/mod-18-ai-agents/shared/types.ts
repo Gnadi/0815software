@@ -37,7 +37,17 @@ export interface AgentDefinition {
   run_budget_cents: number | null;
   /** The schedule a new execution starts with. */
   default_schedule: Schedule;
+  /** A check agent (server/checks.ts): the preview it tests and the steps; absent for any other agent. */
+  check?: CheckPlan | null;
 }
+
+/** "Umsetzung prüfen": one preview address and steps in everyday language. */
+export interface CheckPlan {
+  preview_url: string;
+  steps: string[];
+}
+
+export type CheckResult = 'passed' | 'failed' | 'not_checkable';
 
 export interface Agent extends AgentDefinition {
   id: number;

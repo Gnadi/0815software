@@ -156,6 +156,9 @@ reports, which takes their runs with them.
 upload — an invoice, a form, a certificate. Only that person sees them;
 the model sees their names, never their content; each upload is confirmed
 in the browser. Removed by the person, or with the execution.
+**Check protocols** (`run_checks`) hold a check agent's verdict and note
+per step; its screenshots are attachments like downloads — a preview can
+show test or real customer data, so they follow the report the same way.
 **Attachments** (`run_files`) are files a run's browser downloaded after its
 person's yes — an invoice, a price list, a statement, so they can name
 anyone. Visible to the run's person and to whoever may see the report;

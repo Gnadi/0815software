@@ -3,6 +3,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { Agent, AgentDefinition, Execution, ExecutionView, FieldError, RunSummary, Schedule, Visibility } from '../shared/types.js';
 import { CronError, latestDue, nextAfter, parseCron } from './cron.js';
 import { eventTypeOf } from '../shared/events.js';
+import { validateCheck } from './checks.js';
 import { mayChangeAgent, maySeeAgent } from './ownership.js';
 
 /** A refusal the API maps to a status code and `{ error, details }`. */
@@ -117,8 +118,11 @@ export function validateDefinition(input: Record<string, unknown>, knownModels: 
   }
   const schedule = validateSchedule(input.default_schedule ?? { kind: 'manual' }, 'default_schedule', errors);
   readsEventModule(schedule, tools, 'default_schedule', errors);
+  const check = validateCheck(input.check, errors);
+  // A check needs a browser that takes screenshots; without one it could not show anything.
+  if (check && !tools.some((t) => t.endsWith('.screenshot'))) errors.push({ field: 'check', message: 'a check agent needs the browser actions, screenshot among them' });
   if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
-  return { title, goal, instructions, model_id: modelId as number, tools, run_budget_cents: budget, default_schedule: schedule };
+  return { title, goal, instructions, model_id: modelId as number, tools, run_budget_cents: budget, default_schedule: schedule, ...(check ? { check } : {}) };
 }
 
 interface AgentRow {

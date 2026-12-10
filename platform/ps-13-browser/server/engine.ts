@@ -59,6 +59,8 @@ export interface Tab {
    * caller handed over — never a path the agent named.
    */
   upload?(ref: string, name: string, content: Buffer): Promise<void>;
+  /** What the page shows now, as a JPEG — evidence for a check (§ 4a). */
+  screenshot?(): Promise<Buffer>;
   /** Cookies and storage of the sites signed in to (Playwright storage state), for "remember". */
   storageState(): Promise<string>;
   close(): Promise<void>;

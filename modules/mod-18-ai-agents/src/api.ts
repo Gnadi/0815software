@@ -208,6 +208,7 @@ export interface ConnectorFull {
     with_company_data?: boolean;
     login_sites?: string[];
     self_confirm_logins?: boolean;
+    preview_sites?: string[];
   };
   has_secret: boolean;
   discovered: ConnectorAction[] | null;

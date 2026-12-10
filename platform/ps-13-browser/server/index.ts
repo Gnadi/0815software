@@ -21,6 +21,7 @@ const app = createApp({
   logRequests: true,
   engine: chromiumEngine({ executablePath: config.chromiumPath }),
   maxSessions: config.maxSessions,
+  previewOrigins: config.previewOrigins,
   maxMinutes: config.maxMinutes,
   retentionDays: config.retentionDays,
   onSessions: (s) => (sessions = s),

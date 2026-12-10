@@ -331,6 +331,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       with_company_data: c.settings.with_company_data ? 'yes' : 'no',
       login_sites: (c.settings.login_sites ?? []).join('\n'),
       self_confirm_logins: c.settings.self_confirm_logins ? 'yes' : 'no',
+      preview_sites: (c.settings.preview_sites ?? []).join('\n'),
     });
     // The offer, pre-set from the approved version where there is one.
     const approved = new Map((c.version?.definition.actions ?? []).map((a) => [a.name, a]));
@@ -369,7 +370,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
           search_provider: form.search_provider || null,
           search_price_microcents: Math.round(Number(form.search_price_cents.replace(',', '.')) * 1_000_000),
         });
-      if (browser) Object.assign(change, { login_sites: sites(form.login_sites), self_confirm_logins: form.self_confirm_logins === 'yes' });
+      if (browser) Object.assign(change, { login_sites: sites(form.login_sites), self_confirm_logins: form.self_confirm_logins === 'yes', preview_sites: sites(form.preview_sites ?? '') });
       if (web)
         Object.assign(change, {
           site_rule: form.site_rule,
@@ -390,7 +391,8 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       ? `\n\nWebsites: ${form.site_rule === 'list' ? `nur die Liste (${sites(form.allowed_sites).length})` : `alle öffentlichen${sites(form.blocked_sites).length ? `, ohne ${sites(form.blocked_sites).length} gesperrte` : ''}`}.` +
         `\nLäufe mit Firmendaten: ${form.with_company_data === 'yes' ? 'nur die Liste, ohne Suche' : 'kein Web'}.` +
         (browser
-          ? `\nAnmelden (nur durch die Person selbst): ${sites(form.login_sites).length ? sites(form.login_sites).join(', ') : 'nirgends'}${form.self_confirm_logins === 'yes' ? ' — weitere bestätigt die Person selbst' : ''}.`
+          ? `\nAnmelden (nur durch die Person selbst): ${sites(form.login_sites).length ? sites(form.login_sites).join(', ') : 'nirgends'}${form.self_confirm_logins === 'yes' ? ' — weitere bestätigt die Person selbst' : ''}.` +
+            (sites(form.preview_sites ?? '').length ? `\nVorschau-Adressen (auch im Firmennetz): ${sites(form.preview_sites ?? '').join(', ')}.` : '')
           : '')
       : '';
     if (!window.confirm(`Diese Fassung freigeben? Agenten dürfen dann:\n${lines}${rule}\n\nDas Modell liest nur die Beschreibungen, die hier stehen.`)) return;
@@ -466,6 +468,13 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
             'Anmelde-Websites',
             textarea('login_sites', 'portal.wko.at\nfinanzonline.bmf.gv.at'),
             'Genau diese Adressen, eine je Zeile. Nur hier darf die Person den Browser übernehmen und sich anmelden — der Agent selbst nie. Sonst könnte eine nachgemachte Seite ein Passwort abgreifen.',
+          )}
+        {browser &&
+          field(
+            'preview_sites',
+            'Vorschau-Adressen',
+            textarea('preview_sites', 'http://vorschau.firma.internal:3000'),
+            'Für Prüf-Agenten: genau diese Adressen (mit Port), eine je Zeile — auch im Firmennetz. Erreichbar nur, wenn sie auch beim Browser-Dienst eingetragen sind (BROWSER_PREVIEW_ORIGINS); sonst bleibt das Firmennetz gesperrt.',
           )}
         {browser &&
           field(

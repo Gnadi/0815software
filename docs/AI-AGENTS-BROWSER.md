@@ -28,13 +28,19 @@ je Lauf; ausgeliefert nur als Download, nie im Browser geöffnet; sie gehen
 mit dem Bericht. **Uploads aus 0815**: die Person legt Dateien als
 „Unterlagen“ zum Agenten (dieselben Dateiarten, höchstens 5 × 10 MB); der
 Agent sieht nur die Namen, und jedes Hochladen wartet auf ihr Ja mit Datei
-und Website. **Offen:** Test gegen echte
-Portale; `browser_screenshot` für Bildmodelle
-und `browser_scroll`; Umsetzungen im Firmennetz prüfen (interne Adressen
-sind gesperrt); eine öffentliche Adresse,
+und Website. **Prüf-Agent gebaut** (§ 4a): Vorschau-Adresse und Prüfschritte
+im Formular („Umsetzung prüfen“); die Vorschau ist nur erreichbar, wenn die
+Freigabe des Browsers sie nennt *und* PS-13 sie in `BROWSER_PREVIEW_ORIGINS`
+führt (genaue Adresse mit Port, sonst bleibt das Firmennetz zu); jeder
+Schritt wird als bestanden / nicht bestanden / nicht prüfbar mit
+Bildschirmfoto festgehalten, das Prüfprotokoll im Bericht entsteht aus diesen
+Einträgen (ausgelassene Schritte stehen als „nicht geprüft“ da).
+**Offen:** Test gegen echte
+Portale; Bildschirmfotos *für das Modell* (Bildmodelle) — bisher gehen sie
+nur in den Bericht; `browser_scroll`; eine öffentliche Adresse,
 die auf ein internes Netz zeigt, fängt erst eine Firewall am Host ab
-(PS-13-README). — **Fassung 5.** Stand
-08.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
+(PS-13-README). — **Fassung 6.** Stand
+10.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
 und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**;
 zwei Einsatzzwecke — **Recherche** und **prüfen, ob eine entwickelte
 Umsetzung funktioniert**; der Agent bedient den Browser selbst, **Menschen

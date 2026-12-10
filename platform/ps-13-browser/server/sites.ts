@@ -23,6 +23,36 @@ export function normalizeSite(raw: string): string | null {
   return /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,62}$/.test(host) ? host : null;
 }
 
+/**
+ * `http://Preview.Firma.intern:3000/app` → `http://preview.firma.intern:3000`;
+ * null when it is not an http(s) address. Internal names and addresses are
+ * fine here — a preview usually is one; the exact origin is what is allowed.
+ */
+export function normalizeOrigin(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) return null;
+    return u.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `url` is on one of these exact origins. */
+export function onOrigin(url: string, origins: readonly string[]): boolean {
+  if (origins.length === 0) return false;
+  try {
+    return origins.includes(new URL(url).origin.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+/** The previews a session may reach: those its approval names AND this service allows. */
+export function effectivePreviews(rule: SiteRule, allowed: readonly string[]): string[] {
+  return (rule.preview_sites ?? []).filter((o) => allowed.includes(o));
+}
+
 /** A site and its subdomains. */
 export function siteMatches(host: string, sites: readonly string[]): boolean {
   const h = host.toLowerCase().replace(/\.$/, '');
@@ -43,7 +73,9 @@ function privateHost(host: string): boolean {
  * network: the browser shares a network with the stack's own services, and
  * a page must not be able to send them requests through it.
  */
-export function resourceRefusal(url: string): string | null {
+export function resourceRefusal(url: string, previews: readonly string[] = []): string | null {
+  // A preview's own scripts and API calls are part of what is checked.
+  if (onOrigin(url, previews)) return null;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -56,7 +88,9 @@ export function resourceRefusal(url: string): string | null {
 }
 
 /** Why the session may not load `url`, or null when it may. */
-export function visitRefusal(url: string, rule: SiteRule, companyData: boolean): string | null {
+export function visitRefusal(url: string, rule: SiteRule, companyData: boolean, previews: readonly string[] = []): string | null {
+  // Named twice — by the approval and by whoever runs this service — and exact: the one opening into the network.
+  if (onOrigin(url, previews)) return null;
   let parsed: URL;
   try {
     parsed = new URL(url);
@@ -126,12 +160,22 @@ export function parseRule(raw: unknown): SiteRule {
     return [...new Set(out)];
   };
   if (o.rule !== 'public' && o.rule !== 'list') throw new RuleError('rule', 'must be public or list');
+  const previews: string[] = [];
+  if (o.preview_sites !== undefined) {
+    if (!Array.isArray(o.preview_sites) || o.preview_sites.length > 20) throw new RuleError('preview_sites', 'must be a list of at most 20 addresses');
+    for (const item of o.preview_sites) {
+      const origin = typeof item === 'string' ? normalizeOrigin(item) : null;
+      if (!origin) throw new RuleError('preview_sites', `"${String(item).slice(0, 60)}" is not an http(s) address`);
+      previews.push(origin);
+    }
+  }
   const rule: SiteRule = {
     rule: o.rule,
     allowed_sites: list('allowed_sites'),
     blocked_sites: list('blocked_sites'),
     login_sites: list('login_sites'),
     self_confirm_logins: o.self_confirm_logins === true,
+    ...(previews.length > 0 ? { preview_sites: [...new Set(previews)] } : {}),
   };
   if (rule.rule === 'list' && rule.allowed_sites.length === 0) throw new RuleError('allowed_sites', 'a list rule needs at least one website');
   return rule;

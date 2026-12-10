@@ -13,6 +13,13 @@ export interface SiteRule {
   login_sites: string[];
   /** Whether a person may confirm a website not on the login list for themselves (default false). */
   self_confirm_logins: boolean;
+  /**
+   * Preview addresses a check agent tests (§ 4a): exact origins
+   * (`http://preview.firma.intern:3000`), often inside the company network.
+   * Reachable only where this service's own BROWSER_PREVIEW_ORIGINS names
+   * them too — the approval alone never opens the network.
+   */
+  preview_sites?: string[];
 }
 
 /**

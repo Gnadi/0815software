@@ -459,6 +459,8 @@ export interface GatewayConnector {
     /** Browser: where the run's person may take over to sign in (exact hosts). */
     login_sites?: string[];
     self_confirm_logins?: boolean;
+    /** Browser: preview addresses a check agent tests (exact origins; PS-13 must list them too). */
+    preview_sites?: string[];
   };
   has_secret: boolean;
   discovered: ConnectorAction[] | null;
@@ -488,6 +490,8 @@ export interface BrowserRule {
   with_company_data: boolean;
   login_sites: string[];
   self_confirm_logins: boolean;
+  /** Exact origins of previews, often inside the network (absent when none). */
+  preview_sites?: string[];
 }
 
 /** What a browser action came to (PS-13): done, waiting for the person, or declined by them. */

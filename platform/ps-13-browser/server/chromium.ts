@@ -430,6 +430,10 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
               }
             });
           },
+          async screenshot() {
+            const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 80 }, page());
+            return Buffer.from(shot.data, 'base64');
+          },
           async upload(ref, name, content) {
             // The bytes go into a folder of this session's own, under a fresh
             // name. Chromium reads a chosen file when the form is sent, not

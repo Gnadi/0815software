@@ -154,10 +154,13 @@ provider marks an approved connector `changed`; the key alone does not.
 
 **Browser** (kind `browser`, prefix `browser`, `server/browser.ts`;
 docs/AI-AGENTS-BROWSER.md § 4 stage 2): `browser.open`, `read`, `click`,
-`type`, `select`, `back` and `request_help` in a real browser run by PS-13
+`type`, `select`, `back`, `upload`, `screenshot` and `request_help` in a real browser run by PS-13
 (`BROWSER_URL`, this service's token granted `sessions` there). The rule is
 the web rule plus `login_sites` (exact hosts where the run's person may take
-over to sign in) and `self_confirm_logins` (off by default), pinned as
+over to sign in), `self_confirm_logins` (off by default) and, for check
+agents, `preview_sites` (exact origins, often inside the network — PS-13
+opens one only if its own `BROWSER_PREVIEW_ORIGINS` lists it too; absent,
+not empty, when there are none, so older approvals stay as pinned), pinned as
 `definition.browser` and handed to PS-13 with every session; no sign-in of
 its own, no search. The actions count as reading: what would send, download
 or pay waits for the person in the browser itself. One session per run
@@ -172,7 +175,7 @@ days; the next session of that agent for that person starts with them. Every cli
 | Route | |
 | --- | --- |
 | `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph\|web\|browser, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
-| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`; web: `{ search_provider?: brave, search_price_microcents?, site_rule?: public\|list, allowed_sites?, blocked_sites?, with_company_data? }`; browser: the same rule fields plus `{ login_sites?, self_confirm_logins? }`. Changing address, sign-in or the web rule of an approved connector marks it `changed`. |
+| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`; web: `{ search_provider?: brave, search_price_microcents?, site_rule?: public\|list, allowed_sites?, blocked_sites?, with_company_data? }`; browser: the same rule fields plus `{ login_sites?, self_confirm_logins?, preview_sites? }`. Changing address, sign-in or the web rule of an approved connector marks it `changed`. |
 | `POST /api/gateway/connectors/:id/discover` · `/test` | Read the offer `{ actor, person? }`; try one offered reading action `{ action, arguments, person? }` (logged, not counted). |
 | `POST /api/gateway/connectors/:id/approve` · `/withdraw` | Pin a new version `{ actions: [{ name, access?, description?, reviewed_read? }], actor }`; withdraw `{ reason, actor }` — effective at once. |
 | `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |

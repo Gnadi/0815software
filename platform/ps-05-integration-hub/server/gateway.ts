@@ -138,6 +138,12 @@ export interface ConnectorSettings {
   login_sites?: string[];
   /** Browser: may a person confirm another sign-in website for themselves? Off unless the admin says so. */
   self_confirm_logins?: boolean;
+  /**
+   * Browser: preview addresses a check agent tests (§ 4a) — exact origins,
+   * usually inside the network. PS-13 opens one only where its own
+   * BROWSER_PREVIEW_ORIGINS names it too.
+   */
+  preview_sites?: string[];
 }
 
 interface ConnectorRow {
@@ -307,7 +313,9 @@ function defaultAuthMode(row: ConnectorRow): AuthMode {
 /** The browser rule as the settings say now: the web rule and the login list. */
 function browserRuleOf(settings: ConnectorSettings): BrowserRule {
   const { search_provider: _none, ...web } = webRuleOf(settings);
-  return { ...web, login_sites: [...(settings.login_sites ?? [])].sort(), self_confirm_logins: settings.self_confirm_logins ?? false };
+  const previews = [...(settings.preview_sites ?? [])].sort();
+  // Absent rather than empty: an approval pinned before previews existed stays what it was.
+  return { ...web, login_sites: [...(settings.login_sites ?? [])].sort(), self_confirm_logins: settings.self_confirm_logins ?? false, ...(previews.length > 0 ? { preview_sites: previews } : {}) };
 }
 
 /** The web rule as the settings say now: what an approval would pin. */
@@ -483,6 +491,27 @@ function browserSettings(settings: ConnectorSettings, b: Record<string, unknown>
   if (b.self_confirm_logins !== undefined) {
     if (typeof b.self_confirm_logins !== 'boolean') errors.push({ field: 'self_confirm_logins', message: 'must be true or false' });
     else settings.self_confirm_logins = b.self_confirm_logins;
+  }
+  if (b.preview_sites !== undefined) {
+    const raw = b.preview_sites;
+    if (!Array.isArray(raw) || raw.length > 20 || raw.some((x) => typeof x !== 'string')) errors.push({ field: 'preview_sites', message: 'must be a list of at most 20 addresses' });
+    else {
+      // Exact origins — scheme, host and port: one preview, not its whole network.
+      const origins = (raw as string[]).filter((x) => x.trim() !== '').map((x) => ({ x, origin: previewOrigin(x) }));
+      const bad = origins.find((e) => e.origin === null);
+      if (bad) errors.push({ field: 'preview_sites', message: `${JSON.stringify(bad.x.slice(0, 80))} is not an address like http://preview.firma.internal:3000` });
+      else settings.preview_sites = [...new Set(origins.map((e) => e.origin!))];
+    }
+  }
+}
+
+function previewOrigin(raw: string): string | null {
+  try {
+    const u = new URL(raw.trim());
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) return null;
+    return u.origin.toLowerCase();
+  } catch {
+    return null;
   }
 }
 

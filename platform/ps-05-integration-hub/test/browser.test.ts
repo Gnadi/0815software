@@ -84,7 +84,7 @@ const act = (id: number, action: string, args: Record<string, unknown>, extra: R
 describe('the browser connector', () => {
   it('is approved once with its rule and login list, both pinned in the version', async () => {
     const { offered, approved } = await browserConnector({ blocked_sites: ['casino.example'], login_sites: ['https://Portal.Example.at/login', 'portal.example.at'] });
-    expect(offered.map((a) => a.name).sort()).toEqual(['back', 'click', 'open', 'read', 'request_help', 'select', 'type', 'upload']);
+    expect(offered.map((a) => a.name).sort()).toEqual(['back', 'click', 'open', 'read', 'request_help', 'screenshot', 'select', 'type', 'upload']);
     // Reading here: what would change something waits for its person in the browser itself.
     expect(new Set(offered.map((a) => a.access))).toEqual(new Set(['read']));
     expect(approved.status).toBe(200);
@@ -187,6 +187,20 @@ describe('the browser connector', () => {
     const listed = await browserConnector({ with_company_data: true, allowed_sites: ['portal.example.at'] });
     await act(listed.id, 'open', { url: 'https://portal.example.at/' }, { company_data: true, run_id: 'mod-18:run-2' });
     expect(ps13[0]!.body).toMatchObject({ company_data: true, rule: { allowed_sites: ['portal.example.at'] } });
+  });
+
+  it('names preview addresses exactly, pins them, and hands them to PS-13', async () => {
+    const created = await request(app).post('/api/gateway/connectors').set(machine).send({ name: 'Browser', kind: 'browser', actor: 'boss@firma.at' });
+    const bad = await request(app).put(`/api/gateway/connectors/${created.body.connector.id}/settings`).set(machine).send({ preview_sites: ['preview.firma.internal'] });
+    expect(bad.status).toBe(422);
+    expect(bad.body.details[0].field).toBe('preview_sites');
+    const { id, approved } = await browserConnector({ preview_sites: ['http://Preview.Firma.internal:3000/app'] });
+    expect(approved.body.connector.version.definition.browser.preview_sites).toEqual(['http://preview.firma.internal:3000']);
+    await act(id, 'open', { url: 'http://preview.firma.internal:3000/' });
+    expect((ps13[0]!.body as { rule: { preview_sites?: string[] } }).rule.preview_sites).toEqual(['http://preview.firma.internal:3000']);
+    // An approval without previews pins none: it stays what it was before previews existed.
+    const plain = await browserConnector({});
+    expect(plain.approved.body.connector.version.definition.browser).not.toHaveProperty('preview_sites');
   });
 
   it('a changed login list stops it until the admin approves again', async () => {

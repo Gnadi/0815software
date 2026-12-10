@@ -64,7 +64,8 @@ describe('proposals', () => {
     const decided = proposal();
     rejectProposal(db, decided, 'ida@acme.test', 'nein');
     expect(pendingCount(db, 'ida@acme.test')).toBe(1);
-    const later = Date.parse('2026-12-08T08:00:00Z') + 91 * 86_400_000;
+    // Counted from when they were made — now, not a fixed date that runs out.
+    const later = Date.now() + 91 * 86_400_000;
     expect(purgeOldProposals(db, 90, later)).toBe(2);
     const gone = getProposal(db, old, 'ida@acme.test');
     expect(gone).toMatchObject({ status: 'rejected', reason: 'expired after 90 days', arguments: null, action: 'm365.mail_draft' });

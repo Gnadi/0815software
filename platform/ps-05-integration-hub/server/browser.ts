@@ -22,6 +22,7 @@ import type { WebRule } from './web.js';
 export interface BrowserRule extends WebRule {
   login_sites: string[];
   self_confirm_logins: boolean;
+  preview_sites?: string[];
 }
 
 const REF = { type: 'string', minLength: 1, maxLength: 40, description: 'The element reference from the page text, e.g. e12.' };
@@ -79,6 +80,14 @@ export const BROWSER_ACTIONS = [
     title: 'Zurück',
     description: 'Go back to the previous page.',
     input_schema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'screenshot',
+    title: 'Bildschirmfoto',
+    description:
+      'Take a screenshot of the page as it is now, as evidence for the report (e.g. after a check step). ' +
+      'It is attached to the report; you do not see it. Give it a short caption like "Schritt 3".',
+    input_schema: { type: 'object', properties: { caption: { type: 'string', maxLength: 60 } }, additionalProperties: false },
   },
   {
     name: 'upload',
@@ -244,7 +253,7 @@ async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { con
   const { session } = await ps13<{ session: { id: number } }>(seam, 'POST', '/api/sessions', {
     ref: `${input.connectorId}:${input.runId}`,
     person: input.person,
-    rule: { rule: input.rule.rule, allowed_sites: input.rule.allowed_sites, blocked_sites: input.rule.blocked_sites, login_sites: input.rule.login_sites, self_confirm_logins: input.rule.self_confirm_logins },
+    rule: { rule: input.rule.rule, allowed_sites: input.rule.allowed_sites, blocked_sites: input.rule.blocked_sites, login_sites: input.rule.login_sites, self_confirm_logins: input.rule.self_confirm_logins, ...(input.rule.preview_sites?.length ? { preview_sites: input.rule.preview_sites } : {}) },
     company_data: input.companyData,
     storage_state: rememberedState(db, seam.key, input, now),
   });
@@ -252,7 +261,7 @@ async function sessionFor(db: Database.Database, seam: BrowserSeam, input: { con
   return session.id;
 }
 
-const ACTION_OF: Record<string, string> = { open: 'open', read: 'read', click: 'click', type: 'type', select: 'select', back: 'back', upload: 'upload', request_help: 'request_help' };
+const ACTION_OF: Record<string, string> = { open: 'open', read: 'read', click: 'click', type: 'type', select: 'select', back: 'back', upload: 'upload', screenshot: 'screenshot', request_help: 'request_help' };
 
 export async function browserAct(
   db: Database.Database,

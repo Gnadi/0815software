@@ -1,9 +1,10 @@
+import { createHash } from 'node:crypto';
 import { admit, safeName, type KeptFile } from './files.js';
 import type Database from 'better-sqlite3';
 import type { ActResult, HelpReason, PersonInput, SessionState, SessionView, SiteRule } from '../shared/types.js';
 import type { Engine, Tab, Target } from './engine.js';
 import { DomainError } from './errors.js';
-import { isIdentityProvider, mayLogin, resourceRefusal, visitRefusal } from './sites.js';
+import { effectivePreviews, isIdentityProvider, mayLogin, resourceRefusal, visitRefusal } from './sites.js';
 
 /**
  * Browser sessions: one per agent run, a fresh browser each, closed after
@@ -38,8 +39,14 @@ export interface SessionsOptions {
   maxMinutes: number;
   /** BROWSER_RETENTION_DAYS: how long an ended session's history is kept (default 90, as MOD-18 keeps runs). */
   retentionDays?: number;
+  /** BROWSER_PREVIEW_ORIGINS: previews inside the network an approval may name (server/sites.ts). */
+  previewOrigins?: string[];
   now?: () => number;
 }
+
+/** Screenshots in one session, and the largest one: evidence, not a film. */
+const MAX_SHOTS = 30;
+const MAX_SHOT_BYTES = 2 * 1024 * 1024;
 
 /** The longest page text handed to the agent. */
 const MAX_TEXT = 20_000;
@@ -77,6 +84,8 @@ interface Live {
    * person says yes to the name and the website.
    */
   offered: Map<string, KeptFile>;
+  /** Screenshots the agent took as evidence (§ 4a), handed over with the files. */
+  shots: KeptFile[];
 }
 
 /** One website's cookies, for later runs (docs/AI-AGENTS-BROWSER.md § 4b). */
@@ -324,8 +333,9 @@ export class Sessions {
         .prepare('INSERT INTO sessions (ref, caller, person, rule, company_data, created_at, closes_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(input.ref, input.caller, person, JSON.stringify(input.rule), input.companyData ? 1 : 0, iso(created), iso(created + this.opts.maxMinutes * 60_000)).lastInsertRowid,
     );
+    const previews = effectivePreviews(input.rule, this.opts.previewOrigins ?? []);
     const allow = (url: string) => {
-      const refusal = visitRefusal(url, input.rule, input.companyData);
+      const refusal = visitRefusal(url, input.rule, input.companyData, previews);
       if (refusal) this.event(id, 'refused', { url: url.slice(0, 300), reason: refusal }, 'rule');
       return refusal === null;
     };
@@ -351,7 +361,7 @@ export class Sessions {
     }
     this.starting++;
     try {
-      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url) === null, storageState }), wait: null, signedIn: new Set(), remembered: [], files: [], offered: new Map() });
+      this.live.set(id, { tab: await this.opts.engine.open({ allow, reachable: (url) => resourceRefusal(url, previews) === null, storageState }), wait: null, signedIn: new Set(), remembered: [], files: [], offered: new Map(), shots: [] });
     } catch (err) {
       this.event(id, 'closed', { reason: `the browser did not start: ${(err as Error).message}` }, 'service');
       throw new DomainError(503, 'The browser did not start');
@@ -391,7 +401,8 @@ export class Sessions {
     switch (action) {
       case 'open': {
         const url = typeof args.url === 'string' ? args.url.trim() : '';
-        const refusal = visitRefusal(url, this.ruleOf(row), row.company_data === 1);
+        const rule = this.ruleOf(row);
+        const refusal = visitRefusal(url, rule, row.company_data === 1, effectivePreviews(rule, this.opts.previewOrigins ?? []));
         if (refusal) {
           this.event(id, 'refused', { url: url.slice(0, 300), reason: refusal }, 'rule');
           throw new DomainError(403, `Not opened: ${refusal}`);
@@ -447,6 +458,23 @@ export class Sessions {
         if (!target.upload) throw new DomainError(422, `${target.label || r} is not a file field`);
         const page = await live.tab.state();
         return this.ask(row, live, `Upload “${file.name}” (${Math.ceil(file.size / 1024)} KB) to ${hostOf(page.url) ?? 'this page'}`, { action, args: { ref: r, file: handle } });
+      }
+      case 'screenshot': {
+        // Evidence for a check (§ 4a): what the page shows now, for the report —
+        // never while the person operates it (that waited above).
+        if (!live.tab.screenshot) throw new DomainError(422, 'This browser takes no screenshots');
+        if (live.shots.length >= MAX_SHOTS) throw new DomainError(422, `At most ${MAX_SHOTS} screenshots in one run`);
+        const caption = typeof args.caption === 'string' ? safeName(args.caption.replace(/[\\/]/g, '_')).replace(/\.[a-z0-9]{1,8}$/i, '').slice(0, 60) : '';
+        const base = caption && caption !== 'download' ? caption : `Bildschirmfoto ${live.shots.length + 1}`;
+        let name = `${base}.jpg`;
+        for (let n = 2; live.shots.some((s) => s.name === name); n++) name = `${base} (${n}).jpg`;
+        const bytes = await live.tab.screenshot();
+        if (bytes.length > MAX_SHOT_BYTES || !(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new DomainError(422, 'The screenshot could not be taken');
+        const shot: KeptFile = { name, type: 'image/jpeg', size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), content: bytes };
+        live.shots.push(shot);
+        const page = await live.tab.state();
+        this.event(id, 'screenshot', { name, url: page.url.slice(0, 300), sha256: shot.sha256 }, caller);
+        return { status: 'done', text: `Screenshot “${name}” of ${page.url.slice(0, 300)}: it is attached to the report.` };
       }
       case 'request_help': {
         const reason = (['login', 'second_factor', 'captcha', 'stuck'] as const).find((x) => x === args.reason) ?? 'stuck';
@@ -730,8 +758,9 @@ export class Sessions {
     if (row.caller !== caller) throw new DomainError(404, 'Session not found');
     const live = this.live.get(id);
     if (!live) return [];
-    const out = live.files;
+    const out = [...live.files, ...live.shots];
     live.files = [];
+    live.shots = [];
     return out;
   }
 

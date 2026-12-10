@@ -103,6 +103,17 @@ and what the approved rule says. Notifying the person is the caller's job.
    the content. *Pinned by* “uploads a file its caller handed over only
    after a yes” and the real-Chromium test (“puts a handed-over file into a
    file field”).
+11. **A preview inside the network opens only when named twice.** Pages and
+   their requests never reach an internal address — except a check agent's
+   preview, by its exact origin (scheme, host, port), when both the approval
+   (`rule.preview_sites`) and this service (`BROWSER_PREVIEW_ORIGINS`) name
+   it. One side alone opens nothing; another port of the same host stays
+   closed. *Pinned by* `test/previews.test.ts`.
+12. **Screenshots are evidence, not surveillance.** The agent takes one with
+   `screenshot` (at most 30, 2 MB each); never while the person operates the
+   browser — the agent waits then. They go to the caller with the files and
+   are recorded by name, address and hash. *Pinned by* “takes screenshots as
+   evidence” in `test/previews.test.ts`.
 
 ## API
 
@@ -169,7 +180,7 @@ is skipped where none is installed.
 `sessions` (ref, caller, person, the pinned rule, company data, times),
 `session_events` (what happened: opened, visited, refused, action,
 needs_person, taken_over, given_back, confirm_asked, confirmed, declined,
-paused, resumed, closed, sign_in_remembered, sign_ins_loaded, downloaded, download_discarded, upload_offered, uploaded — addresses,
+paused, resumed, closed, sign_in_remembered, sign_ins_loaded, downloaded, download_discarded, upload_offered, uploaded, screenshot — addresses,
 hosts, element labels and a downloaded file's name, type, size and hash, never typed text, a cookie or a file's content; also sign_in_not_remembered),
 `person_login_sites` (websites a person confirmed for signing in). See
 [`docs/PII-MAP.md`](../../docs/PII-MAP.md).

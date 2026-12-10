@@ -22,7 +22,8 @@ import type { RunFile } from '../shared/types.js';
  */
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_FILES = 5;
+/** 5 downloads and 30 screenshots (PS-13's own limits), checked again here. */
+const MAX_FILES = 35;
 
 const OFFICE: Record<string, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

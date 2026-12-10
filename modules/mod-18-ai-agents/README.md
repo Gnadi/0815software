@@ -71,6 +71,8 @@ Local dev login: `admin` / `admin`.
 - `reports` (content never changes) and `report_events` (append-only).
 - `execution_files` — "Unterlagen": files a person gave their agent to
   upload in its browser; removed by the person or with the execution.
+- `run_checks` — a check agent's verdict per step (append-only; the newest
+  per step counts), from which the report's protocol is derived.
 - `run_files` — what a run's browser downloaded after its person's yes, the
   report's attachments: deleted with the report, purged with the run's
   retention unless the report is kept.
@@ -188,6 +190,15 @@ phase 2).
    never passes the model, and a run reaches only its own execution's files.
    *(uploads: all five; PS-13 "uploads a file its caller handed over only
    after a yes")*
+13. **A check's protocol is derived from its verdicts.** A check agent
+   (`check: {preview_url, steps}`, "Umsetzung prüfen") needs the browser
+   with `screenshot`; it is offered the built-in `check.record` and records
+   each step as passed, failed or not checkable, a screenshot taken by the
+   runner as evidence. The report's "Prüfprotokoll" table is built from those
+   rows: every planned step appears, one never recorded as "nicht geprüft",
+   whatever the model's summary says; a step outside the plan is refused.
+   The preview must be in the browser approval (`preview_sites`) and in
+   PS-13's `BROWSER_PREVIEW_ORIGINS`. *(checks: all four)*
 
 Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 7:45 stays 7:45 across summer time, a local time that does not exist is

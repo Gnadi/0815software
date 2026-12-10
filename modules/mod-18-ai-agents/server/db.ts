@@ -4,6 +4,7 @@ import { proposalSchema } from './proposals.js';
 import { pauseSchema } from './pauses.js';
 import { runFileSchema } from './run-files.js';
 import { executionFileSchema } from './execution-files.js';
+import { checkSchema } from './checks.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -165,6 +166,7 @@ export function openDb(path: string): Database.Database {
   pauseSchema(db);
   runFileSchema(db);
   executionFileSchema(db);
+  checkSchema(db);
 
   return db;
 }

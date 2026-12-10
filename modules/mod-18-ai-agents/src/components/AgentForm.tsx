@@ -40,6 +40,10 @@ export function AgentForm({
   const [onEvent, setOnEvent] = useState(initial.kind === 'event' ? `${initial.module}/${initial.action}` : '');
   const [events, setEvents] = useState<Awaited<ReturnType<typeof api.events>> | null>(null);
   const [tools, setTools] = useState<string[]>(start?.tools ?? []);
+  // "Umsetzung prüfen" (server/checks.ts): a preview and steps make it a check agent.
+  const [checking, setChecking] = useState(agent?.check != null);
+  const [preview, setPreview] = useState(agent?.check?.preview_url ?? '');
+  const [steps, setSteps] = useState((agent?.check?.steps ?? []).join('\n'));
   const [actions, setActions] = useState<Awaited<ReturnType<typeof api.actions>> | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [error, setError] = useState('');
@@ -88,6 +92,7 @@ export function AgentForm({
       tools,
       run_budget_cents: budget.trim() === '' ? null : Math.round(Number(budget.replace(',', '.')) * 100),
       default_schedule: schedule,
+      ...(checking ? { check: { preview_url: preview.trim(), steps: steps.split('\n').map((s) => s.trim()).filter(Boolean) } } : {}),
     };
     try {
       if (agent) {
@@ -131,6 +136,22 @@ export function AgentForm({
           <textarea className="field__input" rows={3} value={goal} onChange={(e) => setGoal(e.target.value)} />,
           'Ein Satz: was danach anders sein soll. Entscheidungen über Menschen (Einstellung, Kündigung, Bewertung) trifft kein Agent.',
         )}
+        {field(
+          'check',
+          'Umsetzung prüfen',
+          <label className="mono">
+            <input type="checkbox" checked={checking} onChange={(e) => setChecking(e.target.checked)} /> Prüf-Agent: geht Schritte auf einer Vorschau durch und schreibt ein Prüfprotokoll mit Bildschirmfotos
+          </label>,
+          'Braucht die Browser-Aktionen (mit Bildschirmfoto). Die Vorschau-Adresse muss in der Freigabe des Browsers stehen.',
+        )}
+        {checking && field('check.preview_url', 'Vorschau-Adresse', <input className="field__input" value={preview} placeholder="http://vorschau.firma.internal:3000/" onChange={(e) => setPreview(e.target.value)} />)}
+        {checking &&
+          field(
+            'check.steps',
+            'Prüfschritte',
+            <textarea className="field__input" rows={6} value={steps} placeholder={'Als Testkunde anmelden\nAngebot anlegen\nPDF öffnen — Summe muss 1.234,00 € sein'} onChange={(e) => setSteps(e.target.value)} />,
+            'Ein Schritt je Zeile, in Alltagssprache. Jeder bekommt bestanden / nicht bestanden / nicht prüfbar mit Bildschirmfoto.',
+          )}
         {field('instructions', 'Anweisungen', <textarea className="field__input" rows={5} value={instructions} onChange={(e) => setInstructions(e.target.value)} />, 'Wie der Agent vorgehen soll — optional.')}
         {field(
           'model_id',
