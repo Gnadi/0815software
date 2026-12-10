@@ -8,3 +8,13 @@
 **/*.log
 **/data.db
 **/*.db
+# Secrets and customer material never belong in an image. CI builds from a
+# fresh checkout, where none of these exist, but a local build reads the
+# working tree: a developer's .env inside a module folder would be baked in.
+**/.env
+**/.env.*
+!**/.env.example
+**/backup.env
+**/backup-status.json
+**/.backup-work
+customers

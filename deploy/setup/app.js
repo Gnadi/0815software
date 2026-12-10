@@ -62,6 +62,10 @@ const T = {
     'server.folder': 'Ablageort des Stacks', 'server.folderLabel': 'Ordner', 'server.folderHelp': 'Hier landen docker-compose.yml, .env (alle Schlüssel!), Caddyfile und README. Standard: {d}',
     'server.folder.missing': 'Der Ordner wird neu angelegt.', 'server.folder.empty': 'Der Ordner ist leer.',
     'server.folder.stack': 'Hier liegt schon ein Stack.', 'server.folder.other': 'Der Ordner ist nicht leer.', 'server.folder.file': 'Das ist eine Datei, kein Ordner.',
+    'server.images': 'Woher die Programme kommen', 'server.imageVersion': 'Release-Version', 'server.imageVersionHelp': 'z. B. 1.0.0 — der Server lädt dann fertige Images und braucht nur Docker. Leer: Die Images werden auf dem Server aus diesem Repository gebaut (dafür braucht er das Repository).',
+    'server.imagePrivate': 'Die Images sind privat. Auf dem Server einmal anmelden: docker login ghcr.io — mit einem GitHub-Token, das read:packages darf.',
+    'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Nur ändern, wenn die Images woanders liegen. Standard: {d}',
+    'err.imageVersion': 'Eine Version wie 1.0.0 eingeben.', 'err.imageRegistry': 'Kleinbuchstaben, Form host/pfad, z. B. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Bestehende Dateien überschreiben', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README und manifest.json werden neu erzeugt. Die Daten der Module (Docker-Volumes) bleiben unberührt.',
     'server.keep': 'Passwörter und Schlüssel behalten (empfohlen)', 'server.keepHelp': 'Übernimmt alle Werte aus der vorhandenen .env. Ausschalten meldet alle ab und macht gespeicherte Bankschlüssel unbrauchbar.',
     'server.keepOff': 'Achtung: Alle Schlüssel werden neu erzeugt. Laufende Sitzungen enden; ist die Bankanbindung eingerichtet, muss sie neu beantragt werden.',
@@ -170,6 +174,10 @@ const T = {
     'server.folder': 'Where the stack goes', 'server.folderLabel': 'Folder', 'server.folderHelp': 'docker-compose.yml, .env (every key!), Caddyfile and README land here. Default: {d}',
     'server.folder.missing': 'The folder will be created.', 'server.folder.empty': 'The folder is empty.',
     'server.folder.stack': 'A stack already lives here.', 'server.folder.other': 'The folder is not empty.', 'server.folder.file': 'That is a file, not a folder.',
+    'server.images': 'Where the programs come from', 'server.imageVersion': 'Release version', 'server.imageVersionHelp': 'e.g. 1.0.0 — the server then pulls ready-made images and needs nothing but Docker. Empty: the images are built on the server from this repository (which it then needs).',
+    'server.imagePrivate': 'The images are private. Sign in on the server once: docker login ghcr.io — with a GitHub token allowed read:packages.',
+    'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Only change this if the images live elsewhere. Default: {d}',
+    'err.imageVersion': 'Enter a version like 1.0.0.', 'err.imageRegistry': 'Lowercase, host/path, e.g. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Overwrite existing files', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README and manifest.json are regenerated. The modules’ data (Docker volumes) is untouched.',
     'server.keep': 'Keep passwords and keys (recommended)', 'server.keepHelp': 'Carries every value over from the existing .env. Turning it off signs everyone out and makes stored bank keys unusable.',
     'server.keepOff': 'Careful: every key is generated anew. Running sessions end; if banking is set up, it must be applied for again.',
@@ -228,7 +236,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, out: '' });
+const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, imageVersion: '', imageRegistry: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -358,7 +366,7 @@ const STEPS = [
   { id: 'modules', render: renderModules, ready: () => (S.form.modules.length > 0 && fieldOk('modules') ? null : t('nav.needModules')) },
   { id: 'platform', render: renderPlatform, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
   { id: 'company', render: renderCompany, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
-  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
+  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry') ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
   { id: 'generate', render: renderGenerate, ready: () => (S.result ? null : t('nav.needGenerate')) },
   { id: 'backup', render: renderBackup, ready: () => null },
   { id: 'launch', render: renderLaunch, ready: () => null },
@@ -738,12 +746,21 @@ function renderServer(root) {
   const folderState = h('div');
   const outInput = textInput('out', S.form.out, (v) => { S.form.out = v.trim(); changed(); }, { placeholder: PREVIEW?.ok ? PREVIEW.plan.out : '' });
   const folderHelp = h('div', { class: 'help' });
+  const imageNote = h('div');
+  dynamic.push(() => imageNote.replaceChildren(PREVIEW?.ok && PREVIEW.plan.images ? h('div', { class: 'callout info' }, t('server.imagePrivate')) : ''));
   root.append(
     h('h2', {}, t('server.dns')), h('p', { class: 'muted small' }, t('server.dnsHelp')),
     h('div', { class: 'field' }, h('label', { for: 'ip' }, t('server.ip'), h('span', { class: 'optional' }, ' ', t('optional'))),
       textInput('ip', S.ip, (v) => { S.ip = v.trim(); save(); dynamic.forEach((f) => f()); }, { placeholder: '203.0.113.10' })),
     dns,
     h('h2', {}, t('server.size')), size,
+    h('h2', {}, t('server.images')),
+    field({ id: 'imageVersion', label: t('server.imageVersion'), help: t('server.imageVersionHelp'), optional: true, errorField: 'imageVersion',
+      input: textInput('imageVersion', S.form.imageVersion, (v) => { S.form.imageVersion = v.trim(); changed(); }, { placeholder: '1.0.0' }) }),
+    imageNote,
+    h('details', {}, h('summary', { class: 'muted' }, t('customer.advanced')),
+      h('div', { style: 'margin-top:14px' }, field({ id: 'imageRegistry', label: t('server.imageRegistry'), help: t('server.imageRegistryHelp', { d: CAT.environment.imageRegistry }), optional: true, errorField: 'imageRegistry',
+        input: textInput('imageRegistry', S.form.imageRegistry, (v) => { S.form.imageRegistry = v.trim(); changed(); }, { placeholder: CAT.environment.imageRegistry }) }))),
     h('h2', {}, t('server.folder')),
     h('div', { class: 'field' }, h('label', { for: 'out' }, t('server.folderLabel')), outInput, folderHelp),
     folderState,
@@ -960,7 +977,9 @@ function renderLaunch(root) {
   if (CAT.environment.docker) {
     dockerCard.append(jobPanel('compose-up', t('launch.dockerGo')), jobPanel('compose-ps', t('launch.dockerPs')));
   } else {
-    const cmd = `cd ${S.stackDir}\ndocker compose up -d --build\ndocker compose ps`;
+    const cmd = PREVIEW?.ok && PREVIEW.plan.images
+      ? `cd ${S.stackDir}\ndocker login ghcr.io\ndocker compose pull\ndocker compose up -d\ndocker compose ps`
+      : `cd ${S.stackDir}\ndocker compose up -d --build\ndocker compose ps`;
     dockerCard.append(h('div', { class: 'callout warn' }, t('launch.noDocker')), h('pre', { class: 'log' }, cmd), copyBtn(cmd));
   }
   root.append(

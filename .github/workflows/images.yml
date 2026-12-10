@@ -1,0 +1,128 @@
+name: Release images
+
+# Builds one image per Platform Service and per Business Module and pushes it
+# to the GitHub Container Registry, so a customer host pulls a release
+# (`provision.mjs --image-version 1.2.0`) instead of building from a checkout
+# — Docker is then all it needs. What to build and how each image is named
+# come from deploy/images.mjs, the same file provision.mjs reads.
+#
+# Cut a release:     git tag v1.2.0 && git push origin v1.2.0
+# Try a build only:  Actions → Release images → Run workflow (push off)
+#
+# Visibility: a package GHCR has never seen before is created PRIVATE. After
+# the first release, check it under your profile → Packages → each image →
+# Package settings, and leave it private until you decide otherwise. A host
+# then needs `docker login ghcr.io` with a token that has read:packages.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to tag the images with, e.g. 1.2.0'
+        required: true
+      push:
+        description: 'Push to GHCR (off: build only, nothing is published)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      version: ${{ steps.version.outputs.version }}
+      push: ${{ steps.version.outputs.push }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          TAG: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_PUSH: ${{ inputs.push }}
+        run: |
+          if [ "$EVENT" = "push" ]; then version="${TAG#v}"; push=true; else version="${INPUT_VERSION#v}"; push="$INPUT_PUSH"; fi
+          # Refuse a tag that is not a release version before 31 builds start.
+          node deploy/images.mjs ref ps-01-identity "$version" > /dev/null
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "push=$push" >> "$GITHUB_OUTPUT"
+      - id: matrix
+        run: echo "matrix=$(node deploy/images.mjs matrix)" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      ID: ${{ matrix.id }}
+      DOCKERFILE: ${{ matrix.dockerfile }}
+      BUILD_ARG: ${{ matrix.arg }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      PUSH: ${{ needs.plan.outputs.push }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build
+        run: |
+          ref="$(node deploy/images.mjs ref "$ID" "$VERSION")"
+          echo "REF=$ref" >> "$GITHUB_ENV"
+          docker build -f "$DOCKERFILE" --build-arg "$BUILD_ARG" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.licenses=MIT" \
+            -t "$ref" .
+      - name: Push
+        if: env.PUSH == 'true'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$REF"
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$REF")"
+          printf '{"id":"%s","ref":"%s","digest":"%s"}\n' "$ID" "$REF" "$digest" > "digest-$ID.json"
+      - if: env.PUSH == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.id }}
+          path: digest-${{ matrix.id }}.json
+
+  # One file naming every image of the release by digest: what a stack pins
+  # to when "1.2.0" must mean exactly these bytes, and what an audit reads.
+  release:
+    needs: [plan, build]
+    if: needs.plan.outputs.push == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          merge-multiple: true
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          jq -s --arg version "$VERSION" '{version: $version, images: .}' digest-*.json > "images-$VERSION.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images-${{ needs.plan.outputs.version }}
+          path: images-*.json

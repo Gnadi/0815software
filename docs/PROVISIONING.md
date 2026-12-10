@@ -208,6 +208,12 @@ modules. Use it to validate a checkout before building images.
 
 ## 4. Bring it up
 
+With `--image-version` the stack pulls the release images CI built
+([`deploy/README.md`](../deploy/README.md#release-images-instead-of-a-build-on-the-host)):
+`docker login ghcr.io` once while they are private, then `docker compose pull &&
+docker compose up -d` — no repository on the host. Without it, the images are
+built from the checkout:
+
 ```sh
 cd customers/blaustern
 $EDITOR .env                 # fill in every FILL-ME-IN

@@ -42,6 +42,7 @@ import {
   REPO_ROOT,
   writeStack,
 } from './provision.mjs';
+import { DEFAULT_IMAGE_REGISTRY } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, ConfigError, KEYS as BACKUP_KEYS, loadConfig, MIN_PASSPHRASE, parseEnvFile, renderConfig } from './lib/backup-config.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -130,6 +131,8 @@ export function argvOf(form) {
   add('--acme-email', form.acmeEmail);
   add('--source-db', form.sourceDb);
   add('--browsers', form.browsers);
+  add('--image-version', form.imageVersion);
+  add('--image-registry', form.imageVersion ? form.imageRegistry : '');
   if (form.allServices) argv.push('--all-services');
   return argv;
 }
@@ -137,7 +140,7 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'source-db': 'sourceDb', browsers: 'browsers' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -189,11 +192,12 @@ export function packagesOf(plan) {
 export function fieldErrors(form) {
   const valid = { customer: 'x', domain: 'example.com', modules: [allModules[0].id], out: 'x' };
   const errors = [];
-  for (const field of ['customer', 'domain', 'org', 'browsers']) {
+  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry']) {
     const value = form[field];
     if (field !== 'customer' && field !== 'domain' && (value === undefined || value === null || value === '')) continue;
+    if (field === 'imageRegistry' && !form.imageVersion) continue;
     try {
-      parseArgs(argvOf({ ...valid, [field]: value }));
+      parseArgs(argvOf({ ...valid, ...(field === 'imageRegistry' ? { imageVersion: '1.0.0' } : {}), [field]: value }));
     } catch (err) {
       errors.push({ field, message: err.message.split('\n\n')[0] });
     }
@@ -264,6 +268,7 @@ export function previewOf(form) {
       sourceCandidates: plan.modules.filter(({ mod }) => !mod.constraints.acceptsSourceDb && selected.has(mod.id)).map(({ mod }) => ({ id: mod.id, n: mod.n, views: mod.constraints.publishesReportViews })),
       hasBrowser: plan.services.some(({ service }) => service.id === 'ps-13-browser'),
       browsers: options.browsers,
+      images: plan.images,
       memory: memoryEstimate(plan, options.browsers),
       packages: packagesOf(plan),
     },
@@ -325,6 +330,8 @@ export function loadStack(dir) {
     sourceDb: manifest.modules.find((m) => m.sourceDb)?.sourceDb ?? '',
     browsers: browsers ? Number(browsers) : undefined,
     allServices: manifest.allServices === true,
+    imageVersion: manifest.images?.version ?? '',
+    imageRegistry: manifest.images?.registry ?? '',
     out: abs,
   };
   /** @type {Record<string, string>} */
@@ -466,8 +473,17 @@ export function commandsFor(kind, dir) {
       return [{ label: 'smoke-stack', cmd: node, args: [join(HERE, 'smoke-stack.mjs'), '--manifest', join(abs, 'manifest.json')], cwd: REPO_ROOT }];
     case 'backup-check':
       return [{ label: 'backup check', cmd: node, args: [join(HERE, 'backup.mjs'), 'check', abs], cwd: REPO_ROOT }];
-    case 'compose-up':
+    case 'compose-up': {
+      // A stack on release images pulls them; one without builds from this checkout.
+      const manifest = JSON.parse(readFileSync(join(abs, 'manifest.json'), 'utf8'));
+      if (manifest.images) {
+        return [
+          { label: 'docker compose pull', cmd: 'docker', args: ['compose', 'pull'], cwd: abs },
+          { label: 'docker compose up -d', cmd: 'docker', args: ['compose', 'up', '-d'], cwd: abs },
+        ];
+      }
       return [{ label: 'docker compose up -d --build', cmd: 'docker', args: ['compose', 'up', '-d', '--build'], cwd: abs }];
+    }
     case 'compose-ps':
       return [{ label: 'docker compose ps', cmd: 'docker', args: ['compose', 'ps'], cwd: abs }];
     default:
@@ -548,6 +564,7 @@ export function environment() {
     node: { version: process.versions.node, ok: major >= 22 },
     docker: probe('docker', ['compose', 'version']),
     repo: REPO_ROOT,
+    imageRegistry: DEFAULT_IMAGE_REGISTRY,
     defaultsDir: join(REPO_ROOT, 'customers'),
   };
 }

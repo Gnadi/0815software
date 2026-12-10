@@ -93,6 +93,29 @@ nothing), `--help`.
 
 Run `node deploy/provision.mjs --help` for the full list and the module ids.
 
+### Release images instead of a build on the host
+
+```sh
+node deploy/provision.mjs … --image-version 1.2.0
+```
+
+writes `image: ghcr.io/gnadi/0815software-<package>:1.2.0` for every service
+and module instead of `build:`, so the customer's host needs Docker and nothing
+else — no checkout of this repository, no Node. The images come from
+[`.github/workflows/images.yml`](../.github/workflows/images.yml): a tag
+`v1.2.0` builds one image per Platform Service and Business Module and pushes
+it to GHCR, plus `images-1.2.0.json` with every digest as a build artifact.
+Run it by hand with *push* off to build without publishing. The names come
+from [`images.mjs`](./images.mjs), which both the workflow and the generator
+read. `--image-registry` points at another registry.
+
+The images start **private** (GHCR's default for a new package). A host then
+signs in once with `docker login ghcr.io` and a GitHub token allowed
+`read:packages`; the generated README says so. Upgrading means taking a backup,
+re-provisioning with the new version (`--force --keep-secrets`) and
+`docker compose pull && docker compose up -d`. Migrations only go forward, so
+going back is the older version **plus** the backup taken before the upgrade.
+
 ## Smoke-testing a stack before it goes live
 
 ```sh

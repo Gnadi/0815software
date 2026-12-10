@@ -35,6 +35,7 @@ import {
   subdomainFor,
 } from '../modules/registry.mjs';
 import { toYaml } from './lib/yaml.mjs';
+import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -118,6 +119,12 @@ Optional:
                         BROWSER_MAX_SESSIONS and sizes PS-13's memory ceiling
                         to match: 0.5 GB plus 0.4 GB per browser, at least 2 GB
                         (docs/SERVER-SIZING.md).
+  --image-version <v>   Run the release images CI built for v<v> (e.g. 1.2.0)
+                        instead of building on this machine: the host then
+                        needs Docker and nothing else. Without it, compose
+                        builds every image from this checkout.
+  --image-registry <p>  Where those images live (default
+                        ${DEFAULT_IMAGE_REGISTRY}).
   --all-services        Include every Platform Service, not just the ones the
                         selection references.
   --force               Overwrite a non-empty --out.
@@ -131,7 +138,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry']);
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
 const DEFAULT_BROWSERS = 2;
@@ -190,6 +197,16 @@ export function parseArgs(argv) {
     fail(`--browsers "${raw['--browsers']}" must be a whole number from 1 to 20`);
   }
 
+  const imageVersion = raw['--image-version']?.replace(/^v/, '');
+  if (imageVersion !== undefined && !IMAGE_VERSION.test(imageVersion)) {
+    fail(`--image-version "${raw['--image-version']}" is not a release version like 1.2.0`);
+  }
+  const imageRegistry = raw['--image-registry'];
+  if (imageRegistry !== undefined) {
+    if (imageVersion === undefined) fail('--image-registry needs --image-version: without a version nothing is pulled');
+    if (!IMAGE_REGISTRY.test(imageRegistry)) fail(`--image-registry "${imageRegistry}" must be a lowercase host/path like ${DEFAULT_IMAGE_REGISTRY}`);
+  }
+
   return {
     help: false,
     customer,
@@ -203,6 +220,8 @@ export function parseArgs(argv) {
     allServices: raw['--all-services'] === true,
     force: raw['--force'] === true,
     keepSecrets: raw['--keep-secrets'] === true,
+    imageVersion,
+    imageRegistry,
   };
 }
 
@@ -529,6 +548,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     domain: options.domain,
     generatedAt: now().toISOString(),
     allServices: options.allServices,
+    // Pull the release CI built, or build from this checkout (null).
+    images: options.imageVersion ? { version: options.imageVersion, registry: options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY } : null,
     needsTicker: stack.needsTicker,
     tickTargets: stack.services.filter((s) => s.tickDriven),
     modules: plannedModules,
@@ -631,8 +652,10 @@ export function buildContextFor(outDir) {
   const abs = resolve(outDir);
   const rel = relative(abs, REPO_ROOT);
   const inside = !relative(REPO_ROOT, abs).startsWith('..');
-  if (!inside) return REPO_ROOT.replace(/\/$/, '');
-  return rel === '' ? '.' : rel;
+  // Forward slashes on every OS: Compose reads them everywhere, and a stack
+  // generated on Windows must still build when its folder moves to Linux.
+  if (!inside) return REPO_ROOT.replace(/[\\/]$/, '').split('\\').join('/');
+  return rel === '' ? '.' : rel.split('\\').join('/');
 }
 
 const HEALTHCHECK = (port, path) => ({
@@ -643,12 +666,21 @@ const HEALTHCHECK = (port, path) => ({
   start_period: '20s',
 });
 
+/**
+ * A released image when the plan names a version — nothing of this checkout
+ * is needed on the host then — or a build from the checkout otherwise.
+ */
+function imageOrBuild(plan, id, buildContext, dockerfile, args) {
+  if (plan.images) return { image: imageRef(id, plan.images) };
+  return { build: { context: buildContext, dockerfile, args } };
+}
+
 export function renderCompose(plan, buildContext) {
   const services = {};
 
   for (const { service, name, env, volume } of plan.services) {
     services[name] = {
-      build: { context: buildContext, dockerfile: 'deploy/Dockerfile', args: { SERVICE: service.id } },
+      ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
       environment: env,
       volumes: [`${volume}:/data`],
@@ -685,7 +717,7 @@ export function renderCompose(plan, buildContext) {
         ])
       : dependsOn;
     services[subdomain] = {
-      build: { context: buildContext, dockerfile: 'deploy/module.Dockerfile', args: { MODULE: mod.id } },
+      ...imageOrBuild(plan, mod.id, buildContext, 'deploy/module.Dockerfile', { MODULE: mod.id }),
       restart: 'unless-stopped',
       environment: env,
       volumes,
@@ -1196,6 +1228,7 @@ export function renderManifest(plan) {
       domain: plan.domain,
       identityOrg: plan.org,
       allServices: plan.allServices,
+      images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
         id: mod.id,
@@ -1321,10 +1354,23 @@ after every upgrade.
 
 ## Bring-up
 
+${
+  plan.images
+    ? `The images are the ${plan.images.version} release from \`${plan.images.registry}\`; this
+host needs Docker and nothing else. While the images are private, sign in once
+with a GitHub token that has \`read:packages\`:
+
 \`\`\`sh
+docker login ${plan.images.registry.split('/')[0]}
+docker compose pull
+docker compose up -d
+docker compose ps            # every container should become healthy
+\`\`\``
+    : `\`\`\`sh
 docker compose up -d --build
 docker compose ps            # every container should become healthy
-\`\`\`
+\`\`\``
+}
 
 ## Credentials
 
@@ -1461,18 +1507,29 @@ data loss into a startup failure; the backup is what actually saves you.
 }
 ## Upgrades
 
+${
+  plan.images
+    ? `Back up first: migrations apply on boot and only go forward, so going back
+to the previous images means restoring the backup taken before the upgrade
+(\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
+with the new \`--image-version\` (and \`--force --keep-secrets\`), and:
+
 \`\`\`sh
+docker compose pull && docker compose up -d
+\`\`\``
+    : `\`\`\`sh
 cd <repo> && git pull
 cd ${'`'}dirname this file${'`'} && docker compose up -d --build
 \`\`\`
 
 Migrations are append-only and idempotent and apply on boot, so rolling this
-customer forward is pull + rebuild + restart. If the module selection changed,
-re-run \`deploy/provision.mjs\` with \`--force\` — it regenerates
-\`docker-compose.yml\` and \`Caddyfile\` — then reconcile \`.env\` by hand so the
-secrets you are already running with survive.${
+customer forward is pull + rebuild + restart.`
+} If the module selection changed,
+re-run \`deploy/provision.mjs\` with \`--force --keep-secrets\` — it regenerates
+\`docker-compose.yml\` and \`Caddyfile\` and keeps every secret of the
+existing \`.env\`.${
   plan.services.some(({ service }) => service.secrets.includes('EBICS_KEY_SECRET'))
-    ? ` **\`--force\` generates a fresh
+    ? ` **\`--force\` without \`--keep-secrets\` generates a fresh
 value for every secret, \`PS12_EBICS_KEY_SECRET\` included — copy the running
 one back in before bringing the stack up, or this customer's bank connections
 are gone.**`
@@ -1584,7 +1641,11 @@ function summarize(plan, written) {
   out.push('  Next:');
   if (plan.placeholders.length > 0) out.push(`    $EDITOR ${join(rel, '.env')}`);
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
-  out.push(`    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`);
+  out.push(
+    plan.images
+      ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
+      : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,
+  );
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`);
   out.push('');
   return out.join('\n');
