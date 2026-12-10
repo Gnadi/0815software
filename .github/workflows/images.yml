@@ -9,6 +9,9 @@ name: Release images
 # Cut a release:     git tag v1.2.0 && git push origin v1.2.0
 # Try a build only:  Actions → Release images → Run workflow (push off)
 #
+# Nothing is pushed until the stack test passes: a release whose images do
+# not start, or whose backup does not restore, never reaches GHCR.
+#
 # Visibility: a package GHCR has never seen before is created PRIVATE. After
 # the first release, check it under your profile → Packages → each image →
 # Package settings, and leave it private until you decide otherwise. A host
@@ -62,8 +65,49 @@ jobs:
       - id: matrix
         run: echo "matrix=$(node deploy/images.mjs matrix)" >> "$GITHUB_OUTPUT"
 
-  build:
+  # The release as a customer runs it, before a single image is pushed: a
+  # stack from these Dockerfiles comes up healthy, a backup restores its data
+  # after the volumes are gone, and an update from the previous release keeps
+  # it (deploy/stack-test.mjs). It builds only the images that stack needs.
+  stack-test:
     needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fresh install, backup and restore
+        run: node deploy/stack-test.mjs --image-version "$VERSION" --build
+      - name: Find the release to update from
+        id: previous
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          previous="$(node deploy/stack-test.mjs previous "$VERSION")"
+          if [ -z "$previous" ]; then echo "::notice::No earlier release — the update test is skipped."; exit 0; fi
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          probe="$(node deploy/images.mjs ref ps-01-identity "$previous")"
+          if ! docker manifest inspect "$probe" > /dev/null 2>&1; then
+            echo "::warning::$previous has no images on GHCR ($probe) — the update test is skipped."
+            exit 0
+          fi
+          echo "version=$previous" >> "$GITHUB_OUTPUT"
+      - name: Update from the previous release
+        if: steps.previous.outputs.version != ''
+        env:
+          PREVIOUS: ${{ steps.previous.outputs.version }}
+        run: node deploy/stack-test.mjs --from-version "$PREVIOUS" --image-version "$VERSION" --build
+
+  build:
+    needs: [plan, stack-test]
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -159,6 +159,31 @@ re-provisioning with the new version (`--force --keep-secrets`) and
 `docker compose pull && docker compose up -d`. Migrations only go forward, so
 going back is the older version **plus** the backup taken before the upgrade.
 
+### The stack test: a release as a customer runs it
+
+[`stack-test.mjs`](./stack-test.mjs) provisions a small stack (MOD-03 with
+PS-01, PS-03 and PS-07) on release images and drives it with Docker:
+
+```sh
+node deploy/stack-test.mjs --image-version 1.2.0 --build                        # build here, then test
+node deploy/stack-test.mjs --image-version 1.2.0 --from-version 1.1.0 --build   # plus the update path
+```
+
+1. every container passes its healthcheck (`docker compose up --wait`);
+2. a product is written through MOD-03's API, signed in through PS-01;
+3. with `--from-version`: it starts on the older release, backs up,
+   re-provisions with `--keep-secrets`, pulls the new images, and the product
+   is still there — the upgrade the stack README prescribes;
+4. `backup.mjs run`, a second product, `docker compose down -v` (every volume
+   gone), `backup.mjs restore --apply --yes`: the first product is back and the
+   second is not, so the data came out of the archive.
+
+The release workflow runs it **before** any image is pushed (the `build` job
+needs `stack-test`), and on a tag it also updates from the previous `v*` tag
+when that release has images on GHCR. A test stack keeps Caddy off (no
+certificates for a domain nobody owns) and publishes MOD-03 on `127.0.0.1`
+only, through a `docker-compose.override.yml` beside the generated file.
+
 ## Smoke-testing a stack before it goes live
 
 ```sh
