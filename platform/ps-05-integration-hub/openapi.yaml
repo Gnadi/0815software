@@ -271,6 +271,179 @@ paths:
       responses:
         '200': { description: Success }
         '401': { description: Authentication required }
+  /api/gateway/connectors:
+    get:
+      summary: List connectors (no secrets)
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+    post:
+      summary: Request a connector
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: One connector with its events
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/settings:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    put:
+      summary: Set address, sign-in, limits
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/discover:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Read what the connector offers
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/test:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Try one offered reading action
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/approve:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Pin a new approved version
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/withdraw:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Withdraw the connector
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/connect:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Start a person’s sign-in; returns authorize_url
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/connectors/{id}/accounts/{person}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+      - name: person
+        in: path
+        required: true
+        schema: { type: string }
+    delete:
+      summary: Remove a person’s account
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/catalogue:
+    get:
+      summary: Approved actions, and whether a person can use them
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/call:
+    post:
+      summary: Call an approved reading action (409 changed/withdrawn/write, 429 limit)
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /api/gateway/calls:
+    get:
+      summary: The call log — no content
+      tags: [ps-05-integration-hub]
+      security: [{adminSession: []}, {serviceToken: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '403': { description: Token lacks the connectors scope }
+  /oauth/client.json:
+    get:
+      summary: Client ID Metadata Document of the gateway (public)
+      tags: [ps-05-integration-hub]
+      responses:
+        '200': { description: The client document }
+  /oauth/callback:
+    get:
+      summary: Return of a connector sign-in (public) — redirects to the allowed return address
+      tags: [ps-05-integration-hub]
+      responses:
+        '303': { description: Back to return_to with connected=1 or error }
+        '400': { description: Unknown, used or expired state }
 components:
   parameters:
     limit:

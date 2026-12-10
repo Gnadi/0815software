@@ -44,6 +44,7 @@ through the shared [`clients`](./clients) package.
 | PS-10 | Number           | Gapless sequence numbers per scope        | 4010     | Available |
 | PS-11 | Customers        | Party master data: customers and suppliers | 4011     | Available |
 | PS-12 | Banking          | EBICS 3.0 bank transport for ISO 20022 files | 4012   | Available |
+| PS-13 | Browser          | A visible, guarded browser for AI agents  | 4013     | Available |
 
 - [PS-01 · Identity](./ps-01-identity) — authentication, users, roles,
   permissions, OAuth (real OIDC flow + offline mock IdP), API keys,
@@ -86,6 +87,14 @@ through the shared [`clients`](./clients) package.
   orders they are about, so a MOD-04 payment run settles itself on the bank's
   own word. Nothing in it has spoken to a real
   bank yet.
+- [PS-13 · Browser](./ps-13-browser) — a real Chromium per agent run, driven
+  through Playwright MCP, with the service's own DevTools connection for what
+  the agent's tool must not control: every document checked against the
+  admin's site rule (redirects included) and every other request kept off
+  internal addresses, the live picture, and the person's input. The agent
+  stops at sign-ins; only the run's person takes over, on the login list.
+  Sending, downloading and paying wait for their yes. Remembered sign-ins
+  pass through in memory only; PS-05 keeps them, encrypted.
 
 Modules consume these through the shared
 [`@0815software/platform-clients`](./clients) package — one typed client per

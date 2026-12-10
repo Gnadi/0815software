@@ -42,7 +42,8 @@ const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/cli
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
 const platform = buildPlatform(config.platform);
-const app = createApp({ db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
+const app = createApp({
+  mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins });
 
 
 // Notifications to people and the clock checks behind them

@@ -8,6 +8,10 @@ FROM node:22-alpine
 ARG SERVICE
 WORKDIR /app
 
+# PS-13 drives a real browser: the distribution's Chromium (kept current by
+# the image's own updates, not by a pinned download) and fonts for the pages.
+RUN if [ "$SERVICE" = "ps-13-browser" ]; then apk add --no-cache chromium nss freetype harfbuzz ttf-freefont font-noto; fi
+
 COPY platform/${SERVICE}/package.json platform/${SERVICE}/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 

@@ -460,6 +460,7 @@ and the mailbox are set in the UI by a manager.
 | `NOTIFICATION_URL` · `NOTIFICATION_ACK_CHANNEL` | — · `transactional-email` | PS-03 and the channel of every mail to a requester |
 | `INTEGRATION_URL` + `PLATFORM_SERVICE_TOKEN` | — | PS-05: read the support mailbox |
 | `FILES_URL` | — | PS-06: a copy of every attachment |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 Change `ADMIN_PASSWORD`, `SESSION_SECRET` and `INTAKE_SECRET` before
 deploying anywhere.
@@ -595,3 +596,23 @@ who, and only because it holds the machine token and was named here.
 With both unset — the default, and what a standalone install runs — the summary
 endpoint is closed, the handoff routes are not mounted, and framing is denied
 outright. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
+
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable). Each tool calls an existing route with
+the person's own session, so it can never do more than they can in the
+screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `support_find_tickets` | Tickets by ref, subject or requester, by status, priority or unassigned | `GET /api/tickets` | `view` | read |
+| `support_get_ticket` | One ticket with the request and its timeline | `GET /api/tickets/:ref` | `view` | read |
+
+Not offered: replying to the requester, changing status, priority or
+assignee. What requesters wrote is marked `source: "external"`.

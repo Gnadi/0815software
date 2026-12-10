@@ -185,6 +185,66 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     res.json(ingestEvent(db, { type, payload, idempotencyKey, now: now() }));
   });
 
+  // ── Subscriptions a service makes for itself ───────────────────────
+  // A caller granted `subscribe` (MOD-18 for its event-triggered agents)
+  // registers where events of one type go, with a secret it chose and keeps,
+  // and sees and removes only its own. The delivery is the same as an
+  // admin's webhook: queued, signed, retried, and refused into private
+  // address space unless EGRESS_ALLOW_HOSTS names the host.
+  const MIN_SUBSCRIPTION_SECRET = 32;
+  const subscriber = (req: Request): string => {
+    const admission = admitService(auth, req.headers[SERVICE_HEADER], 'subscribe');
+    if (!admission.ok) fail(admission.status, admission.error);
+    return admission.caller.id;
+  };
+
+  app.get('/api/subscriptions', (req, res) => {
+    const owner = subscriber(req);
+    const rows = db.prepare('SELECT * FROM webhooks WHERE owner = ? ORDER BY id').all(owner) as WebhookRow[];
+    res.json({ subscriptions: rows.map(mapWebhook) });
+  });
+
+  app.post('/api/subscriptions', (req, res) => {
+    const owner = subscriber(req);
+    const b = body(req);
+    const eventType = reqText(b, 'event_type', 120);
+    const url = reqText(b, 'url', 500);
+    // The caller verifies deliveries with it, so it must be one worth the name;
+    // a short or missing one would make every delivery forgeable.
+    const secret = typeof b.secret === 'string' ? b.secret : '';
+    if (secret.length < MIN_SUBSCRIPTION_SECRET) fail(422, 'Validation failed', [{ field: 'secret', message: `must be at least ${MIN_SUBSCRIPTION_SECRET} characters` }]);
+    try {
+      new URL(url);
+    } catch {
+      fail(422, 'Validation failed', [{ field: 'url', message: 'must be an absolute URL' }]);
+    }
+    // The same (caller, type, address) again takes the new secret: a caller
+    // that lost its own record can make itself whole without a duplicate.
+    const existing = db.prepare('SELECT id FROM webhooks WHERE owner = ? AND event_type = ? AND url = ?').get(owner, eventType, url) as { id: number } | undefined;
+    let id: number;
+    if (existing) {
+      db.prepare('UPDATE webhooks SET secret = ?, active = 1 WHERE id = ?').run(secret, existing.id);
+      id = existing.id;
+    } else {
+      id = Number(
+        db
+          .prepare('INSERT INTO webhooks (event_type, url, secret, active, owner, created_at) VALUES (?, ?, ?, 1, ?, ?)')
+          .run(eventType, url, secret, owner, nowIso(now())).lastInsertRowid,
+      );
+    }
+    const row = db.prepare('SELECT * FROM webhooks WHERE id = ?').get(id) as WebhookRow;
+    res.status(existing ? 200 : 201).json({ subscription: mapWebhook(row) });
+  });
+
+  app.delete('/api/subscriptions/:id', (req, res) => {
+    const owner = subscriber(req);
+    const id = idParam(req);
+    // Another caller's looks like none at all.
+    if (!id || !db.prepare('SELECT 1 FROM webhooks WHERE id = ? AND owner = ?').get(id, owner)) fail(404, 'Subscription not found');
+    db.prepare('DELETE FROM webhooks WHERE id = ?').run(id);
+    res.json({ ok: true });
+  });
+
   // Inbound webhook receiver — the path segment is ONE webhook trigger's own
   // secret (server/hooks.ts), and it starts that trigger's workflow and
   // nothing else: no event fan-out, no outbound deliveries. A machine token

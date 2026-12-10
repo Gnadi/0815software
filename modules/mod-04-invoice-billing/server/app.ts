@@ -154,6 +154,10 @@ import { inboxHandler } from './inbox.js';
 import { onlinePaymentsOf, reconcileInvoice, startOnlinePayment } from './online-payments.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
+import { accessPolicy } from './access.js';
+import { COOKIE_NAME } from './auth.js';
+import { mountMcp } from './mcp.js';
+import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
 
@@ -602,12 +606,14 @@ export interface AppOptions {
    * GET /api/auth-mode. Defaults to this module's own — the standalone case.
    */
   loginMode?: LoginMode;
+  /** MCP_ALLOWED (server/mcp.ts). Default true: the admin decides in the screen. */
+  mcpAllowed?: boolean;
 }
 
 /** The route that takes a 14 MB body — matched as Express routes match (any case, optional trailing slash). */
 const BILL_READ_PATH = /^\/api\/bills\/read\/?$/i;
 
-export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null } }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null }, mcpAllowed = true }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -790,6 +796,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
+  // screen routes under /api/mcp sit behind the gate above.
+  mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.mcpEvent?.(e) });
 
   app.post('/api/logout', (_req, res) => {
     endSession(sessions, res);

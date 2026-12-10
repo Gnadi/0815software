@@ -1,5 +1,5 @@
 import { createHmac } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import express from 'express';
 import request from 'supertest';
@@ -384,7 +384,13 @@ describe('a write from another site’s page', () => {
 
 describe('server/access.ts', () => {
   it('names only routes this module actually has', () => {
-    const app = readFileSync(new URL('../server/app.ts', import.meta.url), 'utf8');
+    // Routes are mounted in server/app.ts, or from a file of their own beside
+    // it (the AI-apps screen in server/mcp.ts, MOD-18's stack address).
+    const serverDir = new URL('../server/', import.meta.url);
+    const app = readdirSync(serverDir)
+      .filter((f) => f.endsWith('.ts'))
+      .map((f) => readFileSync(new URL(f, serverDir), 'utf8'))
+      .join('\n');
     // A shell mounts its account routes from server/account.ts, under /api.
     const accountFile = new URL('../server/account.ts', import.meta.url);
     // The session routes every module shares are mounted from server/auth.ts.

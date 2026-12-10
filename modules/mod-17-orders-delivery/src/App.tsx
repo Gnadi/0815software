@@ -6,8 +6,9 @@ import { Login } from './components/Login';
 import { OrderDetail } from './components/OrderDetail';
 import { OrdersView } from './components/OrdersView';
 import { SettingsView } from './components/SettingsView';
+import { AiApps } from './components/AiApps';
 
-type View = { name: 'orders' } | { name: 'order'; id: number } | { name: 'settings' };
+type View = { name: 'orders' } | { name: 'order'; id: number } | { name: 'settings' } | { name: 'ai' };
 
 /**
  * The view a path asks for — the destinations server/summary.ts links to and
@@ -61,6 +62,9 @@ export function App() {
             <button className={`sidebar__item mono ${view.name === 'settings' ? 'is-active' : ''}`} onClick={() => setView({ name: 'settings' })}>
               Settings
             </button>
+            <button className={`sidebar__item mono ${view.name === 'ai' ? 'is-active' : ''}`} onClick={() => setView({ name: 'ai' })}>
+              AI apps
+            </button>
           </nav>
           <div className="sidebar__foot mono">
             <span>
@@ -74,6 +78,7 @@ export function App() {
         <main className="main">
           {view.name === 'orders' && <OrdersView onOpen={(id) => setView({ name: 'order', id })} onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
           {view.name === 'order' && <OrderDetail id={view.id} onBack={() => setView({ name: 'orders' })} onAuthLost={onAuthLost} />}
         </main>
       </div>

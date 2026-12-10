@@ -1,3 +1,4 @@
+import { recordLeaver } from './leavers.js';
 import { randomBytes } from 'node:crypto';
 import { admit, type ServiceCaller } from './callers.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -36,7 +37,26 @@ import {
   type UserRow,
 } from './identity.js';
 import { keySummary, mintApiKey, verifyApiKey, type ApiKeyRow } from './api-keys.js';
+import { DelegationError, issueDelegation, listDelegations, revokeDelegation, verifyDelegation } from './delegations.js';
 import { verifyProvidedToken } from './tokens.js';
+import {
+  approve,
+  checkAuthorizeRequest,
+  createClientResolver,
+  errorRedirect,
+  exchangeCode,
+  listGrants,
+  OAUTH_SCOPE,
+  OAuthError,
+  openRequest,
+  refreshTokens,
+  revokeGrant,
+  revokeToken,
+  signRequest,
+  verifyAccessToken,
+  type ClientFetch,
+} from './authorization.js';
+import { consentPage, errorPage, PAGE_CSP, PAGE_CSS, PAGE_JS, signInPage } from './authorize-page.js';
 import {
   checkFactor,
   clearSecondFactor,
@@ -131,8 +151,25 @@ export interface AppOptions {
   logRequests?: boolean;
   /** Security events to the person, through PS-03 (server/security-notify.ts). */
   securityNotify?: SecurityNotifier;
+  /**
+   * Record who left (disabled or erased) for PS-02 (server/leavers.ts). True
+   * only with WORKFLOW_URL; false records nothing.
+   */
+  recordLeavers?: boolean;
   /** Machines that may call `/api/directory/holders` (scope `directory`). None = route closed. */
   callers?: readonly ServiceCaller[];
+  /**
+   * PS-01 as the OAuth authorization server for MCP addresses
+   * (server/authorization.ts). `resources` are the addresses tokens may be
+   * issued for (OAUTH_RESOURCES); none = the whole flow answers 404.
+   */
+  authorizationServer?: {
+    resources: readonly string[];
+    /** Fetches Client ID Metadata Documents; defaults to the global fetch. */
+    clientFetch?: ClientFetch;
+    /** http://localhost client ids — tests and local development only. */
+    allowLoopbackClients?: boolean;
+  };
 }
 
 function idParam(req: Request, name = 'id'): number | null {
@@ -160,7 +197,9 @@ export function createApp({
   hardening,
   logRequests,
   securityNotify = noopSecurityNotifier,
+  recordLeavers = false,
   callers = [],
+  authorizationServer,
 }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
   // so no request ever pays for generating it. Otherwise the first login
@@ -728,6 +767,222 @@ export function createApp({
     res.json({ holders: emails });
   });
 
+  // ── Delegations (server/delegations.ts) ───────────────────────────
+  // Issued, revoked and listed by the service granted `delegation` (MOD-18),
+  // for its own delegations only. Verified like a session token: PUBLIC, the
+  // presented token is the credential, and a bad one yields { valid: false }.
+  const delegationCaller = (req: Request) => {
+    const admission = admit(callers, req.headers['x-service-token'], 'delegation');
+    if (!admission.ok) fail(admission.status, admission.error);
+    return admission.caller;
+  };
+  const orgOf = (slug: unknown): OrgRow => {
+    const org = typeof slug === 'string' ? (orgBySlug.get(slug) as OrgRow | undefined) : undefined;
+    if (!org || org.status !== 'active') fail(404, 'Unknown organization');
+    return org!;
+  };
+  const delegationFail = (err: unknown): never => {
+    if (err instanceof DelegationError) fail(err.status, err.message, err.details);
+    throw err;
+  };
+
+  app.post('/api/delegations', (req, res) => {
+    const caller = delegationCaller(req);
+    const b = body(req);
+    const org = orgOf(b.org_slug);
+    try {
+      const issued = issueDelegation(db, session.secret, { orgId: org.id, email: b.email, modules: b.modules, label: b.label, caller: caller.id }, now());
+      const user = db.prepare('SELECT id FROM users WHERE org_id = ? AND lower(email) = lower(?)').get(org.id, issued.delegation.email) as { id: number };
+      logEvent('token_issued', org.id, user.id, req, { delegation: issued.delegation.id, caller: caller.id, modules: issued.delegation.modules });
+      res.status(201).json(issued);
+    } catch (err) {
+      delegationFail(err);
+    }
+  });
+
+  app.post('/api/delegations/:id/revoke', (req, res) => {
+    const caller = delegationCaller(req);
+    try {
+      res.json({ delegation: revokeDelegation(db, String(req.params.id), caller.id, now()) });
+    } catch (err) {
+      delegationFail(err);
+    }
+  });
+
+  app.get('/api/delegations', (req, res) => {
+    const caller = delegationCaller(req);
+    const org = orgOf(req.query.org_slug);
+    res.json({ delegations: listDelegations(db, org.id, { caller: caller.id }) });
+  });
+
+  app.post('/api/delegations/verify', (req, res) => {
+    const b = body(req);
+    res.json(verifyDelegation(db, session.secret, b.token, b.module, now()));
+  });
+
+  // ── OAuth 2.1 for MCP addresses (server/authorization.ts) ─────────
+  // Outside the /api gate: the app is not signed in here, the person is —
+  // by cookie, on the consent page — and the token routes authenticate by
+  // the code or token they carry.
+  const resources = authorizationServer?.resources ?? [];
+  const issuer = selfBaseUrl.replace(/\/$/, '');
+  const resolveClient = createClientResolver(
+    authorizationServer?.clientFetch ?? (globalThis.fetch as unknown as ClientFetch),
+    { allowLoopback: authorizationServer?.allowLoopbackClients === true, now },
+  );
+  const asOff = (res: Response): boolean => {
+    if (resources.length > 0) return false;
+    res.status(404).json({ error: 'Not found' });
+    return true;
+  };
+  /** The person signed in on this browser (PS-01's own cookie), if any. */
+  const cookieUser = (req: Request): UserRow | null => {
+    const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const claims = token ? verifyToken(session, token, now()) : null;
+    if (!claims) return null;
+    const user = userById.get(claims.userId) as UserRow | undefined;
+    const org = user ? (orgById.get(user.org_id) as OrgRow | undefined) : undefined;
+    if (!user || user.status !== 'active' || user.token_version !== claims.tokenVersion || !org || org.status !== 'active') return null;
+    return user;
+  };
+  /** Public metadata and token routes are called by apps from anywhere — never with our cookie. */
+  const openCors = (req: Request, res: Response): boolean => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    if (req.method !== 'OPTIONS') return false;
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, MCP-Protocol-Version');
+    res.status(204).end();
+    return true;
+  };
+  const oauthFail = (res: Response, err: unknown): void => {
+    if (!(err instanceof OAuthError)) throw err;
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(err.status).json({ error: err.code, error_description: err.message });
+  };
+
+  app.all('/.well-known/oauth-authorization-server', (req, res) => {
+    if (openCors(req, res) || asOff(res)) return;
+    res.json({
+      issuer,
+      authorization_endpoint: `${issuer}/oauth/authorize`,
+      token_endpoint: `${issuer}/oauth/token`,
+      revocation_endpoint: `${issuer}/oauth/revoke`,
+      response_types_supported: ['code'],
+      grant_types_supported: ['authorization_code', 'refresh_token'],
+      code_challenge_methods_supported: ['S256'],
+      token_endpoint_auth_methods_supported: ['none'],
+      revocation_endpoint_auth_methods_supported: ['none'],
+      scopes_supported: [OAUTH_SCOPE],
+      authorization_response_iss_parameter_supported: true,
+      client_id_metadata_document_supported: true,
+    });
+  });
+
+  app.get('/oauth/authorize.js', (_req, res) => {
+    res.type('application/javascript').setHeader('Cache-Control', 'no-cache');
+    res.send(PAGE_JS);
+  });
+  app.get('/oauth/authorize.css', (_req, res) => {
+    res.type('text/css').setHeader('Cache-Control', 'no-cache');
+    res.send(PAGE_CSS);
+  });
+
+  app.get('/oauth/authorize', (req, res, next) => {
+    void (async () => {
+      if (asOff(res)) return;
+      res.setHeader('Content-Security-Policy', PAGE_CSP);
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      const verdict = await checkAuthorizeRequest(req.query as Record<string, unknown>, { resolveClient, resources, issuer });
+      if (!verdict.ok) {
+        if ('redirect' in verdict) return void res.redirect(303, verdict.redirect);
+        return void res.status(400).type('html').send(errorPage(verdict.show));
+      }
+      const user = cookieUser(req);
+      if (!user) {
+        // One organization on this stack: no need to make the person type its slug.
+        const orgs = db.prepare("SELECT slug FROM organizations WHERE status = 'active' LIMIT 2").all() as { slug: string }[];
+        return void res.type('html').send(signInPage(verdict.request, orgs.length === 1 ? orgs[0]!.slug : null));
+      }
+      res.type('html').send(consentPage(verdict.request, user.email, signRequest(session.secret, verdict.request, user.id, now())));
+    })().catch(next);
+  });
+
+  app.post('/oauth/authorize/decision', (req, res) => {
+    if (asOff(res)) return;
+    res.setHeader('Cache-Control', 'no-store');
+    // Only the consent page itself may agree: a cross-site form cannot set
+    // the JSON content type without a preflight, and its Origin would differ.
+    if (req.headers.origin !== new URL(issuer).origin) return void res.status(403).json({ error: 'Agree on the consent page' });
+    const user = cookieUser(req);
+    if (!user) return void res.status(401).json({ error: 'Die Anmeldung ist abgelaufen — bitte in der App neu beginnen.' });
+    const request = openRequest(session.secret, body(req).ticket, user.id, now());
+    if (!request) return void res.status(400).json({ error: 'Die Anfrage ist abgelaufen — bitte in der App neu beginnen.' });
+    if (body(req).approve !== true) {
+      return void res.json({ redirect_to: errorRedirect(request.redirect_uri, issuer, 'access_denied', 'The person declined', request.state) });
+    }
+    const { grant, redirect } = approve(db, session.secret, request, user, issuer, now());
+    logEvent('token_issued', user.org_id, user.id, req, { oauth_grant: grant.id, client_id: grant.client_id, resource: grant.resource });
+    res.json({ redirect_to: redirect });
+  });
+
+  const formOrJson = express.urlencoded({ extended: false, limit: '16kb' });
+  app.all('/oauth/token', formOrJson, (req, res) => {
+    if (openCors(req, res) || asOff(res)) return;
+    if (req.method !== 'POST') return void res.status(405).json({ error: 'invalid_request', error_description: 'POST only' });
+    res.setHeader('Cache-Control', 'no-store');
+    const b = body(req);
+    try {
+      if (b.grant_type === 'authorization_code') return void res.json(exchangeCode(db, session.secret, b, now()));
+      if (b.grant_type === 'refresh_token') return void res.json(refreshTokens(db, session.secret, b, now()));
+      throw new OAuthError(400, 'unsupported_grant_type', 'grant_type must be authorization_code or refresh_token');
+    } catch (err) {
+      oauthFail(res, err);
+    }
+  });
+
+  app.all('/oauth/revoke', formOrJson, (req, res) => {
+    if (openCors(req, res) || asOff(res)) return;
+    if (req.method !== 'POST') return void res.status(405).json({ error: 'invalid_request' });
+    revokeToken(db, session.secret, body(req).token, now());
+    res.status(200).json({});
+  });
+
+  /** PUBLIC like `tokens/verify`: the token is the credential, and the answer is about it alone. */
+  app.post('/api/oauth/tokens/verify', (req, res) => {
+    const b = body(req);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(verifyAccessToken(db, session.secret, b.token, b.resource, now()));
+  });
+
+  // "Meine KI-Apps" in the module that holds the MCP address: a machine
+  // granted `grants` lists a person's connections and ends one. The module
+  // decides who may see whose; PS-01 keeps them to one organization.
+  const grantsCaller = (req: Request) => {
+    const admission = admit(callers, req.headers['x-service-token'], 'grants');
+    if (!admission.ok) fail(admission.status, admission.error);
+    return admission.caller;
+  };
+  app.get('/api/oauth/grants', (req, res) => {
+    grantsCaller(req);
+    const org = orgOf(req.query.org_slug);
+    const one = (v: unknown) => (typeof v === 'string' && v !== '' ? v : undefined);
+    res.json({ grants: listGrants(db, org.id, { email: one(req.query.email), resource: one(req.query.resource), includeRevoked: req.query.include_revoked === '1' }) });
+  });
+  app.post('/api/oauth/grants/:id/revoke', (req, res) => {
+    const caller = grantsCaller(req);
+    const b = body(req);
+    const org = orgOf(b.org_slug);
+    const by = typeof b.by === 'string' && b.by !== '' ? `${b.by} via ${caller.id}` : caller.id;
+    try {
+      const grant = revokeGrant(db, org.id, String(req.params.id), by, typeof b.email === 'string' && b.email !== '' ? b.email : undefined, now());
+      res.json({ grant });
+    } catch (err) {
+      if (err instanceof OAuthError) fail(404, err.message);
+      throw err;
+    }
+  });
+
   // ── Authentication gate (session cookie or Bearer) ─────────────────
   app.use('/api', (req, res, next) => {
     void (async () => {
@@ -1195,7 +1450,13 @@ export function createApp({
       if (b.status !== user.status) requireNotAbove(res, user);
       status = b.status;
     }
-    db.prepare('UPDATE users SET name = ?, status = ? WHERE id = ?').run(name, status, user.id);
+    db.transaction(() => {
+      db.prepare('UPDATE users SET name = ?, status = ? WHERE id = ?').run(name, status, user.id);
+      // In the same transaction: a disabled account whose event was never written is the case to avoid.
+      if (recordLeavers && user.status === 'active' && status === 'disabled') {
+        recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'disabled', at: nowIso(now()) });
+      }
+    })();
     res.json({ user: mapUser(userById.get(user.id) as UserRow) });
   });
 
@@ -1255,6 +1516,8 @@ export function createApp({
              token_version = token_version + 1, status = 'disabled'
        WHERE id = ?`,
     ).run(`erased+${user.id}@invalid.example`, await hashPassword(randomBytes(24).toString('hex')), user.id);
+    // The address as it was (read before the overwrite) goes to the outbox, and leaves it once PS-02 has it.
+    if (recordLeavers) recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'erased', at: nowIso(now()) });
     // The factor and its recovery codes go too: nothing should be left that
     // could ever complete a sign-in to this row.
     clearSecondFactor(db, user.id);

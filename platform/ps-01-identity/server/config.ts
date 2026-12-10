@@ -21,6 +21,11 @@ export interface ServerConfig {
   /** Extra origins a post-login `redirect_uri` may point at. */
   redirectAllowlist: string[];
   /**
+   * The MCP addresses PS-01 issues OAuth tokens for (server/authorization.ts),
+   * e.g. MOD-18's `MCP_PUBLIC_URL`. Empty: PS-01 is no authorization server.
+   */
+  oauthResources: string[];
+  /**
    * Organizations (by slug) where a verified provider identity with no
    * account yet is created as `member` on first sign-in. Empty by default:
    * `org_slug` is caller-chosen, so anything else lets any provider account
@@ -32,6 +37,12 @@ export interface ServerConfig {
    * Null when NOTIFICATION_URL is unset: nothing leaves this service.
    */
   notify: { url: string; serviceToken: string } | null;
+  /**
+   * WORKFLOW_URL: PS-02, told when a person is disabled or erased
+   * (`identity.person_left`, server/leavers.ts) so services delete what they
+   * keep for them. Null: nothing is recorded, nothing leaves.
+   */
+  leavers: { url: string; serviceToken: string } | null;
   /**
    * The machines that may call this service (SERVICE_CALLERS,
    * server/callers.ts) — for the one machine route here,
@@ -85,6 +96,25 @@ function numberFromEnv(
  * does on a default secret (`guard.ts`), rather than booting with a door that
  * needs no key.
  */
+/**
+ * OAUTH_RESOURCES: whitespace- or comma-separated absolute URLs. A token's
+ * audience is compared byte for byte, so a value that is not a clean https
+ * URL stops the boot instead of quietly never matching.
+ */
+export function resourcesFromEnv(raw: string | undefined): string[] {
+  const list = (raw ?? '').split(/[\s,]+/).filter(Boolean);
+  for (const value of list) {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      throw new Error(`OAUTH_RESOURCES: ${value} is not a URL`);
+    }
+    if (!['https:', 'http:'].includes(url.protocol) || url.hash || url.search) throw new Error(`OAUTH_RESOURCES: ${value} must be a plain http(s) URL`);
+  }
+  return [...new Set(list)];
+}
+
 export function mockIdpFromEnv(env: NodeJS.ProcessEnv): boolean {
   const on = env.OAUTH_MOCK === 'true';
   if (on && env.NODE_ENV === 'production') {
@@ -116,7 +146,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
         // only; the boot guard refuses it in production.
         { url: env.NOTIFICATION_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' }
       : null,
+    leavers: env.WORKFLOW_URL ? { url: env.WORKFLOW_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
     callers: parseServiceCallers(env.SERVICE_CALLERS, env),
+    oauthResources: resourcesFromEnv(env.OAUTH_RESOURCES),
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')
       .split(',')
       .map((s) => s.trim())

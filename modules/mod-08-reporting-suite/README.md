@@ -636,6 +636,21 @@ these, that's commissioned work — exactly the kind 0815software does:
   date or choice; multi-select lists, choices read from a query, and
   parameters that depend on each other are out.
 
+## MCP tools
+
+AI assistants reach this module through `/mcp` (docs/MCP-CONTRACT.md) with
+the signed-in person's own level. Every tool is an existing route.
+
+| Tool | Route | Level | Does |
+| --- | --- | --- | --- |
+| `reports_list` | `GET /api/reports` | `view` | Search saved reports; each names its parameters |
+| `reports_run` | `POST /api/reports/:id/run` | `view` | Run one saved report, at most 200 rows back |
+
+Running is a read (`view`, as in the screen), so `reports_run` is a reading
+tool though it is a POST. Not offered: ad-hoc SQL (`/api/preview`), writing or
+changing reports, charts, schedules, alerts and exports — a model composing
+queries is the report author's job under `manage`, which no tool may need.
+
 ## License
 
 MIT © 0815software — see [LICENSE](LICENSE).

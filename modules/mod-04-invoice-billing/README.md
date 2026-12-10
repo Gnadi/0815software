@@ -371,6 +371,7 @@ the Settings screen by whoever holds `manage`, and what is saved there wins (see
 | `PROCUREMENT_URL` | — | MOD-06 Procurement: match bills naming a PO before they are paid |
 | `AI_URL` | — | PS-04 AI Platform: read a supplier invoice (e-invoice, PDF, scan) into the bill form |
 | `TIME_TRACKING_URL` | — | MOD-11 Time Tracking: take an employee's approved expense claim over as a bill, and report back when it is paid |
+| `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -1395,6 +1396,30 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **Approval before payment** — whoever can sign in can produce a file.
   The bank's own authorisation is the second pair of eyes; multi-tier
   approval of a payment run is the MOD-06 pattern, not this module's.
+
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable). Each tool calls an existing route with
+the person's own session, so it can never do more than they can in the
+screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `billing_find_customers` | Customers by name, email or VAT id | `GET /api/customers` | `view` | read |
+| `billing_find_invoices` | Invoices by number or customer, by status or overdue only | `GET /api/invoices` | `view` | read |
+| `billing_get_invoice` | One invoice with lines, payments and credit notes | `GET /api/invoices/:id` | `view` | read |
+| `billing_overdue` | Overdue invoices with days overdue, open amount and next reminder level | `GET /api/dunning` | `view` | read |
+| `billing_customer_ledger` | One customer's account with running balance and totals | `GET /api/customers/:id/ledger` | `view` | read |
+
+Not offered: finalizing, cancelling, credit notes, dunning notices, payments,
+payment runs, e-invoice files and exports — they have legal or outside
+effect, and a person does them here. Amounts come as cents plus display text.
 
 ## License
 

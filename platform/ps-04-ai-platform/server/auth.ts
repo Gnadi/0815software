@@ -34,7 +34,7 @@ const SEAM_CACHE_TTL_MS = 30_000;
 // The request waits on this call, so a PS-01 that never answers would hang
 // every seam-authenticated request with it; a timeout fails it closed instead.
 const SEAM_TIMEOUT_MS = 5_000;
-const seamCache = new Map<string, { ok: boolean; expires: number }>();
+const seamCache = new Map<string, { ok: boolean; actor: string; expires: number }>();
 
 /**
  * Verify a token against PS-01's cross-service contract. The principal must
@@ -47,9 +47,18 @@ export async function verifyIdentityToken(
   token: string,
   doFetch: SeamFetch,
 ): Promise<boolean> {
+  return (await identityPrincipal(identityUrl, token, doFetch)) !== null;
+}
+
+/**
+ * The same verdict, naming who it is — `ps-01:user:<id>`, or `ps-01:api-key`
+ * for a PS-01 machine key — so an admin change records a person rather than
+ * "the seam". Null when the token is not a `platform:admin` principal.
+ */
+export async function identityPrincipal(identityUrl: string, token: string, doFetch: SeamFetch): Promise<string | null> {
   const cacheKey = `${identityUrl}\n${token}`;
   const cached = seamCache.get(cacheKey);
-  if (cached && cached.expires > Date.now()) return cached.ok;
+  if (cached && cached.expires > Date.now()) return cached.ok ? cached.actor : null;
   try {
     const res = await doFetch(`${identityUrl.replace(/\/+$/, '')}/api/tokens/verify`, {
       method: 'POST',
@@ -58,18 +67,20 @@ export async function verifyIdentityToken(
       signal: AbortSignal.timeout(SEAM_TIMEOUT_MS),
     });
     let ok = false;
+    let actor = 'ps-01:api-key';
     if (res.ok) {
-      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[] };
+      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[]; claims?: { userId?: unknown } };
       ok =
         verdict.valid === true &&
         Array.isArray(verdict.permissions) &&
         verdict.permissions.includes(REQUIRED_SEAM_PERMISSION);
+      if (verdict.claims?.userId !== undefined) actor = `ps-01:user:${String(verdict.claims.userId)}`;
     }
     if (seamCache.size > 5_000) seamCache.clear();
-    seamCache.set(cacheKey, { ok, expires: Date.now() + SEAM_CACHE_TTL_MS });
-    return ok;
+    seamCache.set(cacheKey, { ok, actor, expires: Date.now() + SEAM_CACHE_TTL_MS });
+    return ok ? actor : null;
   } catch {
-    return false;
+    return null;
   }
 }
 

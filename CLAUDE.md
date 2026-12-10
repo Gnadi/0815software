@@ -55,8 +55,9 @@ number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`guard.ts`, `shared/summary.ts`, `src/access.tsx`, and the tests `access`,
-`handoff`, `sign-out`, `transport-hardening`, `config-env`, `upgrade`. The one
+`guard.ts`, `mcp.ts`, `shared/summary.ts`, `src/access.tsx`,
+`src/components/AiApps.tsx`, and the tests `access`, `handoff`, `sign-out`,
+`transport-hardening`, `config-env`, `upgrade`, `mcp`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
 module needs beyond a copy-in goes in a file of its own, never into the copy:
@@ -118,10 +119,12 @@ the EN 16931 and XRechnung schematrons (`npm run einvoice:validate`).
 | Need | Look at |
 | --- | --- |
 | Module ↔ shell (dashboards) | `docs/SHELL-CONTRACT.md`, `shared/summary.ts` |
+| Module ↔ AI assistants (MCP) | `docs/MCP-CONTRACT.md`, `server/mcp.ts`, `server/mcp-tools.ts` |
 | Users, roles, access levels | `docs/ACCESS-LEVELS.md`, `server/access.ts`, PS-01 |
 | Customer master data | `docs/CUSTOMER-MASTER-DATA.md`, PS-11 |
 | Reporting views (`report_*`) | `docs/REPORTING-CONTRACT.md` |
 | Deploying a customer stack | `docs/PROVISIONING.md`, `deploy/` |
+| Server size for a customer, vs. other SME products | `docs/SERVER-SIZING.md` |
 | Backups, off-host targets, restore | `docs/BACKUP-RESTORE.md`, `deploy/backup.mjs` |
 | What personal data lives where | `docs/PII-MAP.md` |
 | Mobile use, two-factor sign-in, push & badge | `docs/MOBILE-PLAN.md`, `docs/NOTIFICATIONS-PLAN.md`, PS-01 README |

@@ -222,6 +222,19 @@ nothing wired, and the stack smoke test boots the module with no URLs at all.
 `GET /api/summary` (machine token) and, with `SHELL_ORIGIN` set, the
 handoff routes. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
 
+## MCP tools
+
+AI assistants reach this module through `/mcp` (docs/MCP-CONTRACT.md) with
+the signed-in person's own level. Every tool is an existing route.
+
+| Tool | Route | Level | Does |
+| --- | --- | --- | --- |
+| `orders_find` | `GET /api/orders` | `view` | Search orders by number, customer or customer reference |
+| `orders_get` | `GET /api/orders/:id` | `view` | One order: lines delivered and open, delivery notes, reservation |
+
+Not offered: creating, delivering, cancelling or handing over to billing — each
+moves goods or money and stays in the screen.
+
 ## License
 
 MIT © 2026 0815software. See [LICENSE](./LICENSE).

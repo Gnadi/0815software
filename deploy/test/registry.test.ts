@@ -117,15 +117,15 @@ describe('registry document', () => {
 
   it('covers every module directory, exactly once, in catalogue order', () => {
     const ids = modules.map((m: any) => m.id);
-    expect(ids).toHaveLength(17);
-    expect(new Set(ids).size).toBe(17);
+    expect(ids).toHaveLength(18);
+    expect(new Set(ids).size).toBe(18);
     expect([...ids].sort()).toEqual(ids);
     for (const mod of modules) expect(mod.n).toBe(`MOD-${mod.id.slice(4, 6)}`);
   });
 
   it('covers every Platform Service, exactly once, in catalogue order', () => {
     const ids = services.map((s: any) => s.id);
-    expect(ids).toHaveLength(12);
+    expect(ids).toHaveLength(13);
     expect([...ids].sort()).toEqual(ids);
     for (const svc of services) expect(svc.n).toBe(`PS-${svc.id.slice(3, 5)}`);
   });
@@ -324,6 +324,10 @@ describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not
       'ADMIN_PASSWORD',
       'WEBHOOK_SECRET',
       'INTEGRATION_ENCRYPTION_KEY',
+      // PS-04's key for model-connection keys at rest. Losing it does not log
+      // anyone out; it makes every stored vendor key unreadable, and each
+      // connection has to be given its key again.
+      'AI_ENCRYPTION_KEY',
       'SIGNING_SECRET',
       // PS-12's key-store secret. Unlike every other name here, losing this one
       // does not log anyone out — it makes the RSA keys that sign payments
@@ -478,7 +482,7 @@ describe('catalogue copy is translated in every language', () => {
     expect(missing, `missing ${lang} translations`).toEqual([]);
   });
 
-  it('derived a key set that covers all 11 services and all 17 modules', () => {
+  it('derived a key set that covers all 11 services and all 18 modules', () => {
     expect(serviceSlugs).toHaveLength(services.length);
     expect(respCounts).toHaveLength(services.length);
     expect(featCounts).toHaveLength(modules.length);

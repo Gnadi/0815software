@@ -1,5 +1,7 @@
 import type { AuthConfig } from './auth.js';
 import { parseServiceCallers } from './callers.js';
+import { loadKey } from './crypto.js';
+import { egressPolicyFromEnv, type EgressPolicy } from './egress.js';
 
 export interface ServerConfig {
   port: number;
@@ -20,6 +22,10 @@ export interface ServerConfig {
   imageModel: string;
   speechModel: string;
   embedModel: string;
+  /** Encrypts connection keys at rest (server/models.ts). 64 hex characters. */
+  encryptionKey: Buffer;
+  /** Where an admin-made connection may point (server/egress.ts). */
+  egress: EgressPolicy;
 }
 
 /**
@@ -85,5 +91,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     imageModel: env.OPENAI_IMAGE_MODEL ?? 'gpt-image-1',
     speechModel: env.OPENAI_SPEECH_MODEL ?? 'whisper-1',
     embedModel: env.OPENAI_EMBED_MODEL ?? 'text-embedding-3-small',
+    // All zeros in development, like PS-05; the production guard refuses it.
+    encryptionKey: loadKey(env.AI_ENCRYPTION_KEY ?? '0'.repeat(64)),
+    egress: egressPolicyFromEnv(env),
   };
 }

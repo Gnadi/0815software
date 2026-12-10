@@ -85,12 +85,12 @@ describe('every HMAC a module computes has a domain of its own', () => {
   it('finds the token kinds it is meant to find', () => {
     // A guard that matched nothing would pass everywhere; pin a few real ones.
     const domains = (id: string) => macsIn(join(root, 'modules', id)).map((m) => m.domain).sort();
-    expect(domains('mod-03-inventory-management')).toEqual(['handoff', 'session']);
+    expect(domains('mod-03-inventory-management')).toEqual(['handoff', 'mcp-key', 'session']);
     expect(domains('mod-07-storefront')).toEqual(['cart', 'order', 'session']);
-    expect(domains('mod-08-reporting-suite')).toEqual(['embed', 'handoff', 'session']);
+    expect(domains('mod-08-reporting-suite')).toEqual(['embed', 'handoff', 'mcp-key', 'session']);
     expect(domains('mod-09-document-management')).toEqual(['session', 'share-grant']);
-    expect(domains('mod-12-support-tickets')).toEqual(['handoff', 'session', 'ticket']);
-    expect(domains('mod-13-offers')).toEqual(['handoff', 'offer', 'session']);
+    expect(domains('mod-12-support-tickets')).toEqual(['handoff', 'mcp-key', 'session', 'ticket']);
+    expect(domains('mod-13-offers')).toEqual(['handoff', 'mcp-key', 'offer', 'session']);
   });
 
   it('would catch a bare HMAC and a shared domain', () => {

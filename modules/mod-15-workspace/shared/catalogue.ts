@@ -66,6 +66,7 @@ export const CATALOGUE: readonly CatalogueEntry[] = [
   { id: 'mod-13-offers', n: 'MOD-13', label: 'Offers', urlEnv: 'OFFERS_URL', publicUrlEnv: 'OFFERS_PUBLIC_URL', embeddable: true, installable: true },
   { id: 'mod-14-subsidies-funds', n: 'MOD-14', label: 'Subsidies', urlEnv: 'SUBSIDIES_URL', publicUrlEnv: 'SUBSIDIES_PUBLIC_URL', embeddable: true, installable: true },
   { id: 'mod-17-orders-delivery', n: 'MOD-17', label: 'Orders', urlEnv: 'ORDERS_URL', publicUrlEnv: 'ORDERS_PUBLIC_URL', embeddable: true, installable: true },
+  { id: 'mod-18-ai-agents', n: 'MOD-18', label: 'Agents', urlEnv: 'AGENTS_URL', publicUrlEnv: 'AGENTS_PUBLIC_URL', embeddable: true, installable: false },
 ];
 
 export function catalogueEntry(id: string): CatalogueEntry | undefined {

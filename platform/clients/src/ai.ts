@@ -1,10 +1,20 @@
 import { BaseClient } from './http.js';
-import type { ChatInput, ChatResult, EmbedResult, ExtractInvoiceInput, InvoiceExtraction, RagResult, RagSearchInput } from './types.js';
+import type { ApprovedModel, ChatInput, ChatResult, ModelChatInput, ModelChatResult, EmbedResult, ExtractInvoiceInput, InvoiceExtraction, RagResult, RagSearchInput } from './types.js';
 
 /** Client for PS-04 AI Platform (default port 4004). */
 export class AiClient extends BaseClient {
   chat(input: ChatInput): Promise<ChatResult> {
     return this.apiPost<ChatResult>('/api/chat/completions', input);
+  }
+
+  /** The models the admin approved and that can be called now. */
+  models(): Promise<{ models: ApprovedModel[] }> {
+    return this.apiGet('/api/models');
+  }
+
+  /** Call an approved model, with tools or an answer schema. The tool loop is the caller's. */
+  chatWithModel(input: ModelChatInput): Promise<ModelChatResult> {
+    return this.apiPost<ModelChatResult>('/api/chat/completions', input);
   }
 
   embed(input: { provider?: string; input: string | string[] }): Promise<EmbedResult> {

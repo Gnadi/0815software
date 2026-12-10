@@ -1,4 +1,7 @@
+import { leaverSchema } from './leavers.js';
 import Database from 'better-sqlite3';
+import { authorizationSchema } from './authorization.js';
+import { delegationSchema } from './delegations.js';
 import { runMigrations, type Migration } from './migrations.js';
 
 /**
@@ -334,6 +337,31 @@ export const MIGRATIONS: Migration[] = [
         expires_at    TEXT    NOT NULL
       );
     `);
+    },
+  },
+  {
+    id: 11,
+    name: 'delegations',
+    up(db) {
+      // A person's standing permission for a service to act for them in named
+      // modules (server/delegations.ts).
+      delegationSchema(db);
+    },
+  },
+  {
+    id: 12,
+    name: 'oauth_authorization_server',
+    up(db) {
+      // AI apps a person connected to an MCP address (server/authorization.ts).
+      authorizationSchema(db);
+    },
+  },
+  {
+    id: 13,
+    name: 'person_left_outbox',
+    up(db) {
+      // Who left, until PS-02 has heard of it (server/leavers.ts).
+      leaverSchema(db);
     },
   },
 ];

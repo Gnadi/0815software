@@ -8,6 +8,7 @@ import { ReportWorkspace } from './components/ReportWorkspace';
 import { ChartsView } from './components/ChartsView';
 import { SchedulesView } from './components/SchedulesView';
 import { SettingsView } from './components/SettingsView';
+import { AiApps } from './components/AiApps';
 
 export type View =
   | { name: 'reports' }
@@ -15,13 +16,15 @@ export type View =
   | { name: 'report-editor'; id: number | null }
   | { name: 'charts' }
   | { name: 'schedules' }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'ai' };
 
 const NAV: { view: View; label: string }[] = [
   { view: { name: 'reports' }, label: 'Reports' },
   { view: { name: 'charts' }, label: 'Charts' },
   { view: { name: 'schedules' }, label: 'Schedules' },
   { view: { name: 'settings' }, label: 'Settings' },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 export function App() {
@@ -119,6 +122,7 @@ export function App() {
           {view.name === 'charts' && <ChartsView onAuthLost={onAuthLost} />}
           {view.name === 'schedules' && <SchedulesView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

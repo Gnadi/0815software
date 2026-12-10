@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import { runMigrations, type Migration } from './migrations.js';
+import { gatewaySchema } from './gateway.js';
+import { browserSchema, signInSchema } from './browser.js';
 
 /**
  * Ordered schema migrations. 001 is the v1 baseline — idempotent
@@ -97,6 +99,66 @@ export const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS idx_webhook_replay_expiry ON webhook_replay(expires_at);
       `);
+    },
+  },
+  {
+    id: 4,
+    name: 'connector-gateway',
+    // Connectors an agent may use, pinned per approved version (server/gateway.ts).
+    up(db) {
+      db.exec(gatewaySchema);
+    },
+  },
+  {
+    id: 5,
+    name: 'gateway-web-kind',
+    // The connector "Web" (server/web.ts). SQLite cannot change a CHECK, so
+    // a database from migration 4 gets the table rebuilt; versions, accounts
+    // and events point at it by name and keep their rows. One built by the
+    // current gatewaySchema already allows 'web' and is left alone.
+    up(db) {
+      const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gateway_connectors'").get() as { sql: string } | undefined)?.sql ?? '';
+      if (sql.includes("'m365_graph','web'")) return;
+      // Inside the migration's transaction, with the foreign keys of
+      // gateway_versions checked at commit: the rows are put back into a
+      // table of the same name before then. (Renaming a copy would not do —
+      // SQLite counts the rows orphaned by the drop and only a parent row
+      // inserted under the referenced name settles them.)
+      db.pragma('defer_foreign_keys = ON');
+      const create = /CREATE TABLE IF NOT EXISTS gateway_connectors \([\s\S]*?\n  \);/.exec(gatewaySchema)![0];
+      db.exec('CREATE TEMP TABLE gateway_connectors_keep AS SELECT * FROM gateway_connectors');
+      db.exec('DROP TABLE gateway_connectors');
+      db.exec(create);
+      db.exec('INSERT INTO gateway_connectors SELECT * FROM gateway_connectors_keep');
+      db.exec('DROP TABLE gateway_connectors_keep');
+    },
+  },
+  {
+    id: 6,
+    name: 'gateway-browser-kind',
+    // The connector "Browser" (server/browser.ts): the same rebuild as
+    // migration 5 for the new kind, and the runs' browser sessions at PS-13.
+    up(db) {
+      db.exec(browserSchema);
+      const sql = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gateway_connectors'").get() as { sql: string } | undefined)?.sql ?? '';
+      if (sql.includes("'web','browser'")) return;
+      db.pragma('defer_foreign_keys = ON');
+      const create = /CREATE TABLE IF NOT EXISTS gateway_connectors \([\s\S]*?\n  \);/.exec(gatewaySchema)![0];
+      db.exec('CREATE TEMP TABLE gateway_connectors_keep AS SELECT * FROM gateway_connectors');
+      db.exec('DROP TABLE gateway_connectors');
+      db.exec(create);
+      db.exec('INSERT INTO gateway_connectors SELECT * FROM gateway_connectors_keep');
+      db.exec('DROP TABLE gateway_connectors_keep');
+    },
+  },
+  {
+    id: 7,
+    name: 'gateway-browser-sign-ins',
+    // Remembered sign-ins (server/browser.ts), and which agent a run's browser belongs to.
+    up(db) {
+      const cols = db.prepare('PRAGMA table_info(gateway_browser_sessions)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'agent')) db.exec('ALTER TABLE gateway_browser_sessions ADD COLUMN agent TEXT');
+      db.exec(signInSchema);
     },
   },
 ];

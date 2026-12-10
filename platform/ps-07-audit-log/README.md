@@ -26,6 +26,16 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
 - **Filtered reads** — list by `actor`, `resource`, `action`, `org` or
   `since`, newest first, behind the admin/identity gate.
 
+- **Module activity as events** (optional, `WORKFLOW_URL`) — every record a
+  *module* filed is forwarded to PS-02 as the event
+  `audit.<module>.<action>` with `{resource, at, ref}` only (`ref` = `ps-07:<id>`): no actor, no
+  before/after (`server/forward.ts`). Whoever reacts — MOD-18's agents
+  started by an event — reads the record itself, with its person's rights.
+  A cursor in `audit_meta` keeps the place: PS-02 being down delays events
+  and loses none, the record's id is the idempotency key, and a fresh install
+  starts at the end of the log. Sent with this service's own
+  `PLATFORM_SERVICE_TOKEN` (scope `events` at PS-02).
+
 ## Stack
 
 | Layer   | Choice                                      |

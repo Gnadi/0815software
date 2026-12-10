@@ -118,7 +118,74 @@ export class IdentityClient extends BaseClient {
   holders(orgSlug: string, permission: string): Promise<{ holders: string[] }> {
     return this.apiGet(`/api/directory/holders?org_slug=${encodeURIComponent(orgSlug)}&permission=${encodeURIComponent(permission)}`);
   }
+
+  /**
+   * A person's standing permission for this service to act for them in the
+   * named modules (MOD-18, granted `delegation`). The token is shown once.
+   */
+  issueDelegation(input: { org_slug: string; email: string; modules: string[]; label: string }): Promise<{ delegation: Delegation; token: string }> {
+    return this.apiPost('/api/delegations', input);
+  }
+
+  revokeDelegation(id: string): Promise<{ delegation: Delegation }> {
+    return this.apiPost(`/api/delegations/${encodeURIComponent(id)}/revoke`, {});
+  }
+
+  /** Who a delegation stands for in `module`, with what they hold there NOW. Public, like `verify`. */
+  verifyDelegation(token: string, module: string): Promise<DelegationVerdict> {
+    return this.apiPost('/api/delegations/verify', { token, module });
+  }
+
+  /**
+   * An AI app's OAuth access token, presented at an MCP address: whose it
+   * is, which app holds it, and what the person holds NOW. Valid only for
+   * the `resource` it was issued for. Public, like `verify`.
+   */
+  verifyAccessToken(token: string, resource: string): Promise<AccessTokenVerdict> {
+    return this.apiPost('/api/oauth/tokens/verify', { token, resource });
+  }
+
+  /** "Meine KI-Apps": the AI apps connected to an MCP address (service token, granted `grants`). */
+  listGrants(input: { org_slug: string; email?: string; resource?: string }): Promise<{ grants: OAuthGrant[] }> {
+    const qs = new URLSearchParams({ org_slug: input.org_slug });
+    if (input.email) qs.set('email', input.email);
+    if (input.resource) qs.set('resource', input.resource);
+    return this.apiGet(`/api/oauth/grants?${qs.toString()}`);
+  }
+
+  /** "Trennen": end a connection and all its tokens; with `email`, only if it is that person's. */
+  revokeGrant(id: string, input: { org_slug: string; email?: string; by: string }): Promise<{ grant: OAuthGrant }> {
+    return this.apiPost(`/api/oauth/grants/${encodeURIComponent(id)}/revoke`, input);
+  }
 }
+
+export interface OAuthGrant {
+  id: string;
+  email: string;
+  client_id: string;
+  client_name: string;
+  resource: string;
+  scope: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+export type AccessTokenVerdict =
+  | { valid: false }
+  | { valid: true; grant_id: string; email: string; org_slug: string; client_id: string; client_name: string; scope: string; permissions: string[] };
+
+export interface Delegation {
+  id: string;
+  email: string;
+  modules: string[];
+  label: string;
+  created_at: string;
+  revoked_at: string | null;
+  last_used_at: string | null;
+}
+
+export type DelegationVerdict = { valid: false } | { valid: true; id: string; email: string; org_slug: string; permissions: string[] };
 
 export interface IdentityUser {
   id: number;

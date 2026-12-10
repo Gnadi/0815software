@@ -52,6 +52,7 @@ jobs:
           - mod-15-workspace
           - mod-16-mosaic
           - mod-17-orders-delivery
+          - mod-18-ai-agents
     name: phone / ${{ matrix.module }}
     steps:
       - uses: actions/checkout@v4

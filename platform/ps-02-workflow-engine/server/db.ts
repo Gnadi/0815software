@@ -120,6 +120,18 @@ export const MIGRATIONS: Migration[] = [
       );
     },
   },
+  {
+    id: 4,
+    name: 'webhook_owner',
+    up(db) {
+      // A subscription a service made for itself (POST /api/subscriptions)
+      // names that caller; it sees and removes only its own. NULL is one the
+      // admin set up, as before.
+      const columns = db.prepare('PRAGMA table_info(webhooks)').all() as { name: string }[];
+      if (!columns.some((c) => c.name === 'owner')) db.exec('ALTER TABLE webhooks ADD COLUMN owner TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_webhooks_owner ON webhooks(owner) WHERE owner IS NOT NULL');
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

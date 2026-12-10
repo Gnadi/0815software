@@ -10,6 +10,11 @@ only).
 
 ## What it is
 
+- **Model connections and approved models** — see
+  [below](#model-connections-and-approved-models): the admin connects vendors
+  and approves models with a price, a budget and whether they may see
+  personal data; callers name an approved model, get tool calls and checked
+  structured answers in one shape, and never a silent mock.
 - **Provider abstraction** with a deterministic, built-in **mock** provider
   as the default — zero external calls, so chat, embeddings and RAG are
   reproducible offline and in CI. Real vendor adapters (a single `fetch`
@@ -100,6 +105,73 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `POST /api/agents/run` | caller | Bounded agent loop over the chat provider; `{goal, prompt_key?, max_steps?}`. |
 | `POST /api/images/generate` | caller | `{prompt}` → image (mock SVG data URI, or OpenAI when keyed). |
 | `POST /api/speech/transcribe` | caller | `{audio_ref}` → transcript (mock, or OpenAI when keyed). |
+
+## Model connections and approved models
+
+Which models the company uses is the admin's decision, made here once and
+used by every caller (MOD-18's agents first). Built in `server/models.ts`.
+
+- **A connection** is a vendor with its key: `anthropic`, `openai`,
+  `gemini`, `ollama`, or `openai-compatible` (a base URL and, usually, a key —
+  Mistral, Kimi, Groq, OpenRouter, Azure OpenAI, IONOS/StackIT, LM Studio,
+  vLLM… a new vendor needs a connection, not code). `mock` only when named,
+  for demos and tests. The key is stored **AES-256-GCM encrypted** under
+  `AI_ENCRYPTION_KEY` and never returned — only "set, ends with …4f2a".
+  A chat subscription (ChatGPT Plus, Claude Pro) is not an API key and
+  cannot be used.
+- **The old variables keep working.** At start each configured
+  `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, `OLLAMA_BASE_URL`,
+  `KIMI_API_KEY` becomes a connection (`source: "env"`) whose key stays in
+  the environment; it is changed there, and can be disabled here. Requests
+  that name a `provider` behave exactly as before.
+- **An approved model** is what callers may use: label, whether it takes
+  tools or images, context length, **price per million tokens in cents**
+  (entered by hand — no vendor API states it reliably; local = 0), a
+  **monthly budget**, and whether it **may receive personal data**. Callers
+  see only approved models on a usable connection (`GET /api/models`).
+- **A call names an approved model and never falls back.** `POST
+  /api/chat/completions` with `model_id`: a vendor that fails is a **502**
+  with its reason; a withdrawn model, a disabled connection, a spent budget
+  or personal data sent to a model not approved for it is a **409**. A
+  mock answer to a request for Claude is impossible on this path.
+- **Tools, normalized.** `tools` (name, description, JSON Schema) go to every
+  vendor in its own format; `tool_calls` come back in one shape — `{ id,
+  name, arguments }` — with `stop_reason: "tool_calls"`. The loop runs in
+  the caller: only it knows which actions the person may run, and PS-04
+  never calls a module. Tool results go back as `{ role: "tool",
+  tool_call_id, content }`.
+- **Structured answers.** `response_schema` (a JSON Schema subset: types,
+  properties, required, `additionalProperties: false`, items, enum, bounds;
+  no `$ref`) — the answer comes back parsed as `json` after PS-04 checked it.
+  An answer outside the schema is a 502 with what was wrong, not an object
+  the caller trusts.
+- **Cost is derived.** Each call stores its tokens and its cost at the
+  approved price in millionths of a cent; the month's spend is the sum of
+  the log, never a running total. The budget is checked before the call —
+  calls already in flight can overshoot it by their own cost.
+- **Who changed what** is in the append-only `model_changes` (database
+  triggers refuse an update or delete): the admin's name, or `ps-01:user:<id>`
+  through the identity seam, and never a key.
+- **Egress.** A base URL an admin types is checked like PS-05's targets: one
+  resolving into a private range is refused unless its host is in
+  `EGRESS_ALLOW_HOSTS` (an Ollama in the company network), and the
+  connection is pinned to the vetted address. Env connections were set by
+  the operator and go out as before.
+
+| Method & path | Auth | Purpose |
+| ------------- | ---- | ------- |
+| `GET /api/models` | caller (`chat`) | Approved, usable models. |
+| `GET /api/models/all` | admin | All, withdrawn ones too, with this month's spend. |
+| `POST /api/models` · `PATCH /api/models/:id` | admin | Approve; change price, budget, personal data, `withdrawn`. |
+| `GET /api/connections` · `POST` · `PATCH /api/connections/:id` | admin | Connect a vendor; rename, re-key, re-point, disable. |
+| `GET /api/connections/:id/models` | admin | What the vendor offers, to approve from. |
+| `GET /api/model-changes` | admin | The change log, paged. |
+| `POST /api/chat/completions` with `model_id` | caller (`chat`) | `{model_id, messages, tools?, tool_choice?, response_schema?, personal_data?, actor?, idempotency_key?}` → `{text, tool_calls, stop_reason, json?, usage, cost_microcents}`. |
+
+Pinned by `test/models.test.ts`: admin-only routes, encrypted keys, egress
+refusals, env connections, the tool loop and answer schema on the mock, no
+fallback, budget and pricing across a month boundary, schema refusals, and
+the request and answer of every vendor in its own format.
 
 ## Document extraction
 

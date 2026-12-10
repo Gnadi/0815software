@@ -84,6 +84,113 @@ against the RFCs' own examples (`test/mime.test.ts`); the IMAP client
 (`test/mailbox.test.ts`). It does not render HTML, verify signatures or
 decrypt: a signed message's signature is one more attachment.
 
+## Connector gateway (`/api/gateway`, `server/gateway.ts`)
+
+The one place an AI agent (MOD-18) reaches anything outside the stack
+([`docs/AI-AGENTS-PLAN.md`](../../docs/AI-AGENTS-PLAN.md) § 6, § 10). A connector
+is **requested** (anyone the module lets), **set up** (address, sign-in),
+**read** (`discover`: the remote server's `tools/list`, or the built-in Graph
+pack), **tried** (`test`, reading only) and **approved** as one **version**:
+the actions picked, per action the text the model reads (the admin may
+shorten or replace it), its schema and whether it reads or writes. The
+version is canonical JSON, hashed and append-only. Who may approve is the
+calling module's decision — MOD-18 lets only `manage` — and PS-05 records the
+person it names on every event.
+
+Enforced here, on every call, not only in the module:
+
+- **Only approved actions pass**, with the approved text: a description
+  nobody approved never reaches a model (tool poisoning).
+- **Drift lock.** Before each call the remote tool is listed again and its
+  hash (name, description, schema, read-only hint) compared with the
+  approved one. A difference blocks the call, marks the connector
+  `changed` and records a `blocked` event until a new version is approved.
+  The Graph pack is held to the same hash, so an update of this service that
+  changes an approved action locks it too.
+- **Classification only gets stricter**: a tool the server does not mark
+  `readOnlyHint` is offered as `write` and counts as `read` only with an
+  explicit `reviewed_read`. **A writing action runs only once approved by
+  its person**: the call must carry `approved_by` equal to `person` (MOD-18
+  sends it when the person approves a proposal), otherwise 409 — no run
+  writes straight to a third-party system.
+- **Sign-in per person** (OAuth 2.1, PKCE S256): Protected Resource Metadata
+  (RFC 9728), the authorization server's metadata with its `issuer` checked,
+  `resource` (RFC 8707), `iss` on the answer (RFC 9207). Client id: a
+  registered app if one is entered (Entra always), else this service's
+  **Client ID Metadata Document** at `GET /oauth/client.json`. Tokens are
+  encrypted at rest and refreshed shortly before they run out; a refused
+  refresh fails the run with the reason. A **company sign-in** (a static
+  token) names the people who may use it, checked on every call.
+- A **daily call limit** per connector, and a **call log** — who, which
+  run, which action, how long, how big; never the content.
+- Every outbound request passes the egress guard: a server inside the
+  company network needs `EGRESS_ALLOW_HOSTS`.
+
+**Microsoft 365** two ways, with the same action names (`m365.mail_search`,
+`mail_read`, `calendar_list`, `files_search`, `file_read`, `people_search`,
+`teams_chats`; `mail_draft` writes — a draft, never sent): kind `m365_graph`
+runs the pack in `server/m365.ts` against Graph v1.0 through the customer's
+Entra app, asking only for the scopes of the approved actions; template
+`workiq` maps each action onto a tool of Microsoft's Work IQ MCP server
+(`fetch`, `call_function`, `retrieve`, `fetch_blob`). The mapping is data:
+Work IQ is in preview, and the admin's `discover` shows a mapped tool the
+server does not offer, which then cannot be approved.
+
+**Web** (kind `web`, prefix `web`, `server/web.ts`; docs/AI-AGENTS-BROWSER.md
+§ 4 stage 1): `web.web_search` through a search API — provider-neutral, one
+adapter per provider, Brave Search first, its key the connector's secret,
+each search priced (`search_price_microcents`, default half a cent) into the
+run's cost — and `web.web_read`, a page's title and main text (no scripts,
+menus, footers or hidden elements, at most 20 000 characters, 3 MB fetched at
+most). No sign-in. The admin approves a **rule**, pinned in the version
+(`definition.web`): `public` (every public website minus `blocked_sites`) or
+`list` (`allowed_sites` only), and `with_company_data` — whether a run that
+also reads company data may read the web at all. Such a run (the caller sends
+`company_data: true`) reads **only listed websites and never searches**: a
+query or an address the agent composes would otherwise be a way out for that
+data. Each redirect is judged again, host and rule, before it is followed;
+private addresses never pass the egress guard. Changing the rule or the
+provider marks an approved connector `changed`; the key alone does not.
+
+**Browser** (kind `browser`, prefix `browser`, `server/browser.ts`;
+docs/AI-AGENTS-BROWSER.md § 4 stage 2): `browser.open`, `read`, `click`,
+`type`, `select`, `back`, `upload`, `screenshot` and `request_help` in a real browser run by PS-13
+(`BROWSER_URL`, this service's token granted `sessions` there). The rule is
+the web rule plus `login_sites` (exact hosts where the run's person may take
+over to sign in), `self_confirm_logins` (off by default) and, for check
+agents, `preview_sites` (exact origins, often inside the network — PS-13
+opens one only if its own `BROWSER_PREVIEW_ORIGINS` lists it too; absent,
+not empty, when there are none, so older approvals stay as pinned), pinned as
+`definition.browser` and handed to PS-13 with every session; no sign-in of
+its own, no search. The actions count as reading: what would send, download
+or pay waits for the person in the browser itself. One session per run
+(`<connector>:<run_id>`); a run without `run_id` gets none. The caller waits
+for its person through `browser/wait` and closes the browser when the run
+ends. **Remembered sign-ins**: when the person gives the browser back with
+"remember", this service collects the website's cookies from PS-13 once and
+keeps them AES-256-GCM encrypted in `gateway_browser_sign_ins`, bound to
+person + agent (`agent`, the caller's name for it) + website, for at most 30
+days; the next session of that agent for that person starts with them. Every click and page is a call, so a browser connector's daily limit starts at 5 000 (others: 500); the admin sets it per connector.
+
+| Route | |
+| --- | --- |
+| `GET/POST /api/gateway/connectors`, `GET /api/gateway/connectors/:id` | List, request `{ name, kind: mcp\|m365_graph\|web\|browser, template?: workiq, reason?, actor }`, one with its events. No secret, no token in any answer. |
+| `PUT /api/gateway/connectors/:id/settings` | `{ url?, auth_mode?: person\|company\|none, tenant?, client_id?, secret?, allowed_people?, daily_limit?, actor }`; web: `{ search_provider?: brave, search_price_microcents?, site_rule?: public\|list, allowed_sites?, blocked_sites?, with_company_data? }`; browser: the same rule fields plus `{ login_sites?, self_confirm_logins?, preview_sites? }`. Changing address, sign-in or the web rule of an approved connector marks it `changed`. |
+| `POST /api/gateway/connectors/:id/discover` · `/test` | Read the offer `{ actor, person? }`; try one offered reading action `{ action, arguments, person? }` (logged, not counted). |
+| `POST /api/gateway/connectors/:id/approve` · `/withdraw` | Pin a new version `{ actions: [{ name, access?, description?, reviewed_read? }], actor }`; withdraw `{ reason, actor }` — effective at once. |
+| `POST /api/gateway/connectors/:id/connect` · `DELETE …/accounts/:person` | Start a person's sign-in `{ person, return_to }` → `{ authorize_url }`; remove an account. `return_to` must be on `GATEWAY_RETURN_ORIGINS`. |
+| `GET /oauth/client.json` · `GET /oauth/callback` | Public: the client document; the sign-in's return, which redirects to `return_to` with `connected=1` or `error=…`. |
+| `GET /api/gateway/catalogue?person=` | The approved actions as `<prefix>.<name>` with the approved text and schema, and whether this person can use them now (`ready`, `reason`). |
+| `POST /api/gateway/call` | `{ connector_id, action, arguments, person, run_id?, company_data?, approved_by?, agent? }` → `{ result, text, bytes, version, cost_microcents }`. 409 not approved / changed / withdrawn / write without `approved_by` = `person` / not connected, 403 not on the company list, 422 arguments outside the schema, 429 daily limit. |
+| `GET /api/gateway/calls` | The call log, paged, `?connector_id=&person=&run_id=`. |
+| `POST /api/gateway/browser/wait` · `/close` | `{ connector_id, person, run_id, wait?, timeout_ms? }` — the person's answer to a browser action, long-polled (≤ 25 s); the run's browser closes. |
+| `POST /api/gateway/browser/files/give` | `{ connector_id, person, run_id, name, content }` — a file (base64, ≤ 10 MB) for the run's browser to upload after its person's yes; passed to PS-13, never stored. The one route with a larger body, read only after the caller is admitted. |
+| `POST /api/gateway/browser/files/take` | `{ connector_id, person, run_id }` — what the run's browser downloaded after its person's yes, handed on once and never stored here. |
+| `GET /api/gateway/browser/sign-ins?person=` · `DELETE …/sign-ins/:id?person=` · `DELETE …/sign-ins?person=` | A person's remembered sign-ins (agent, host, until when — never the cookies); delete one; delete all of them (when they leave). |
+
+All `/api/gateway` routes take an admin session or a machine token granted
+**`connectors`**.
+
 ## Stack
 
 | Layer   | Choice                                      |

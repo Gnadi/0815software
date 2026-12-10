@@ -86,6 +86,17 @@ foreign tenant) · **409** (conflict).
 | `GET /api/oauth/:provider/callback` | Consumes the state (single-use, 10-minute TTL), resolves the identity, links it to the account with that email, issues a session. Only an address the provider **verified** is taken (Google/OIDC `email_verified: true`; GitHub's primary verified `/user/emails` entry, never `login`; Microsoft only on a named tenant — `OAUTH_MICROSOFT_TENANT`, boot refuses `common`/`organizations`/`consumers`). An unknown identity is refused (403) unless its org is listed in `OAUTH_AUTO_PROVISION_ORGS`, where it becomes a new `member`. The mock IdP always provisions. With a `redirect_uri` the 302 carries only `?login_code=` — never the token or the MFA ticket, which a URL would leave in history, proxy logs and `Referer`. |
 | `POST /api/oauth/exchange` | `{login_code}` → `{token,user}` + session cookie, or `{mfa_required, mfa_ticket}` when the account owes a second factor. The code is single-use, valid 60 seconds, stored only as SHA-256, and dies with a revocation in that minute; anything else is 401. |
 | `GET /api/directory/holders` | **Machine route**, `X-Service-Token` of a caller in `SERVICE_CALLERS` granted `directory` (401 missing or unknown, 403 not granted). PS-01's own token towards PS-03 is `PLATFORM_SERVICE_TOKEN`. `?org_slug=&permission=` → `{holders: [email…]}`: active accounts holding the permission, with the same implication `tokens/verify` applies. |
+| `POST /api/delegations` | **Machine route**, granted `delegation` (MOD-18). `{org_slug, email, modules: [slug…], label}` → 201 `{delegation, token}`: a person's standing permission for this service to act for them in the named modules while they are not there (an AI agent's scheduled run). The token `dlg.<id>.<secret>` is shown once; only `hmac('delegation.' + id + '.' + secret)` is stored. 404 for a person who is not active. |
+| `POST /api/delegations/:id/revoke` · `GET /api/delegations?org_slug=` | **Machine route**, `delegation` — the issuing service's own delegations only. |
+| `POST /api/delegations/verify` | Public, like `tokens/verify`: `{token, module}` → `{valid: false}` or `{valid: true, id, email, org_slug, permissions}`. A delegation has **no level of its own**: `permissions` are what the person holds now, so a changed role counts at once and a disabled person ends every delegation. Invalid when revoked, tampered, or not naming the module. |
+
+| `GET /.well-known/oauth-authorization-server` | **OAuth 2.1 for MCP addresses** (`server/authorization.ts`, docs/MCP-SERVER-PLAN.md § 6). Metadata (RFC 8414): authorization code with PKCE S256, public clients, Client ID Metadata Documents. 404 while `OAUTH_RESOURCES` is empty. |
+| `GET /oauth/authorize` | The page an AI app sends a person to. The client id is an https URL whose JSON names the app and its `redirect_uris`; a client or redirect that does not check out is shown an error and **never redirected**. `resource` (RFC 8707) must be one of `OAUTH_RESOURCES`. Not signed in: a sign-in form that posts to `/api/login` (same throttle and second factor); signed in: the consent page. Own CSP: no inline script, `frame-ancestors 'none'`. |
+| `POST /oauth/authorize/decision` | From the consent page only (Origin checked, PS-01 cookie): `{ticket, approve}` → `{redirect_to}` with a code (60 s, single use) or `error=access_denied`. The ticket is the checked request, signed (`oauth-request.`) and bound to the person who saw it, 10 minutes. |
+| `POST /oauth/token` | Form or JSON. `authorization_code` (code + `code_verifier` + `client_id` + `redirect_uri`) and `refresh_token` → `{access_token: oat.…, refresh_token: ort.…, expires_in: 3600, scope: mcp:read}`. A code redeemed twice, or a rotated refresh token presented again, ends the whole connection. Only MACs are stored (`oauth-code.`, `oauth-access.`, `oauth-refresh.`). |
+| `POST /oauth/revoke` | RFC 7009: an access token ends alone, a refresh token ends the connection. |
+| `POST /api/oauth/tokens/verify` | Public: `{token, resource}` → `{valid: false}` or `{valid: true, grant_id, email, org_slug, client_id, client_name, scope, permissions}`. A token for another address is `{valid: false}` exactly like an unknown one; permissions are the person's NOW. |
+| `GET /api/oauth/grants?org_slug=&email=&resource=` · `POST /api/oauth/grants/:id/revoke` | **Machine routes**, granted `grants` (MOD-18's "Meine KI-Apps"): a person's connected apps, and "Trennen" (`{org_slug, email?, by}`; with `email`, only that person's). |
 
 ### Authenticated
 
@@ -108,7 +119,7 @@ foreign tenant) · **409** (conflict).
 | `GET /api/users` | `user:read` | List users in the caller's org, oldest first: `?limit=` (default 50, max 200) and `?offset=`; returns `{ users, total, limit, offset }`. Out-of-range values are 422. |
 | `POST /api/users` | `user:write` | Create a user (`{email,name,password,role_keys?}`). |
 | `GET /api/users/:id` | `user:read` | Fetch a user (foreign tenant → 404). |
-| `PATCH /api/users/:id` | `user:write` | Update name/status. |
+| `PATCH /api/users/:id` | `user:write` | Update name/status. Disabling an active account (and erasing one) also records **`identity.person_left`** `{org_slug, email, reason, at}` for PS-02 when `WORKFLOW_URL` is set — written in the same transaction, sent from an outbox (`person_left_outbox`, `server/leavers.ts`) every 10 s, deleted once PS-02 took it, idempotency key `ps-01:left:<id>`. MOD-18 hears it and has PS-05 delete the person's remembered browser sign-ins. |
 | `POST /api/users/:id/erase` | `user:write` | GDPR erasure: anonymizes email/name in place (row and id kept), scrambles the password, removes the second factor, ends sessions, disables the account for good, revokes the API keys it created. Not for an account above you. |
 | `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). |
 | `POST /api/users/:id/password` | `user:write` (other) or self | Set password (bumps `token_version`). Changing your **own** requires `current_password`. |
@@ -183,6 +194,8 @@ implication (`manage` ⊃ `edit` ⊃ `view`, `*` covers every slug,
 build on it is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
 ## Consumed by
+
+PS-01 tells PS-02 who left (`WORKFLOW_URL`, its own `PLATFORM_SERVICE_TOKEN`, scope `events` there); nothing waits on it: a PS-02 outage delays the event, never the disabling.
 
 Business Modules, over this API. Identity depends on no Business Module.
 See [`.env.example`](./.env.example) for the (commented-out) `IDENTITY_URL`

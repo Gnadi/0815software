@@ -50,12 +50,87 @@ paths:
         '200': { description: Success }
   /api/chat/completions:
     post:
-      summary: Create chat completions
+      summary: Chat — by approved model_id (tools, response_schema, no fallback) or the older provider field
       tags: [ps-04-ai-platform]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
-        '201': { description: Success }
+        '200': { description: Success }
         '401': { description: Authentication required }
+        '404': { description: No such approved model }
+        '409': { description: Withdrawn, disabled, budget used up, or not approved for personal data }
+        '422': { description: Validation failed }
+        '502': { description: The vendor failed, or answered outside the response_schema }
+  /api/models:
+    get:
+      summary: Approved models a caller may name by id
+      tags: [ps-04-ai-platform]
+      security: [{serviceToken: []}, {adminSession: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+    post:
+      summary: Approve a model on a connection (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '201': { description: Created }
+        '401': { description: Authentication required }
+        '409': { description: Already approved }
+        '422': { description: Validation failed }
+  /api/models/all:
+    get:
+      summary: Every approved model, withdrawn ones included (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: Success }
+  /api/models/{id}:
+    patch:
+      summary: Change price, budget, personal data, withdraw (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: Success }
+        '404': { description: Not found }
+        '422': { description: Validation failed }
+  /api/connections:
+    get:
+      summary: Model connections, keys never shown (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: Success }
+    post:
+      summary: Connect a model vendor (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '201': { description: Created }
+        '409': { description: Name taken }
+        '422': { description: Validation failed }
+  /api/connections/{id}:
+    patch:
+      summary: Rename, re-key, re-point or disable a connection (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: Success }
+        '409': { description: An env connection changes in the environment }
+  /api/connections/{id}/models:
+    get:
+      summary: The models the vendor offers (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: Success }
+        '502': { description: The vendor could not be reached }
+  /api/model-changes:
+    get:
+      summary: Append-only log of connection and model changes (admin)
+      tags: [ps-04-ai-platform]
+      security: [{adminSession: []}]
+      responses:
+        '200': { description: Success }
   /api/embeddings:
     post:
       summary: Create embeddings

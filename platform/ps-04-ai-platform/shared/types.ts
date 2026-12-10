@@ -153,3 +153,113 @@ export interface ExtractInvoiceRequest {
   /** A model to read what has no structured data: scans, photos, odd layouts. */
   provider?: ProviderName;
 }
+
+// ── Model connections and approved models ────────────────────────────────
+
+/**
+ * How PS-04 talks to a model vendor. `openai-compatible` covers Mistral, Kimi,
+ * Groq, OpenRouter, Azure OpenAI, IONOS/StackIT, LM Studio, vLLM, LocalAI …:
+ * a base URL and, usually, a key — a new vendor needs a connection, not code.
+ * `mock` is only ever used when named, for demos and tests.
+ */
+export const CONNECTION_KINDS = ['anthropic', 'openai', 'gemini', 'ollama', 'openai-compatible', 'mock'] as const;
+export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
+
+export function isConnectionKind(v: unknown): v is ConnectionKind {
+  return typeof v === 'string' && (CONNECTION_KINDS as readonly string[]).includes(v);
+}
+
+export interface ModelConnection {
+  id: number;
+  kind: ConnectionKind;
+  name: string;
+  base_url: string | null;
+  /** Never the key: whether one is set and its last four characters. */
+  key: { set: boolean; ends_with: string | null };
+  /** `env` = taken from ANTHROPIC_API_KEY & co. at start; changed there, not here. */
+  source: 'admin' | 'env';
+  /** False when an env connection's variable is gone, or the admin disabled it. */
+  available: boolean;
+  disabled: boolean;
+  created_at: string;
+  created_by: string;
+}
+
+export interface ApprovedModel {
+  id: number;
+  connection_id: number;
+  connection_name: string;
+  kind: ConnectionKind;
+  /** The vendor's model id, e.g. "claude-sonnet-5". */
+  model: string;
+  /** What people see, e.g. "Claude Sonnet (Firma)". */
+  label: string;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  context_tokens: number | null;
+  /** Cents per million tokens, entered by hand (no vendor API states it reliably); local = 0. */
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  /** Null = no budget. */
+  monthly_budget_cents: number | null;
+  /** Whether callers may send personal data to it (a DPA with the vendor, or local). */
+  personal_data: boolean;
+  /** Derived from the call log: this calendar month (UTC), in cents, rounded up. */
+  spent_this_month_cents: number;
+  withdrawn: boolean;
+  created_at: string;
+  created_by: string;
+}
+
+/** A tool the model may call. The loop that runs it lives in the caller, never here. */
+export interface ToolSpec {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+}
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+export type ToolChoice = 'auto' | 'none' | 'required' | { name: string };
+
+/** One turn of a conversation that may carry tool calls and their results. */
+export type WireMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+
+export type StopReason = 'end' | 'tool_calls' | 'length';
+
+/** `POST /api/chat/completions` with `model_id`: an approved model, never a fallback. */
+export interface ModelChatRequest {
+  model_id: number;
+  messages: WireMessage[];
+  tools?: ToolSpec[];
+  tool_choice?: ToolChoice;
+  /** A JSON Schema the answer must meet; the answer comes back parsed as `json`. */
+  response_schema?: Record<string, unknown>;
+  /** The caller says the messages carry personal data; refused for a model not approved for it. */
+  personal_data?: boolean;
+  max_tokens?: number;
+  temperature?: number;
+  idempotency_key?: string;
+}
+
+export interface ModelChatResponse {
+  id: number;
+  model_id: number;
+  provider: ConnectionKind;
+  model: string;
+  text: string;
+  tool_calls: ToolCall[];
+  stop_reason: StopReason;
+  /** The parsed answer, when a `response_schema` was sent. */
+  json?: unknown;
+  usage: Usage;
+  /** What the call cost at the approved price, in millionths of a cent. */
+  cost_microcents: number;
+}

@@ -114,6 +114,10 @@ Optional:
                         When the named module publishes a report_* view
                         contract, the consumer is restricted to those views
                         automatically (SOURCE_VIEWS_ONLY=true).
+  --browsers <n>        Browsers PS-13 may run at once (1–20, default 2). Sets
+                        BROWSER_MAX_SESSIONS and sizes PS-13's memory ceiling
+                        to match: 0.5 GB plus 0.4 GB per browser, at least 2 GB
+                        (docs/SERVER-SIZING.md).
   --all-services        Include every Platform Service, not just the ones the
                         selection references.
   --force               Overwrite a non-empty --out.
@@ -123,7 +127,21 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers']);
+
+/** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
+const DEFAULT_BROWSERS = 2;
+
+/**
+ * PS-13's memory ceiling in MB for n browsers at once. Measured (SERVER-SIZING
+ * § 2): the first Chromium with its Playwright MCP ~400 MB, each further one
+ * ~225 MB on a plain page; portals with heavy scripts weigh more, so 400 MB
+ * each plus 512 MB for the service. Too low a ceiling does not make a run wait
+ * for a free browser: the kernel kills Chromium mid-run. 2 GB stays the floor.
+ */
+export function browserMemoryMb(browsers) {
+  return Math.max(2048, 512 + 400 * browsers);
+}
 
 /** Parse argv into options. Throws a usage error on anything unrecognised. */
 export function parseArgs(argv) {
@@ -163,6 +181,11 @@ export function parseArgs(argv) {
     .filter(Boolean);
   if (moduleIds.length === 0) fail('--modules is empty');
 
+  const browsers = raw['--browsers'] === undefined ? DEFAULT_BROWSERS : Number(raw['--browsers']);
+  if (!Number.isInteger(browsers) || browsers < 1 || browsers > 20) {
+    fail(`--browsers "${raw['--browsers']}" must be a whole number from 1 to 20`);
+  }
+
   return {
     help: false,
     customer,
@@ -172,6 +195,7 @@ export function parseArgs(argv) {
     out: raw['--out'],
     acmeEmail: raw['--acme-email'],
     sourceDb: raw['--source-db'],
+    browsers,
     allServices: raw['--all-services'] === true,
     force: raw['--force'] === true,
   };
@@ -339,6 +363,12 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (mod.constraints.supportsSso && serviceById.has('ps-01-identity')) {
       env.IDENTITY_ORG = '${IDENTITY_ORG}';
     }
+    // A module that takes PS-02 deliveries (registry env WORKFLOW_CALLBACK_URL)
+    // is told its own address as PS-02 reaches it: inside the stack, on the
+    // module hosts PS-02's egress allows — never the public URL.
+    if (mod.env.optional.includes('WORKFLOW_CALLBACK_URL') && serviceById.has('ps-02-workflow-engine')) {
+      env.WORKFLOW_CALLBACK_URL = `http://${subdomain}:${mod.defaultPort}/hooks/ps-02`;
+    }
     // The signed acceptance link must be the customer-facing URL, never an
     // internal container hostname.
     if (mod.constraints.needsPublicBaseUrl) env.PUBLIC_BASE_URL = url;
@@ -402,13 +432,38 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
+    if (service.id === 'ps-05-integration-hub') {
+      // The connector gateway's sign-in comes back here (/oauth/callback), and
+      // remote servers read its client document (/oauth/client.json) here.
+      env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
+      // …and may send the browser on only to a module that drives connectors.
+      env.GATEWAY_RETURN_ORIGINS = plannedModules
+        .filter((m) => (grantsOf(m.mod)[service.id] ?? []).includes('connectors'))
+        .map((m) => m.url)
+        .sort()
+        .join(' ');
+    }
     if (service.id === 'ps-01-identity') {
       env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
       // Security events to the person (new device, factor off, …) go through PS-03.
       if (serviceById.has('ps-03-notification-hub')) env.NOTIFICATION_URL = internalUrlOf(serviceById.get('ps-03-notification-hub'));
+      // Who left (disabled, erased) as an event, so MOD-18 has PS-05 forget their sign-ins (PS-01 server/leavers.ts).
+      if (serviceById.has('ps-02-workflow-engine')) env.WORKFLOW_URL = internalUrlOf(serviceById.get('ps-02-workflow-engine'));
     } else if (serviceById.has('ps-01-identity')) {
       // Identity seam on: PS-01-issued sessions are accepted by this service.
       env.IDENTITY_URL = internalUrlOf(serviceById.get('ps-01-identity'));
+    }
+    if (service.id === 'ps-07-audit-log' && serviceById.has('ps-02-workflow-engine')) {
+      // Modules' activity as events for PS-02 (PS-07 server/forward.ts).
+      env.WORKFLOW_URL = internalUrlOf(serviceById.get('ps-02-workflow-engine'));
+    }
+    if (service.id === 'ps-13-browser') {
+      env.CHROMIUM_PATH = '/usr/bin/chromium-browser';
+      env.BROWSER_MAX_SESSIONS = String(options.browsers ?? DEFAULT_BROWSERS);
+    }
+    if (service.id === 'ps-05-integration-hub' && serviceById.has('ps-13-browser')) {
+      // The browser connector opens its sessions there (PS-05 server/browser.ts).
+      env.BROWSER_URL = internalUrlOf(serviceById.get('ps-13-browser'));
     }
     return { service, name, prefix, env, volume: `${name}-data` };
   });
@@ -514,6 +569,14 @@ export function renderCompose(plan, buildContext) {
       healthcheck: HEALTHCHECK(service.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(env.IDENTITY_URL ? { depends_on: ['ps01'] } : {}),
+      // Browsers must never slow 0815 down (AI-AGENTS-BROWSER § 6): PS-13 gets
+      // a hard ceiling of its own, and Chromium the shared memory it needs —
+      // Docker's 64 MB default makes pages crash rather than slow.
+      // Chromium runs as root without its own sandbox there, so the container
+      // is the fence: no capabilities, no privilege gained by any child.
+      ...(service.id === 'ps-13-browser'
+        ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
+        : {}),
     };
   }
 
@@ -757,6 +820,17 @@ const ALERT_RULES = [
     summary: 'PS-12 audit chain does not hold',
     description:
       'The hash chain over this service\'s own payment history no longer verifies. Note the gauge runs the LINKS-ONLY pass, so this fired without even re-reading the records: run GET /api/audit/chain for the full verdict.',
+  },
+  {
+    service: 'ps-13-browser',
+    metric: 'ps13_open_sessions',
+    name: 'BrowsersAllBusy',
+    expr: 'ps13_open_sessions >= ps13_max_sessions',
+    for: '30m',
+    severity: 'warning',
+    summary: 'PS-13 has had every browser busy for half an hour',
+    description:
+      'Agent runs that want a browser are being refused (429) until one closes. Either runs are waiting long on their people, or BROWSER_MAX_SESSIONS is too low for this stack — re-provision with a higher --browsers only if the host has the memory (about 400 MB per browser, docs/SERVER-SIZING.md).',
   },
   {
     service: 'ps-05-integration-hub',

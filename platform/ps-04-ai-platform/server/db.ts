@@ -100,6 +100,70 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 3,
+    name: 'model-connections',
+    up(db) {
+      // Connections and approved models (server/models.ts). A key is stored
+      // only encrypted (AES-256-GCM under AI_ENCRYPTION_KEY); an env
+      // connection stores none — its key stays in the environment.
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS model_connections (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind        TEXT    NOT NULL,
+        name        TEXT    NOT NULL UNIQUE,
+        base_url    TEXT,
+        key_enc     TEXT,
+        key_hint    TEXT,
+        env_key     TEXT    UNIQUE,          -- anthropic | openai | gemini | ollama | kimi; NULL = made by the admin
+        disabled    INTEGER NOT NULL DEFAULT 0,
+        created_at  TEXT    NOT NULL,
+        created_by  TEXT    NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS approved_models (
+        id                    INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id         INTEGER NOT NULL REFERENCES model_connections(id),
+        model                 TEXT    NOT NULL,
+        label                 TEXT    NOT NULL,
+        supports_tools        INTEGER NOT NULL DEFAULT 0,
+        supports_vision       INTEGER NOT NULL DEFAULT 0,
+        context_tokens        INTEGER,
+        input_cents_per_mtok  INTEGER NOT NULL DEFAULT 0,
+        output_cents_per_mtok INTEGER NOT NULL DEFAULT 0,
+        monthly_budget_cents  INTEGER,
+        personal_data         INTEGER NOT NULL DEFAULT 0,
+        withdrawn_at          TEXT,
+        created_at            TEXT    NOT NULL,
+        created_by            TEXT    NOT NULL,
+        UNIQUE (connection_id, model)
+      );
+
+      -- Who changed which connection or model, and how. Append-only: the
+      -- triggers refuse to rewrite what an admin did.
+      CREATE TABLE IF NOT EXISTS model_changes (
+        id       INTEGER PRIMARY KEY AUTOINCREMENT,
+        at       TEXT    NOT NULL,
+        actor    TEXT    NOT NULL,
+        action   TEXT    NOT NULL,
+        subject  TEXT    NOT NULL,
+        detail   TEXT    NOT NULL            -- JSON, never a key
+      );
+      CREATE TRIGGER IF NOT EXISTS model_changes_no_update BEFORE UPDATE ON model_changes
+        BEGIN SELECT RAISE(ABORT, 'model_changes is append-only'); END;
+      CREATE TRIGGER IF NOT EXISTS model_changes_no_delete BEFORE DELETE ON model_changes
+        BEGIN SELECT RAISE(ABORT, 'model_changes is append-only'); END;
+    `);
+      // Spend is derived from the call log, never kept as a running total.
+      const cols = new Set((db.prepare('PRAGMA table_info(completions)').all() as { name: string }[]).map((c) => c.name));
+      if (!cols.has('approved_model_id')) db.exec('ALTER TABLE completions ADD COLUMN approved_model_id INTEGER');
+      if (!cols.has('cost_microcents')) db.exec('ALTER TABLE completions ADD COLUMN cost_microcents INTEGER NOT NULL DEFAULT 0');
+      if (!cols.has('caller')) db.exec('ALTER TABLE completions ADD COLUMN caller TEXT');
+      if (!cols.has('tool_calls')) db.exec('ALTER TABLE completions ADD COLUMN tool_calls TEXT');
+      if (!cols.has('stop_reason')) db.exec('ALTER TABLE completions ADD COLUMN stop_reason TEXT');
+      db.exec('CREATE INDEX IF NOT EXISTS idx_completions_model_at ON completions(approved_model_id, created_at)');
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

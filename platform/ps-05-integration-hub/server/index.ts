@@ -12,6 +12,7 @@ assertProductionConfig([
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'WEBHOOK_SECRET', value: config.webhookSecret },
   { name: 'INTEGRATION_ENCRYPTION_KEY', value: process.env.INTEGRATION_ENCRYPTION_KEY ?? '0'.repeat(64) },
+  ...(config.browser ? [{ name: 'PLATFORM_SERVICE_TOKEN', value: config.browser.token }] : []),
 ]); // throws fast if INTEGRATION_ENCRYPTION_KEY is malformed
 const db = openDb(config.databasePath);
 
@@ -27,6 +28,8 @@ const app = createApp({
   selfBaseUrl: config.selfBaseUrl,
   egress: config.egress,
   mailLimits: config.mailLimits,
+  gatewayReturnOrigins: config.gatewayReturnOrigins,
+  browser: config.browser,
   hardening: hardeningFromEnv(), logRequests: true,
 });
 

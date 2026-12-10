@@ -9,6 +9,7 @@ import { Login } from './components/Login';
 import { PortfolioView } from './components/PortfolioView';
 import { ProgramDetail } from './components/ProgramDetail';
 import { ProgramsView } from './components/ProgramsView';
+import { AiApps } from './components/AiApps';
 
 type View =
   | { name: 'deadlines' }
@@ -16,13 +17,15 @@ type View =
   | { name: 'program'; id: number }
   | { name: 'applications' }
   | { name: 'application'; id: number }
-  | { name: 'portfolio' };
+  | { name: 'portfolio' }
+  | { name: 'ai' };
 
 const NAV: { view: View; label: string; active: View['name'] }[] = [
   { view: { name: 'deadlines' }, label: 'Deadlines', active: 'deadlines' },
   { view: { name: 'programs' }, label: 'Programs', active: 'programs' },
   { view: { name: 'applications' }, label: 'Applications', active: 'applications' },
   { view: { name: 'portfolio' }, label: 'Portfolio', active: 'portfolio' },
+  { view: { name: 'ai' }, label: 'AI apps', active: 'ai' },
 ];
 
 export function App() {
@@ -126,6 +129,7 @@ export function App() {
             />
           )}
           {view.name === 'portfolio' && <PortfolioView config={config} onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

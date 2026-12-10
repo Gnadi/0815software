@@ -1,0 +1,39 @@
+{
+  "name": "@0815software/mod-18-ai-agents",
+  "version": "0.1.0",
+  "description": "MOD-18 AI Agents — AI agents that run a person's recurring tasks on the company's approved models, with the 0815 modules as connectors, schedules, runs with costs and a report archive.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev:api": "tsx watch server/index.ts",
+    "dev:web": "vite",
+    "seed": "tsx server/seed.ts",
+    "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json && vite build",
+    "start": "node dist/server/server/index.js",
+    "backup": "node scripts/backup.mjs",
+    "test": "vitest run",
+    "preview": "npm run build && npm start"
+  },
+  "dependencies": {
+    "@0815software/platform-clients": "file:../../platform/clients",
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.19.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/supertest": "^7.2.1",
+    "@vitejs/plugin-react": "^6.3.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

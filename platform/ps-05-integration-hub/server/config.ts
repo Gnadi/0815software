@@ -28,6 +28,34 @@ export interface ServerConfig {
   tickIntervalMs: number;
   /** Mailbox (IMAP) connections: how long to wait, and how much one fetch may carry. */
   mailLimits: ImapLimits;
+  /** Where a connector sign-in may send the browser back to: the stack's own module origins. */
+  gatewayReturnOrigins: string[];
+  /**
+   * BROWSER_URL: PS-13, which runs the browser connector's sessions, called
+   * with this service's own PLATFORM_SERVICE_TOKEN (scope `sessions`). Null:
+   * a browser connector can be approved but not run.
+   */
+  browser: { url: string; token: string } | null;
+}
+
+/** `GATEWAY_RETURN_ORIGINS="https://agents.example.com https://…"` — each an origin, nothing more. */
+export function originsFromEnv(raw: string | undefined): string[] {
+  if (raw === undefined || raw.trim() === '') return [];
+  return raw
+    .split(/[\s,]+/)
+    .filter(Boolean)
+    .map((entry) => {
+      let url: URL;
+      try {
+        url = new URL(entry);
+      } catch {
+        throw new Error(`GATEWAY_RETURN_ORIGINS: ${JSON.stringify(entry)} is not a URL`);
+      }
+      if (url.origin !== entry.replace(/\/$/, '') || (url.protocol !== 'https:' && url.hostname !== 'localhost' && url.hostname !== '127.0.0.1')) {
+        throw new Error(`GATEWAY_RETURN_ORIGINS: ${JSON.stringify(entry)} must be an https origin, without a path`);
+      }
+      return url.origin;
+    });
 }
 
 /**
@@ -91,6 +119,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     oauth: oauthConfigFromEnv(env, REGISTRY.map((p) => p.key)),
     selfBaseUrl: env.SELF_BASE_URL ?? `http://localhost:${port}`,
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
+    gatewayReturnOrigins: originsFromEnv(env.GATEWAY_RETURN_ORIGINS),
+    browser: env.BROWSER_URL ? { url: env.BROWSER_URL, token: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
     mailLimits: {
       timeoutMs: numberFromEnv('MAIL_TIMEOUT_SECONDS', env.MAIL_TIMEOUT_SECONDS, 30, 5, 300) * 1000,
       maxMessageBytes: numberFromEnv('MAIL_MAX_MESSAGE_BYTES', env.MAIL_MAX_MESSAGE_BYTES, 10 * 1024 * 1024, 64 * 1024, 50 * 1024 * 1024),

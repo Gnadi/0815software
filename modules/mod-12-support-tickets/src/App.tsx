@@ -12,6 +12,7 @@ import { PublicSubmit } from './components/PublicSubmit';
 import { Queue } from './components/Queue';
 import { SlaPolicyView } from './components/SlaPolicyView';
 import { TicketDetail } from './components/TicketDetail';
+import { AiApps } from './components/AiApps';
 
 type AgentView =
   | { name: 'queue' }
@@ -20,7 +21,8 @@ type AgentView =
   | { name: 'agents' }
   | { name: 'policy' }
   | { name: 'canned' }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'ai' };
 
 const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
   { view: { name: 'queue' }, label: 'Queue' },
@@ -29,6 +31,7 @@ const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
   { view: { name: 'policy' }, label: 'SLA Policy' },
   { view: { name: 'canned' }, label: 'Canned Responses' },
   { view: { name: 'settings' }, label: 'Settings', manage: true },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 /** The authenticated agent console (login gate → shell). */
@@ -123,6 +126,7 @@ function AgentConsole() {
           {view.name === 'policy' && <SlaPolicyView config={config} onSaved={() => void load()} onAuthLost={onAuthLost} />}
           {view.name === 'canned' && <CannedView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

@@ -24,6 +24,7 @@ import {
   renderEnv,
   renderManifest,
   writeStack,
+  browserMemoryMb,
 } from '../provision.mjs';
 import { services as registryServices } from '../../modules/registry.mjs';
 
@@ -252,6 +253,7 @@ describe('secrets', () => {
     expect(secrets.MOD12_PLATFORM_SERVICE_TOKEN).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.STACK_TICKER_TOKEN).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS05_INTEGRATION_ENCRYPTION_KEY).toMatch(/^[0-9a-f]{64}$/);
+    expect(secrets.PS04_AI_ENCRYPTION_KEY).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS06_SIGNING_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.PS08_WEBHOOK_SECRET).toMatch(/^[0-9a-f]{64}$/);
     expect(secrets.MOD12_INTAKE_SECRET).toMatch(/^[0-9a-f]{64}$/);
@@ -290,6 +292,49 @@ describe('secrets', () => {
       },
     );
     expect(counted.length).toBeGreaterThan(5);
+  });
+});
+
+describe('connector gateway', () => {
+  it('gives PS-05 its public address and lets sign-ins return only to the module that drives connectors', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-12-support-tickets', '--all-services'));
+    const env = plan.services.find((s: any) => s.service.id === 'ps-05-integration-hub')!.env;
+    const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents');
+    expect(env.SELF_BASE_URL).toMatch(/^https:\/\/[^/]+\/integrations$/);
+    expect(env.GATEWAY_RETURN_ORIGINS).toBe(agents.url);
+    expect(env.SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:connectors');
+  });
+});
+
+describe('agents started by an event', () => {
+  it('wires PS-07 → PS-02 → MOD-18 inside the stack, each with only its own scope', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-12-support-tickets', '--all-services'));
+    const env = (id: string) => plan.services.find((s: any) => s.service.id === id)!.env;
+    const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents');
+    expect(env('ps-07-audit-log').WORKFLOW_URL).toBe('http://ps02:4002');
+    expect(env('ps-07-audit-log').IDENTITY_URL).toBe('http://ps01:4001');
+    expect(env('ps-02-workflow-engine').SERVICE_CALLERS).toContain('ps-07-audit-log:${PS07_PLATFORM_SERVICE_TOKEN}:events');
+    expect(env('ps-02-workflow-engine').SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:subscribe');
+    // Its own address as PS-02 reaches it, on a host PS-02's egress allows.
+    expect(agents.env.WORKFLOW_URL).toBe('http://ps02:4002');
+    expect(agents.env.WORKFLOW_CALLBACK_URL).toBe(`http://${agents.subdomain}:3018/hooks/ps-02`);
+    expect(env('ps-02-workflow-engine').EGRESS_ALLOW_HOSTS.split(',')).toContain(agents.subdomain);
+    expect(plan.modules.find((m: any) => m.mod.id === 'mod-12-support-tickets').env.WORKFLOW_CALLBACK_URL).toBeUndefined();
+  });
+
+  it('tells PS-02 who left, never ringing back into a service', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services'));
+    const env = (id: string) => plan.services.find((s: any) => s.service.id === id)!.env;
+    expect(env('ps-01-identity').WORKFLOW_URL).toBe('http://ps02:4002');
+    expect(env('ps-02-workflow-engine').SERVICE_CALLERS).toContain('ps-01-identity:${PS01_PLATFORM_SERVICE_TOKEN}:events');
+    // MOD-18 hears it and has PS-05 forget the sign-ins: PS-02 reaches modules only.
+    for (const service of plan.services) expect(env('ps-02-workflow-engine').EGRESS_ALLOW_HOSTS.split(',')).not.toContain(service.name);
+  });
+
+  it('forwards nothing from PS-07 in a stack without PS-02', () => {
+    const plan = planStack(args('--modules', 'mod-12-support-tickets'));
+    expect(plan.services.map((s: any) => s.service.id)).not.toContain('ps-02-workflow-engine');
+    expect(plan.services.find((s: any) => s.service.id === 'ps-07-audit-log')!.env.WORKFLOW_URL).toBeUndefined();
   });
 });
 
@@ -689,5 +734,36 @@ describe('writeStack', () => {
 describe('PLACEHOLDER value', () => {
   it('is obvious enough that nobody ships it by accident', () => {
     expect(PLACEHOLDER).toBe('FILL-ME-IN');
+  });
+});
+
+describe('the visible browser (PS-13)', () => {
+  it('lets PS-05 open sessions there, with the scope the registry grants, and fences it in', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services'));
+    const svc = (id: string) => plan.services.find((s: any) => s.service.id === id)!;
+    expect(svc('ps-05-integration-hub').env.BROWSER_URL).toBe('http://ps13:4013');
+    expect(svc('ps-13-browser').env.SERVICE_CALLERS).toContain('ps-05-integration-hub:${PS05_PLATFORM_SERVICE_TOKEN}:sessions');
+    expect(svc('ps-13-browser').env.SERVICE_CALLERS).toContain('mod-18-ai-agents:${MOD18_PLATFORM_SERVICE_TOKEN}:watch');
+    expect(plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents').env.BROWSER_URL).toBe('http://ps13:4013');
+    const compose = renderCompose(plan, '..');
+    expect(svc('ps-13-browser').env.BROWSER_MAX_SESSIONS).toBe('2');
+    expect(compose).toMatch(/mem_limit: "2048m"/);
+    expect(compose).toMatch(/shm_size: "1gb"/);
+    expect(compose).toMatch(/cap_drop:\n\s+- "ALL"/);
+  });
+
+  it('grows the memory ceiling with the browsers it may run, so Chromium is not killed mid-run', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services', '--browsers', '10'));
+    expect(plan.services.find((s: any) => s.service.id === 'ps-13-browser')!.env.BROWSER_MAX_SESSIONS).toBe('10');
+    expect(renderCompose(plan, '..')).toMatch(/mem_limit: "4512m"/);
+    expect(browserMemoryMb(1)).toBe(2048);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--browsers', '0')).toThrow(/1 to 20/);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--browsers', '21')).toThrow(/1 to 20/);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--browsers', '2.5')).toThrow(/1 to 20/);
+  });
+
+  it('gives PS-05 no browser in a stack without PS-13', () => {
+    const plan = planStack(args('--modules', 'mod-12-support-tickets'));
+    expect(plan.services.find((s: any) => s.service.id === 'ps-05-integration-hub')?.env.BROWSER_URL).toBeUndefined();
   });
 });

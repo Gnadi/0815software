@@ -71,6 +71,11 @@ export const COPY_IN = [
   'server/people.ts',
   'server/inbox.ts',
   'server/watch.ts',
+  // AI assistants over MCP (docs/MCP-CONTRACT.md): the protocol, its screen
+  // and its suite; the tools are the module's own server/mcp-tools.ts.
+  'server/mcp.ts',
+  'src/components/AiApps.tsx',
+  'test/mcp.test.ts',
   'shared/summary.ts',
   'src/styles.css',
   'src/mobile.css',
@@ -109,14 +114,17 @@ export const GUARDED = [
   'server/handoff.ts',
   'server/hardening.ts',
   'server/guard.ts',
+  'server/mcp.ts',
   'shared/summary.ts',
   'src/access.tsx',
+  'src/components/AiApps.tsx',
   'test/access.test.ts',
   'test/handoff.test.ts',
   'test/sign-out.test.ts',
   'test/transport-hardening.test.ts',
   'test/config-env.test.ts',
   'test/upgrade.test.ts',
+  'test/mcp.test.ts',
 ];
 
 /**
@@ -386,7 +394,7 @@ export function registryEntry(options) {
       'ps-03-notification-hub': ['events'],
       'ps-07-audit-log': ['events'],
     },
-    env: { required: [], optional: ['SHELL_ORIGIN'], secrets: ['ADMIN_PASSWORD', 'SESSION_SECRET'] },
+    env: { required: [], optional: ['SHELL_ORIGIN', 'MCP_ALLOWED'], secrets: ['ADMIN_PASSWORD', 'SESSION_SECRET'] },
     constraints: {
       supportsSso: true,
       embeddable: true,

@@ -382,6 +382,21 @@ method needs `edit`. This module needs no rule beyond the method default and sig
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+## MCP tools
+
+AI assistants reach this module through `/mcp` (docs/MCP-CONTRACT.md) with
+the signed-in person's own level. Every tool is an existing route.
+
+| Tool | Route | Level | Does |
+| --- | --- | --- | --- |
+| `funding_find` | `GET /api/applications` | `view` | Search applications by reference, title or programme |
+| `funding_get` | `GET /api/applications/:id` | `view` | One application: amounts, tranches, obligations |
+| `funding_deadlines` | `GET /api/dashboard` | `view` | Programme deadlines and obligations due, soonest first |
+
+Not offered: status changes, approved amounts, tranches and obligations being
+ticked off — each is a fact the funding body holds the company to, entered in
+the screen.
+
 ## The shell contract — appearing on a dashboard
 
 `GET /api/summary`, guarded by `PEER_TOKEN`, is how this module

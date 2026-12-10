@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { Warehouse } from '../shared/types';
 import { api, ApiError } from './api';
+import { AiApps } from './components/AiApps';
 import { Login } from './components/Login';
 import { ProductDetail } from './components/ProductDetail';
 import { ProductsView } from './components/ProductsView';
@@ -14,12 +15,14 @@ export type View =
   | { name: 'products' }
   | { name: 'product'; id: number }
   | { name: 'pos' }
-  | { name: 'po'; id: number };
+  | { name: 'po'; id: number }
+  | { name: 'ai' };
 
 const NAV: { view: View; label: string }[] = [
   { view: { name: 'stock' }, label: 'Stock' },
   { view: { name: 'products' }, label: 'Products' },
   { view: { name: 'pos' }, label: 'Purchase Orders' },
+  { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
 export function App() {
@@ -119,6 +122,7 @@ export function App() {
               onAuthLost={onAuthLost}
             />
           )}
+          {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

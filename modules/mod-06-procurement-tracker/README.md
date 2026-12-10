@@ -437,6 +437,27 @@ these, that's commissioned work — exactly the kind 0815software does:
   the spirit of their namesakes, not validated import formats. Live
   API/IDoc/OData integrations are commissioned work.
 
+## MCP tools
+
+AI assistants (Claude, ChatGPT, Copilot Studio) reach this module at
+`POST /mcp` once someone with `manage` switches it on in the **AI apps**
+screen — off by default; `MCP_ALLOWED=false` forbids it. People connect
+with a personal key the admin allows them to create (shown once, stored as
+a MAC, at most `edit`, revocable), or through the stack's one address in
+MOD-18. Each tool calls an existing route with the person's own session, so
+it can never do more than they can in the screen. Protocol and rules:
+[`server/mcp.ts`](server/mcp.ts),
+[`docs/MCP-CONTRACT.md`](../../docs/MCP-CONTRACT.md); tools:
+[`server/mcp-tools.ts`](server/mcp-tools.ts).
+
+| Tool | What it does | Route | Level | Kind |
+| --- | --- | --- | --- | --- |
+| `purchasing_find` | Purchase orders by number or supplier, by status; approval tiers still open | `GET /api/pos` | `view` | read |
+| `purchasing_get` | One order with lines, current approvals and goods received | `GET /api/pos/:id` | `view` | read |
+
+Not offered: drafting, submitting, approving, ordering, receiving — each
+has money or a supplier behind it and stays in the screen.
+
 ## License
 
 MIT © 0815software — see [LICENSE](LICENSE).

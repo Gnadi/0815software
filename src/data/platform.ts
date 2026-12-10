@@ -358,6 +358,35 @@ export const platform: PlatformService[] = [
     ],
     consumers: 'MOD-04 Invoice & Billing; any module that can produce an ISO 20022 file.',
   },
+  {
+    n: 'PS-13',
+    slug: 'browser',
+    folder: 'ps-13-browser',
+    title: 'Browser',
+    purpose: 'A real, visible browser for AI agents — every page guarded by the admin’s rule, every sign-in and every send left to the person.',
+    status: 'Available',
+    port: 4013,
+    source: `${REPO}/ps-13-browser`,
+    overview:
+      'Some work only happens on websites that have no API: a supplier portal, an authority’s form, a carrier’s tracking page. MOD-18’s agents reach them through this service, never by a browser of their own. Each run gets its own headless Chromium, driven by Playwright MCP, while PS-13 keeps a second connection to it for the three things the agent’s tool must not be in charge of: the navigation guard, which checks every document the browser loads — redirects included — against the rule the admin approved in PS-05; the live picture its person watches in 0815; and the person’s own input. The agent stops at every sign-in page, and only the run’s person may take over to sign in, on the sites the admin listed. Anything that would send a form, download or pay waits for that person to say yes. Passwords and codes never reach the agent or the history. Sessions are capped in number and minutes, so a browser run never slows the rest of 0815 down.',
+    responsibilities: [
+      'One browser per agent run, opened with the rule PS-05 pinned at approval',
+      'Every page load checked against the allowed and blocked sites, redirects included',
+      'The agent stops at a sign-in; only the run’s person takes over, on the login list',
+      'Sending, downloading and paying wait for the person’s yes',
+      'A live picture of the browser, and the person’s own clicks and keys while taken over',
+      'Pause, resume and stop by the person; the browser closes when the run ends',
+      'Passwords and one-time codes never reach the agent or the history',
+      'A ceiling on open browsers and minutes, so 0815 itself stays fast',
+    ],
+    api: [
+      'POST /api/sessions · GET /api/sessions[/:id] · DELETE /api/sessions/:id',
+      'POST /api/sessions/:id/act · GET /api/sessions/:id/waits/:wait',
+      'GET /api/people/sessions · GET /api/sessions/:id/view · /frame',
+      'POST /api/sessions/:id/takeover · /input · /give-back · /confirm · /pause · /resume · /stop',
+    ],
+    consumers: 'MOD-18 AI Agents, through the PS-05 browser connector.',
+  },
 ];
 
 export function getService(slug: string): PlatformService | undefined {

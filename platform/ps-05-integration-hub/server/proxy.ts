@@ -5,8 +5,8 @@ import { checkEgressTarget, egressFetch, enforceEgress, OPEN_EGRESS, type Egress
 /** Injectable HTTP client (returns status + body text) so tests stay offline. */
 export type FetchLike = (
   url: string,
-  init: { method: string; headers: Record<string, string>; body?: string },
-) => Promise<{ ok: boolean; status: number; text: () => Promise<string> }>;
+  init: { method: string; headers: Record<string, string>; body?: string; maxBytes?: number },
+) => Promise<{ ok: boolean; status: number; text: () => Promise<string>; headers?: { get(name: string): string | null } }>;
 
 /**
  * Redirects are handed back to the caller, not followed: `guardedFetch` vetted
@@ -26,7 +26,7 @@ export function upstreamFetch(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: 
   const send = egressFetch(egress, resolveHost);
   return async (url, init) => {
     const res = await send(url, { ...init, signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
-    return { ok: res.ok, status: res.status, text: res.text };
+    return { ok: res.ok, status: res.status, text: res.text, headers: res.headers };
   };
 }
 

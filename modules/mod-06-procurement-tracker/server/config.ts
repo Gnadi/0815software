@@ -32,6 +32,12 @@ export interface ServerConfig {
    */
   peerToken?: string;
   sso: SsoConfig;
+  /**
+   * MCP_ALLOWED: the operator's brake on the MCP server (server/mcp.ts).
+   * Default true — the admin then decides in the screen; false forbids
+   * switching it on at all.
+   */
+  mcpAllowed: boolean;
 }
 
 /**
@@ -79,6 +85,17 @@ function timeZoneFromEnv(raw: string | undefined): string {
 }
 
 /**
+ * Read a true/false setting, refusing anything else — `MCP_ALLOWED=no` must
+ * not quietly mean "allowed" (or "forbidden"); blank means unset.
+ */
+function booleanFromEnv(name: string, raw: string | undefined, fallback: boolean): boolean {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  if (raw === 'true') return true;
+  if (raw === 'false') return false;
+  throw new Error(`${name} must be true or false — got ${JSON.stringify(raw)}`);
+}
+
+/**
  * Read runtime configuration from the environment, with local-dev
  * defaults. Approval tiers and ERP export profiles are deliberately NOT
  * environment variables — they are declarative code config, in exactly
@@ -107,6 +124,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
     peerToken: env.PEER_TOKEN || undefined,
+    mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       notificationUrl: env.NOTIFICATION_URL || undefined,

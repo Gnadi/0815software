@@ -37,6 +37,15 @@ export interface WorkflowEvent {
   payload?: Record<string, unknown>;
   idempotency_key?: string;
 }
+/** A subscription a service made for itself at PS-02. */
+export interface WorkflowSubscription {
+  id: number;
+  event_type: string;
+  url: string;
+  active: boolean;
+  owner: string | null;
+  created_at: string;
+}
 export interface RunWorkflowInput {
   input?: Record<string, unknown>;
   idempotency_key?: string;
@@ -107,6 +116,69 @@ export interface ChatResult {
   provider: string;
   model: string;
   usage?: { prompt_tokens: number; completion_tokens: number };
+}
+/** A model the PS-04 admin approved — what a caller may name by `id`. */
+export interface ApprovedModel {
+  id: number;
+  connection_id: number;
+  connection_name: string;
+  kind: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible' | 'mock';
+  model: string;
+  label: string;
+  supports_tools: boolean;
+  supports_vision: boolean;
+  context_tokens: number | null;
+  input_cents_per_mtok: number;
+  output_cents_per_mtok: number;
+  monthly_budget_cents: number | null;
+  personal_data: boolean;
+  spent_this_month_cents: number;
+  withdrawn: boolean;
+  created_at: string;
+  created_by: string;
+}
+export interface ToolSpec {
+  name: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+}
+export interface ToolCall {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+export type WireMessage =
+  | { role: 'system' | 'user'; content: string }
+  | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
+/**
+ * A call to an approved model. It never falls back: a failing vendor is a 502
+ * with the reason, a spent budget or a withdrawn model a 409.
+ */
+export interface ModelChatInput {
+  model_id: number;
+  messages: WireMessage[];
+  tools?: ToolSpec[];
+  tool_choice?: 'auto' | 'none' | 'required' | { name: string };
+  response_schema?: Record<string, unknown>;
+  personal_data?: boolean;
+  max_tokens?: number;
+  temperature?: number;
+  idempotency_key?: string;
+  /** The person the call is made for, recorded beside the calling module. */
+  actor?: string;
+}
+export interface ModelChatResult {
+  id: number;
+  model_id: number;
+  provider: ApprovedModel['kind'];
+  model: string;
+  text: string;
+  tool_calls: ToolCall[];
+  stop_reason: 'end' | 'tool_calls' | 'length';
+  json?: unknown;
+  usage: { prompt_tokens: number; completion_tokens: number };
+  cost_microcents: number;
 }
 export interface RagSearchInput {
   collection: string;
@@ -337,4 +409,200 @@ export interface PageInfo {
   total: number;
   limit: number;
   offset: number;
+}
+
+// ── PS-05 connector gateway ─────────────────────────────────────────────
+
+export type ConnectorStatus = 'requested' | 'draft' | 'active' | 'changed' | 'withdrawn';
+export type ConnectorAuthMode = 'person' | 'company' | 'none';
+
+/** One action as a connector offers it, or as an approved version pins it. */
+export interface ConnectorAction {
+  name: string;
+  title: string;
+  /** The text the model reads — for an approved action, the approved text. */
+  description: string;
+  input_schema: Record<string, unknown>;
+  access: 'read' | 'write';
+  personal_data: boolean;
+  remote_tool: string | null;
+  hash: string;
+  /** Work IQ: the mapped tool is not on the server. */
+  missing?: boolean;
+  reviewed_read?: boolean;
+}
+
+export interface GatewayConnector {
+  id: number;
+  name: string;
+  kind: ConnectorKind;
+  template: 'workiq' | null;
+  /** Actions are named `<prefix>.<name>`; both Microsoft kinds share `m365`. */
+  prefix: string;
+  status: ConnectorStatus;
+  reason: string;
+  requested_by: string;
+  settings: {
+    url?: string;
+    auth_mode: ConnectorAuthMode;
+    tenant?: string;
+    client_id?: string;
+    allowed_people?: string[];
+    daily_limit: number;
+    /** Web: who answers web_search; its key is the connector's secret. */
+    search_provider?: 'brave';
+    search_price_microcents?: number;
+    site_rule?: 'public' | 'list';
+    allowed_sites?: string[];
+    blocked_sites?: string[];
+    with_company_data?: boolean;
+    /** Browser: where the run's person may take over to sign in (exact hosts). */
+    login_sites?: string[];
+    self_confirm_logins?: boolean;
+    /** Browser: preview addresses a check agent tests (exact origins; PS-13 must list them too). */
+    preview_sites?: string[];
+  };
+  has_secret: boolean;
+  discovered: ConnectorAction[] | null;
+  discovered_at: string | null;
+  version: { version: number; hash: string; approved_by: string; approved_at: string; definition: { url: string | null; auth_mode: ConnectorAuthMode; actions: ConnectorAction[]; web?: WebRule; browser?: BrowserRule } } | null;
+  accounts: { person: string; external_account: string | null; connected_at: string }[];
+  calls_today: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConnectorEvent {
+  type: string;
+  actor: string;
+  meta: Record<string, unknown>;
+  at: string;
+}
+
+/** `mcp`: any remote MCP server; `m365_graph`: Microsoft 365 through Graph; `web`: searching and reading the open web; `browser`: a visible browser (PS-13). */
+export type ConnectorKind = 'mcp' | 'm365_graph' | 'web' | 'browser';
+
+/** The browser connector's approved rule: the web rule without searching, and the login list. */
+export interface BrowserRule {
+  rule: 'public' | 'list';
+  allowed_sites: string[];
+  blocked_sites: string[];
+  with_company_data: boolean;
+  login_sites: string[];
+  self_confirm_logins: boolean;
+  /** Exact origins of previews, often inside the network (absent when none). */
+  preview_sites?: string[];
+}
+
+/** What a browser action came to (PS-13): done, waiting for the person, or declined by them. */
+/** Sign-in websites people confirmed for themselves, and those the admin blocked (PS-13). */
+export interface BrowserLoginSites {
+  confirmed: { person: string; host: string; confirmed_at: string }[];
+  blocked: { host: string; blocked_by: string; blocked_at: string }[];
+}
+
+/** A remembered browser sign-in, as its person sees it (PS-05). */
+export interface BrowserSignIn {
+  id: number;
+  connector_id: number;
+  /** The caller's name for the agent, e.g. `mod-18:agent-3`. */
+  agent: string;
+  host: string;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface BrowserActResult {
+  status: 'done' | 'waiting' | 'declined';
+  text: string;
+  /** While waiting: what to wait on, and why. */
+  wait?: number;
+  reason?: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm';
+  /** The PS-13 session. */
+  session?: number;
+  /** Declined because the browser is gone: what waited for it cannot resume. */
+  ended?: true;
+}
+
+/** A file the run's browser downloaded after its person's yes; PS-13 checked its kind and size. */
+export interface BrowserFile {
+  name: string;
+  type: string;
+  size: number;
+  sha256: string;
+  /** Base64. */
+  content: string;
+}
+
+/** Derived from a browser session's events (PS-13). */
+export type BrowserSessionState = 'working' | 'needs_person' | 'confirm' | 'taken_over' | 'paused' | 'closed';
+
+export interface BrowserSessionView {
+  id: number;
+  ref: string;
+  person: string;
+  state: BrowserSessionState;
+  url: string | null;
+  host: string | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  created_at: string;
+  closes_at: string;
+  events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
+}
+
+/** A person's input while they operate the browser. */
+export type BrowserInput = { type: 'click'; x: number; y: number } | { type: 'scroll'; x: number; y: number; dy: number } | { type: 'key'; key: string } | { type: 'text'; text: string };
+
+/** The web connector's approved rule: which websites, and whether runs with company data may read the web (then only the list). */
+export interface WebRule {
+  rule: 'public' | 'list';
+  allowed_sites: string[];
+  blocked_sites: string[];
+  with_company_data: boolean;
+  search_provider: 'brave' | null;
+}
+
+/** An approved action as agents see it. */
+export interface GatewayAction {
+  connector_id: number;
+  connector: string;
+  kind: ConnectorKind;
+  template: 'workiq' | null;
+  version: number;
+  /** `<prefix>.<name>`, e.g. `m365.mail_search`. */
+  action: string;
+  name: string;
+  title: string;
+  description: string;
+  input_schema: Record<string, unknown>;
+  access: 'read' | 'write';
+  personal_data: boolean;
+  auth_mode: ConnectorAuthMode;
+  /** Whether the person asked about can use it now; `reason` says why not. */
+  ready: boolean;
+  reason: string | null;
+}
+
+export interface GatewayCallResult {
+  result: unknown;
+  /** The result as JSON text, at most 100 kB. */
+  text: string;
+  bytes: number;
+  version: number | null;
+  /** What the call cost (a web search), in millionths of a cent; 0 for most. */
+  cost_microcents: number;
+}
+
+export interface GatewayCall {
+  id: number;
+  connector_id: number;
+  action: string;
+  person: string;
+  run_id: string | null;
+  test: boolean;
+  ok: boolean;
+  error: string | null;
+  duration_ms: number;
+  bytes: number;
+  at: string;
 }
