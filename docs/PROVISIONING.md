@@ -78,6 +78,14 @@ a registry entry.
 
 ## 2. Generate the stack
 
+**By clicking:** `node deploy/setup.mjs` opens the setup assistant in the
+browser. It walks through every step of this document — selection, settings,
+DNS, generating, backups, the smoke test and `docker compose up` — and calls
+the same functions as the command below
+([`deploy/README.md`](../deploy/README.md#the-setup-assistant)).
+
+**On the command line:**
+
 ```sh
 node deploy/provision.mjs \
   --customer blaustern \
@@ -244,15 +252,18 @@ customer forward is pull + rebuild + restart. Re-run the stack smoke test
 afterwards.
 
 **If the selection changed** — the customer licensed another module — re-run
-`provision.mjs` with `--force`. It regenerates `docker-compose.yml` and
-`Caddyfile` from the new selection; then reconcile `.env` by hand so the secrets
-you are already running with survive, adding only the new entries. `manifest.json`
+`provision.mjs` with `--force --keep-secrets` (or open the stack in the setup
+assistant, which does the same). It regenerates `docker-compose.yml` and
+`Caddyfile` from the new selection and carries every secret and filled-in value
+of the existing `.env` over, minting only the new module's entries. Without
+`--keep-secrets`, `--force` writes a `.env` of fresh secrets, and reconciling it
+by hand is on you. `manifest.json`
 records what the previous run resolved, which is what makes that diff readable.
 
 ### ⚠️ PS-12's `EBICS_KEY_SECRET` is not like the other secrets
 
 `generateSecrets` mints a fresh random value for **every** declared secret on
-every run, `--force` included. For the other secrets that is a nuisance: a
+every run, `--force` included — only `--keep-secrets` carries the old ones over. For the other secrets that is a nuisance: a
 rotated `SESSION_SECRET` logs everyone out, and the fix is to log back in.
 
 `EBICS_KEY_SECRET` encrypts the RSA private keys that sign payments. Rotating it
@@ -260,7 +271,8 @@ does not log anyone out — it makes every stored bank key undecryptable, and th
 only recovery is a fresh key exchange with the bank: new keys, a new INI letter,
 signed by hand and posted, and days of no payments while it is processed.
 
-So when a stack contains PS-12, **copy the running `EBICS_KEY_SECRET` into the
+So when a stack contains PS-12, re-provision with `--keep-secrets` (the setup
+assistant's default), or **copy the running `EBICS_KEY_SECRET` into the
 regenerated `.env` before bringing the stack back up**, and keep a copy of it
 wherever that customer's other unrecoverable material lives. PS-12 refuses to
 boot when the configured secret cannot decrypt what is already stored, which

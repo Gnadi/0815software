@@ -20,7 +20,7 @@
  * rendered artifacts offline, with no Docker.
  */
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -75,7 +75,7 @@ export const STACK_CALLERS = [
 ];
 
 /** What to tell the operator about a value they have to fill in themselves. */
-const PLACEHOLDER_HINTS = {
+export const PLACEHOLDER_HINTS = {
   ACME_EMAIL: 'address the ACME CA (Let\u2019s Encrypt) mails about certificate problems',
   SELLER_ADDRESS: 'pipe-separated address lines, e.g. Beispielgasse 8/15|1010 Wien|Austria',
   SELLER_VAT_ID: 'VAT identification number, e.g. ATU12345678',
@@ -85,7 +85,7 @@ const PLACEHOLDER_HINTS = {
   SELLER_BIC: 'BIC printed on invoices',
 };
 
-class ProvisionError extends Error {}
+export class ProvisionError extends Error {}
 
 /** Fail with a message aimed at the operator, not a stack trace. */
 function fail(message) {
@@ -121,12 +121,16 @@ Optional:
   --all-services        Include every Platform Service, not just the ones the
                         selection references.
   --force               Overwrite a non-empty --out.
+  --keep-secrets        With --force: carry every secret and every filled-in
+                        value of the .env already in --out into the new one,
+                        so re-provisioning a running stack (a module added)
+                        rotates nothing — above all not PS-12's EBICS_KEY_SECRET.
   --help                Show this message.
 
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--help']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--help']);
 const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers']);
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
@@ -198,6 +202,7 @@ export function parseArgs(argv) {
     browsers,
     allServices: raw['--all-services'] === true,
     force: raw['--force'] === true,
+    keepSecrets: raw['--keep-secrets'] === true,
   };
 }
 
@@ -532,6 +537,87 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     settings,
     placeholders,
   };
+}
+
+// ── Filling in and carrying over ─────────────────────────────────────────────
+
+/**
+ * One customer-supplied value as Compose's .env reader will take it back.
+ * Unquoted, Compose interpolates `$` and cuts at ` #`, so a seller name like
+ * "Kunst & Co #2" would reach the invoice as "Kunst & Co". Such a value is
+ * single-quoted (taken literally); one that cannot be quoted either — a line
+ * break, or a quote of both kinds — is refused instead of written wrong.
+ */
+export function formatEnvValue(name, value) {
+  const text = String(value);
+  if (/[\r\n\0]/.test(text)) fail(`${name} must be a single line`);
+  const plain = !/[$\\]| #|^['"\s]|\s$/.test(text);
+  if (plain) return text;
+  if (text.includes("'")) fail(`${name} may not combine a ' with $, a backslash, " #" or surrounding spaces`);
+  return `'${text}'`;
+}
+
+/**
+ * KEY=value lines of a generated .env, quotes as formatEnvValue writes them.
+ * Lenient on purpose: an operator may have added comments or blank lines.
+ */
+export function parseDotEnv(text) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line.trim());
+    if (!match) continue;
+    let value = match[2];
+    if (/^'.*'$/.test(value) || /^".*"$/.test(value)) value = value.slice(1, -1);
+    out[match[1]] = value;
+  }
+  return out;
+}
+
+/**
+ * Fill customer settings the plan left as FILL-ME-IN — the seller identity,
+ * the ACME contact — so the generated .env needs no editor afterwards.
+ * Only names the plan actually asks for are taken; an empty value leaves the
+ * placeholder (and the smoke test's complaint about it) in place.
+ */
+export function fillSettings(plan, values = {}) {
+  const settings = { ...plan.settings };
+  for (const [name, raw] of Object.entries(values)) {
+    if (!(name in settings)) continue;
+    const value = String(raw ?? '').trim();
+    if (value === '' || value === PLACEHOLDER) continue;
+    formatEnvValue(name, value);
+    if (name === 'ACME_EMAIL' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`ACME_EMAIL "${value}" is not an email address`);
+    settings[name] = value;
+  }
+  const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
+  return { ...plan, settings, placeholders };
+}
+
+/**
+ * Keep what a stack is already running with. Every secret the new plan shares
+ * with the old .env keeps its old value — a rotated SESSION_SECRET logs
+ * everyone out, a rotated EBICS_KEY_SECRET makes every stored bank key
+ * undecryptable (docs/PROVISIONING.md, section 5). A setting still blank in
+ * the new plan takes the value the operator filled in last time. Secrets the
+ * old stack did not have (a module was added) stay freshly generated.
+ */
+export function carryOver(plan, existingEnvText) {
+  const old = parseDotEnv(existingEnvText);
+  const secrets = { ...plan.secrets };
+  const kept = [];
+  for (const name of Object.keys(secrets)) {
+    if (old[name] && old[name] !== PLACEHOLDER) {
+      secrets[name] = old[name];
+      kept.push(name);
+    }
+  }
+  const settings = { ...plan.settings };
+  for (const name of Object.keys(settings)) {
+    if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
+  }
+  const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
+  return { plan: { ...plan, secrets, settings, placeholders }, kept };
 }
 
 // ── Renderers ────────────────────────────────────────────────────────────────
@@ -1025,7 +1111,7 @@ export function renderEnv(plan) {
   for (const [name, value] of Object.entries(plan.settings)) {
     const hint = value === PLACEHOLDER ? PLACEHOLDER_HINTS[name] : undefined;
     if (hint) lines.push(`# ${hint}`);
-    lines.push(`${name}=${value}`);
+    lines.push(`${name}=${formatEnvValue(name, value)}`);
   }
 
   const machine = Object.keys(plan.secrets).filter((name) => name.endsWith('_PLATFORM_SERVICE_TOKEN') || name.startsWith('STACK_'));
@@ -1510,7 +1596,15 @@ function main(argv) {
     console.log(USAGE);
     return;
   }
-  const plan = planStack(options);
+  let plan = planStack(options);
+  const existingEnv = join(resolve(options.out), '.env');
+  if (options.keepSecrets) {
+    if (!options.force) fail('--keep-secrets only makes sense with --force (re-provisioning an existing stack)');
+    if (!existsSync(existingEnv)) fail(`--keep-secrets: there is no ${existingEnv} to keep secrets from`);
+    const carried = carryOver(plan, readFileSync(existingEnv, 'utf8'));
+    plan = carried.plan;
+    console.log(`  Kept ${carried.kept.length} secret(s) from the existing .env; ${Object.keys(plan.secrets).length - carried.kept.length} new.`);
+  }
   const written = writeStack(plan, options.out, { force: options.force });
   console.log(summarize(plan, written));
 }

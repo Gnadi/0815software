@@ -4,8 +4,12 @@ One platform stack for **one customer** — see
 [`docs/DEPLOYMENT-MODEL.md`](../docs/DEPLOYMENT-MODEL.md) for the tenancy
 stance.
 
-There are two ways in:
+There are three ways in:
 
+- **[`setup.mjs`](#the-setup-assistant) — the setup assistant.** `node
+  deploy/setup.mjs` opens a wizard in the browser that walks through the whole
+  setup by clicking: modules, domain, company details, DNS, generating the
+  stack, backups, the trial run and `docker compose up`. Start here.
 - **[`provision.mjs`](#provisioning-a-customer-stack) — generate a stack from
   a module selection.** This is the normal path: pick the modules the customer
   licensed and get a compose file, fresh secrets, TLS routing, a README and a
@@ -16,6 +20,44 @@ There are two ways in:
 
 Read [`docs/PROVISIONING.md`](../docs/PROVISIONING.md) for the release flow
 end to end.
+
+## The setup assistant
+
+```sh
+node deploy/setup.mjs          # or: cd deploy && npm run setup
+```
+
+Starts a small local web server on `127.0.0.1:8815` and opens it in the
+browser — Windows, macOS and Linux alike; Node 22 is all it needs, no
+`npm ci`. The wizard asks, in German or English and with every choice
+explained:
+
+1. **Customer & domain** — the short name is suggested from the company name.
+2. **Modules** — the catalogue with each module's description.
+3. **Platform** — which Platform Services the selection pulls in and why,
+   the ticker, module bridges, MOD-08's source database, PS-13's browsers.
+4. **Company details** — the seller name, address, VAT id …, written straight
+   into `.env`: no `FILL-ME-IN` left to edit by hand.
+5. **Server & DNS** — the A records to create, a memory guideline
+   ([`SERVER-SIZING.md`](../docs/SERVER-SIZING.md)) and the output folder.
+6. **Generate** — writes the stack and shows the admin credentials.
+7. **Backups** — NAS folder, SFTP or S3 targets into `backup.env`, the
+   passphrase to put in the safe, a test of every target, the cron line.
+8. **Check & start** — `npm ci` for the packages the trial run boots,
+   `smoke-stack.mjs`, then `docker compose up -d --build`, each with its
+   output streaming into the page.
+
+Opening an existing stack from the start page re-provisions it (a module
+added, say) and **keeps every secret** of its `.env` — the same as
+`provision.mjs --force --keep-secrets`, so `EBICS_KEY_SECRET` survives.
+
+The assistant decides nothing itself: it fills in `provision.mjs`'s options
+and calls `parseArgs`, `planStack` and `writeStack`, so the wizard and the
+command line cannot drift. It listens on the loopback interface only, refuses
+a foreign `Host` header, and every API call needs the random token in the
+link it prints. On a server without a desktop, forward the port —
+`ssh -L 8815:127.0.0.1:8815 <server>` — and open the link on your machine.
+`--port <n>` and `--no-open` change the defaults.
 
 ## Provisioning a customer stack
 
@@ -45,7 +87,9 @@ database, i.e. MOD-08, at another selected module's volume instead of its own
 data; when that module declares `publishesReportViews` the consumer is
 restricted to those views automatically via `SOURCE_VIEWS_ONLY=true`), `--org`
 (PS-01 organization slug, defaults to the customer), `--acme-email`, `--force`
-(overwrite a non-empty `--out`), `--help`.
+(overwrite a non-empty `--out`), `--keep-secrets` (with `--force`: carry every
+secret and filled-in value of the existing `.env` over, so a re-run rotates
+nothing), `--help`.
 
 Run `node deploy/provision.mjs --help` for the full list and the module ids.
 

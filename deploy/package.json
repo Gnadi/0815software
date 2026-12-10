@@ -6,6 +6,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
+    "setup": "node setup.mjs",
     "provision": "node provision.mjs",
     "smoke": "node smoke.mjs",
     "predeploy": "node smoke-stack.mjs",
