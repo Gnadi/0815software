@@ -17,7 +17,7 @@ import type { ChatConfig } from './chat.js';
 import { decrypt, encrypt } from './crypto.js';
 import { checkEgressTarget, egressFetch, type EgressPolicy, type ResolveHost } from './egress.js';
 import { DomainError, fail, failValidation } from './errors.js';
-import { defaultFetch, type FetchLike } from './providers/index.js';
+import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
 import { complete, listVendorModels, ProviderError, type Endpoint, type VendorModel } from './providers/wire.js';
 import { withRetry } from './retry-fetch.js';
 import { schemaProblem, validate, type Schema } from './schema.js';
@@ -87,7 +87,6 @@ interface ModelRow {
 const NEEDS_KEY: ReadonlySet<ConnectionKind> = new Set(['anthropic', 'openai', 'gemini']);
 /** Kinds with no fixed address: the admin names one. */
 const NEEDS_URL: ReadonlySet<ConnectionKind> = new Set(['openai-compatible', 'ollama']);
-const PROVIDER_TIMEOUT_MS = 120_000;
 const MAX_PRICE = 10_000_000; // cents per million tokens — €100,000; anything above is a typo
 
 // ── Change log ──────────────────────────────────────────────────────────────
@@ -215,10 +214,11 @@ function endpointOf(ctx: ModelsContext, row: ConnectionRow): Endpoint {
  */
 function fetchFor(ctx: ModelsContext, row: ConnectionRow): FetchLike {
   if (ctx.fetchImpl) return ctx.fetchImpl;
-  if (row.env_key || row.kind === 'mock') return withRetry(defaultFetch);
+  const timeoutMs = ctx.chat.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  if (row.env_key || row.kind === 'mock') return withRetry(timedFetch(timeoutMs));
   const send = egressFetch(ctx.egress, ctx.resolveHost);
   return withRetry(async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
-    const res = await send(url, { ...init, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
+    const res = await send(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     return { ok: res.ok, status: res.status, json: async () => JSON.parse(res.body.toString('utf8')) as unknown };
   });
 }

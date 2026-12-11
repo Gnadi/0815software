@@ -17,16 +17,22 @@ export type FetchLike = (
 ) => Promise<{ ok: boolean; status: number; json: () => Promise<unknown> }>;
 
 /**
- * Generous because a long completion on a local model legitimately takes a
- * while; bounded because a provider that never answers would otherwise hold
- * the request — and its caller — open forever.
+ * How long one vendor call may take. Generous because a long completion on a
+ * local model legitimately takes a while; bounded because a provider that
+ * never answers would otherwise hold the request — and its caller — open
+ * forever. PROVIDER_TIMEOUT_SECONDS changes it (config.ts): a 7B model on a
+ * few CPU cores needs more than two minutes for a report.
  */
-const PROVIDER_TIMEOUT_MS = 120_000;
+export const DEFAULT_PROVIDER_TIMEOUT_MS = 120_000;
 
-export const defaultFetch: FetchLike = async (url, init) => {
-  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
-  return { ok: res.ok, status: res.status, json: () => res.json() };
-};
+export function timedFetch(timeoutMs: number): FetchLike {
+  return async (url, init) => {
+    const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    return { ok: res.ok, status: res.status, json: () => res.json() };
+  };
+}
+
+export const defaultFetch: FetchLike = timedFetch(DEFAULT_PROVIDER_TIMEOUT_MS);
 
 /** Rough token estimate — deterministic, provider-agnostic (~4 chars/token). */
 export function approxTokens(text: string): number {

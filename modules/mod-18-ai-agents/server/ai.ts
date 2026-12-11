@@ -90,10 +90,11 @@ export const demoGateway: ModelGateway = {
   },
 };
 
-export function ps04Gateway(baseUrl: string, serviceToken: string | undefined): ModelGateway {
+export function ps04Gateway(baseUrl: string, serviceToken: string | undefined, timeoutSeconds = 180): ModelGateway {
   // A model call takes as long as the model needs; the runner is in the
-  // background, so a generous limit costs nobody a waiting screen.
-  const client = new AiClient({ baseUrl, serviceToken, timeoutMs: 180_000 });
+  // background, so a generous limit costs nobody a waiting screen
+  // (AI_TIMEOUT_SECONDS — a local model needs more).
+  const client = new AiClient({ baseUrl, serviceToken, timeoutMs: timeoutSeconds * 1000 });
   return {
     real: true,
     async models() {

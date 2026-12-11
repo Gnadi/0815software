@@ -264,6 +264,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 | `AI_URL` | — | PS-04: the models the admin approved. Unset → demo model only |
+| `AI_TIMEOUT_SECONDS` | `180` | how long one model call through PS-04 may take (10–7200); above PS-04's `PROVIDER_TIMEOUT_SECONDS` — a local model on CPU cores needs minutes |
 | `AGENT_TICK_SECONDS` | `30` | how often the clock looks for due runs |
 | `AGENT_MAX_PARALLEL_RUNS` | `10` | runs at once (1–50); the rest wait queued. A run waiting for its person in the browser keeps its place |
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |

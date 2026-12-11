@@ -15,7 +15,7 @@ import { decimalCents, readEInvoice, syntaxOf } from './einvoice-read.js';
 import { DomainError } from './errors.js';
 import { emptyFields, firstDate, ibanValid, readInvoiceText, type OwnIdentity } from './invoice-text.js';
 import { embeddedInvoiceXml, isPdf, pdfStreams, pdfText } from './pdf-read.js';
-import { defaultFetch, type FetchLike } from './providers/index.js';
+import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
 import { parseXml, XmlError } from './xml.js';
 
 /**
@@ -174,7 +174,7 @@ async function anthropicVision(cfg: ExtractionConfig, data: Buffer, mediaType: s
     mediaType === 'application/pdf'
       ? { type: 'document', source: { type: 'base64', media_type: mediaType, data: data.toString('base64') } }
       : { type: 'image', source: { type: 'base64', media_type: mediaType, data: data.toString('base64') } };
-  const res = await (cfg.fetchImpl ?? defaultFetch)('https://api.anthropic.com/v1/messages', {
+  const res = await (cfg.fetchImpl ?? timedFetch(cfg.chat.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS))('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({

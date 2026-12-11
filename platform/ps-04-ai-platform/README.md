@@ -80,6 +80,16 @@ Configure a vendor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 real model — see [`.env.example`](./.env.example). Production build:
 `npm run build && npm start`.
 
+**A local model needs time.** One vendor call may take
+`PROVIDER_TIMEOUT_SECONDS` (default 120, 5–3600); a call over it is a 502
+that says so. A cloud model answers in seconds, but a 7B model on a few CPU
+cores needs a minute or two for one report — raise it to 300 or more there.
+The routes that wait on a model (chat, embeddings, agents, images, speech,
+extraction) keep their connection open for as long as their vendor calls
+may take; every other route keeps `REQUEST_TIMEOUT_MS` (30 s), which closes a
+client that stops sending. Callers have limits of their own: MOD-18 waits
+`AI_TIMEOUT_SECONDS`.
+
 ## API
 
 Call endpoints accept an admin session **or** a caller's own token from

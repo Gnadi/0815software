@@ -35,11 +35,11 @@ import {
 import { runChat, type ChatConfig } from './chat.js';
 import { EMBED_DIMS, EMBED_MODEL, embed, embedVendor, openaiEmbedProvider } from './embeddings.js';
 import { ingestDocument, search } from './rag.js';
-import { runAgent } from './agents.js';
+import { MAX_STEPS_CAP, runAgent } from './agents.js';
 import { generateImage, transcribe } from './media.js';
 import { extractInvoice } from './extraction.js';
 import type { ExtractInvoiceRequest } from '../shared/types.js';
-import { approxTokens, defaultFetch, type FetchLike } from './providers/index.js';
+import { approxTokens, DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import {
   approveModel,
@@ -87,7 +87,14 @@ export interface AppOptions {
   egress?: EgressPolicy;
   /** Injectable DNS for the egress check (tests). */
   resolveHost?: ResolveHost;
+  /** One vendor call's limit (PROVIDER_TIMEOUT_SECONDS). Default DEFAULT_PROVIDER_TIMEOUT_MS. */
+  providerTimeoutMs?: number;
 }
+
+/** Up to three calls per vendor request: withRetry repeats a 429 or 5xx twice (retry-fetch.ts). */
+const ATTEMPTS_PER_CALL = 3;
+/** Backoff between those attempts, and the time to answer once the vendor has. */
+const CALL_SLACK_MS = 15_000;
 
 function idParam(req: Request): number | null {
   const raw = req.params.id as string;
@@ -112,6 +119,27 @@ export function createApp(opts: AppOptions): express.Express {
     kimiModel: opts.kimiModel ?? 'moonshot-v1-8k',
     kimiBaseUrl: opts.kimiBaseUrl ?? 'https://api.moonshot.ai/v1',
     fetchImpl: opts.fetchImpl,
+    providerTimeoutMs: opts.providerTimeoutMs,
+  };
+  const providerTimeoutMs = opts.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  const providerFetch = opts.fetchImpl ?? timedFetch(providerTimeoutMs);
+  /** Embeddings call the vendor once per text. */
+  const textsIn = (req: Request) => (Array.isArray(req.body?.input) ? Math.max(1, req.body.input.length) : 1);
+
+  /**
+   * A route that waits on a model. REQUEST_TIMEOUT_MS (hardening.ts, 30 s by
+   * default) closes an idle socket — and while a model thinks, the socket IS
+   * idle. Without this, any completion longer than 30 s died as "fetch
+   * failed" at the caller while the model was still writing, however high
+   * PROVIDER_TIMEOUT_SECONDS was set. So these routes, and only these, wait
+   * as long as their vendor calls may take; every other route keeps the
+   * short limit that protects against slow clients.
+   */
+  const waitsOnModel = (calls: number | ((req: Request) => number)) => (req: Request, _res: Response, next: NextFunction) => {
+    const limit = opts.hardening?.requestTimeoutMs ?? 0;
+    const n = typeof calls === 'number' ? calls : calls(req);
+    if (limit > 0) req.socket.setTimeout?.(Math.max(limit, n * (ATTEMPTS_PER_CALL * providerTimeoutMs + CALL_SLACK_MS)));
+    next();
   };
 
   const models: ModelsContext = {
@@ -248,7 +276,7 @@ export function createApp(opts: AppOptions): express.Express {
     return (res.locals.actor as string | undefined) ?? 'ps-01';
   };
 
-  app.post('/api/chat/completions', requireCaller('chat'), async (req, res) => {
+  app.post('/api/chat/completions', waitsOnModel(1), requireCaller('chat'), async (req, res) => {
     const b = body(req);
     // Naming an approved model is the new way, and it never falls back. The
     // `provider` field keeps its old meaning for callers that predate it.
@@ -270,7 +298,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(response);
   });
 
-  app.post('/api/embeddings', requireCaller('embeddings'), async (req, res) => {
+  app.post('/api/embeddings', waitsOnModel(textsIn), requireCaller('embeddings'), async (req, res) => {
     const b = body(req);
     const input = Array.isArray(b.input) ? b.input : typeof b.input === 'string' ? [b.input] : null;
     if (!input || input.length === 0 || !input.every((s) => typeof s === 'string')) {
@@ -283,7 +311,7 @@ export function createApp(opts: AppOptions): express.Express {
     // otherwise the deterministic local mock model produces the vectors.
     const wantsVendor = b.provider === 'openai' && opts.openaiApiKey;
     if (wantsVendor) {
-      const provider = openaiEmbedProvider(opts.openaiApiKey!, opts.embedModel ?? 'text-embedding-3-small', opts.fetchImpl ?? defaultFetch);
+      const provider = openaiEmbedProvider(opts.openaiApiKey!, opts.embedModel ?? 'text-embedding-3-small', providerFetch);
       const vectors: number[][] = [];
       for (const t of texts) vectors.push(await embedVendor(db, provider, t, now()));
       res.json({ model: provider.model, dims: vectors[0]?.length ?? 0, vectors, usage: { prompt_tokens: promptTokens, completion_tokens: 0 } });
@@ -457,9 +485,9 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Agents · images · speech ───────────────────────────────────────
-  const mediaFetch = opts.fetchImpl ?? defaultFetch;
+  const mediaFetch = providerFetch;
 
-  app.post('/api/agents/run', requireCaller('agents'), async (req, res) => {
+  app.post('/api/agents/run', waitsOnModel(MAX_STEPS_CAP), requireCaller('agents'), async (req, res) => {
     const b = body(req);
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
     const run = await runAgent(db, chatConfig, {
@@ -473,7 +501,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ id: run.id, output: run.output, steps: run.steps });
   });
 
-  app.post('/api/images/generate', requireCaller('images'), async (req, res) => {
+  app.post('/api/images/generate', waitsOnModel(1), requireCaller('images'), async (req, res) => {
     const prompt = reqText(body(req), 'prompt', 2000);
     const result = await generateImage(prompt, {
       openaiApiKey: opts.openaiApiKey ?? null,
@@ -483,7 +511,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(result);
   });
 
-  app.post('/api/speech/transcribe', requireCaller('speech'), async (req, res) => {
+  app.post('/api/speech/transcribe', waitsOnModel(1), requireCaller('speech'), async (req, res) => {
     const b = body(req);
     // Accept a reference/URL or inline text stand-in for the audio.
     const ref = typeof b.audio_ref === 'string' ? b.audio_ref : typeof b.input === 'string' ? b.input : '';
@@ -497,7 +525,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Document extraction ────────────────────────────────────────────
-  app.post('/api/extract/invoice', requireCaller('extract'), async (req, res) => {
+  app.post('/api/extract/invoice', waitsOnModel(1), requireCaller('extract'), async (req, res) => {
     const b = body(req);
     const provider = typeof b.provider === 'string' && b.provider !== '' ? b.provider : undefined;
     if (provider !== undefined && !isProvider(provider)) fail(422, 'Validation failed', [{ field: 'provider', message: 'is not a known provider' }]);

@@ -1479,6 +1479,7 @@
         "optional": [
           "SHELL_ORIGIN",
           "MCP_ALLOWED",
+          "AI_TIMEOUT_SECONDS",
           "AGENT_TICK_SECONDS",
           "AGENT_MAX_PARALLEL_RUNS",
           "RUN_RETENTION_DAYS",

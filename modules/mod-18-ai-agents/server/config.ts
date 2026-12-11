@@ -31,6 +31,13 @@ export interface ServerConfig {
    * agents run on the demo model only — labelled as such, never a fallback.
    */
   aiUrl?: string;
+  /**
+   * AI_TIMEOUT_SECONDS: how long one model call through PS-04 may take
+   * (default 180). A local model on CPU cores needs longer than a cloud one;
+   * set it above PS-04's PROVIDER_TIMEOUT_SECONDS, so PS-04's reason arrives
+   * rather than this side giving up first.
+   */
+  aiTimeoutSeconds: number;
   /** AGENT_TICK_SECONDS: how often the clock looks for due runs (default 30). */
   tickSeconds: number;
   /** RUN_RETENTION_DAYS: after this, a run's steps lose their content; kept reports stay (default 90). */
@@ -196,6 +203,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     peerToken: env.PEER_TOKEN || undefined,
     mcpAllowed: booleanFromEnv('MCP_ALLOWED', env.MCP_ALLOWED, true),
     aiUrl: env.AI_URL || undefined,
+    aiTimeoutSeconds: numberFromEnv('AI_TIMEOUT_SECONDS', env.AI_TIMEOUT_SECONDS, 180, 10, 7200),
     tickSeconds: numberFromEnv('AGENT_TICK_SECONDS', env.AGENT_TICK_SECONDS, 30, 5, 3600),
     retentionDays: numberFromEnv('RUN_RETENTION_DAYS', env.RUN_RETENTION_DAYS, 90, 1, 3650),
     maxParallelRuns: numberFromEnv('AGENT_MAX_PARALLEL_RUNS', env.AGENT_MAX_PARALLEL_RUNS, 10, 1, 50),

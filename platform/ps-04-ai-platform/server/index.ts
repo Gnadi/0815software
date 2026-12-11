@@ -34,6 +34,7 @@ const app = createApp({
   embedModel: config.embedModel,
   encryptionKey: config.encryptionKey,
   egress: config.egress,
+  providerTimeoutMs: config.providerTimeoutMs,
   hardening: hardeningFromEnv(), logRequests: true,
 });
 

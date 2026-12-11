@@ -44,7 +44,7 @@ const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/cli
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
 // PS-04 when configured; the demo model only without it (server/ai.ts).
-const gateway = config.aiUrl ? ps04Gateway(config.aiUrl, config.platform.serviceToken) : demoGateway;
+const gateway = config.aiUrl ? ps04Gateway(config.aiUrl, config.platform.serviceToken, config.aiTimeoutSeconds) : demoGateway;
 const checkSession = buildSessionCheck(config.sso, config.platform.serviceToken);
 // The 0815 modules as actions: only with PS-01, which delegates the person's
 // reading to a run (server/connectors.ts), and the modules' URLs.

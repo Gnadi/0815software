@@ -26,6 +26,8 @@ export interface ServerConfig {
   encryptionKey: Buffer;
   /** Where an admin-made connection may point (server/egress.ts). */
   egress: EgressPolicy;
+  /** One vendor call's limit in ms (PROVIDER_TIMEOUT_SECONDS, 5–3600 s, default 120). */
+  providerTimeoutMs: number;
 }
 
 /**
@@ -94,5 +96,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     // All zeros in development, like PS-05; the production guard refuses it.
     encryptionKey: loadKey(env.AI_ENCRYPTION_KEY ?? '0'.repeat(64)),
     egress: egressPolicyFromEnv(env),
+    // One vendor call's limit. A cloud model answers in seconds; a local one on
+    // CPU cores can need minutes for one report, and was cut off at 120 s.
+    providerTimeoutMs: numberFromEnv('PROVIDER_TIMEOUT_SECONDS', env.PROVIDER_TIMEOUT_SECONDS, 120, 5, 3600) * 1000,
   };
 }
