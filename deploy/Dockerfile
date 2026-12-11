@@ -13,7 +13,13 @@ WORKDIR /app
 RUN if [ "$SERVICE" = "ps-13-browser" ]; then apk add --no-cache chromium nss freetype harfbuzz ttf-freefont font-noto; fi
 
 COPY platform/${SERVICE}/package.json platform/${SERVICE}/package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# better-sqlite3 ships a prebuilt binary for Alpine (linuxmusl), but npm still
+# runs its binding.gyp through node-gyp, which needs Python and make even when
+# the gyp file builds nothing. No compiler: with the prebuild present there is
+# nothing to compile. Removed in the same layer, so the image does not keep them.
+RUN apk add --no-cache --virtual .gyp python3 make \
+ && npm ci --no-audit --no-fund \
+ && apk del .gyp
 
 COPY platform/${SERVICE}/ ./
 RUN npm run build && npm prune --omit=dev
