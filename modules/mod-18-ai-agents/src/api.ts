@@ -8,6 +8,7 @@ import type {
   ProposalDetail,
   ProposalStatus,
   ModelChoice,
+  TierChoice,
   Report,
   ReportVisibility,
   RunDetail,
@@ -84,7 +85,7 @@ export const api = {
     request<{ available: boolean; actions: { name: string; module: string; module_label: string; title: string; description: string; access?: 'read' | 'write' }[]; problems: string[] }>('/api/actions'),
   // What can start an agent here (server/events.ts); available only with PS-02.
   events: () => request<{ available: boolean; sources: EventSource[] }>('/api/events'),
-  models: () => request<{ models: ModelChoice[]; demo: boolean }>('/api/models'),
+  models: () => request<{ models: ModelChoice[]; tiers: TierChoice[]; demo: boolean }>('/api/models'),
   agents: (scope: 'mine' | 'catalogue' | 'all') => request<{ agents: Agent[] }>(`/api/agents?scope=${scope}`),
   agent: (id: number) => request<{ agent: Agent; history: { type: string; detail: unknown; actor: string; at: string }[] }>(`/api/agents/${id}`),
   createAgent: (def: AgentDefinition) => request<{ agent: Agent; execution: Execution }>('/api/agents', send('POST', { ...def })),

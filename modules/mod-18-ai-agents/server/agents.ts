@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
-import type { Agent, AgentDefinition, Execution, ExecutionView, FieldError, RunSummary, Schedule, Visibility } from '../shared/types.js';
+import type { Agent, AgentDefinition, Execution, ExecutionView, FieldError, RunSummary, Schedule, Tier, Visibility } from '../shared/types.js';
 import { CronError, latestDue, nextAfter, parseCron } from './cron.js';
 import { eventTypeOf } from '../shared/events.js';
 import { validateCheck } from './checks.js';
@@ -89,7 +89,12 @@ function readsEventModule(schedule: Schedule, tools: readonly string[], field: s
  * What the person confirmed in the form, checked. Nothing is saved that did
  * not pass through here (invariant 9): the interview only fills the form.
  */
-export function validateDefinition(input: Record<string, unknown>, knownModels: ReadonlySet<number>, knownActions: ReadonlySet<string> = new Set()): AgentDefinition {
+export function validateDefinition(
+  input: Record<string, unknown>,
+  knownModels: ReadonlySet<number>,
+  knownActions: ReadonlySet<string> = new Set(),
+  knownTiers: ReadonlySet<string> = new Set(),
+): AgentDefinition {
   const errors: FieldError[] = [];
   const title = text(input.title, 'title', 120, errors);
   const goal = text(input.goal, 'goal', 1000, errors);
@@ -97,8 +102,13 @@ export function validateDefinition(input: Record<string, unknown>, knownModels: 
   if ([goal, instructions, title].some((t) => HR_DECISIONS.some((re) => re.test(t)))) {
     errors.push({ field: 'goal', message: 'Agents do not take decisions about people at work (applicants, ratings, dismissals) — that is high-risk AI under the AI Act' });
   }
-  const modelId = input.model_id;
-  if (typeof modelId !== 'number' || !Number.isInteger(modelId) || !knownModels.has(modelId)) {
+  // A class or a model, never both: with both, which one runs would be a
+  // rule nobody can see in the form.
+  const tier = input.tier === undefined || input.tier === null ? null : input.tier;
+  const modelId = tier === null ? input.model_id : null;
+  if (tier !== null) {
+    if (typeof tier !== 'string' || !knownTiers.has(tier)) errors.push({ field: 'model_id', message: 'must be a class with an approved model in it' });
+  } else if (typeof modelId !== 'number' || !Number.isInteger(modelId) || !knownModels.has(modelId)) {
     errors.push({ field: 'model_id', message: 'must be one of the approved models' });
   }
   let tools: string[] = [];
@@ -122,7 +132,7 @@ export function validateDefinition(input: Record<string, unknown>, knownModels: 
   // A check needs a browser that takes screenshots; without one it could not show anything.
   if (check && !tools.some((t) => t.endsWith('.screenshot'))) errors.push({ field: 'check', message: 'a check agent needs the browser actions, screenshot among them' });
   if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
-  return { title, goal, instructions, model_id: modelId as number, tools, run_budget_cents: budget, default_schedule: schedule, ...(check ? { check } : {}) };
+  return { title, goal, instructions, model_id: modelId as number | null, ...(tier !== null ? { tier: tier as Tier } : {}), tools, run_budget_cents: budget, default_schedule: schedule, ...(check ? { check } : {}) };
 }
 
 interface AgentRow {

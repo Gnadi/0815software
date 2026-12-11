@@ -29,8 +29,18 @@ export interface AgentDefinition {
   goal: string;
   /** How to go about it — the model's instructions. */
   instructions: string;
-  /** A PS-04 approved model, or 0 for the demo model (only without PS-04). */
-  model_id: number;
+  /**
+   * A PS-04 approved model, or 0 for the demo model (only without PS-04).
+   * Null when the agent names a class (`tier`) instead.
+   */
+  model_id: number | null;
+  /**
+   * A class of models (PS-04 `/api/tiers`): the admin orders the models of
+   * each class, local ones first, and PS-04 falls back to the next only when
+   * one is unreachable. What a new agent gets by default — it keeps working
+   * when the admin swaps the model behind the class.
+   */
+  tier?: Tier | null;
   /** Connector actions the agent may use, by name (`mod-03.stock_low`). None yet in this phase. */
   tools: string[];
   /** Highest cost of one run, in cents. Null = no limit of its own. */
@@ -185,6 +195,18 @@ export interface Report {
 }
 
 /** A model a person can choose for an agent. */
+export const TIERS = ['small', 'medium', 'large'] as const;
+export type Tier = (typeof TIERS)[number];
+
+/** A class with at least one model the admin ordered into it. */
+export interface TierChoice {
+  tier: Tier;
+  /** The models behind it, in the order PS-04 tries them. */
+  models: string[];
+  /** True when the first model runs on this server (PS-14): no cost per call, slower. */
+  local: boolean;
+}
+
 export interface ModelChoice {
   id: number;
   label: string;
@@ -192,6 +214,8 @@ export interface ModelChoice {
   supports_tools: boolean;
   /** True for the built-in demo model, used only when no PS-04 is configured. */
   demo: boolean;
+  /** Runs on this server (PS-14): no cost per call, slower, fewer actions at once. */
+  local?: boolean;
 }
 
 /** Who is signed in, and what they may do here. */

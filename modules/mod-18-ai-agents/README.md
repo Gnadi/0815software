@@ -153,6 +153,16 @@ phase 2).
 11. **A missing or failing model fails the run with its reason, never a
    demo answer** — with PS-04 configured the demo model does not exist.
    *(api: "a failing model fails the run with its reason…")*
+   An agent names a **model** or a **class** (`tier`: small, medium, large —
+   PS-04 `/api/tiers`), never both; a new agent gets the class “small”, which
+   is the admin's order with the models on this server first
+   (docs/LOCAL-AI.md). With a class PS-04 picks the model and moves to the
+   next only when one is unreachable; whatever it refuses fails the run as
+   above. A run on a schedule or an event asks as `background`, so on a
+   local model it waits behind people asking meanwhile; a run someone
+   started asks as `interactive`. For a local model the form suggests at most
+   ~8 actions and a nightly schedule. *(api: "names a class instead of a
+   model…")*
 12. **A run's browser is its person's.** Browser actions (connector
    "Browser", PS-05 → PS-13) that reach a sign-in, a question or a call for
    help make the run **wait** — up to 30 minutes — while its person is told
@@ -264,7 +274,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 | `AI_URL` | — | PS-04: the models the admin approved. Unset → demo model only |
-| `AI_TIMEOUT_SECONDS` | `180` | how long one model call through PS-04 may take (10–7200); above PS-04's `PROVIDER_TIMEOUT_SECONDS` — a local model on CPU cores needs minutes |
+| `AI_TIMEOUT_SECONDS` | `180` | how long one model call through PS-04 may take (10–7200); above PS-04's `PROVIDER_TIMEOUT_SECONDS` — a local model on CPU cores needs minutes (provision sets 660 with `--local-model`) |
 | `AGENT_TICK_SECONDS` | `30` | how often the clock looks for due runs |
 | `AGENT_MAX_PARALLEL_RUNS` | `10` | runs at once (1–50); the rest wait queued. A run waiting for its person in the browser keeps its place |
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
@@ -287,7 +297,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/agent-modules` · `PUT /api/agent-modules/:slug` | view · manage | which modules agents may use; switch one on or off `{enabled}` |
 | `GET /api/events` | view | what can start an agent here, by module (`available: false` without PS-02) |
 | `POST /hooks/ps-02` | signature | PS-02 delivers an event; checked against the type's own secret, queues a run per waiting execution → `{queued, limited}`. No session: the signature is the credential |
-| `GET /api/models` | view | the models an agent may use (`demo: true` without PS-04) |
+| `GET /api/models` | view | the models and classes an agent may use `{models, tiers, demo}` (`demo: true` without PS-04; `tiers` empty then) |
 | `GET /api/agents?scope=mine\|catalogue\|all` · `GET /api/agents/:id` | view | own agents; the catalogue; every agent (`manage`) |
 | `POST /api/agents` · `PUT /api/agents/:id` | edit | create (with the owner's execution); a new version (owner) |
 | `POST /api/agents/:id/publish` · `/unpublish` | edit | in or out of the catalogue (owner) |
