@@ -27,7 +27,12 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
    database (better-sqlite3's online backup API — never a file copy of a live
    database) and its files folders (MOD-01 documents, MOD-08 exports, MOD-09
    storage) into `/data/backups/run-<stamp>/` on its own volume. The containers
-   are asked, not listed, so a stack cannot outgrow the script.
+   are asked, not listed, so a stack cannot outgrow the script. The model
+   engine of PS-14 (`ps14-engine`, only with `--local-model`) is not among
+   them: its volume holds model weights — gigabytes, downloaded again after a
+   loss and checked against their pinned digest — and nothing of the
+   business. PS-14's own database (who installed what, the call log) is
+   backed up like every service's.
 2. Older `run-*` folders beyond `BACKUP_KEEP_LOCAL` are deleted.
 3. The snapshots, plus the stack's `.env`, `docker-compose.yml`, `Caddyfile`,
    `manifest.json` and monitoring config, are packed into **one** archive:
