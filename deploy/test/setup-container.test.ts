@@ -116,7 +116,8 @@ describe('the image', () => {
     const copied = [...dockerfile.matchAll(/^COPY (.+) \S+$/gm)].flatMap((m) => m[1].split(/\s+/));
     const covered = (path: string) => copied.some((c) => path === c || path.startsWith(`${c.replace(/\/$/, '')}/`));
     const needed = [
-      ...[...importsOf(join(ROOT, 'deploy/setup.mjs'))].map((f) => relative(ROOT, f)),
+      // image.mjs picks setup.mjs or backup.mjs by name, so both trees count.
+      ...[...importsOf(join(ROOT, 'deploy/image.mjs')), ...importsOf(join(ROOT, 'deploy/setup.mjs')), ...importsOf(join(ROOT, 'deploy/backup.mjs'))].map((f) => relative(ROOT, f)),
       'modules/registry.json',
       'src/i18n/translations.ts',
       'deploy/setup/index.html',
@@ -126,9 +127,12 @@ describe('the image', () => {
     expect(needed.filter((f) => !covered(f))).toEqual([]);
   });
 
-  it('runs as the node user, with the version it was released as', () => {
+  it('runs as the node user, with the version it was released as, and carries what the backup job calls', () => {
     const dockerfile = readFileSync(join(ROOT, 'deploy/setup.Dockerfile'), 'utf8');
     expect(dockerfile).toMatch(/^USER node$/m);
+    expect(dockerfile).toMatch(/^ENTRYPOINT \["node", "deploy\/image\.mjs"\]$/m);
+    // backup.mjs shells out to these (and busybox tar): docker compose exec/cp/run, sftp.
+    expect(dockerfile).toMatch(/apk add --no-cache docker-cli docker-cli-compose openssh-client/);
     expect(dockerfile).toContain('SETUP_IMAGE_VERSION=${VERSION}');
     expect(dockerfile).not.toMatch(/docker\.sock/);
   });

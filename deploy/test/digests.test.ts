@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { imageRef, releaseDigests } from '../images.mjs';
-import { carryDigests, parseArgs, planStack, renderCompose, renderManifest, renderReadme } from '../provision.mjs';
+import { carryDigests, parseArgs, planStack, renderBackupScript, renderCompose, renderManifest, renderReadme } from '../provision.mjs';
 import { fieldErrors, previewOf } from '../setup.mjs';
 
 const REG = 'ghcr.io/gnadi/0815software';
@@ -58,7 +58,9 @@ describe('a pinned stack', () => {
     const images = [...compose.matchAll(/image: "?(ghcr\.io[^"\n]+)/g)].map((m) => m[1]);
     expect(images).toHaveLength(4);
     for (const ref of images) expect(ref).toMatch(/:1\.2\.0@sha256:[0-9a-f]{64}$/);
-    expect(JSON.parse(renderManifest(plan)).images.digests).toEqual(Object.fromEntries(IDS.slice(0, 4).map((id) => [id, digestOf(id)])));
+    // …and the setup image, which runs the backups (backup.sh).
+    expect(JSON.parse(renderManifest(plan)).images.digests).toEqual(Object.fromEntries([...IDS.slice(0, 4), 'setup'].map((id) => [id, digestOf(id)])));
+    expect(renderBackupScript(plan)).toContain(`IMAGE='${REG}-setup:1.2.0@${digestOf('setup')}'`);
     expect(renderReadme(plan)).toContain('pinned to its digest');
   });
 

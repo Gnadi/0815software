@@ -150,6 +150,23 @@ archives is ever touched — a NAS share can be shared with other things.
 
 ## Scheduling
 
+A stack on release images (`--image-version`) carries its own `backup.sh`
+and needs **only Docker** on the host: the script runs `backup.mjs` from the
+release's `setup` image as a short job, with the Docker socket (it snapshots
+each container through `docker compose exec`, as the host script does), the
+stack folder at its own path, and every folder target and key file named in
+`backup.env` mounted with `--mount` — which refuses a missing source, so an
+unmounted NAS fails the run instead of filling the system disk. Its commands
+are the ones below (`./backup.sh setup|check|run|verify|list|restore`):
+
+```
+# sudo crontab -e
+0 2 * * *  /opt/customers/xy/backup.sh run    >> /opt/customers/xy/backup.log 2>&1
+0 5 * * 0  /opt/customers/xy/backup.sh verify >> /opt/customers/xy/backup.log 2>&1
+```
+
+A stack built from the checkout runs the repository's script:
+
 ```
 # crontab -e on the host
 0 2 * * *  /opt/platform/deploy/backup.sh /opt/customers/xy >> /opt/customers/xy/backup.log 2>&1
@@ -160,8 +177,9 @@ archives is ever touched — a NAS share can be shared with other things.
 archive, decrypts it, checks every database in it is really a SQLite file and
 that `.env` is there, and fails when the newest is more than 36 hours old.
 
-Host requirements: Docker with the compose plugin, Node 22, `tar`, and the
-`sftp` client for sftp:// targets. Nothing is installed from npm. The working
+Host requirements, for a stack built from the checkout: Docker with the
+compose plugin, Node 22, `tar`, and the `sftp` client for sftp:// targets (the
+setup image brings all of these for `backup.sh`). Nothing is installed from npm. The working
 folder (`.backup-work` in the stack directory, or `BACKUP_WORK_DIR`) needs
 room for about twice the size of all data.
 

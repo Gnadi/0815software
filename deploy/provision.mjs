@@ -35,7 +35,7 @@ import {
   subdomainFor,
 } from '../modules/registry.mjs';
 import { toYaml } from './lib/yaml.mjs';
-import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, VERSION as IMAGE_VERSION } from './images.mjs';
+import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -351,6 +351,8 @@ function imagesOf(version, registry, digests, stack) {
   const ids = [...stack.services, ...stack.modules].map((x) => x.id);
   const missing = ids.filter((id) => !digests[id]);
   if (missing.length > 0) fail(`--image-digests: the digest list of ${version} has no image for ${missing.join(', ')}`);
+  // The setup image runs the backups (backup.sh): pinned too when the list has it.
+  if (digests[SETUP_IMAGE]) ids.push(SETUP_IMAGE);
   return { version, registry, digests: Object.fromEntries(ids.map((id) => [id, digests[id]])) };
 }
 
@@ -375,6 +377,7 @@ export function carryDigests(plan, existingManifestText) {
   if (missing.length > 0) {
     fail(`this stack is pinned to the ${old.version} digests, which have no image for ${missing.join(', ')} — pass --image-digests images-${old.version}.json again`);
   }
+  if (old.digests[SETUP_IMAGE]) ids.push(SETUP_IMAGE);
   const digests = Object.fromEntries(ids.map((id) => [id, old.digests[id]]));
   return { plan: { ...plan, images: { ...plan.images, digests } }, carried: true };
 }
@@ -1518,7 +1521,27 @@ their own.
 Where backups go is set in \`backup.env\` beside this file. It came with a
 generated passphrase and **no target**, so set one before the first night:
 
-\`\`\`sh
+${
+  plan.images
+    ? `\`\`\`sh
+./backup.sh setup     # asks: NAS folder, SFTP or S3? writes backup.env
+./backup.sh check     # every target writable? add --test-alert to send a test alert
+\`\`\`
+
+Then schedule the nightly run and a weekly restore drill in root's crontab
+(\`sudo crontab -e\`), with this folder's path on the host:
+
+\`\`\`
+0 2 * * *  <this directory>/backup.sh run    >> <this directory>/backup.log 2>&1
+0 5 * * 0  <this directory>/backup.sh verify >> <this directory>/backup.log 2>&1
+\`\`\`
+
+\`backup.sh\` needs nothing but Docker: it runs the backup tool from the
+\`setup\` image of this release, with the Docker socket (to snapshot each
+container through \`docker compose exec\`) and this folder mounted at the same
+path. A NAS folder target must be mounted on the host before the run — the
+job refuses a folder that is not there rather than writing to the system disk.`
+    : `\`\`\`sh
 node <repo>/deploy/backup.mjs setup "$(pwd)"    # asks: NAS folder, SFTP or S3? writes backup.env
 node <repo>/deploy/backup.mjs check "$(pwd)"    # every target writable? --test-alert sends a test alert
 \`\`\`
@@ -1528,7 +1551,8 @@ Then schedule the nightly run and a weekly restore drill from the host's cron:
 \`\`\`
 0 2 * * *  <repo>/deploy/backup.sh <this directory> >> <this directory>/backup.log 2>&1
 0 5 * * 0  node <repo>/deploy/backup.mjs verify <this directory> >> <this directory>/backup.log 2>&1
-\`\`\`
+\`\`\``
+}
 
 Each run snapshots every container that can back itself up (online-consistent,
 never a file copy of a live database), packs the snapshots together with this
@@ -1547,13 +1571,21 @@ manager, a sealed envelope. It is the one thing a restore cannot do without.
 overwrites it.
 
 **Restore** (same host after a bad update, or a new host after losing this
-one — put \`backup.env\` back first):
+one — put \`backup.env\` back first${plan.images ? ', and `backup.sh`: every archive holds a copy, and any stack of this release generates the same one' : ''}):
 
-\`\`\`sh
+${
+  plan.images
+    ? `\`\`\`sh
+./backup.sh list
+./backup.sh restore                  # unpack the newest beside the stack
+./backup.sh restore --apply --yes    # …and write it into the volumes
+\`\`\``
+    : `\`\`\`sh
 node <repo>/deploy/backup.mjs list    "$(pwd)"
 node <repo>/deploy/backup.mjs restore "$(pwd)"                  # unpack the newest beside the stack
 node <repo>/deploy/backup.mjs restore "$(pwd)" --apply --yes    # …and write it into the volumes
-\`\`\`
+\`\`\``
+}
 
 Full runbook: \`docs/BACKUP-RESTORE.md\` in the repository.
 ${
@@ -1617,8 +1649,67 @@ All of this customer's data is on those volumes, so that is the whole erasure.
 
 // ── Writing ──────────────────────────────────────────────────────────────────
 
+/**
+ * The backup job of a stack on release images: backup.mjs from the setup
+ * image of the same release, so the host needs Docker and nothing else. The
+ * container gets the socket (it must `docker compose exec` into every
+ * service, as the host script did) and the stack folder at the SAME path —
+ * compose resolves ./Caddyfile and the restore's bind mounts on the host,
+ * where the daemon runs. Folder targets, the SFTP key and a passphrase file
+ * from backup.env are mounted the same way, with --mount, which refuses a
+ * missing source: `-v` would create an empty /mnt/nas on the system disk and
+ * hide an unmounted NAS behind a backup that "worked".
+ */
+export function renderBackupScript(plan) {
+  const ref = plan.images.digests?.[SETUP_IMAGE]
+    ? imageRef(SETUP_IMAGE, plan.images)
+    : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
+  return `#!/bin/sh
+# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — backups of this stack.
+#
+#   ./backup.sh setup      where backups go (NAS folder, SFTP, S3) → backup.env
+#   ./backup.sh check      every target writable?
+#   ./backup.sh run        the nightly job          (cron: see README.md)
+#   ./backup.sh verify     fetch + decrypt the newest — the restore drill
+#   ./backup.sh list | restore [--apply --yes]
+#
+# Runs backup.mjs in ${ref.split('@')[0]}
+# with the Docker socket, as root: what reaching every container takes.
+set -eu
+IMAGE='${ref}'
+STACK="$(cd "$(dirname "$0")" && pwd)"
+COMMAND="\${1:-run}"
+[ $# -gt 0 ] && shift
+
+MOUNTS="--mount type=bind,src=$STACK,dst=$STACK"
+if [ -f "$STACK/backup.env" ]; then
+  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|PASSPHRASE_FILE)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
+    case "$value" in
+      file://*) value="\${value#file://}" ;;
+      /*) ;;
+      *) continue ;;
+    esac
+    case "$value" in "$STACK"|"$STACK"/*) continue ;; esac
+    MOUNTS="$MOUNTS --mount type=bind,src=$value,dst=$value"
+  done
+fi
+# The registry login of this host, for a restore that has to pull images.
+if [ -f "\${HOME:-/root}/.docker/config.json" ]; then
+  MOUNTS="$MOUNTS --mount type=bind,src=\${HOME:-/root}/.docker/config.json,dst=/root/.docker/config.json,readonly"
+fi
+TTY=-i
+[ -t 0 ] && [ -t 1 ] && TTY=-it
+
+# shellcheck disable=SC2086 # MOUNTS is a list of options
+exec docker run --rm $TTY --user root --hostname "$(hostname)" \
+  -v /var/run/docker.sock:/var/run/docker.sock $MOUNTS \
+  "$IMAGE" backup "$COMMAND" "$STACK" "$@"
+`;
+}
+
 export function renderAll(plan, buildContext) {
   return {
+    ...(plan.images ? { 'backup.sh': renderBackupScript(plan) } : {}),
     'docker-compose.yml': renderCompose(plan, buildContext),
     '.env': renderEnv(plan),
     Caddyfile: renderCaddyfile(plan),
@@ -1652,6 +1743,7 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   // Secrets: readable by the operator only — also when --force rewrote a
   // .env that already existed, whose mode writeFileSync leaves as it was.
   chmodSync(join(abs, '.env'), 0o600);
+  if (files['backup.sh']) chmodSync(join(abs, 'backup.sh'), 0o700);
   const written = Object.keys(files);
 
   // backup.env is written once and never again. Its passphrase encrypts every
@@ -1715,7 +1807,11 @@ function summarize(plan, written) {
       ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
       : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,
   );
-  out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`);
+  out.push(
+    plan.images
+      ? `    ${join(rel, 'backup.sh')} setup    # where backups go (NAS, SFTP, S3)`
+      : `    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`,
+  );
   out.push('');
   return out.join('\n');
 }

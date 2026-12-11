@@ -95,11 +95,11 @@ cannot reach, by design:
 - **Release images only.** A stack it writes pulls the images of the
   assistant's own version (there are no sources to build from), so the
   version field is preset and required.
-- **No trial run, no backup test.** Both need the module packages; the backup
-  page writes `backup.env`, and the backup itself runs on the host
-  (`backup.sh` and its cron line, [Backups](#backups)) — by design: it
-  needs `docker compose exec` into every container, which the assistant
-  never gets.
+- **No trial run, no backup test.** The trial run needs the module packages,
+  and testing a target needs the backup job. The backup page writes
+  `backup.env`; on the server the stack's own `backup.sh` runs the backups —
+  this same image as a short job started by cron, with the Docker socket the
+  assistant never gets ([`BACKUP-RESTORE.md`](../docs/BACKUP-RESTORE.md#scheduling)).
 
 The `Host` check accepts any loopback port (the published one may differ from
 8815) and still refuses a LAN address or a domain.
@@ -342,7 +342,12 @@ node deploy/backup.mjs verify  <stack>   # fetch + decrypt the newest everywhere
 node deploy/backup.mjs restore <stack> [--archive NAME] [--apply --yes]
 ```
 
-Host requirements: Docker, Node 22, `tar`, and the `sftp` client for sftp://
+A stack on release images has the same commands as `./backup.sh check|list|
+verify|restore …` in its folder, which runs them from the release's `setup`
+image: that host needs Docker and nothing else
+([Scheduling](../docs/BACKUP-RESTORE.md#scheduling)).
+
+Host requirements otherwise: Docker, Node 22, `tar`, and the `sftp` client for sftp://
 targets. Nothing is installed from npm — S3 signing and the encryption are
 Node built-ins, tested against AWS's published signature examples.
 

@@ -64,11 +64,12 @@ export const ARCHIVE_FORMAT = 1;
 
 /**
  * The stack's own files that go into an archive — what provision.mjs writes,
- * plus compose override files an operator may have added. A list, not
+ * plus compose override files an operator may have added, and backup.sh —
+ * on a new host it is what runs the restore. A list, not
  * "everything in the folder": the reference stack's folder is deploy/ itself,
  * with node_modules beside it, and backup.env must never be in an archive.
  */
-const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring)$/;
+const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring|backup\.sh)$/;
 
 class BackupError extends Error {}
 

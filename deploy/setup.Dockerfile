@@ -10,10 +10,15 @@
 #   docker run --rm -it -p 127.0.0.1:8815:8815 -v "${PWD}\stacks:/stacks" `
 #     -e SETUP_HOST_DIR="${PWD}\stacks" ghcr.io/gnadi/0815software-setup:1.2.0
 #
-# What is NOT in it, on purpose: the Docker socket (control of the host — the
-# assistant writes files and checks /api/health, and the operator runs the
-# one `docker compose up -d` it shows), npm packages (it has no dependencies),
-# and the module sources (the stacks it writes pull release images instead).
+# What is NOT in it, on purpose: the Docker socket for the assistant (control
+# of the host — it writes files and checks /api/health, and the operator runs
+# the one `docker compose up -d` it shows), npm packages (it has no
+# dependencies), and the module sources (the stacks it writes pull release
+# images instead).
+#
+# The same image runs the nightly backup: `… backup run <stack dir>`, started
+# by the backup.sh a stack on release images carries. That short-lived job
+# does get the socket and runs as root — what the host script needed too.
 FROM node:22-alpine
 
 # The version the stacks it writes run, and the version shown in the page.
@@ -23,13 +28,19 @@ ENV SETUP_IN_CONTAINER=1 \
     SETUP_STACKS_DIR=/stacks \
     NODE_ENV=production
 
+# For the backup job only (image.mjs): the Docker CLI with Compose to reach
+# the stack's containers through the socket backup.sh mounts, and sftp for
+# sftp:// targets. busybox's tar packs the archive. The assistant uses none
+# of it and is never given the socket.
+RUN apk add --no-cache docker-cli docker-cli-compose openssh-client
+
 WORKDIR /app
 # The same layout as the repository, so REPO_ROOT and every relative import
 # resolve as they do in a checkout: the registry the generator reads, the
 # catalogue copy the page explains modules with, and deploy/ itself.
 COPY modules/registry.json modules/registry.mjs ./modules/
 COPY src/i18n/translations.ts ./src/i18n/
-COPY deploy/setup.mjs deploy/provision.mjs deploy/images.mjs ./deploy/
+COPY deploy/image.mjs deploy/setup.mjs deploy/provision.mjs deploy/images.mjs deploy/backup.mjs ./deploy/
 COPY deploy/lib ./deploy/lib
 COPY deploy/setup ./deploy/setup
 
@@ -37,4 +48,4 @@ RUN mkdir -p /stacks && chown node:node /stacks
 # Not root: it writes customer secrets, and nothing it does needs more.
 USER node
 EXPOSE 8815
-CMD ["node", "deploy/setup.mjs", "--port", "8815"]
+ENTRYPOINT ["node", "deploy/image.mjs"]

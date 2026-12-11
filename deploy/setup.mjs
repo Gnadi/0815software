@@ -423,6 +423,20 @@ function stackDirOf(dir) {
   return abs;
 }
 
+/**
+ * The nightly line for root's crontab. A stack on release images carries its
+ * own backup.sh (Docker only, provision.mjs renderBackupScript); one built
+ * from the checkout runs the repository's. In the container the folder's path
+ * on the server is not known here, so the line says where it goes.
+ */
+function cronOf(abs) {
+  const manifest = join(abs, 'manifest.json');
+  const images = existsSync(manifest) && JSON.parse(readFileSync(manifest, 'utf8')).images;
+  if (!images) return `0 2 * * *  ${join(HERE, 'backup.sh')} ${abs} >> ${join(abs, 'backup.log')} 2>&1`;
+  const dir = mode().container ? '/<Ordner-auf-dem-Server>' : abs;
+  return `0 2 * * *  ${dir}/backup.sh run >> ${dir}/backup.log 2>&1\n0 5 * * 0  ${dir}/backup.sh verify >> ${dir}/backup.log 2>&1`;
+}
+
 export function readBackup(dir) {
   const abs = stackDirOf(dir);
   const file = join(abs, BACKUP_CONFIG);
@@ -436,7 +450,7 @@ export function readBackup(dir) {
     heartbeatUrl: values.BACKUP_HEARTBEAT_URL,
     sftpIdentity: values.BACKUP_SFTP_IDENTITY,
     s3: { endpoint: values.BACKUP_S3_ENDPOINT, region: values.BACKUP_S3_REGION, accessKeyId: values.BACKUP_S3_ACCESS_KEY_ID, secretAccessKey: values.BACKUP_S3_SECRET_ACCESS_KEY },
-    cron: `0 2 * * *  ${join(HERE, 'backup.sh')} ${abs} >> ${join(abs, 'backup.log')} 2>&1`,
+    cron: cronOf(abs),
     minPassphrase: MIN_PASSPHRASE,
   };
 }

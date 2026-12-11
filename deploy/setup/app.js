@@ -116,7 +116,8 @@ const T = {
     'welcome.container': 'Läuft als Container (Version {v}) — auf diesem Rechner wird nur Docker gebraucht.',
     'welcome.mounted': 'Stacks landen im eingebundenen Ordner: {v}',
     'server.imageFixed': 'Der Assistent läuft als Container und hat kein Repository zum Bauen: Der Stack verwendet die fertigen Images. Standard ist seine eigene Version {v}.',
-    'backup.containerNote': 'Im Container kann der Assistent die Ziele nicht testen und den nächtlichen Lauf nicht einrichten. Das Backup läuft auf dem Linux-Server selbst, nachts per cron über deploy/backup.sh — dafür braucht der Server Node 22 und den Ordner deploy/ dieses Repositorys. Die Einrichtung steht in der README des Stacks.',
+    'backup.containerNote': 'Im Container kann der Assistent die Ziele nicht testen. Auf dem Server läuft das Backup über backup.sh im Stack-Ordner: Es startet dieses Image als kurzen Job und braucht nur Docker. Mit ./backup.sh check prüfen Sie dort die Ziele.',
+    'backup.cronScript': 'Auf dem Server in die Crontab von root eintragen (sudo crontab -e), mit dem Pfad, unter dem der Stack-Ordner dort liegt:',
     'launch.containerLead': 'Der Assistent hat bewusst keinen Zugriff auf Docker — sonst hätte er die Kontrolle über den ganzen Rechner. Starten Sie den Stack mit diesen Befehlen; den Status prüft der Assistent danach über das Internet, so wie ihn auch ein Browser sieht.',
     'launch.run': 'Stack starten', 'launch.runText': 'Auf dem Rechner, auf dem der Stack laufen soll, im Terminal (PowerShell unter Windows):',
     'launch.status': 'Status prüfen', 'launch.statusText': 'Fragt bei jedem Modul /api/health über seine öffentliche Adresse ab — klappt, sobald DNS stimmt, Caddy ein Zertifikat hat und der Container läuft.',
@@ -241,7 +242,8 @@ const T = {
     'welcome.container': 'Running as a container (version {v}) — this machine needs nothing but Docker.',
     'welcome.mounted': 'Stacks go into the mounted folder: {v}',
     'server.imageFixed': 'The assistant runs as a container and has no repository to build from: the stack uses the release images. The default is its own version {v}.',
-    'backup.containerNote': 'In the container the assistant cannot test the targets or set up the nightly run. Backups run on the Linux server itself, nightly from cron through deploy/backup.sh — the server needs Node 22 and this repository’s deploy/ folder for it. The stack’s README has the setup.',
+    'backup.containerNote': 'In the container the assistant cannot test the targets. On the server, backups run through backup.sh in the stack folder: it starts this image as a short job and needs nothing but Docker. Run ./backup.sh check there to test the targets.',
+    'backup.cronScript': 'Add to root’s crontab on the server (sudo crontab -e), with the path the stack folder has there:',
     'launch.containerLead': 'The assistant has no access to Docker on purpose — that would be control of the whole machine. Start the stack with these commands; the assistant then checks its status over the internet, as a browser sees it.',
     'launch.run': 'Start the stack', 'launch.runText': 'On the machine the stack is to run on, in a terminal (PowerShell on Windows):',
     'launch.status': 'Check status', 'launch.statusText': 'Asks each module for /api/health at its public address — works once DNS is right, Caddy has a certificate and the container runs.',
@@ -1011,10 +1013,9 @@ function drawBackup(body) {
     field({ id: 'hb', label: t('backup.heartbeat'), help: t('backup.heartbeatHelp'), optional: true, input: h('input', { id: 'hb', type: 'url', value: b.heartbeatUrl, placeholder: 'https://hc-ping.com/…', oninput: (e) => (b.heartbeatUrl = e.target.value.trim()) }) }),
     h('details', {}, h('summary', { class: 'muted' }, t('backup.keep')), h('div', { class: 'grid2', style: 'margin-top:14px' }, ['daily', 'weekly', 'monthly', 'local'].map(keepField))),
     h('div', { class: 'btn-row' }, saveBtn), status, testJob,
-    ...(CAT.environment.container
-      ? [h('div', { class: 'callout warn' }, t('backup.containerNote'))]
-      : [h('h2', {}, t('backup.cron')), h('p', { class: 'muted small' }, t('backup.cronText')),
-        h('div', { class: 'inline' }, h('code', { class: 'secret', style: 'flex:1' }, b.cron), copyBtn(b.cron))]),
+    ...(CAT.environment.container ? [h('div', { class: 'callout info' }, t('backup.containerNote'))] : []),
+    h('h2', {}, t('backup.cron')), h('p', { class: 'muted small' }, t(b.cron.includes('backup.sh run') ? 'backup.cronScript' : 'backup.cronText')),
+    h('div', { class: 'inline' }, h('pre', { class: 'secret', style: 'flex:1;margin:0;white-space:pre-wrap' }, b.cron), copyBtn(b.cron)),
   );
   if (b.targets.length > 0 && !CAT.environment.container) testJob.replaceChildren(jobPanel('backup-check', t('backup.test')));
 }

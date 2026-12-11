@@ -26,8 +26,12 @@
  *   4. back up, write product B, delete every volume, restore the archive,
  *      and find A but not B — the data came out of the archive, not a volume.
  *
- * Needs Docker with Compose v2 and `tar`. Exits non-zero naming the step that
- * failed, after printing the containers' state and their last log lines.
+ * Every backup and restore goes through the stack's own backup.sh, which runs
+ * backup.mjs from the release's setup image: a customer host has no Node.
+ *
+ * Needs Docker with Compose v2, and Node for this script only — not on the
+ * stack's side. Exits non-zero naming the step that failed, after printing
+ * the containers' state and their last log lines.
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -35,7 +39,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildMatrix, imageRef, VERSION } from './images.mjs';
+import { buildMatrix, imageRef, SETUP_IMAGE, VERSION } from './images.mjs';
 import { parseDotEnv } from './provision.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -185,9 +189,12 @@ function provision(dir, opts, version, { again = false } = {}) {
   return manifest;
 }
 
+/** The setup image of the stack's release: what its backup.sh runs. */
+const setupRefOf = (manifest) => imageRef(SETUP_IMAGE, { version: manifest.images.version, registry: manifest.images.registry });
+
 function build(manifest) {
   const recipes = new Map(buildMatrix().map((m) => [m.id, m]));
-  for (const { id, ref } of imagesOf(manifest)) {
+  for (const { id, ref } of [...imagesOf(manifest), { id: SETUP_IMAGE, ref: setupRefOf(manifest) }]) {
     const { dockerfile, arg } = recipes.get(id);
     step(`build ${ref}`);
     run('docker', ['build', '-f', dockerfile, '--build-arg', arg, '--build-arg', `VERSION=${manifest.images.version}`, '-t', ref, '.']);
@@ -251,8 +258,22 @@ async function expectSkus(port, owner, present, absent = []) {
   console.log(`  ✓ ${present.join(', ')} there${absent.length ? `, ${absent.join(', ')} not` : ''}`);
 }
 
+/**
+ * The stack's own backup.sh: backup.mjs in the setup image, with the socket —
+ * the way a customer host runs it, with no Node on it.
+ */
 function backup(dir, command, ...args) {
-  run(process.execPath, [join(HERE, 'backup.mjs'), command, dir, ...args]);
+  run(join(dir, 'backup.sh'), [command, ...args], { cwd: dir });
+}
+
+/** The backup container wrote as root; hand the files back so they can be deleted. */
+function reclaim(base, manifest) {
+  if (!manifest || typeof process.getuid !== 'function') return;
+  spawnSync('docker', [
+    'run', '--rm', '--user', 'root', '--entrypoint', 'chown',
+    '--mount', `type=bind,src=${base},dst=${base}`,
+    setupRefOf(manifest), '-R', `${process.getuid()}:${process.getgid()}`, base,
+  ], { stdio: 'ignore' });
 }
 
 function diagnose(dir) {
@@ -279,9 +300,10 @@ async function main(argv) {
   const sku = () => `ST-${randomBytes(3).toString('hex').toUpperCase()}`;
   const [a, b] = [sku(), sku()];
   let ok = false;
+  let manifest = null;
   try {
     step(`provision on ${opts.from ?? opts.version}`);
-    let manifest = provision(dir, opts, opts.from ?? opts.version);
+    manifest = provision(dir, opts, opts.from ?? opts.version);
     writeFileSync(join(dir, 'backup.env'), withBackupTarget(readFileSync(join(dir, 'backup.env'), 'utf8'), archives));
     if (opts.build && !opts.from) build(manifest);
 
@@ -320,6 +342,7 @@ async function main(argv) {
     if (opts.keep) console.log(`\nKept: ${dir}`);
     else {
       spawnSync('docker', ['compose', 'down', '-v', '--remove-orphans'], { cwd: dir, stdio: ok ? 'ignore' : 'inherit' });
+      reclaim(base, manifest);
       rmSync(base, { recursive: true, force: true });
     }
   }
