@@ -116,6 +116,28 @@ const guards = [
         </article>
       </div>
 
+      <!-- A real run, recorded on a stack of the actual services and modules
+           (PS-01, PS-04, MOD-18, MOD-03/04/10) with a local model; only the
+           wait for the model is sped up, and the video says so. preload=none:
+           3 MB nobody should download just by opening the page. -->
+      <figure class="ai-video">
+        <video
+          class="ai-video__player"
+          controls
+          playsinline
+          preload="none"
+          poster="/video/agent-mcp-demo.jpg"
+          width="1440"
+          height="900"
+        >
+          <source src="/video/agent-mcp-demo.mp4" type="video/mp4" />
+        </video>
+        <figcaption class="ai-video__cap">
+          <span class="ai-video__tag" data-i18n="ai.video.tag">WATCH · 1:40</span>
+          <span data-i18n="ai.video.cap">A real run, not a mock-up: MOD-18 asks Invoicing, CRM and Inventory over their MCP servers and writes a weekly report, on Qwen 2.5 7B running locally with Ollama. Only the wait for the model is sped up. The video is in German.</span>
+        </figcaption>
+      </figure>
+
       <h3 class="ai__guards-h" data-i18n="ai.guards.h">Safe by design, not by promise.</h3>
       <div class="ai__guards">
         {guards.map((g, i) => (
@@ -316,6 +338,34 @@ const guards = [
   color: var(--fg-mute);
 }
 
+/* ─── Video ───────────────────────────────────────────────────────── */
+.ai-video { margin: 56px 0 0; }
+.ai-video__player {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1440 / 900;
+  border: 1px solid var(--line-strong);
+  background: var(--bg);
+}
+.ai-video__cap {
+  display: flex;
+  gap: 16px;
+  align-items: baseline;
+  margin-top: 14px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+  max-width: 900px;
+}
+.ai-video__tag {
+  flex: none;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  color: var(--accent);
+}
+
 /* ─── Safeguards ─────────────────────────────────────────────────── */
 .ai__guards-h {
   font-family: 'Inter Tight', sans-serif;
@@ -377,6 +427,7 @@ const guards = [
   .ai-card__title { font-size: 22px; }
   .ai__guards { grid-template-columns: 1fr; gap: 24px; }
   .ai__ctas { flex-direction: column; align-items: flex-start; }
+  .ai-video__cap { flex-direction: column; gap: 6px; }
   .ai-chat__ro { margin-left: 0; }
 }
 </style>
