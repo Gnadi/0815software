@@ -116,6 +116,9 @@ stream, no `Mcp-Session-Id`. Protocol revisions `2026-07-28`, `2025-11-25`,
 - Calls per key and minute, set by the admin (default 60) → `429`.
 - Each call is logged — who, key, client, tool, status, duration — **never
   arguments or answers**; kept 90 days; the admin sees the latest 200.
+  "Client" is the caller's `User-Agent`, so a caller names itself there:
+  MOD-18 sends `MOD-18 AI agents` for an agent run and `<app> via MOD-18`
+  for an app on its stack address (Node's fetch would otherwise log `node`).
 
 ## 5. Invariants (each pinned in `test/mcp.test.ts`)
 

@@ -12,7 +12,7 @@ import { serviceCaller } from '../../../platform/ps-01-identity/server/callers.j
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
-import { createConnectors, type Connectors } from '../server/connectors.js';
+import { createConnectors, stackClient, type Connectors } from '../server/connectors.js';
 import { createRunner } from '../server/runs.js';
 import type { ModelGateway } from '../server/ai.js';
 
@@ -28,7 +28,7 @@ const servers: Server[] = [];
 let identityUrl = '';
 let inventoryUrl = '';
 let identityOwner = '';
-const seen: { tool: string; person: string }[] = [];
+const seen: { tool: string; person: string; client?: string }[] = [];
 
 async function listen(app: express.Express): Promise<string> {
   const server = app.listen(0, '127.0.0.1');
@@ -53,7 +53,7 @@ function fakeModule(slug: string): express.Express {
     }
     if (method === 'tools/call') {
       if (!may || params.name !== 'stock_low') return void res.json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${params.name}` } });
-      seen.push({ tool: params.name, person: verdict.email });
+      seen.push({ tool: params.name, person: verdict.email, client: req.headers['user-agent'] });
       return void res.json({ jsonrpc: '2.0', id, result: { isError: false, content: [{ type: 'text', text: JSON.stringify({ low: [{ sku: 'A-1', available: 2 }] }) }] } });
     }
     res.json({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Unknown method' } });
@@ -141,7 +141,8 @@ describe('0815 modules as actions', () => {
     const detail = (await request(s.app).get(`/api/runs/${run.body.run.id}`).set('Cookie', s.cookie('owner@acme.test')).expect(200)).body.run;
     expect(detail.status).toBe('succeeded');
     expect(detail.steps.map((x: { name: string }) => x.name)).toContain('inventory-management.stock_low');
-    expect(seen.at(-1)).toEqual({ tool: 'stock_low', person: 'owner@acme.test' });
+    // The module's call log shows MOD-18, not Node's default "node".
+    expect(seen.at(-1)).toEqual({ tool: 'stock_low', person: 'owner@acme.test', client: 'MOD-18 AI agents' });
 
     const row = s.db.prepare('SELECT modules, token FROM execution_delegations').get() as { modules: string; token: string };
     expect(JSON.parse(row.modules)).toEqual(['inventory-management']);
@@ -205,5 +206,14 @@ describe('the admin decides which modules agents may use', () => {
     // And a call through a delegation issued before the switch is refused here, not only at the module.
     await expect(s.connectors.call({ executionId: created.body.execution.id, person: 'owner@acme.test' } as never, 'inventory-management.stock_low', {})).rejects.toThrow(/not switched on for agents/);
     expect(s.db.prepare('SELECT enabled FROM agent_module_history ORDER BY id').all()).toEqual([{ enabled: 1 }, { enabled: 0 }]);
+  });
+});
+
+describe('how MOD-18 names itself to a module', () => {
+  it('keeps the app’s name and "via MOD-18" within the 120 characters a module logs', () => {
+    expect(stackClient('Claude')).toBe('Claude via MOD-18');
+    const long = stackClient('x'.repeat(300));
+    expect(long).toHaveLength(120);
+    expect(long.endsWith(' via MOD-18')).toBe(true);
   });
 });

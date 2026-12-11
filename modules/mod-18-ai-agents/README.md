@@ -369,7 +369,9 @@ on it gets 403 and is shown under "Haben es versucht", to allow with one
 click), **ANGEBOTENE MODULE** what is offered. Every change goes to the
 append-only `stack_settings_history` and PS-07. Each call is logged like a
 key's (`mcp_calls`, key `oauth:<connection>`, the app's name) without its
-arguments or answer. Everyone sees and ends their own connections under
+arguments or answer. The module it calls logs the app too: MOD-18 sends
+`<app> via MOD-18` as the User-Agent (an agent run sends `MOD-18 AI agents`).
+Everyone sees and ends their own connections under
 **Meine KI-Apps**; the admin sees and ends anyone's.
 Pinned in `test/stack.test.ts`; PS-01's half in its `test/authorization.test.ts`.
 
