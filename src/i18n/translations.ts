@@ -34,7 +34,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'rail.about':        `About`,
     'rail.contact':      `Contact`,
 
-    // ─── Use cases (landing §08) ────────────────────────────────────────
+    // ─── Use cases (landing §09) ────────────────────────────────────────
     'usecases.h2':       `Six businesses.<br />Solved with today’s modules.`,
     'usecases.lead':     `A restaurant, a tradesman, a tax office, a wholesaler, an agency and a non-profit: real everyday problems, solved by modules that already exist. Set up, not developed.`,
     'usecases.ready':    `READY TODAY`,
@@ -63,7 +63,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'spec.k.6':          `READY IN`,
     'spec.v.6':          `3–7 weeks`,
 
-    // ─── AI & MCP (landing §02) ─────────────────────────────────────────
+    // ─── AI & MCP (landing §02 short, §05 in detail) ─────────────────────
     'nav.ai':            `AI & MCP`,
     'rail.ai':           `AI & MCP`,
     'hero.ai.tag':       `NEW`,
@@ -73,6 +73,17 @@ export const T: Record<Lang, Record<string, string>> = {
     'ai.eyebrow':        `New: MCP server and AI agents`,
     'ai.h2':             `Your AI assistant,<br />working in <em class="ai__serif">your</em> software.`,
     'ai.lead':           `Your modules bring their own <a class="term" href="#g-mcp">MCP server</a>, the open standard AI assistants use to reach business software. Claude, ChatGPT or Microsoft Copilot then look up invoices, stock, customers, tickets and working hours for you: on your server, with your rights, and nothing more.`,
+    'ai.intro.lead':     `Your modules bring their own <a class="term" href="#g-mcp">MCP server</a>, the open standard AI assistants use to reach business software. Ask in your own words; the modules answer with your figures.`,
+    'ai.intro.f.0.title': `MCP server built in`,
+    'ai.intro.f.0.body':  `Claude, ChatGPT or Copilot look up invoices, stock, customers and tickets for you.`,
+    'ai.intro.f.1.title': `AI agents`,
+    'ai.intro.f.1.body':  `Recurring work on a schedule, with a report, and changes only as proposals you approve.`,
+    'ai.intro.f.2.title': `Yours, not theirs`,
+    'ai.intro.f.2.body':  `On your server, with your rights, with the model your company approves.`,
+    'ai.intro.more':     `How it works, with a real agent run on video ↓`,
+    'rail.aidetail':     `AI in detail`,
+    'ai.detail.eyebrow': `MCP server and AI agents, in detail`,
+    'ai.detail.h2':      `How it works,<br />and what it <em class="ai__serif">may not</em> do.`,
     'ai.mcp.tag':        `MCP SERVER · BUILT IN`,
     'ai.mcp.modules':    `modules`,
     'ai.mcp.tools':      `tools`,
@@ -229,7 +240,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.mosaic.task':               `Several modules side by side on one screen`,
     'mod.orders-delivery.task':      `Confirm orders, deliver them in parts, hand each delivery to invoicing`,
     'mod.ai-agents.task':      `Let AI agents do recurring tasks and report back`,
-    // ─── Catalogue rows (§ 06.01 services, § 06.02 modules) ─────────────
+    // ─── Catalogue rows (§ 08.01 services, § 08.02 modules) ─────────────
     // Keyed by slug, not by index, so reordering a catalogue cannot silently
     // reassign copy. The English strings must be listed here as well as in
     // src/data/*.ts: applyLang() only replaces a key it finds, so without
@@ -761,7 +772,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'rail.about':        `Über uns`,
     'rail.contact':      `Kontakt`,
 
-    // ─── Anwendungsfälle (Landing §08) ──────────────────────────────────
+    // ─── Anwendungsfälle (Landing §09) ──────────────────────────────────
     'usecases.h2':       `Sechs Betriebe.<br />Gelöst mit den Modulen von heute.`,
     'usecases.lead':     `Ein Restaurant, ein Handwerksbetrieb, eine Steuerberatung, ein Großhandel, eine Agentur und ein Verein: echte Alltagsprobleme, gelöst mit Modulen, die es schon gibt. Eingerichtet, nicht entwickelt.`,
     'usecases.ready':    `HEUTE EINSETZBAR`,
@@ -790,7 +801,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'spec.k.6':          `FERTIG IN`,
     'spec.v.6':          `3–7 Wochen`,
 
-    // ─── KI & MCP (Landing §02) ─────────────────────────────────────────
+    // ─── KI & MCP (Landing §02 kurz, §05 im Detail) ──────────────────────
     'nav.ai':            `KI & MCP`,
     'rail.ai':           `KI & MCP`,
     'hero.ai.tag':       `NEU`,
@@ -800,6 +811,17 @@ export const T: Record<Lang, Record<string, string>> = {
     'ai.eyebrow':        `Neu: MCP-Server und KI-Agenten`,
     'ai.h2':             `Ihr KI-Assistent,<br />in <em class="ai__serif">Ihrer</em> Software.`,
     'ai.lead':           `Ihre Module bringen einen eigenen <a class="term" href="#g-mcp">MCP-Server</a> mit, den offenen Standard, über den KI-Assistenten Geschäftssoftware erreichen. Claude, ChatGPT oder Microsoft Copilot schlagen dann Rechnungen, Lagerbestände, Kunden, Tickets und Arbeitszeiten für Sie nach: auf Ihrem Server, mit Ihren Rechten und nicht mehr.`,
+    'ai.intro.lead':     `Ihre Module bringen einen eigenen <a class="term" href="#g-mcp">MCP-Server</a> mit, den offenen Standard, über den KI-Assistenten Geschäftssoftware erreichen. Fragen Sie in Ihren Worten; die Module antworten mit Ihren Zahlen.`,
+    'ai.intro.f.0.title': `MCP-Server eingebaut`,
+    'ai.intro.f.0.body':  `Claude, ChatGPT oder Copilot schlagen Rechnungen, Lager, Kunden und Tickets für Sie nach.`,
+    'ai.intro.f.1.title': `KI-Agenten`,
+    'ai.intro.f.1.body':  `Wiederkehrende Arbeit nach Zeitplan, mit Bericht, und Änderungen nur als Vorschlag, den Sie freigeben.`,
+    'ai.intro.f.2.title': `Ihres, nicht deren`,
+    'ai.intro.f.2.body':  `Auf Ihrem Server, mit Ihren Rechten, mit dem Modell, das Ihre Firma freigibt.`,
+    'ai.intro.more':     `So funktioniert es, mit einem echten Agenten-Lauf im Video ↓`,
+    'rail.aidetail':     `KI im Detail`,
+    'ai.detail.eyebrow': `MCP-Server und KI-Agenten im Detail`,
+    'ai.detail.h2':      `Wie es funktioniert –<br />und was es <em class="ai__serif">nicht</em> darf.`,
     'ai.mcp.tag':        `MCP-SERVER · EINGEBAUT`,
     'ai.mcp.modules':    `Module`,
     'ai.mcp.tools':      `Werkzeuge`,
@@ -956,7 +978,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'mod.mosaic.task':               `Mehrere Module nebeneinander auf einem Bildschirm`,
     'mod.orders-delivery.task':      `Aufträge bestätigen, in Teilen liefern, jede Lieferung zur Rechnung geben`,
     'mod.ai-agents.task':      `Wiederkehrende Aufgaben von KI-Agenten erledigen lassen, mit Bericht`,
-    // ─── Catalogue rows (§ 06.01 services, § 06.02 modules) ─────────────
+    // ─── Catalogue rows (§ 08.01 services, § 08.02 modules) ─────────────
     'svc.identity.title':            'Identität',
     'svc.identity.purpose':          'Gemeinsame Authentifizierung und Autorisierung — ein Login, ein Satz Benutzer und Rollen, strikte Mandantentrennung.',
     'svc.workflow-engine.title':     'Workflow-Engine',

@@ -3,8 +3,9 @@ import Monogram from './Monogram.astro';
 
 // One list for the bar and the phone menu, so the two cannot drift apart.
 // In-page anchors follow the order of the sections on the landing page
-// (§02, §03, §06, §07, §08, §09, §10, §11); the two pages of their own sit with
-// the section they belong to (Modules → §07, its Videos beside it) or at the end (Demo).
+// (§02, §03, §07, §08, §09, §10, §11, §12); the two pages of their own sit with
+// the section they belong to (Modules → §08, its Videos beside it) or at the end (Demo).
+// AI & MCP points at the short §02, which links on to §05.
 const links = [
   { href: '/#ai',           key: 'nav.ai',       label: 'AI & MCP' },
   { href: '/#compare',      key: 'nav.compare',  label: 'Your own SaaS' },
@@ -177,7 +178,7 @@ const links = [
 @media (max-width: 1535px) {
   /* Below this the bar was already full before Videos joined it (15px to
      spare at 1440). Videos stays in the phone menu and the footer and is
-     linked from every module page and from §02, so dropping it here hides
+     linked from every module page and from §05, so dropping it here hides
      nothing. */
   .nav__wide { display: none; }
 }

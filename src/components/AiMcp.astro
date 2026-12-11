@@ -1,7 +1,8 @@
 ---
-// §02 — AI assistants and agents (MCP server, MOD-18)
-// Placed right under the hero because for many buyers it decides the
-// question: "can our AI assistant work with this?" Every claim here has a
+// §05 — AI assistants and agents in detail (MCP server, MOD-18)
+// §02 (AiIntro.astro) answers "can our AI assistant work with this?" in three
+// facts; this is the long version for whoever wants to know how, after they
+// have seen what 0815 is. Every claim here has a
 // source in the repo — docs/MCP-CONTRACT.md, docs/MCP-SERVER-PLAN.md and
 // modules/mod-18-ai-agents/README.md — and the module and tool counts are
 // read from the modules' own server/mcp-tools.ts (src/data/mcp.ts), so the
@@ -34,25 +35,25 @@ const guards = [
 ];
 ---
 
-<section id="ai" class="ai">
+<section id="ai-detail" class="ai">
   <div class="ai__grid">
     <div class="section-rail" aria-hidden="true">
-      <div class="section-rail__num">§ 02</div>
-      <div class="section-rail__name" data-i18n="rail.ai">AI &amp; MCP</div>
+      <div class="section-rail__num">§ 05</div>
+      <div class="section-rail__name" data-i18n="rail.aidetail">AI in detail</div>
     </div>
 
     <div>
       <div class="section-label-inline" aria-hidden="true">
-        <span class="section-label-inline__num">§ 02</span> · <span data-i18n="rail.ai">AI &amp; MCP</span>
+        <span class="section-label-inline__num">§ 05</span> · <span data-i18n="rail.aidetail">AI in detail</span>
       </div>
 
       <p class="ai__eyebrow">
         <span class="ai__dot" aria-hidden="true">●</span>
-        <span data-i18n="ai.eyebrow">New: MCP server and AI agents</span>
+        <span data-i18n="ai.detail.eyebrow">MCP server and AI agents, in detail</span>
       </p>
 
-      <h2 class="ai__h2" data-i18n-html="ai.h2">
-        Your AI assistant,<br />working in <em class="ai__serif">your</em> software.
+      <h2 class="ai__h2" data-i18n-html="ai.detail.h2">
+        How it works,<br />and what it <em class="ai__serif">may not</em> do.
       </h2>
 
       <p class="ai__lead" data-i18n-html="ai.lead">
@@ -199,7 +200,10 @@ const guards = [
   letter-spacing: -2px;
   max-width: 900px;
 }
-.ai__serif {
+.ai__serif,
+.ai__h2 :global(em) {
+  /* :global because the German heading replaces the HTML, and its <em>
+     carries no scoping attribute. */
   font-family: 'Instrument Serif', Georgia, serif;
   font-style: italic;
   font-weight: 400;
