@@ -63,7 +63,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'spec.k.6':          `READY IN`,
     'spec.v.6':          `3–7 weeks`,
 
-    // ─── AI & MCP (landing §02 short, §05 in detail) ─────────────────────
+    // ─── AI & MCP (landing §03 short, §05 in detail) ─────────────────────
     'nav.ai':            `AI & MCP`,
     'rail.ai':           `AI & MCP`,
     'hero.ai.tag':       `NEW`,
@@ -801,7 +801,7 @@ export const T: Record<Lang, Record<string, string>> = {
     'spec.k.6':          `FERTIG IN`,
     'spec.v.6':          `3–7 Wochen`,
 
-    // ─── KI & MCP (Landing §02 kurz, §05 im Detail) ──────────────────────
+    // ─── KI & MCP (Landing §03 kurz, §05 im Detail) ──────────────────────
     'nav.ai':            `KI & MCP`,
     'rail.ai':           `KI & MCP`,
     'hero.ai.tag':       `NEU`,
