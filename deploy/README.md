@@ -96,8 +96,10 @@ cannot reach, by design:
   assistant's own version (there are no sources to build from), so the
   version field is preset and required.
 - **No trial run, no backup test.** Both need the module packages; the backup
-  page writes `backup.env`, and the backup itself still runs on the host
-  (`backup.sh` and its cron line, [Backups](#backups)).
+  page writes `backup.env`, and the backup itself runs on the host
+  (`backup.sh` and its cron line, [Backups](#backups)) — by design: it
+  needs `docker compose exec` into every container, which the assistant
+  never gets.
 
 The `Host` check accepts any loopback port (the published one may differ from
 8815) and still refuses a LAN address or a domain.
