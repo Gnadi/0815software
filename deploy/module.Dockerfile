@@ -23,8 +23,14 @@ COPY platform/clients /platform/clients
 RUN cd /platform/clients && npm ci --no-audit --no-fund && npm run build
 
 # Install, build the UI + server, then drop dev dependencies.
+# better-sqlite3 ships a prebuilt binary for Alpine (linuxmusl), but npm still
+# runs its binding.gyp through node-gyp, which needs Python and make even when
+# the gyp file builds nothing. No compiler: with the prebuild present there is
+# nothing to compile. Removed in the same layer, so the image does not keep them.
 COPY modules/${MODULE}/ ./
-RUN npm ci --no-audit --no-fund \
+RUN apk add --no-cache --virtual .gyp python3 make \
+ && npm ci --no-audit --no-fund \
+ && apk del .gyp \
  && npx vite build \
  && npx tsc -p tsconfig.server.json \
  && npm prune --omit=dev
