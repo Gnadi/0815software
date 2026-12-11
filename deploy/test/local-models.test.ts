@@ -5,7 +5,7 @@
  * not there would size the engine for a model PS-14 then refuses to load.
  */
 import { describe, expect, it } from 'vitest';
-import { CATALOG } from '../../platform/ps-14-local-models/server/catalog.ts';
+import { CATALOG } from '../../platform/ps-14-local-models/server/catalog.js';
 import { engineMemoryMb, LOCAL_MODELS } from '../local-models.mjs';
 
 describe('the local model list', () => {
