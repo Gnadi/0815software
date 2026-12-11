@@ -170,3 +170,5 @@ jobs:
         with:
           name: images-${{ needs.plan.outputs.version }}
           path: images-*.json
+          # What `provision.mjs --image-digests` reads; the longest GitHub keeps it.
+          retention-days: 90

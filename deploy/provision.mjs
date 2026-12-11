@@ -35,7 +35,7 @@ import {
   subdomainFor,
 } from '../modules/registry.mjs';
 import { toYaml } from './lib/yaml.mjs';
-import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, VERSION as IMAGE_VERSION } from './images.mjs';
+import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -127,6 +127,10 @@ Optional:
                         builds every image from this checkout.
   --image-registry <p>  Where those images live (default
                         ${DEFAULT_IMAGE_REGISTRY}).
+  --image-digests <f>   Pin every image to its digest from the release's
+                        images-<v>.json (a CI artifact): compose then runs
+                        exactly the bytes CI tested, even if the tag is pushed
+                        again. Kept on --force while the version stays.
   --all-services        Include every Platform Service, not just the ones the
                         selection references.
   --force               Overwrite a non-empty --out.
@@ -140,7 +144,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests']);
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
 const DEFAULT_BROWSERS = 2;
@@ -211,6 +215,17 @@ export function parseArgs(argv) {
     if (imageVersion === undefined) fail('--image-registry needs --image-version: without a version nothing is pulled');
     if (!IMAGE_REGISTRY.test(imageRegistry)) fail(`--image-registry "${imageRegistry}" must be a lowercase host/path like ${DEFAULT_IMAGE_REGISTRY}`);
   }
+  let imageDigests;
+  if (raw['--image-digests'] !== undefined) {
+    if (imageVersion === undefined) fail('--image-digests needs --image-version: the digests belong to one release');
+    const file = raw['--image-digests'];
+    if (!existsSync(file)) fail(`--image-digests: ${file} does not exist`);
+    try {
+      imageDigests = releaseDigests(readFileSync(file, 'utf8'), { version: imageVersion, registry: imageRegistry ?? DEFAULT_IMAGE_REGISTRY });
+    } catch (err) {
+      fail(`--image-digests: ${err.message}`);
+    }
+  }
 
   return {
     help: false,
@@ -228,6 +243,7 @@ export function parseArgs(argv) {
     keepSecrets: raw['--keep-secrets'] === true,
     imageVersion,
     imageRegistry,
+    imageDigests,
   };
 }
 
@@ -324,6 +340,44 @@ export function generateSecrets(stack, secret = newSecret) {
 }
 
 // ── Planning ─────────────────────────────────────────────────────────────────
+
+/**
+ * The release a stack pulls. With digests, only those of the images it runs
+ * are kept — and every one of them must be there: a stack half pinned would
+ * look pinned in the manifest and still follow a tag for the rest.
+ */
+function imagesOf(version, registry, digests, stack) {
+  if (!digests) return { version, registry };
+  const ids = [...stack.services, ...stack.modules].map((x) => x.id);
+  const missing = ids.filter((id) => !digests[id]);
+  if (missing.length > 0) fail(`--image-digests: the digest list of ${version} has no image for ${missing.join(', ')}`);
+  return { version, registry, digests: Object.fromEntries(ids.map((id) => [id, digests[id]])) };
+}
+
+/**
+ * A re-provision of a pinned stack keeps its pins while the release stays the
+ * same — dropping them silently would let the next `docker compose pull`
+ * follow a re-pushed tag. A module added since needs the list again, and a
+ * new version needs its own list or runs on tags: both said out loud.
+ * Returns the plan and whether pins were carried.
+ */
+export function carryDigests(plan, existingManifestText) {
+  if (!plan.images || plan.images.digests) return { plan, carried: false };
+  let old;
+  try {
+    old = JSON.parse(existingManifestText)?.images;
+  } catch {
+    return { plan, carried: false };
+  }
+  if (!old?.digests || old.version !== plan.images.version || old.registry !== plan.images.registry) return { plan, carried: false };
+  const ids = [...plan.services.map((s) => s.service.id), ...plan.modules.map((m) => m.mod.id)];
+  const missing = ids.filter((id) => !old.digests[id]);
+  if (missing.length > 0) {
+    fail(`this stack is pinned to the ${old.version} digests, which have no image for ${missing.join(', ')} — pass --image-digests images-${old.version}.json again`);
+  }
+  const digests = Object.fromEntries(ids.map((id) => [id, old.digests[id]]));
+  return { plan: { ...plan, images: { ...plan.images, digests } }, carried: true };
+}
 
 /**
  * Turn options into everything the renderers need. Pure: no filesystem, no
@@ -561,7 +615,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     generatedAt: now().toISOString(),
     allServices: options.allServices,
     // Pull the release CI built, or build from this checkout (null).
-    images: options.imageVersion ? { version: options.imageVersion, registry: options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY } : null,
+    images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
     needsTicker: stack.needsTicker,
     tickTargets: stack.services.filter((s) => s.tickDriven),
     modules: plannedModules,
@@ -1371,7 +1425,7 @@ after every upgrade.
 
 ${
   plan.images
-    ? `The images are the ${plan.images.version} release from \`${plan.images.registry}\`; this
+    ? `The images are the ${plan.images.version} release from \`${plan.images.registry}\`${plan.images.digests ? ', each pinned to its digest (the tag alone could be pushed again)' : ''}; this
 host needs Docker and nothing else. While the images are private, sign in once
 with a GitHub token that has \`read:packages\`:
 
@@ -1527,7 +1581,7 @@ ${
     ? `Back up first: migrations apply on boot and only go forward, so going back
 to the previous images means restoring the backup taken before the upgrade
 (\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
-with the new \`--image-version\` (and \`--force --keep-secrets\`), and:
+with the new \`--image-version\` (and \`--force --keep-secrets\`${plan.images.digests ? ', and \`--image-digests images-<new version>.json\` from that release — the pins of this one do not carry over to another version' : ''}), and:
 
 \`\`\`sh
 docker compose pull && docker compose up -d
@@ -1680,6 +1734,12 @@ function main(argv) {
     const carried = carryOver(plan, readFileSync(existingEnv, 'utf8'));
     plan = carried.plan;
     console.log(`  Kept ${carried.kept.length} secret(s) from the existing .env; ${Object.keys(plan.secrets).length - carried.kept.length} new.`);
+  }
+  const existingManifest = join(resolve(options.out), 'manifest.json');
+  if (options.force && existsSync(existingManifest)) {
+    const pinned = carryDigests(plan, readFileSync(existingManifest, 'utf8'));
+    plan = pinned.plan;
+    if (pinned.carried) console.log(`  Kept the ${plan.images.version} digests from the existing manifest.json.`);
   }
   const written = writeStack(plan, options.out, { force: options.force });
   console.log(summarize(plan, written));

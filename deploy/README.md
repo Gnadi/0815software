@@ -161,6 +161,23 @@ re-provisioning with the new version (`--force --keep-secrets`) and
 `docker compose pull && docker compose up -d`. Migrations only go forward, so
 going back is the older version **plus** the backup taken before the upgrade.
 
+**Pinning by digest.** A tag can be pushed again; a digest names exactly the
+bytes CI tested. The release run leaves `images-<version>.json` among its
+artifacts (Actions → the run → *Artifacts*; GitHub keeps them 90 days, so
+store the file with the release notes). Pass it once:
+
+```sh
+node deploy/provision.mjs … --image-version 1.2.0 --image-digests images-1.2.0.json
+```
+
+Every `image:` then reads `…:1.2.0@sha256:…`, and the manifest records the
+digests. The list must be for that version and registry and cover every image
+of the stack, or the generator refuses: a half-pinned stack would look pinned
+and still follow a tag. A re-provision (`--force`) keeps the pins while the
+version stays; an upgrade needs the new release's list, or it runs on tags.
+In the setup assistant it is *Server & DNS → Erweitert → Digest-Liste*; in its
+container the file has to be in the mounted folder.
+
 ### The stack test: a release as a customer runs it
 
 [`stack-test.mjs`](./stack-test.mjs) provisions a small stack (MOD-03 with

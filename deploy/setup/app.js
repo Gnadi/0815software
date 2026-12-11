@@ -68,6 +68,8 @@ const T = {
     'server.images': 'Woher die Programme kommen', 'server.imageVersion': 'Release-Version', 'server.imageVersionHelp': 'z. B. 1.0.0 — der Server lädt dann fertige Images und braucht nur Docker. Leer: Die Images werden auf dem Server aus diesem Repository gebaut (dafür braucht er das Repository).',
     'server.imagePrivate': 'Die Images sind privat. Auf dem Server einmal anmelden: docker login ghcr.io — mit einem GitHub-Token, das read:packages darf.',
     'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Nur ändern, wenn die Images woanders liegen. Standard: {d}',
+    'server.imageDigests': 'Digest-Liste des Release', 'server.imageDigestsHelp': 'Pfad zur Datei images-<Version>.json aus dem CI-Lauf des Release. Dann läuft jedes Image genau in der Fassung, die CI getestet hat — auch wenn jemand die Version später neu hochlädt. Beim erneuten Erzeugen bleibt die Festlegung erhalten, solange die Version gleich bleibt.',
+    'generate.pinned': 'Alle Images sind auf die Digests von {v} festgelegt.',
     'err.imageVersion': 'Eine Version wie 1.0.0 eingeben.', 'err.imageRegistry': 'Kleinbuchstaben, Form host/pfad, z. B. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Bestehende Dateien überschreiben', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README und manifest.json werden neu erzeugt. Die Daten der Module (Docker-Volumes) bleiben unberührt.',
     'server.keep': 'Passwörter und Schlüssel behalten (empfohlen)', 'server.keepHelp': 'Übernimmt alle Werte aus der vorhandenen .env. Ausschalten meldet alle ab und macht gespeicherte Bankschlüssel unbrauchbar.',
@@ -191,6 +193,8 @@ const T = {
     'server.images': 'Where the programs come from', 'server.imageVersion': 'Release version', 'server.imageVersionHelp': 'e.g. 1.0.0 — the server then pulls ready-made images and needs nothing but Docker. Empty: the images are built on the server from this repository (which it then needs).',
     'server.imagePrivate': 'The images are private. Sign in on the server once: docker login ghcr.io — with a GitHub token allowed read:packages.',
     'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Only change this if the images live elsewhere. Default: {d}',
+    'server.imageDigests': 'Release digest list', 'server.imageDigestsHelp': 'Path to the images-<version>.json from the release’s CI run. Every image then runs exactly as CI tested it — even if someone pushes the version again later. Re-generating keeps the pins while the version stays the same.',
+    'generate.pinned': 'Every image is pinned to the {v} digests.',
     'err.imageVersion': 'Enter a version like 1.0.0.', 'err.imageRegistry': 'Lowercase, host/path, e.g. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Overwrite existing files', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README and manifest.json are regenerated. The modules’ data (Docker volumes) is untouched.',
     'server.keep': 'Keep passwords and keys (recommended)', 'server.keepHelp': 'Carries every value over from the existing .env. Turning it off signs everyone out and makes stored bank keys unusable.',
@@ -258,7 +262,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, imageVersion: '', imageRegistry: '', out: '' });
+const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -395,7 +399,7 @@ const STEPS = [
   { id: 'modules', render: renderModules, ready: () => (S.form.modules.length > 0 && fieldOk('modules') ? null : t('nav.needModules')) },
   { id: 'platform', render: renderPlatform, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
   { id: 'company', render: renderCompany, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
-  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry') ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
+  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry', 'imageDigests') ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
   { id: 'generate', render: renderGenerate, ready: () => (S.result ? null : t('nav.needGenerate')) },
   { id: 'backup', render: renderBackup, ready: () => null },
   { id: 'launch', render: renderLaunch, ready: () => null },
@@ -803,7 +807,9 @@ function renderServer(root) {
     imageNote,
     h('details', {}, h('summary', { class: 'muted' }, t('customer.advanced')),
       h('div', { style: 'margin-top:14px' }, field({ id: 'imageRegistry', label: t('server.imageRegistry'), help: t('server.imageRegistryHelp', { d: CAT.environment.imageRegistry }), optional: true, errorField: 'imageRegistry',
-        input: textInput('imageRegistry', S.form.imageRegistry, (v) => { S.form.imageRegistry = v.trim(); changed(); }, { placeholder: CAT.environment.imageRegistry }) }))),
+        input: textInput('imageRegistry', S.form.imageRegistry, (v) => { S.form.imageRegistry = v.trim(); changed(); }, { placeholder: CAT.environment.imageRegistry }) }),
+      field({ id: 'imageDigests', label: t('server.imageDigests'), help: t('server.imageDigestsHelp'), optional: true, errorField: 'imageDigests',
+        input: textInput('imageDigests', S.form.imageDigests, (v) => { S.form.imageDigests = v.trim(); changed(); }, { placeholder: `${CAT.environment.defaultsDir || ''}/images-${S.form.imageVersion || '1.0.0'}.json` }) }))),
     h('h2', {}, t('server.folder')),
     h('div', { class: 'field' }, h('label', { for: 'out' }, t('server.folderLabel')), outInput, folderHelp),
     folderState,
@@ -877,6 +883,7 @@ function renderGenerate(root) {
     result.replaceChildren(
       h('div', { class: 'callout ok' }, h('strong', {}, t('generate.done')), t('generate.doneText', { n: r.files.length, d: hostPath(r.dir) }), r.kept > 0 ? ` ${t('generate.kept', { k: r.kept, f: r.fresh })}` : ''),
       h('div', { class: 'callout warn' }, t('generate.secretFile')),
+      r.pinned ? h('div', { class: 'callout info' }, t('generate.pinned', { v: r.pinned })) : '',
       r.owner ? h('h2', {}, t('generate.owner')) : '',
       r.owner ? h('p', { class: 'muted small' }, t('generate.ownerHelp')) : '',
       r.owner ? h('div', { class: 'table-wrap' }, h('table', {},

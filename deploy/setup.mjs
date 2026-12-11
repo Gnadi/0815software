@@ -31,6 +31,7 @@ import { fileURLToPath } from 'node:url';
 import { modules as allModules, services as allServices, servicesOf } from '../modules/registry.mjs';
 import {
   browserMemoryMb,
+  carryDigests,
   carryOver,
   fillSettings,
   parseArgs,
@@ -154,6 +155,7 @@ export function argvOf(form) {
   add('--browsers', form.browsers);
   add('--image-version', form.imageVersion);
   add('--image-registry', form.imageVersion ? form.imageRegistry : '');
+  add('--image-digests', form.imageVersion ? form.imageDigests : '');
   if (form.allServices) argv.push('--all-services');
   return argv;
 }
@@ -161,7 +163,7 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -214,12 +216,14 @@ export function packagesOf(plan) {
 export function fieldErrors(form) {
   const valid = { customer: 'x', domain: 'example.com', modules: [allModules[0].id], out: 'x' };
   const errors = [];
-  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry']) {
+  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests']) {
     const value = form[field];
     if (field !== 'customer' && field !== 'domain' && (value === undefined || value === null || value === '')) continue;
-    if (field === 'imageRegistry' && !form.imageVersion) continue;
+    if ((field === 'imageRegistry' || field === 'imageDigests') && !form.imageVersion) continue;
+    // The digest list is read against the version and registry it must match.
+    const context = field === 'imageRegistry' ? { imageVersion: '1.0.0' } : field === 'imageDigests' ? { imageVersion: form.imageVersion, imageRegistry: form.imageRegistry } : {};
     try {
-      parseArgs(argvOf({ ...valid, ...(field === 'imageRegistry' ? { imageVersion: '1.0.0' } : {}), [field]: value }));
+      parseArgs(argvOf({ ...valid, ...context, [field]: value }));
     } catch (err) {
       errors.push({ field, message: err.message.split('\n\n')[0] });
     }
@@ -241,6 +245,9 @@ export function fieldErrors(form) {
     // Only the mounted folder survives the container; anything else is gone with it.
     const out = resolve(form.out || defaultOut(form.customer));
     if (out !== stacksRoot && !out.startsWith(`${stacksRoot}/`)) errors.push({ field: 'out', message: `the folder must be inside ${stacksRoot}, the folder mounted from your computer` });
+    // …and the only files it can read are in there too.
+    const digests = form.imageDigests ? resolve(form.imageDigests) : null;
+    if (digests && !digests.startsWith(`${stacksRoot}/`)) errors.push({ field: 'imageDigests', message: `put the digest list into the mounted folder (${stacksRoot}) first` });
   }
   return errors;
 }
@@ -329,6 +336,11 @@ export function generate(form, { overwrite = false, keepSecrets = true, settings
     plan = carried.plan;
     kept = carried.kept;
   }
+  // A pinned stack stays pinned while its release does (provision.mjs carryDigests).
+  const manifestPath = join(out, 'manifest.json');
+  if (overwrite && existsSync(manifestPath)) {
+    plan = carryDigests(plan, readFileSync(manifestPath, 'utf8')).plan;
+  }
   plan = fillSettings(plan, settings);
   const written = writeStack(plan, out, { force: overwrite });
   return {
@@ -341,6 +353,7 @@ export function generate(form, { overwrite = false, keepSecrets = true, settings
       .filter(({ mod }) => mod.env.secrets.includes('ADMIN_PASSWORD'))
       .map(({ mod, url, prefix }) => ({ id: mod.id, n: mod.n, title: mod.title, url, user: 'admin', password: plan.secrets[`${prefix}ADMIN_PASSWORD`] })),
     // The first owner PS-01 creates on its first start: the sign-in for every SSO module.
+    pinned: plan.images?.digests ? plan.images.version : null,
     owner: plan.settings.OWNER_EMAIL ? { email: plan.settings.OWNER_EMAIL, password: plan.secrets.PS01_OWNER_PASSWORD } : null,
     sso: plan.modules.filter(({ mod }) => mod.constraints.supportsSso).map(({ mod }) => mod.n),
     org: plan.org,
