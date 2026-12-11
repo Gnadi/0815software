@@ -225,10 +225,33 @@ function ownerOf(dir) {
   return { email: env.OWNER_EMAIL, password: env.PS01_OWNER_PASSWORD };
 }
 
+/**
+ * `up --wait` says the container is healthy, which its own healthcheck
+ * decides from inside. The published port can lag that by a moment, above
+ * all right after a recreate (the first release run failed exactly there,
+ * with "fetch failed"), so the host side is waited for too — briefly.
+ */
+async function waitForHealth(base, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      const res = await fetch(`${base}/api/health`);
+      if (res.ok) return;
+      if (Date.now() > deadline) throw new StackTestError(`${DATA_MODULE} /api/health answered ${res.status}`);
+    } catch (err) {
+      if (err instanceof StackTestError) throw err;
+      if (Date.now() > deadline) throw new StackTestError(`${DATA_MODULE} is not reachable at ${base}: ${causeOf(err)}`);
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+
+/** fetch() says only "fetch failed"; the reason (ECONNREFUSED, ECONNRESET …) is in its cause. */
+const causeOf = (err) => [err?.message, err?.cause?.code, err?.cause?.message].filter(Boolean).join(' — ');
+
 async function api(port, owner) {
   const base = `http://127.0.0.1:${port}`;
-  const health = await fetch(`${base}/api/health`);
-  if (!health.ok) throw new StackTestError(`${DATA_MODULE} /api/health answered ${health.status}`);
+  await waitForHealth(base);
   const login = await fetch(`${base}/api/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -335,7 +358,7 @@ async function main(argv) {
     ok = true;
     console.log(`\n✓ stack test passed on ${opts.version}${opts.from ? ` (updated from ${opts.from})` : ''}`);
   } catch (err) {
-    console.error(`\n✗ ${err.message}`);
+    console.error(`\n✗ ${err instanceof StackTestError ? err.message : causeOf(err)}`);
     diagnose(dir);
     process.exitCode = 1;
   } finally {
