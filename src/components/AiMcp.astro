@@ -135,6 +135,7 @@ const guards = [
         <figcaption class="ai-video__cap">
           <span class="ai-video__tag" data-i18n="ai.video.tag">WATCH · 1:38</span>
           <span data-i18n="ai.video.cap">A real run, not a mock-up: MOD-18 asks Invoicing, CRM and Inventory over their MCP servers and writes a weekly report, on Qwen 2.5 7B running locally with Ollama. Only the wait for the model is sped up. The video is in German.</span>
+          <a class="ai-video__more" href="/videos" data-i18n="ai.video.more">Every other module has a video too →</a>
         </figcaption>
       </figure>
 
@@ -358,6 +359,8 @@ const guards = [
   color: var(--fg-dim);
   max-width: 900px;
 }
+.ai-video__more { color: var(--fg-dim); white-space: nowrap; }
+.ai-video__more:hover { color: var(--fg); }
 .ai-video__tag {
   flex: none;
   font-family: 'JetBrains Mono', monospace;
