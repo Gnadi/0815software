@@ -3,7 +3,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { seed } from './seed.js';
+import { initialData } from './seed.js';
 import { buildSecurityNotifier } from './security-notify.js';
 import { startLeaverPump, workflowLeaverEmitter } from './leavers.js';
 
@@ -14,10 +14,14 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-// First start on an empty database: load the demo tenants so the service
-// is usable immediately. A database with existing organizations is never
-// touched.
-await seed(db);
+// The customer's organization and first owner from OWNER_*, created once;
+// the demo tenants only where asked for (always in development). Production
+// refuses an empty database with neither: see initialData.
+await initialData(db, {
+  firstOwner: config.firstOwner,
+  demoData: config.demoData,
+  production: process.env.NODE_ENV === 'production',
+});
 
 const app = createApp({
   db,

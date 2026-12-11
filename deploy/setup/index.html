@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>0815software · Einrichtung</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark">0815</span>
+        <span class="brand-text" data-t="brand">Einrichtung</span>
+      </div>
+      <ol class="steps" id="steps"></ol>
+      <div class="sidebar-foot">
+        <label class="lang">
+          <span data-t="language">Sprache</span>
+          <select id="lang">
+            <option value="de">Deutsch</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="content" id="content" tabindex="-1"></div>
+      <footer class="nav" id="nav"></footer>
+    </main>
+    <aside class="summary" id="summary" aria-live="polite"></aside>
+  </div>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -98,7 +98,9 @@ graph TD
   (Express 5 + SQLite + tests), each self-contained on its own port. All
   seventeen modules are wired in, opt-in and best-effort: a module with no
   service URLs configured still runs standalone.
-- [`deploy/`](./deploy/README.md) — `provision.mjs` turns a customer's module
+- [`deploy/`](./deploy/README.md) — `node deploy/setup.mjs` opens the setup
+  assistant: a wizard in the browser that configures, generates, backs up,
+  checks and starts a customer stack by clicking. Underneath, `provision.mjs` turns a customer's module
   selection into a ready-to-run stack (compose file, generated secrets, Caddy
   TLS, manifest), and `smoke-stack.mjs` boots that exact stack locally to prove
   it works. See [`docs/PROVISIONING.md`](./docs/PROVISIONING.md).

@@ -4,8 +4,12 @@ One platform stack for **one customer** — see
 [`docs/DEPLOYMENT-MODEL.md`](../docs/DEPLOYMENT-MODEL.md) for the tenancy
 stance.
 
-There are two ways in:
+There are three ways in:
 
+- **[`setup.mjs`](#the-setup-assistant) — the setup assistant.** `node
+  deploy/setup.mjs` opens a wizard in the browser that walks through the whole
+  setup by clicking: modules, domain, company details, DNS, generating the
+  stack, backups, the trial run and `docker compose up`. Start here.
 - **[`provision.mjs`](#provisioning-a-customer-stack) — generate a stack from
   a module selection.** This is the normal path: pick the modules the customer
   licensed and get a compose file, fresh secrets, TLS routing, a README and a
@@ -16,6 +20,89 @@ There are two ways in:
 
 Read [`docs/PROVISIONING.md`](../docs/PROVISIONING.md) for the release flow
 end to end.
+
+## The setup assistant
+
+```sh
+node deploy/setup.mjs          # or: cd deploy && npm run setup
+```
+
+Starts a small local web server on `127.0.0.1:8815` and opens it in the
+browser — Windows, macOS and Linux alike; Node 22 is all it needs, no
+`npm ci`. The wizard asks, in German or English and with every choice
+explained:
+
+1. **Customer & domain** — the short name is suggested from the company name.
+2. **Modules** — the catalogue with each module's description.
+3. **Platform** — which Platform Services the selection pulls in and why,
+   the ticker, module bridges, MOD-08's source database, PS-13's browsers.
+4. **Company details** — the seller name, address, VAT id …, written straight
+   into `.env`: no `FILL-ME-IN` left to edit by hand.
+5. **Server & DNS** — the A records to create, a memory guideline
+   ([`SERVER-SIZING.md`](../docs/SERVER-SIZING.md)) and the output folder.
+6. **Generate** — writes the stack and shows the admin credentials.
+7. **Backups** — NAS folder, SFTP or S3 targets into `backup.env`, the
+   passphrase to put in the safe, a test of every target, the cron line.
+8. **Check & start** — `npm ci` for the packages the trial run boots,
+   `smoke-stack.mjs`, then `docker compose up -d --build`, each with its
+   output streaming into the page.
+
+Opening an existing stack from the start page re-provisions it (a module
+added, say) and **keeps every secret** of its `.env` — the same as
+`provision.mjs --force --keep-secrets`, so `EBICS_KEY_SECRET` survives.
+
+The assistant decides nothing itself: it fills in `provision.mjs`'s options
+and calls `parseArgs`, `planStack` and `writeStack`, so the wizard and the
+command line cannot drift. It listens on the loopback interface only, refuses
+a foreign `Host` header, and every API call needs the random token in the
+link it prints. On a server without a desktop, forward the port —
+`ssh -L 8815:127.0.0.1:8815 <server>` — and open the link on your machine.
+`--port <n>` and `--no-open` change the defaults.
+
+### Without Node: the assistant as an image
+
+A Windows or macOS machine with Docker Desktop, or a bare Linux host, needs
+neither Node nor a checkout. A release (`v*` tag, [`images.yml`](../.github/workflows/images.yml))
+also builds `ghcr.io/gnadi/0815software-setup:<version>`
+([`setup.Dockerfile`](./setup.Dockerfile)). The images are private, so sign in
+first with a GitHub token that may read packages:
+
+```sh
+docker login ghcr.io
+
+# Linux / macOS — --user so the files it writes belong to you, not root
+docker run --rm -it -p 127.0.0.1:8815:8815 -v "$PWD/stacks:/stacks" \
+  --user "$(id -u):$(id -g)" -e SETUP_HOST_DIR="$PWD/stacks" \
+  ghcr.io/gnadi/0815software-setup:1.2.0
+```
+
+```powershell
+# Windows PowerShell
+docker run --rm -it -p 127.0.0.1:8815:8815 -v "${PWD}\stacks:/stacks" `
+  -e SETUP_HOST_DIR="${PWD}\stacks" ghcr.io/gnadi/0815software-setup:1.2.0
+```
+
+Open the link it prints. In the container the assistant differs in what it
+cannot reach, by design:
+
+- **No Docker socket.** Whoever holds the socket controls the host, so the
+  assistant starts nothing: the last step shows the `docker login`,
+  `docker compose pull` and `up -d` to run in the stack's folder (with the
+  host path from `SETUP_HOST_DIR`, backslashes on Windows), then checks each
+  module's public `/api/health` and says which answer.
+- **Only the mounted folder.** Stacks go below `/stacks`; a folder outside it
+  is refused, because it would vanish with the container.
+- **Release images only.** A stack it writes pulls the images of the
+  assistant's own version (there are no sources to build from), so the
+  version field is preset and required.
+- **No trial run, no backup test.** The trial run needs the module packages,
+  and testing a target needs the backup job. The backup page writes
+  `backup.env`; on the server the stack's own `backup.sh` runs the backups —
+  this same image as a short job started by cron, with the Docker socket the
+  assistant never gets ([`BACKUP-RESTORE.md`](../docs/BACKUP-RESTORE.md#scheduling)).
+
+The `Host` check accepts any loopback port (the published one may differ from
+8815) and still refuses a LAN address or a domain.
 
 ## Provisioning a customer stack
 
@@ -45,9 +132,76 @@ database, i.e. MOD-08, at another selected module's volume instead of its own
 data; when that module declares `publishesReportViews` the consumer is
 restricted to those views automatically via `SOURCE_VIEWS_ONLY=true`), `--org`
 (PS-01 organization slug, defaults to the customer), `--acme-email`, `--force`
-(overwrite a non-empty `--out`), `--help`.
+(overwrite a non-empty `--out`), `--keep-secrets` (with `--force`: carry every
+secret and filled-in value of the existing `.env` over, so a re-run rotates
+nothing), `--help`.
 
 Run `node deploy/provision.mjs --help` for the full list and the module ids.
+
+### Release images instead of a build on the host
+
+```sh
+node deploy/provision.mjs … --image-version 1.2.0
+```
+
+writes `image: ghcr.io/gnadi/0815software-<package>:1.2.0` for every service
+and module instead of `build:`, so the customer's host needs Docker and nothing
+else — no checkout of this repository, no Node. The images come from
+[`.github/workflows/images.yml`](../.github/workflows/images.yml): a tag
+`v1.2.0` builds one image per Platform Service and Business Module and pushes
+it to GHCR, plus `images-1.2.0.json` with every digest as a build artifact.
+Run it by hand with *push* off to build without publishing. The names come
+from [`images.mjs`](./images.mjs), which both the workflow and the generator
+read. `--image-registry` points at another registry.
+
+The images start **private** (GHCR's default for a new package). A host then
+signs in once with `docker login ghcr.io` and a GitHub token allowed
+`read:packages`; the generated README says so. Upgrading means taking a backup,
+re-provisioning with the new version (`--force --keep-secrets`) and
+`docker compose pull && docker compose up -d`. Migrations only go forward, so
+going back is the older version **plus** the backup taken before the upgrade.
+
+**Pinning by digest.** A tag can be pushed again; a digest names exactly the
+bytes CI tested. The release run leaves `images-<version>.json` among its
+artifacts (Actions → the run → *Artifacts*; GitHub keeps them 90 days, so
+store the file with the release notes). Pass it once:
+
+```sh
+node deploy/provision.mjs … --image-version 1.2.0 --image-digests images-1.2.0.json
+```
+
+Every `image:` then reads `…:1.2.0@sha256:…`, and the manifest records the
+digests. The list must be for that version and registry and cover every image
+of the stack, or the generator refuses: a half-pinned stack would look pinned
+and still follow a tag. A re-provision (`--force`) keeps the pins while the
+version stays; an upgrade needs the new release's list, or it runs on tags.
+In the setup assistant it is *Server & DNS → Erweitert → Digest-Liste*; in its
+container the file has to be in the mounted folder.
+
+### The stack test: a release as a customer runs it
+
+[`stack-test.mjs`](./stack-test.mjs) provisions a small stack (MOD-03 with
+PS-01, PS-03 and PS-07) on release images and drives it with Docker:
+
+```sh
+node deploy/stack-test.mjs --image-version 1.2.0 --build                        # build here, then test
+node deploy/stack-test.mjs --image-version 1.2.0 --from-version 1.1.0 --build   # plus the update path
+```
+
+1. every container passes its healthcheck (`docker compose up --wait`);
+2. a product is written through MOD-03's API, signed in through PS-01;
+3. with `--from-version`: it starts on the older release, backs up,
+   re-provisions with `--keep-secrets`, pulls the new images, and the product
+   is still there — the upgrade the stack README prescribes;
+4. `backup.mjs run`, a second product, `docker compose down -v` (every volume
+   gone), `backup.mjs restore --apply --yes`: the first product is back and the
+   second is not, so the data came out of the archive.
+
+The release workflow runs it **before** any image is pushed (the `build` job
+needs `stack-test`), and on a tag it also updates from the previous `v*` tag
+when that release has images on GHCR. A test stack keeps Caddy off (no
+certificates for a domain nobody owns) and publishes MOD-03 on `127.0.0.1`
+only, through a `docker-compose.override.yml` beside the generated file.
 
 ## Smoke-testing a stack before it goes live
 
@@ -188,7 +342,12 @@ node deploy/backup.mjs verify  <stack>   # fetch + decrypt the newest everywhere
 node deploy/backup.mjs restore <stack> [--archive NAME] [--apply --yes]
 ```
 
-Host requirements: Docker, Node 22, `tar`, and the `sftp` client for sftp://
+A stack on release images has the same commands as `./backup.sh check|list|
+verify|restore …` in its folder, which runs them from the release's `setup`
+image: that host needs Docker and nothing else
+([Scheduling](../docs/BACKUP-RESTORE.md#scheduling)).
+
+Host requirements otherwise: Docker, Node 22, `tar`, and the `sftp` client for sftp://
 targets. Nothing is installed from npm — S3 signing and the encryption are
 Node built-ins, tested against AWS's published signature examples.
 

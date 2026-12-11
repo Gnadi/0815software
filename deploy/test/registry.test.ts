@@ -337,6 +337,9 @@ describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not
       // PS-03's Web Push key (RFC 8292). Rotating it orphans every device
       // subscription in the stack: browsers subscribed to the old public key.
       'VAPID_PRIVATE_KEY',
+      // PS-01's first owner. Read once, on the first start, to create the
+      // customer's organization; production loads no demo accounts instead.
+      'OWNER_PASSWORD',
     ]);
     const fromCode = [...read].filter((name) => secretish.has(name)).sort();
     expect([...svc.secrets].sort()).toEqual(fromCode);

@@ -20,7 +20,7 @@
  * rendered artifacts offline, with no Docker.
  */
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -35,6 +35,7 @@ import {
   subdomainFor,
 } from '../modules/registry.mjs';
 import { toYaml } from './lib/yaml.mjs';
+import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -75,7 +76,7 @@ export const STACK_CALLERS = [
 ];
 
 /** What to tell the operator about a value they have to fill in themselves. */
-const PLACEHOLDER_HINTS = {
+export const PLACEHOLDER_HINTS = {
   ACME_EMAIL: 'address the ACME CA (Let\u2019s Encrypt) mails about certificate problems',
   SELLER_ADDRESS: 'pipe-separated address lines, e.g. Beispielgasse 8/15|1010 Wien|Austria',
   SELLER_VAT_ID: 'VAT identification number, e.g. ATU12345678',
@@ -85,7 +86,7 @@ const PLACEHOLDER_HINTS = {
   SELLER_BIC: 'BIC printed on invoices',
 };
 
-class ProvisionError extends Error {}
+export class ProvisionError extends Error {}
 
 /** Fail with a message aimed at the operator, not a stack trace. */
 function fail(message) {
@@ -107,6 +108,8 @@ Required:
 
 Optional:
   --org <slug>          PS-01 organization slug (default: the customer slug).
+  --owner-email <email> Sign-in of the organization's first owner, created by
+                        PS-01 on its first start (default: admin@<domain>).
   --acme-email <email>  Email Caddy registers with the ACME CA for TLS.
   --source-db <id>      Point a module that accepts a source database at another
                         selected module's volume (mounted read-only). Optional:
@@ -118,16 +121,30 @@ Optional:
                         BROWSER_MAX_SESSIONS and sizes PS-13's memory ceiling
                         to match: 0.5 GB plus 0.4 GB per browser, at least 2 GB
                         (docs/SERVER-SIZING.md).
+  --image-version <v>   Run the release images CI built for v<v> (e.g. 1.2.0)
+                        instead of building on this machine: the host then
+                        needs Docker and nothing else. Without it, compose
+                        builds every image from this checkout.
+  --image-registry <p>  Where those images live (default
+                        ${DEFAULT_IMAGE_REGISTRY}).
+  --image-digests <f>   Pin every image to its digest from the release's
+                        images-<v>.json (a CI artifact): compose then runs
+                        exactly the bytes CI tested, even if the tag is pushed
+                        again. Kept on --force while the version stays.
   --all-services        Include every Platform Service, not just the ones the
                         selection references.
   --force               Overwrite a non-empty --out.
+  --keep-secrets        With --force: carry every secret and every filled-in
+                        value of the .env already in --out into the new one,
+                        so re-provisioning a running stack (a module added)
+                        rotates nothing — above all not PS-12's EBICS_KEY_SECRET.
   --help                Show this message.
 
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--help']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests']);
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
 const DEFAULT_BROWSERS = 2;
@@ -186,6 +203,30 @@ export function parseArgs(argv) {
     fail(`--browsers "${raw['--browsers']}" must be a whole number from 1 to 20`);
   }
 
+  const ownerEmail = raw['--owner-email']?.trim().toLowerCase();
+  if (ownerEmail !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) fail(`--owner-email "${ownerEmail}" is not an email address`);
+
+  const imageVersion = raw['--image-version']?.replace(/^v/, '');
+  if (imageVersion !== undefined && !IMAGE_VERSION.test(imageVersion)) {
+    fail(`--image-version "${raw['--image-version']}" is not a release version like 1.2.0`);
+  }
+  const imageRegistry = raw['--image-registry'];
+  if (imageRegistry !== undefined) {
+    if (imageVersion === undefined) fail('--image-registry needs --image-version: without a version nothing is pulled');
+    if (!IMAGE_REGISTRY.test(imageRegistry)) fail(`--image-registry "${imageRegistry}" must be a lowercase host/path like ${DEFAULT_IMAGE_REGISTRY}`);
+  }
+  let imageDigests;
+  if (raw['--image-digests'] !== undefined) {
+    if (imageVersion === undefined) fail('--image-digests needs --image-version: the digests belong to one release');
+    const file = raw['--image-digests'];
+    if (!existsSync(file)) fail(`--image-digests: ${file} does not exist`);
+    try {
+      imageDigests = releaseDigests(readFileSync(file, 'utf8'), { version: imageVersion, registry: imageRegistry ?? DEFAULT_IMAGE_REGISTRY });
+    } catch (err) {
+      fail(`--image-digests: ${err.message}`);
+    }
+  }
+
   return {
     help: false,
     customer,
@@ -194,10 +235,15 @@ export function parseArgs(argv) {
     moduleIds,
     out: raw['--out'],
     acmeEmail: raw['--acme-email'],
+    ownerEmail,
     sourceDb: raw['--source-db'],
     browsers,
     allServices: raw['--all-services'] === true,
     force: raw['--force'] === true,
+    keepSecrets: raw['--keep-secrets'] === true,
+    imageVersion,
+    imageRegistry,
+    imageDigests,
   };
 }
 
@@ -296,6 +342,47 @@ export function generateSecrets(stack, secret = newSecret) {
 // ── Planning ─────────────────────────────────────────────────────────────────
 
 /**
+ * The release a stack pulls. With digests, only those of the images it runs
+ * are kept — and every one of them must be there: a stack half pinned would
+ * look pinned in the manifest and still follow a tag for the rest.
+ */
+function imagesOf(version, registry, digests, stack) {
+  if (!digests) return { version, registry };
+  const ids = [...stack.services, ...stack.modules].map((x) => x.id);
+  const missing = ids.filter((id) => !digests[id]);
+  if (missing.length > 0) fail(`--image-digests: the digest list of ${version} has no image for ${missing.join(', ')}`);
+  // The setup image runs the backups (backup.sh): pinned too when the list has it.
+  if (digests[SETUP_IMAGE]) ids.push(SETUP_IMAGE);
+  return { version, registry, digests: Object.fromEntries(ids.map((id) => [id, digests[id]])) };
+}
+
+/**
+ * A re-provision of a pinned stack keeps its pins while the release stays the
+ * same — dropping them silently would let the next `docker compose pull`
+ * follow a re-pushed tag. A module added since needs the list again, and a
+ * new version needs its own list or runs on tags: both said out loud.
+ * Returns the plan and whether pins were carried.
+ */
+export function carryDigests(plan, existingManifestText) {
+  if (!plan.images || plan.images.digests) return { plan, carried: false };
+  let old;
+  try {
+    old = JSON.parse(existingManifestText)?.images;
+  } catch {
+    return { plan, carried: false };
+  }
+  if (!old?.digests || old.version !== plan.images.version || old.registry !== plan.images.registry) return { plan, carried: false };
+  const ids = [...plan.services.map((s) => s.service.id), ...plan.modules.map((m) => m.mod.id)];
+  const missing = ids.filter((id) => !old.digests[id]);
+  if (missing.length > 0) {
+    fail(`this stack is pinned to the ${old.version} digests, which have no image for ${missing.join(', ')} — pass --image-digests images-${old.version}.json again`);
+  }
+  if (old.digests[SETUP_IMAGE]) ids.push(SETUP_IMAGE);
+  const digests = Object.fromEntries(ids.map((id) => [id, old.digests[id]]));
+  return { plan: { ...plan, images: { ...plan.images, digests } }, carried: true };
+}
+
+/**
  * Turn options into everything the renderers need. Pure: no filesystem, no
  * randomness beyond the injected secret generator.
  */
@@ -335,6 +422,10 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   addSetting('PLATFORM_DOMAIN', options.domain);
   addSetting('IDENTITY_ORG', options.org);
   addSetting('ACME_EMAIL', options.acmeEmail ?? PLACEHOLDER);
+  // PS-01 creates the organization and this first owner on its first start
+  // (with PS01_OWNER_PASSWORD) — production loads no demo accounts. Only a
+  // sign-in name: nothing is sent to it, so a default under the domain works.
+  if (serviceById.has('ps-01-identity')) addSetting('OWNER_EMAIL', options.ownerEmail ?? `admin@${options.domain}`);
 
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
@@ -444,6 +535,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
         .join(' ');
     }
     if (service.id === 'ps-01-identity') {
+      env.OWNER_ORG = '${IDENTITY_ORG}';
+      env.OWNER_EMAIL = '${OWNER_EMAIL}';
       env.SELF_BASE_URL = `https://${options.domain}${service.routePrefix}`;
       // Security events to the person (new device, factor off, …) go through PS-03.
       if (serviceById.has('ps-03-notification-hub')) env.NOTIFICATION_URL = internalUrlOf(serviceById.get('ps-03-notification-hub'));
@@ -524,6 +617,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     domain: options.domain,
     generatedAt: now().toISOString(),
     allServices: options.allServices,
+    // Pull the release CI built, or build from this checkout (null).
+    images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
     needsTicker: stack.needsTicker,
     tickTargets: stack.services.filter((s) => s.tickDriven),
     modules: plannedModules,
@@ -532,6 +627,90 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     settings,
     placeholders,
   };
+}
+
+// ── Filling in and carrying over ─────────────────────────────────────────────
+
+/**
+ * One customer-supplied value as Compose's .env reader will take it back.
+ * Unquoted, Compose interpolates `$` and cuts at ` #`, so a seller name like
+ * "Kunst & Co #2" would reach the invoice as "Kunst & Co". Such a value is
+ * single-quoted (taken literally); one that cannot be quoted either — a line
+ * break, or a quote of both kinds — is refused instead of written wrong.
+ */
+export function formatEnvValue(name, value) {
+  const text = String(value);
+  if (/[\r\n\0]/.test(text)) fail(`${name} must be a single line`);
+  const plain = !/[$\\]| #|^['"\s]|\s$/.test(text);
+  if (plain) return text;
+  if (text.includes("'")) fail(`${name} may not combine a ' with $, a backslash, " #" or surrounding spaces`);
+  return `'${text}'`;
+}
+
+/**
+ * KEY=value lines of a generated .env, quotes as formatEnvValue writes them.
+ * Lenient on purpose: an operator may have added comments or blank lines.
+ */
+export function parseDotEnv(text) {
+  /** @type {Record<string, string>} */
+  const out = {};
+  for (const line of text.split(/\r?\n/)) {
+    const match = /^([A-Z][A-Z0-9_]*)=(.*)$/.exec(line.trim());
+    if (!match) continue;
+    let value = match[2];
+    if (/^'.*'$/.test(value) || /^".*"$/.test(value)) value = value.slice(1, -1);
+    out[match[1]] = value;
+  }
+  return out;
+}
+
+/**
+ * Fill customer settings the plan left as FILL-ME-IN — the seller identity,
+ * the ACME contact — so the generated .env needs no editor afterwards.
+ * Only names the plan actually asks for are taken; an empty value leaves the
+ * placeholder (and the smoke test's complaint about it) in place.
+ */
+export function fillSettings(plan, values = {}) {
+  const settings = { ...plan.settings };
+  for (const [name, raw] of Object.entries(values)) {
+    if (!(name in settings)) continue;
+    const value = String(raw ?? '').trim();
+    if (value === '' || value === PLACEHOLDER) continue;
+    formatEnvValue(name, value);
+    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
+    settings[name] = value;
+  }
+  const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
+  return { ...plan, settings, placeholders };
+}
+
+/**
+ * Keep what a stack is already running with. Every secret the new plan shares
+ * with the old .env keeps its old value — a rotated SESSION_SECRET logs
+ * everyone out, a rotated EBICS_KEY_SECRET makes every stored bank key
+ * undecryptable (docs/PROVISIONING.md, section 5). A setting still blank in
+ * the new plan takes the value the operator filled in last time. Secrets the
+ * old stack did not have (a module was added) stay freshly generated.
+ */
+export function carryOver(plan, existingEnvText) {
+  const old = parseDotEnv(existingEnvText);
+  const secrets = { ...plan.secrets };
+  const kept = [];
+  for (const name of Object.keys(secrets)) {
+    if (old[name] && old[name] !== PLACEHOLDER) {
+      secrets[name] = old[name];
+      kept.push(name);
+    }
+  }
+  const settings = { ...plan.settings };
+  for (const name of Object.keys(settings)) {
+    if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
+    // PS-01 read it once, on the first start; a different value now would
+    // name an owner who does not exist. The .env keeps saying who it is.
+    if (name === 'OWNER_EMAIL' && old[name]) settings[name] = old[name];
+  }
+  const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
+  return { plan: { ...plan, secrets, settings, placeholders }, kept };
 }
 
 // ── Renderers ────────────────────────────────────────────────────────────────
@@ -545,8 +724,10 @@ export function buildContextFor(outDir) {
   const abs = resolve(outDir);
   const rel = relative(abs, REPO_ROOT);
   const inside = !relative(REPO_ROOT, abs).startsWith('..');
-  if (!inside) return REPO_ROOT.replace(/\/$/, '');
-  return rel === '' ? '.' : rel;
+  // Forward slashes on every OS: Compose reads them everywhere, and a stack
+  // generated on Windows must still build when its folder moves to Linux.
+  if (!inside) return REPO_ROOT.replace(/[\\/]$/, '').split('\\').join('/');
+  return rel === '' ? '.' : rel.split('\\').join('/');
 }
 
 const HEALTHCHECK = (port, path) => ({
@@ -557,12 +738,21 @@ const HEALTHCHECK = (port, path) => ({
   start_period: '20s',
 });
 
+/**
+ * A released image when the plan names a version — nothing of this checkout
+ * is needed on the host then — or a build from the checkout otherwise.
+ */
+function imageOrBuild(plan, id, buildContext, dockerfile, args) {
+  if (plan.images) return { image: imageRef(id, plan.images) };
+  return { build: { context: buildContext, dockerfile, args } };
+}
+
 export function renderCompose(plan, buildContext) {
   const services = {};
 
   for (const { service, name, env, volume } of plan.services) {
     services[name] = {
-      build: { context: buildContext, dockerfile: 'deploy/Dockerfile', args: { SERVICE: service.id } },
+      ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
       environment: env,
       volumes: [`${volume}:/data`],
@@ -599,7 +789,7 @@ export function renderCompose(plan, buildContext) {
         ])
       : dependsOn;
     services[subdomain] = {
-      build: { context: buildContext, dockerfile: 'deploy/module.Dockerfile', args: { MODULE: mod.id } },
+      ...imageOrBuild(plan, mod.id, buildContext, 'deploy/module.Dockerfile', { MODULE: mod.id }),
       restart: 'unless-stopped',
       environment: env,
       volumes,
@@ -1025,7 +1215,7 @@ export function renderEnv(plan) {
   for (const [name, value] of Object.entries(plan.settings)) {
     const hint = value === PLACEHOLDER ? PLACEHOLDER_HINTS[name] : undefined;
     if (hint) lines.push(`# ${hint}`);
-    lines.push(`${name}=${value}`);
+    lines.push(`${name}=${formatEnvValue(name, value)}`);
   }
 
   const machine = Object.keys(plan.secrets).filter((name) => name.endsWith('_PLATFORM_SERVICE_TOKEN') || name.startsWith('STACK_'));
@@ -1110,6 +1300,7 @@ export function renderManifest(plan) {
       domain: plan.domain,
       identityOrg: plan.org,
       allServices: plan.allServices,
+      images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
         id: mod.id,
@@ -1235,10 +1426,23 @@ after every upgrade.
 
 ## Bring-up
 
+${
+  plan.images
+    ? `The images are the ${plan.images.version} release from \`${plan.images.registry}\`${plan.images.digests ? ', each pinned to its digest (the tag alone could be pushed again)' : ''}; this
+host needs Docker and nothing else. While the images are private, sign in once
+with a GitHub token that has \`read:packages\`:
+
 \`\`\`sh
+docker login ${plan.images.registry.split('/')[0]}
+docker compose pull
+docker compose up -d
+docker compose ps            # every container should become healthy
+\`\`\``
+    : `\`\`\`sh
 docker compose up -d --build
 docker compose ps            # every container should become healthy
-\`\`\`
+\`\`\``
+}
 
 ## Credentials
 
@@ -1254,7 +1458,7 @@ ${
         .map(({ mod }) => mod.n)
         .join(
           ', ',
-        )} delegate login to PS-01 when it is reachable: create users in the \`${plan.org}\` organization and grant them \`platform:admin\`. The local passwords above stay valid as the break-glass path when PS-01 is down.`
+        )} delegate login to PS-01 when it is reachable. On its first start PS-01 creates the \`${plan.org}\` organization with one owner — sign in as \`${plan.settings.OWNER_EMAIL}\` with \`PS01_OWNER_PASSWORD\` from \`.env\`, change that password, and add everyone else from there. PS-01 reads both only once: editing them later changes nothing. It loads no demo accounts in production. The local passwords above stay valid as the break-glass path when PS-01 is down.`
     : ''
 }${
     localModules.length > 0
@@ -1317,7 +1521,27 @@ their own.
 Where backups go is set in \`backup.env\` beside this file. It came with a
 generated passphrase and **no target**, so set one before the first night:
 
-\`\`\`sh
+${
+  plan.images
+    ? `\`\`\`sh
+./backup.sh setup     # asks: NAS folder, SFTP or S3? writes backup.env
+./backup.sh check     # every target writable? add --test-alert to send a test alert
+\`\`\`
+
+Then schedule the nightly run and a weekly restore drill in root's crontab
+(\`sudo crontab -e\`), with this folder's path on the host:
+
+\`\`\`
+0 2 * * *  <this directory>/backup.sh run    >> <this directory>/backup.log 2>&1
+0 5 * * 0  <this directory>/backup.sh verify >> <this directory>/backup.log 2>&1
+\`\`\`
+
+\`backup.sh\` needs nothing but Docker: it runs the backup tool from the
+\`setup\` image of this release, with the Docker socket (to snapshot each
+container through \`docker compose exec\`) and this folder mounted at the same
+path. A NAS folder target must be mounted on the host before the run — the
+job refuses a folder that is not there rather than writing to the system disk.`
+    : `\`\`\`sh
 node <repo>/deploy/backup.mjs setup "$(pwd)"    # asks: NAS folder, SFTP or S3? writes backup.env
 node <repo>/deploy/backup.mjs check "$(pwd)"    # every target writable? --test-alert sends a test alert
 \`\`\`
@@ -1327,7 +1551,8 @@ Then schedule the nightly run and a weekly restore drill from the host's cron:
 \`\`\`
 0 2 * * *  <repo>/deploy/backup.sh <this directory> >> <this directory>/backup.log 2>&1
 0 5 * * 0  node <repo>/deploy/backup.mjs verify <this directory> >> <this directory>/backup.log 2>&1
-\`\`\`
+\`\`\``
+}
 
 Each run snapshots every container that can back itself up (online-consistent,
 never a file copy of a live database), packs the snapshots together with this
@@ -1346,13 +1571,21 @@ manager, a sealed envelope. It is the one thing a restore cannot do without.
 overwrites it.
 
 **Restore** (same host after a bad update, or a new host after losing this
-one — put \`backup.env\` back first):
+one — put \`backup.env\` back first${plan.images ? ', and `backup.sh`: every archive holds a copy, and any stack of this release generates the same one' : ''}):
 
-\`\`\`sh
+${
+  plan.images
+    ? `\`\`\`sh
+./backup.sh list
+./backup.sh restore                  # unpack the newest beside the stack
+./backup.sh restore --apply --yes    # …and write it into the volumes
+\`\`\``
+    : `\`\`\`sh
 node <repo>/deploy/backup.mjs list    "$(pwd)"
 node <repo>/deploy/backup.mjs restore "$(pwd)"                  # unpack the newest beside the stack
 node <repo>/deploy/backup.mjs restore "$(pwd)" --apply --yes    # …and write it into the volumes
-\`\`\`
+\`\`\``
+}
 
 Full runbook: \`docs/BACKUP-RESTORE.md\` in the repository.
 ${
@@ -1375,18 +1608,29 @@ data loss into a startup failure; the backup is what actually saves you.
 }
 ## Upgrades
 
+${
+  plan.images
+    ? `Back up first: migrations apply on boot and only go forward, so going back
+to the previous images means restoring the backup taken before the upgrade
+(\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
+with the new \`--image-version\` (and \`--force --keep-secrets\`${plan.images.digests ? ', and \`--image-digests images-<new version>.json\` from that release — the pins of this one do not carry over to another version' : ''}), and:
+
 \`\`\`sh
+docker compose pull && docker compose up -d
+\`\`\``
+    : `\`\`\`sh
 cd <repo> && git pull
 cd ${'`'}dirname this file${'`'} && docker compose up -d --build
 \`\`\`
 
 Migrations are append-only and idempotent and apply on boot, so rolling this
-customer forward is pull + rebuild + restart. If the module selection changed,
-re-run \`deploy/provision.mjs\` with \`--force\` — it regenerates
-\`docker-compose.yml\` and \`Caddyfile\` — then reconcile \`.env\` by hand so the
-secrets you are already running with survive.${
+customer forward is pull + rebuild + restart.`
+} If the module selection changed,
+re-run \`deploy/provision.mjs\` with \`--force --keep-secrets\` — it regenerates
+\`docker-compose.yml\` and \`Caddyfile\` and keeps every secret of the
+existing \`.env\`.${
   plan.services.some(({ service }) => service.secrets.includes('EBICS_KEY_SECRET'))
-    ? ` **\`--force\` generates a fresh
+    ? ` **\`--force\` without \`--keep-secrets\` generates a fresh
 value for every secret, \`PS12_EBICS_KEY_SECRET\` included — copy the running
 one back in before bringing the stack up, or this customer's bank connections
 are gone.**`
@@ -1405,8 +1649,67 @@ All of this customer's data is on those volumes, so that is the whole erasure.
 
 // ── Writing ──────────────────────────────────────────────────────────────────
 
+/**
+ * The backup job of a stack on release images: backup.mjs from the setup
+ * image of the same release, so the host needs Docker and nothing else. The
+ * container gets the socket (it must `docker compose exec` into every
+ * service, as the host script did) and the stack folder at the SAME path —
+ * compose resolves ./Caddyfile and the restore's bind mounts on the host,
+ * where the daemon runs. Folder targets, the SFTP key and a passphrase file
+ * from backup.env are mounted the same way, with --mount, which refuses a
+ * missing source: `-v` would create an empty /mnt/nas on the system disk and
+ * hide an unmounted NAS behind a backup that "worked".
+ */
+export function renderBackupScript(plan) {
+  const ref = plan.images.digests?.[SETUP_IMAGE]
+    ? imageRef(SETUP_IMAGE, plan.images)
+    : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
+  return `#!/bin/sh
+# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — backups of this stack.
+#
+#   ./backup.sh setup      where backups go (NAS folder, SFTP, S3) → backup.env
+#   ./backup.sh check      every target writable?
+#   ./backup.sh run        the nightly job          (cron: see README.md)
+#   ./backup.sh verify     fetch + decrypt the newest — the restore drill
+#   ./backup.sh list | restore [--apply --yes]
+#
+# Runs backup.mjs in ${ref.split('@')[0]}
+# with the Docker socket, as root: what reaching every container takes.
+set -eu
+IMAGE='${ref}'
+STACK="$(cd "$(dirname "$0")" && pwd)"
+COMMAND="\${1:-run}"
+[ $# -gt 0 ] && shift
+
+MOUNTS="--mount type=bind,src=$STACK,dst=$STACK"
+if [ -f "$STACK/backup.env" ]; then
+  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|PASSPHRASE_FILE)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
+    case "$value" in
+      file://*) value="\${value#file://}" ;;
+      /*) ;;
+      *) continue ;;
+    esac
+    case "$value" in "$STACK"|"$STACK"/*) continue ;; esac
+    MOUNTS="$MOUNTS --mount type=bind,src=$value,dst=$value"
+  done
+fi
+# The registry login of this host, for a restore that has to pull images.
+if [ -f "\${HOME:-/root}/.docker/config.json" ]; then
+  MOUNTS="$MOUNTS --mount type=bind,src=\${HOME:-/root}/.docker/config.json,dst=/root/.docker/config.json,readonly"
+fi
+TTY=-i
+[ -t 0 ] && [ -t 1 ] && TTY=-it
+
+# shellcheck disable=SC2086 # MOUNTS is a list of options
+exec docker run --rm $TTY --user root --hostname "$(hostname)" \
+  -v /var/run/docker.sock:/var/run/docker.sock $MOUNTS \
+  "$IMAGE" backup "$COMMAND" "$STACK" "$@"
+`;
+}
+
 export function renderAll(plan, buildContext) {
   return {
+    ...(plan.images ? { 'backup.sh': renderBackupScript(plan) } : {}),
     'docker-compose.yml': renderCompose(plan, buildContext),
     '.env': renderEnv(plan),
     Caddyfile: renderCaddyfile(plan),
@@ -1440,6 +1743,7 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   // Secrets: readable by the operator only — also when --force rewrote a
   // .env that already existed, whose mode writeFileSync leaves as it was.
   chmodSync(join(abs, '.env'), 0o600);
+  if (files['backup.sh']) chmodSync(join(abs, 'backup.sh'), 0o700);
   const written = Object.keys(files);
 
   // backup.env is written once and never again. Its passphrase encrypts every
@@ -1498,8 +1802,16 @@ function summarize(plan, written) {
   out.push('  Next:');
   if (plan.placeholders.length > 0) out.push(`    $EDITOR ${join(rel, '.env')}`);
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
-  out.push(`    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`);
-  out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`);
+  out.push(
+    plan.images
+      ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
+      : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,
+  );
+  out.push(
+    plan.images
+      ? `    ${join(rel, 'backup.sh')} setup    # where backups go (NAS, SFTP, S3)`
+      : `    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`,
+  );
   out.push('');
   return out.join('\n');
 }
@@ -1510,7 +1822,21 @@ function main(argv) {
     console.log(USAGE);
     return;
   }
-  const plan = planStack(options);
+  let plan = planStack(options);
+  const existingEnv = join(resolve(options.out), '.env');
+  if (options.keepSecrets) {
+    if (!options.force) fail('--keep-secrets only makes sense with --force (re-provisioning an existing stack)');
+    if (!existsSync(existingEnv)) fail(`--keep-secrets: there is no ${existingEnv} to keep secrets from`);
+    const carried = carryOver(plan, readFileSync(existingEnv, 'utf8'));
+    plan = carried.plan;
+    console.log(`  Kept ${carried.kept.length} secret(s) from the existing .env; ${Object.keys(plan.secrets).length - carried.kept.length} new.`);
+  }
+  const existingManifest = join(resolve(options.out), 'manifest.json');
+  if (options.force && existsSync(existingManifest)) {
+    const pinned = carryDigests(plan, readFileSync(existingManifest, 'utf8'));
+    plan = pinned.plan;
+    if (pinned.carried) console.log(`  Kept the ${plan.images.version} digests from the existing manifest.json.`);
+  }
   const written = writeStack(plan, options.out, { force: options.force });
   console.log(summarize(plan, written));
 }
