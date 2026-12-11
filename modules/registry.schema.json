@@ -102,6 +102,10 @@
         },
         "grants": {
           "$ref": "#/$defs/grants"
+        },
+        "optIn": {
+          "description": "True when the service joins a stack only on the operator's explicit request, never by a module's reference nor by --all-services: PS-14 runs AI models on the customer's own server and costs gigabytes of memory and disk.",
+          "type": "boolean"
         }
       }
     },

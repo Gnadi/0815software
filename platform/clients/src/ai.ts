@@ -1,5 +1,5 @@
 import { BaseClient } from './http.js';
-import type { ApprovedModel, ChatInput, ChatResult, ModelChatInput, ModelChatResult, EmbedResult, ExtractInvoiceInput, InvoiceExtraction, RagResult, RagSearchInput } from './types.js';
+import type { ApprovedModel, ModelTier, ChatInput, ChatResult, ModelChatInput, ModelChatResult, EmbedResult, ExtractInvoiceInput, InvoiceExtraction, RagResult, RagSearchInput } from './types.js';
 
 /** Client for PS-04 AI Platform (default port 4004). */
 export class AiClient extends BaseClient {
@@ -12,7 +12,12 @@ export class AiClient extends BaseClient {
     return this.apiGet('/api/models');
   }
 
-  /** Call an approved model, with tools or an answer schema. The tool loop is the caller's. */
+  /** The models of each class in the order a call by class tries them; an empty class is not set up. */
+  tiers(): Promise<{ tiers: { tier: ModelTier; models: { id: number; label: string; kind: ApprovedModel['kind'] }[] }[] }> {
+    return this.apiGet('/api/tiers');
+  }
+
+  /** Call an approved model or a class, with tools or an answer schema. The tool loop is the caller's. */
   chatWithModel(input: ModelChatInput): Promise<ModelChatResult> {
     return this.apiPost<ModelChatResult>('/api/chat/completions', input);
   }

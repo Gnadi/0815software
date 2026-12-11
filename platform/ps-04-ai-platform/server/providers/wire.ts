@@ -28,6 +28,11 @@ export interface CompletionRequest {
   responseSchema?: Schema;
   maxTokens?: number;
   temperature?: number;
+  /** Ollama and PS-14: think first or not; unset, the model's own default. */
+  think?: boolean | null;
+  /** PS-14 only: whether a person waits on this answer, and for which module it is. */
+  priority?: 'interactive' | 'background';
+  onBehalfOf?: string;
 }
 
 export interface CompletionResult {
@@ -302,10 +307,24 @@ async function geminiComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
 
 // ── Ollama ──────────────────────────────────────────────────────────────────
 
+/**
+ * Ollama's chat — and PS-14's, which takes the same shape so that the local
+ * models need no adapter of their own. PS-14 wants its machine token instead
+ * of a Bearer key, and is told whether a person waits on the answer and for
+ * which module it is, to put people first and keep one module from crowding
+ * out the others.
+ */
 async function ollamaComplete(endpoint: Endpoint, req: CompletionRequest, fetchImpl: FetchLike): Promise<CompletionResult> {
+  const local = endpoint.kind === 'local';
+  const headers: Record<string, string> = { 'content-type': 'application/json' };
+  if (local) {
+    if (endpoint.apiKey) headers['x-service-token'] = endpoint.apiKey;
+    headers['x-priority'] = req.priority ?? 'interactive';
+    if (req.onBehalfOf) headers['x-on-behalf-of'] = req.onBehalfOf;
+  } else if (endpoint.apiKey) headers.authorization = `Bearer ${endpoint.apiKey}`;
   const res = await fetchImpl(`${base(endpoint, 'http://localhost:11434')}/api/chat`, {
     method: 'POST',
-    headers: { 'content-type': 'application/json', ...(endpoint.apiKey ? { authorization: `Bearer ${endpoint.apiKey}` } : {}) },
+    headers,
     body: JSON.stringify({
       model: req.model,
       stream: false,
@@ -320,10 +339,11 @@ async function ollamaComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
         ? req.tools.map((t) => ({ type: 'function', function: { name: t.name, description: t.description, parameters: t.input_schema } }))
         : undefined,
       format: req.responseSchema,
+      ...(req.think !== undefined && req.think !== null ? { think: req.think } : {}),
       options: { num_predict: req.maxTokens, temperature: req.temperature },
     }),
   });
-  if (!res.ok) await failure('Ollama', res);
+  if (!res.ok) await failure(local ? 'The local models (PS-14)' : 'Ollama', res);
   const data = (await res.json()) as {
     message?: { content?: string; tool_calls?: { function?: { name?: string; arguments?: unknown } }[] };
     done_reason?: string;
@@ -380,6 +400,7 @@ export async function complete(endpoint: Endpoint, req: CompletionRequest, fetch
     case 'gemini':
       return geminiComplete(endpoint, req, fetchImpl);
     case 'ollama':
+    case 'local':
       return ollamaComplete(endpoint, req, fetchImpl);
     case 'openai':
     case 'openai-compatible':
@@ -418,6 +439,11 @@ export async function listVendorModels(endpoint: Endpoint, fetchImpl: FetchLike)
       const data = (await res.json()) as { models?: { name?: string }[] };
       return (data.models ?? []).filter((m) => m.name).map((m) => ({ id: m.name!, name: null }));
     }
+    case 'local': {
+      const res = await fetchImpl(`${base(endpoint, 'http://localhost:4014')}/api/models`, { method: 'GET', headers: endpoint.apiKey ? { 'x-service-token': endpoint.apiKey } : {} });
+      if (!res.ok) await failure('The local models (PS-14)', res);
+      return localCatalogue(await res.json()).map((m) => ({ id: m.id, name: m.label }));
+    }
     case 'openai':
     case 'openai-compatible': {
       const headers: Record<string, string> = {};
@@ -428,4 +454,28 @@ export async function listVendorModels(endpoint: Endpoint, fetchImpl: FetchLike)
       return (data.data ?? []).filter((m) => m.id).map((m) => ({ id: m.id!, name: null }));
     }
   }
+}
+
+/** A model of PS-14's catalogue that is downloaded, the pinned version, and fits this server. */
+export interface LocalModel {
+  id: string;
+  label: string;
+  tier: 'small' | 'medium' | 'large';
+  supports_tools: boolean;
+  context_tokens: number;
+}
+
+/** The usable entries of PS-14's `GET /api/models`; anything else in the answer is ignored. */
+export function localCatalogue(body: unknown): LocalModel[] {
+  const models = (body as { models?: unknown } | null)?.models;
+  if (!Array.isArray(models)) return [];
+  return (models as Record<string, unknown>[])
+    .filter((m) => m.state === 'ready' && m.too_big === false && typeof m.id === 'string' && typeof m.label === 'string')
+    .map((m) => ({
+      id: m.id as string,
+      label: m.label as string,
+      tier: m.tier === 'medium' || m.tier === 'large' ? m.tier : 'small',
+      supports_tools: m.supports_tools === true,
+      context_tokens: typeof m.context_tokens === 'number' ? m.context_tokens : 0,
+    }));
 }

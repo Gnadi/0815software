@@ -1,0 +1,29 @@
+{
+  "name": "@0815software/ps-14-local-models",
+  "version": "0.1.0",
+  "description": "PS-14 Local Models — open-weight models on the customer's own server: a licence-checked catalogue pinned by digest, a memory check before loading, a queue that puts people before machines, and no conversation kept.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev:api": "tsx watch server/index.ts",
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/server/server/index.js",
+    "test": "vitest run",
+    "backup": "node scripts/backup.mjs"
+  },
+  "dependencies": {
+    "better-sqlite3": "^13.2.0",
+    "express": "^5.3.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "^9.6.0",
+    "@types/express": "^5.0.6",
+    "@types/node": "^22.19.11",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

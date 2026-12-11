@@ -132,6 +132,7 @@ update from the previous release.
 | Server size for a customer, vs. other SME products | `docs/SERVER-SIZING.md` |
 | Backups, off-host targets, restore | `docs/BACKUP-RESTORE.md`, `deploy/backup.mjs` |
 | What personal data lives where | `docs/PII-MAP.md` |
+| AI on the customer's own server, model classes, evaluation | `docs/LOCAL-AI.md`, PS-14, PS-04 README |
 | Mobile use, two-factor sign-in, push & badge | `docs/MOBILE-PLAN.md`, `docs/NOTIFICATIONS-PLAN.md`, PS-01 README |
 | Gaps vs. Odoo, module roadmap | `docs/ODOO-GAP-ANALYSIS.md` |
 | E-invoices (XRechnung, ZUGFeRD), review and gaps in the standards | `docs/E-RECHNUNG.md`, `docs/E-RECHNUNG-REVIEW.md` |

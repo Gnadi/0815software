@@ -387,6 +387,34 @@ export const platform: PlatformService[] = [
     ],
     consumers: 'MOD-18 AI Agents, through the PS-05 browser connector.',
   },
+  {
+    n: 'PS-14',
+    slug: 'local-models',
+    folder: 'ps-14-local-models',
+    title: 'Local Models',
+    purpose: 'Free AI on your own server: open-weight models with a licence that allows everything, pinned to the weights we measured, and nothing of a conversation kept.',
+    status: 'Available',
+    port: 4014,
+    source: `${REPO}/ps-14-local-models`,
+    overview:
+      'Many companies have no AI subscription yet, and some may not send their data to one. PS-14 runs open-weight models on the customer’s own server, so every module’s AI features work from the first day, at no cost per call, without a word leaving the house. Only models in its catalogue are used: each under Apache 2.0 or MIT, pinned to the exact weights that passed our evaluation on a 4-core server without a GPU, with the memory it really needs. A download that is not those weights is deleted again; a model too big for the server is never loaded, and loading one never pushes the server past its memory. A CPU computes one answer well, so calls wait in a queue where a person goes before a nightly agent run and no module can crowd out the others. The conversation itself is never stored — only who asked, which model, how long and how many tokens. Modules never call PS-14: they ask PS-04, which keeps the approvals, budgets and the log, and adds a cloud model with the customer’s own key where a task needs a larger one.',
+    responsibilities: [
+      'A catalogue of open-weight models under Apache 2.0 or MIT, each measured on business tasks',
+      'Downloads pinned to the measured weights; anything else is deleted again',
+      'A memory check before loading, so the server never runs out mid-answer',
+      'A queue where people go before background runs, and no module crowds out the rest',
+      'The same start of every prompt, byte for byte, so the engine reuses what it has read',
+      'Structured answers forced into their schema by the engine itself',
+      'No conversation stored — who, which model, how long and how many tokens only',
+      'Status for the admin: what is installed and loaded, the queue, the measured speed',
+    ],
+    api: [
+      'POST /api/chat (PS-04 only) · GET /api/models · GET /api/status',
+      'POST /api/models/:id/install · DELETE /api/models/:id (admin)',
+      'GET /api/model-events · GET /api/usage (admin)',
+    ],
+    consumers: 'PS-04 AI Platform, for every module that uses AI.',
+  },
 ];
 
 export function getService(slug: string): PlatformService | undefined {

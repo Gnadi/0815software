@@ -18,6 +18,10 @@ export interface ServerConfig {
   kimiApiKey: string | null;
   kimiModel: string;
   kimiBaseUrl: string;
+  /** LOCAL_MODELS_URL: PS-14, the open-weight models on this server; unset, none. */
+  localModelsUrl: string | null;
+  /** PLATFORM_SERVICE_TOKEN: PS-04's own token when it calls PS-14. */
+  platformServiceToken: string;
   /** Optional real vendor for images / speech / embeddings (OpenAI). */
   imageModel: string;
   speechModel: string;
@@ -90,6 +94,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     kimiApiKey: env.KIMI_API_KEY ?? null,
     kimiModel: env.KIMI_MODEL ?? 'moonshot-v1-8k',
     kimiBaseUrl: env.KIMI_BASE_URL ?? 'https://api.moonshot.ai/v1',
+    localModelsUrl: env.LOCAL_MODELS_URL || null,
+    platformServiceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token',
     imageModel: env.OPENAI_IMAGE_MODEL ?? 'gpt-image-1',
     speechModel: env.OPENAI_SPEECH_MODEL ?? 'whisper-1',
     embedModel: env.OPENAI_EMBED_MODEL ?? 'text-embedding-3-small',

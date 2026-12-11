@@ -44,6 +44,7 @@ import {
   writeStack,
 } from './provision.mjs';
 import { DEFAULT_IMAGE_REGISTRY } from './images.mjs';
+import { LOCAL_MODELS } from './local-models.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, ConfigError, KEYS as BACKUP_KEYS, loadConfig, MIN_PASSPHRASE, parseEnvFile, renderConfig } from './lib/backup-config.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
@@ -157,13 +158,15 @@ export function argvOf(form) {
   add('--image-registry', form.imageVersion ? form.imageRegistry : '');
   add('--image-digests', form.imageVersion ? form.imageDigests : '');
   if (form.allServices) argv.push('--all-services');
+  add('--local-model', form.localModel);
+  if (form.localModel && form.localModelGpu) argv.push('--local-model-gpu');
   return argv;
 }
 
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -189,11 +192,17 @@ export function folderState(dir) {
   return entries.includes('manifest.json') ? 'stack' : 'other';
 }
 
-/** A rough memory figure for the host: ~90 MB a process, PS-13's own ceiling, 0.5 GB for the OS. */
+/**
+ * A rough memory figure for the host: ~90 MB a process, PS-13's own ceiling,
+ * the model engine's ceiling, 0.5 GB for the OS. The engine's share dwarfs
+ * the rest — an 18-module stack is ~2.5 GB, one small model 5–8.5 GB — so it
+ * is counted at its ceiling, not guessed down.
+ */
 export function memoryEstimate(plan, browsers) {
   const processes = plan.modules.length + plan.services.filter(({ service }) => service.id !== 'ps-13-browser').length + 1 + (plan.needsTicker ? 1 : 0);
   const browser = plan.services.some(({ service }) => service.id === 'ps-13-browser') ? browserMemoryMb(browsers) : 0;
-  const mb = 512 + processes * 90 + browser;
+  const engine = plan.localModel?.memoryMb ?? 0;
+  const mb = 512 + processes * 90 + browser + engine;
   const recommendGb = [2, 4, 8, 16, 32].find((gb) => gb * 1024 >= mb * 1.25) ?? 64;
   return { mb, recommendGb, processes };
 }
@@ -216,7 +225,7 @@ export function packagesOf(plan) {
 export function fieldErrors(form) {
   const valid = { customer: 'x', domain: 'example.com', modules: [allModules[0].id], out: 'x' };
   const errors = [];
-  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests']) {
+  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel']) {
     const value = form[field];
     if (field !== 'customer' && field !== 'domain' && (value === undefined || value === null || value === '')) continue;
     if ((field === 'imageRegistry' || field === 'imageDigests') && !form.imageVersion) continue;
@@ -308,6 +317,10 @@ export function previewOf(form) {
       sourceCandidates: plan.modules.filter(({ mod }) => !mod.constraints.acceptsSourceDb && selected.has(mod.id)).map(({ mod }) => ({ id: mod.id, n: mod.n, views: mod.constraints.publishesReportViews })),
       hasBrowser: plan.services.some(({ service }) => service.id === 'ps-13-browser'),
       browsers: options.browsers,
+      // AI on this server is offered only where PS-04 runs: it is PS-14's only caller.
+      hasAi: plan.services.some(({ service }) => service.id === 'ps-04-ai-platform'),
+      localModel: plan.localModel,
+      localModels: LOCAL_MODELS,
       images: plan.images,
       memory: memoryEstimate(plan, options.browsers),
       packages: packagesOf(plan),
@@ -379,6 +392,8 @@ export function loadStack(dir) {
     sourceDb: manifest.modules.find((m) => m.sourceDb)?.sourceDb ?? '',
     browsers: browsers ? Number(browsers) : undefined,
     allServices: manifest.allServices === true,
+    localModel: manifest.localModel?.id ?? '',
+    localModelGpu: manifest.localModel?.gpu === true,
     imageVersion: manifest.images?.version ?? '',
     imageRegistry: manifest.images?.registry ?? '',
     out: abs,

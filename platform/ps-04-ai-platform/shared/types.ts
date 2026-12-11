@@ -160,9 +160,11 @@ export interface ExtractInvoiceRequest {
  * How PS-04 talks to a model vendor. `openai-compatible` covers Mistral, Kimi,
  * Groq, OpenRouter, Azure OpenAI, IONOS/StackIT, LM Studio, vLLM, LocalAI …:
  * a base URL and, usually, a key — a new vendor needs a connection, not code.
- * `mock` is only ever used when named, for demos and tests.
+ * `mock` is only ever used when named, for demos and tests. `local` is PS-14,
+ * the open-weight models on this server: made from LOCAL_MODELS_URL only,
+ * never by hand, and its installed models are approved by themselves.
  */
-export const CONNECTION_KINDS = ['anthropic', 'openai', 'gemini', 'ollama', 'openai-compatible', 'mock'] as const;
+export const CONNECTION_KINDS = ['anthropic', 'openai', 'gemini', 'ollama', 'openai-compatible', 'local', 'mock'] as const;
 export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
 
 export function isConnectionKind(v: unknown): v is ConnectionKind {
@@ -207,8 +209,33 @@ export interface ApprovedModel {
   /** Derived from the call log: this calendar month (UTC), in cents, rounded up. */
   spent_this_month_cents: number;
   withdrawn: boolean;
+  /** The class a call can ask for instead of naming a model; null = only by id. */
+  tier: Tier | null;
+  /** Order within the tier: the lowest usable one answers, the next when it cannot be reached. */
+  tier_rank: number;
+  /** Tell an Ollama model to think first (true), not to (false), or say nothing (null). */
+  think: boolean | null;
   created_at: string;
   created_by: string;
+}
+
+/**
+ * What a call may ask for instead of a model: small for the everyday work
+ * (classify, extract, draft), medium for longer analysis, large for what
+ * small models measurably get wrong.
+ */
+export const TIERS = ['small', 'medium', 'large'] as const;
+export type Tier = (typeof TIERS)[number];
+
+export function isTier(v: unknown): v is Tier {
+  return typeof v === 'string' && (TIERS as readonly string[]).includes(v);
+}
+
+/** How a call by tier was answered: which model, and which were passed over and why. */
+export interface Routing {
+  tier: Tier;
+  fallback_used: boolean;
+  skipped: { model_id: number; label: string; reason: string }[];
 }
 
 /** A tool the model may call. The loop that runs it lives in the caller, never here. */
@@ -234,9 +261,15 @@ export type WireMessage =
 
 export type StopReason = 'end' | 'tool_calls' | 'length';
 
-/** `POST /api/chat/completions` with `model_id`: an approved model, never a fallback. */
+/**
+ * `POST /api/chat/completions` with `model_id` — an approved model, never a
+ * fallback — or with `tier`: the admin's ordered models of that class.
+ */
 export interface ModelChatRequest {
-  model_id: number;
+  model_id?: number;
+  tier?: Tier;
+  /** `background` waits behind the people on a local model (default interactive). */
+  priority?: 'interactive' | 'background';
   messages: WireMessage[];
   tools?: ToolSpec[];
   tool_choice?: ToolChoice;
@@ -262,4 +295,6 @@ export interface ModelChatResponse {
   usage: Usage;
   /** What the call cost at the approved price, in millionths of a cent. */
   cost_microcents: number;
+  /** Only for a call by `tier`. */
+  routing?: Routing;
 }

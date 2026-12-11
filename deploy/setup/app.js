@@ -49,6 +49,8 @@ const T = {
     'platform.source': 'Datenquelle für das Berichtswesen', 'platform.sourceNone': 'Eigene Daten (eigenständig)', 'platform.sourceHelp': 'Das Berichtswesen kann die Datenbank eines anderen Moduls nur lesend auswerten. Ohne Auswahl arbeitet es mit eigenen Daten.',
     'platform.sourceViews': '{n} veröffentlicht Berichtsansichten — das Berichtswesen sieht nur diese, nie die internen Tabellen.',
     'platform.browsers': 'Gleichzeitige Browser für KI-Agenten: {n}', 'platform.browsersHelp': 'Jeder Browser braucht rund 400 MB Arbeitsspeicher. Für die meisten Betriebe reichen 2.',
+    'platform.ai': 'KI auf diesem Server', 'platform.aiNone': 'Keine — KI nur über Anbieter, die Sie in PS-04 freigeben', 'platform.aiHelp': 'Das Modell läuft auf Ihrem Server: keine Kosten pro Anfrage, und kein Text verlässt das Haus. Es braucht so viel Arbeitsspeicher wie angegeben zusätzlich und wird beim ersten Start heruntergeladen. Ohne Grafikkarte dauert eine Antwort Sekunden bis Minuten — gut für nächtliche Agenten, zäh im Gespräch.',
+    'platform.aiModel': '{id} — Klasse {tier}, {gb} GB Arbeitsspeicher, {dl} GB Download', 'platform.aiGpu': 'NVIDIA-Grafikkarte verwenden', 'platform.aiGpuHelp': 'Nur wenn der Server eine hat und das NVIDIA Container Toolkit installiert ist.',
     'platform.ebics': 'Bankanbindung (PS-12) ist dabei', 'platform.ebicsText': 'Der Schlüssel EBICS_KEY_SECRET schützt die Bankschlüssel. Geht er verloren, muss die Bankverbindung neu beantragt werden (INI-Brief, Tage ohne Zahlungen). Der Assistent bewahrt ihn bei späteren Änderungen automatisch — und die Backups sichern ihn mit.',
     'company.title': 'Firmendaten des Kunden',
     'company.lead': 'Diese Angaben stehen auf Rechnungen und Angeboten. Sie werden direkt in die Konfiguration geschrieben — kein Nachbearbeiten von Dateien nötig.',
@@ -174,6 +176,8 @@ const T = {
     'platform.allServices': 'Start every Platform Service', 'platform.allServicesHelp': 'Useful when more modules are coming soon. Costs a little more memory.',
     'platform.source': 'Data source for reporting', 'platform.sourceNone': 'Its own data (standalone)', 'platform.sourceHelp': 'The Reporting Suite can read another module’s database, read-only. Without a choice it works on its own data.',
     'platform.sourceViews': '{n} publishes report views — reporting sees only those, never the internal tables.',
+    'platform.ai': 'AI on this server', 'platform.aiNone': 'None — AI only from vendors you approve in PS-04', 'platform.aiHelp': 'The model runs on your server: no cost per request, and no text leaves the house. It needs the memory shown on top and is downloaded on first start. Without a graphics card an answer takes seconds to minutes — fine for agents at night, slow in a conversation.',
+    'platform.aiModel': '{id} — class {tier}, {gb} GB memory, {dl} GB download', 'platform.aiGpu': 'Use the NVIDIA graphics card', 'platform.aiGpuHelp': 'Only if the server has one and the NVIDIA container toolkit is installed.',
     'platform.browsers': 'Browsers for AI agents at once: {n}', 'platform.browsersHelp': 'Each browser needs about 400 MB of memory. Two are enough for most businesses.',
     'platform.ebics': 'Banking (PS-12) is included', 'platform.ebicsText': 'The EBICS_KEY_SECRET protects the bank keys. If it is lost, the bank connection must be applied for again (INI letter, days without payments). The assistant keeps it automatically on later changes — and backups include it.',
     'company.title': 'The customer’s company details',
@@ -264,7 +268,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
+const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -641,6 +645,11 @@ function renderCustomer(root) {
 }
 
 function changed() {
+  // A local model needs PS-04 as its caller; when the module that brought
+  // PS-04 is deselected the choice goes with it, rather than blocking every
+  // later step on an error about a field that is no longer shown.
+  const ai = S.form.allServices || S.form.modules.some((id) => CAT?.modules.find((m) => m.id === id)?.services.includes('ps-04-ai-platform'));
+  if (!ai && S.form.localModel) { S.form.localModel = ''; S.form.localModelGpu = false; }
   save();
   schedulePreview();
   renderNav();
@@ -720,7 +729,7 @@ function renderPlatform(root) {
     services.replaceChildren(...kids);
 
     // Options are rebuilt only when what they offer changes, so a slider being dragged keeps its focus.
-    const key = JSON.stringify([p.acceptsSource, p.sourceCandidates.map((c) => c.id), p.hasBrowser, S.lang]);
+    const key = JSON.stringify([p.acceptsSource, p.sourceCandidates.map((c) => c.id), p.hasBrowser, p.hasAi, S.lang]);
     if (options.dataset.key === key) return;
     options.dataset.key = key;
     const opt = [h('h2', {}, t('platform.options')),
@@ -746,6 +755,18 @@ function renderPlatform(root) {
       opt.push(h('div', { class: 'field' }, label,
         h('input', { id: 'browsers', type: 'range', min: 1, max: 20, step: 1, value: S.form.browsers, oninput: (e) => { S.form.browsers = Number(e.target.value); show(); changed(); } }),
         h('div', { class: 'help' }, t('platform.browsersHelp'))));
+    }
+    if (p.hasAi) {
+      const gb = (mb) => (mb / 1024).toFixed(1);
+      // The engine's ceiling is the model's measured need plus 1 GB (deploy/local-models.mjs).
+      const select = h('select', { id: 'localModel', onchange: (e) => { S.form.localModel = e.target.value; gpu.hidden = !S.form.localModel; changed(); } },
+        h('option', { value: '' }, t('platform.aiNone')),
+        p.localModels.map((m) => h('option', { value: m.id }, t('platform.aiModel', { id: m.id, tier: m.tier, gb: gb(m.ramMb + 1024), dl: gb(m.sizeMb) }))));
+      select.value = S.form.localModel || '';
+      const gpu = h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.form.localModelGpu, onchange: (e) => { S.form.localModelGpu = e.target.checked; changed(); } }),
+        h('span', {}, h('strong', {}, t('platform.aiGpu')), h('div', { class: 'muted small' }, t('platform.aiGpuHelp'))));
+      gpu.hidden = !S.form.localModel;
+      opt.push(h('div', { class: 'field', 'data-field': 'localModel' }, h('label', { for: 'localModel' }, t('platform.ai')), select, h('div', { class: 'help' }, t('platform.aiHelp')), gpu, h('div', { class: 'error' })));
     }
     options.replaceChildren(...opt);
   });

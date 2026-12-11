@@ -24,6 +24,9 @@ export interface ChatConfig {
   kimiApiKey: string | null;
   kimiModel: string;
   kimiBaseUrl: string;
+  /** PS-14 and PS-04's token for it; unset, no local models. */
+  localModelsUrl?: string | null;
+  localModelsToken?: string | null;
   fetchImpl?: FetchLike;
   /** One vendor call's limit (PROVIDER_TIMEOUT_SECONDS); default DEFAULT_PROVIDER_TIMEOUT_MS. */
   providerTimeoutMs?: number;

@@ -1,0 +1,454 @@
+[
+  {
+    "name": "billing_find_customers",
+    "description": "Search billing customers by name, email or VAT id. Returns id, name, contact data and how many invoices each has.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Part of the name, email or VAT id."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "billing_find_invoices",
+    "description": "Search outgoing invoices by number or customer name, optionally only one status (draft, sent, paid, cancelled) or only overdue ones. Newest first, with gross and open amount.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Invoice number or part of the customer name."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "sent",
+            "paid",
+            "cancelled"
+          ],
+          "description": "Only invoices in this status."
+        },
+        "overdue_only": {
+          "type": "boolean",
+          "description": "Only invoices past their due date and not fully paid."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "billing_get_invoice",
+    "description": "One invoice with its lines, VAT breakdown, payments and credit notes. Needs the id from billing_find_invoices.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "invoice_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The id from billing_find_invoices."
+        }
+      },
+      "required": [
+        "invoice_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "billing_overdue",
+    "description": "Every overdue invoice with days overdue, the open amount, which reminders were sent and which reminder level is due next and when. Read-only: sending reminders stays with a person.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "billing_customer_ledger",
+    "description": "The account of one customer: every invoice, cancellation, credit note and payment in date order with the running balance, and the totals invoiced, credited, paid and still owed.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "customer_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The id from billing_find_customers."
+        }
+      },
+      "required": [
+        "customer_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crm_find_companies",
+    "description": "Search companies by name or domain, with how many contacts and deals each has.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Part of the name or domain."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crm_find_contacts",
+    "description": "Search contacts by name, email or phone, optionally only those of one company. Returns their company, title and open follow-ups.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Part of the name, email or phone."
+        },
+        "company_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Only contacts of this company (id from crm_find_companies)."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crm_find_deals",
+    "description": "Search deals by title or company, optionally only one pipeline stage (by its key). Returns stage, probability, value and expected value.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Part of the deal title or company name."
+        },
+        "stage": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "A stage key, e.g. \"lead\" or \"won\"."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crm_get_deal",
+    "description": "One deal with who looks after it, its stage history and its activities (calls, emails, meetings, notes).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "deal_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The id from crm_find_deals."
+        }
+      },
+      "required": [
+        "deal_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "crm_followups_due",
+    "description": "Open follow-ups, soonest due first, with whether each is overdue and which contact or deal it belongs to.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "stock_find",
+    "description": "Search products by SKU or name and get their stock: on hand over all warehouses, reserved for orders, available, and whether it is at or below the reorder point.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Part of a SKU or product name. Leave out for all products."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "stock_low",
+    "description": "Products at or below their reorder point — what needs to be ordered. Same fields as stock_find.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "stock_check",
+    "description": "One product with its stock in each warehouse. Needs the product id from stock_find.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "product_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The id from stock_find."
+        }
+      },
+      "required": [
+        "product_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "stock_movements",
+    "description": "The ledger of one product, newest first: receipts, issues, transfers and adjustments with warehouse, signed quantity, reference and date.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "product_id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The id from stock_find."
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "required": [
+        "product_id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "funding_find",
+    "description": "Search funding applications by reference, title or programme, optionally by status. Returns requested, approved, disbursed and remaining amounts.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Application reference, part of its title, or the programme name."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "draft",
+            "submitted",
+            "under_review",
+            "approved",
+            "rejected",
+            "withdrawn"
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "funding_get",
+    "description": "One funding application: amounts, the tranches paid out so far, and the reporting obligations with their due dates and state.",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The id from funding_find."
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "funding_deadlines",
+    "description": "Every deadline still ahead or missed: programme application deadlines and the reporting obligations of granted applications, each overdue, at risk or upcoming. Also the portfolio totals.",
+    "input_schema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "support_find_tickets",
+    "description": "Search support tickets by ref, subject or requester, optionally by status, priority or only unassigned ones. Returns SLA state per ticket (ok, at risk, breached, met).",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "maxLength": 100,
+          "description": "Ticket ref, part of the subject or requester."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "new",
+            "open",
+            "pending",
+            "resolved",
+            "closed"
+          ]
+        },
+        "priority": {
+          "type": "string",
+          "enum": [
+            "urgent",
+            "high",
+            "normal",
+            "low"
+          ]
+        },
+        "unassigned_only": {
+          "type": "boolean"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50,
+          "description": "How many rows (default 20, at most 50)."
+        },
+        "cursor": {
+          "type": "string",
+          "maxLength": 20,
+          "description": "next_cursor from the previous answer, for the next page."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "support_get_ticket",
+    "description": "One ticket with the original request and its timeline: replies, internal notes, status and priority changes, assignments. Needs the ref (e.g. \"TKT-2026-0001\").",
+    "input_schema": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40,
+          "description": "The ticket ref from support_find_tickets."
+        }
+      },
+      "required": [
+        "ref"
+      ],
+      "additionalProperties": false
+    }
+  }
+]

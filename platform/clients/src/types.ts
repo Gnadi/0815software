@@ -122,7 +122,7 @@ export interface ApprovedModel {
   id: number;
   connection_id: number;
   connection_name: string;
-  kind: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible' | 'mock';
+  kind: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible' | 'local' | 'mock';
   model: string;
   label: string;
   supports_tools: boolean;
@@ -134,8 +134,21 @@ export interface ApprovedModel {
   personal_data: boolean;
   spent_this_month_cents: number;
   withdrawn: boolean;
+  /** The class a call can ask for instead of this model; null = only by id. */
+  tier: ModelTier | null;
+  /** Order within the class: the lowest usable model answers. */
+  tier_rank: number;
+  think: boolean | null;
   created_at: string;
   created_by: string;
+}
+/** small: classify, extract, draft · medium: longer analysis · large: what small models get wrong. */
+export type ModelTier = 'small' | 'medium' | 'large';
+/** How a call by class was answered: the models passed over, and why. */
+export interface ModelRouting {
+  tier: ModelTier;
+  fallback_used: boolean;
+  skipped: { model_id: number; label: string; reason: string }[];
 }
 export interface ToolSpec {
   name: string;
@@ -152,11 +165,16 @@ export type WireMessage =
   | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 /**
- * A call to an approved model. It never falls back: a failing vendor is a 502
- * with the reason, a spent budget or a withdrawn model a 409.
+ * A call to an approved model (`model_id`), which never falls back — a
+ * failing vendor is a 502 with the reason, a spent budget or a withdrawn
+ * model a 409 — or to a class (`tier`): the admin's models of that class in
+ * their order, the next one only when one cannot be reached.
  */
 export interface ModelChatInput {
-  model_id: number;
+  model_id?: number;
+  tier?: ModelTier;
+  /** `background` lets people go first on a local model (default interactive). */
+  priority?: 'interactive' | 'background';
   messages: WireMessage[];
   tools?: ToolSpec[];
   tool_choice?: 'auto' | 'none' | 'required' | { name: string };
@@ -179,6 +197,8 @@ export interface ModelChatResult {
   json?: unknown;
   usage: { prompt_tokens: number; completion_tokens: number };
   cost_microcents: number;
+  /** Only for a call by `tier`. */
+  routing?: ModelRouting;
 }
 export interface RagSearchInput {
   collection: string;

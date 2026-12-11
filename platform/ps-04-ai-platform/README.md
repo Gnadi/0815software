@@ -102,6 +102,7 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `GET /api/health` | none | Liveness. |
 | `POST /api/login` · `POST /api/logout` | none | Admin session. |
 | `POST /api/chat/completions` | caller | `{messages\|prompt_key, variables?, provider?, model?}` → `{text, usage, provider}`. |
+| `GET /api/tiers` · `GET /api/usage` | caller · admin | Model classes and their order; usage per module (see *Models on the customer's own server*). |
 | `POST /api/embeddings` | caller | `{input}` → cached deterministic vectors. |
 | `GET /api/prompts`, `GET /api/prompts/:key` | caller | Prompts + version details. |
 | `POST /api/prompts` | admin | Create a prompt (v1). |
@@ -182,6 +183,56 @@ Pinned by `test/models.test.ts`: admin-only routes, encrypted keys, egress
 refusals, env connections, the tool loop and answer schema on the mock, no
 fallback, budget and pricing across a month boundary, schema refusals, and
 the request and answer of every vendor in its own format.
+
+### Models on the customer's own server (PS-14) and classes
+
+The free path comes first: with `LOCAL_MODELS_URL` set, PS-14 is a
+connection of kind **`local`** (`source: "env"`; it cannot be created by
+hand). Built in `server/models.ts` (`syncLocalModels`, `runModelChat`).
+
+- **Approved by themselves, never re-approved.** At start and every five
+  minutes PS-04 asks PS-14 which catalogue models are ready and fit its
+  memory, and approves each one it has not seen: price 0, personal data
+  allowed (nothing leaves the server), its class from the catalogue, ordered
+  before any vendor model of that class. A model the admin withdrew stays
+  withdrawn. The change log names `ps-14-local-models`.
+- **Classes** (`small`, `medium`, `large`): every approved model may belong
+  to one, at a rank. A call with `tier` instead of `model_id` gets the
+  first model of the class that fits the call — tools, personal data,
+  budget — and falls back to the next **only when one is unreachable**
+  (a vendor's 429 or 5xx, PS-14 busy or loading, a timeout). A refusal
+  (budget spent, personal data, a bad request) is the answer, not a reason
+  to try elsewhere. The answer says what happened: `routing: {tier,
+  fallback_used, skipped: [{model_id, label, reason}]}`, and the call log
+  keeps it.
+  None fits: 409 with each model's reason; none reachable: 502.
+  `model_id` still never falls back.
+- **`priority`** (`interactive` default, `background`) goes to PS-14's
+  queue: a person waiting goes before a scheduled agent run. Vendors ignore it.
+- **`think`** per approved model: whether a model that can think first
+  (Qwen 3.5) does. Off for every catalogue model — in the evaluation the
+  thinking used the whole answer length and left the answer empty. Null
+  leaves it to the model (a customer's own Ollama).
+- **Budgets stay as they are**: a local model costs compute time, not
+  money; `GET /api/usage` shows both per module.
+
+| Method & path | Auth | Purpose |
+| ------------- | ---- | ------- |
+| `GET /api/tiers` | caller (`chat`) | Each class with its usable models, in the order they are tried. |
+| `POST /api/chat/completions` with `tier` | caller (`chat`) | As with `model_id`, plus `priority?`; answers with `routing`. |
+| `GET /api/usage?month=YYYY-MM` | admin | Calls, tokens and cost per module and model this month (derived from the log). |
+| `POST /api/connections/local/sync` | admin | Ask PS-14 now instead of in five minutes. |
+
+**Evaluation.** `npm run eval -- --tier small` (or `--model-id <n>`) runs
+the ten tasks every catalogue model had to pass — tool choice over 19
+module tools, a two-step lookup, declining what no tool covers, invoice
+fields, ticket classification, a German reply — against a running PS-04,
+scored by rules. Results go to `eval/results/` (not committed); what
+matters goes into `docs/LOCAL-AI.md`.
+
+Pinned by `test/local-models.test.ts`: the `local` connection and what it
+sends PS-14, approval without re-approval, the class order, fallback only on
+unreachable, refusals that do not fall back, routing in the log, usage.
 
 ## Document extraction
 

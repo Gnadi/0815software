@@ -4,6 +4,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { seed } from './seed.js';
+import { syncLocalModels, type ModelsContext } from './models.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -15,6 +16,7 @@ const db = openDb(config.databasePath);
 
 seed(db);
 
+let models: ModelsContext | null = null;
 const app = createApp({
   db,
   auth: config.auth,
@@ -29,6 +31,9 @@ const app = createApp({
   kimiApiKey: config.kimiApiKey,
   kimiModel: config.kimiModel,
   kimiBaseUrl: config.kimiBaseUrl,
+  localModelsUrl: config.localModelsUrl,
+  localModelsToken: config.platformServiceToken,
+  onModels: (m) => (models = m),
   imageModel: config.imageModel,
   speechModel: config.speechModel,
   embedModel: config.embedModel,
@@ -49,6 +54,7 @@ app.listen(config.port, () => {
     config.geminiApiKey && 'gemini',
     config.ollamaBaseUrl && 'ollama',
     config.kimiApiKey && 'kimi',
+    config.localModelsUrl && 'local (PS-14)',
   ].filter(Boolean);
   console.log(
     enabled.length
@@ -57,3 +63,17 @@ app.listen(config.port, () => {
   );
   if (!process.env.AI_ENCRYPTION_KEY) console.warn('[ps-04] WARNING: using the all-zero default AI_ENCRYPTION_KEY — set a real one');
 });
+
+/**
+ * PS-14's models are approved as they are installed — at start, and every
+ * five minutes after, because a download of several gigabytes ends long
+ * after both services started. A PS-14 that is not up yet is asked again.
+ */
+if (config.localModelsUrl) {
+  const sync = () =>
+    void syncLocalModels(models!)
+      .then((added) => added && console.log(`[ps-04] approved ${added} local model(s) from PS-14`))
+      .catch((err: Error) => console.warn(`[ps-04] local models not reachable yet: ${err.message}`));
+  sync();
+  setInterval(sync, 300_000).unref();
+}

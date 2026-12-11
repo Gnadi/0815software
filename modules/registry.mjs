@@ -80,8 +80,12 @@ export function subdomainFor(mod) {
  * stack even when no selected module references it. Without it, only the
  * services the selection actually reads are included — a two-module stack is
  * six services, not ten.
+ *
+ * An `optIn` service (PS-14: models on the customer's own server, gigabytes of
+ * memory) joins only when named in `optIn` — `allServices` included, because
+ * "every service" must not quietly mean "and a 7 GB model download".
  */
-export function resolveSelection(moduleIds, { allServices = false } = {}) {
+export function resolveSelection(moduleIds, { allServices = false, optIn = [] } = {}) {
   if (moduleIds.length === 0) throw new Error('select at least one module');
   const seen = new Set();
   for (const id of moduleIds) {
@@ -99,7 +103,12 @@ export function resolveSelection(moduleIds, { allServices = false } = {}) {
       needed.add(service.id);
     }
   }
-  const resolvedServices = allServices ? [...services] : services.filter((s) => needed.has(s.id));
+  for (const id of optIn) {
+    const service = services.find((s) => s.id === id);
+    if (!service?.optIn) throw new Error(`"${id}" is not an opt-in Platform Service`);
+  }
+  const wanted = (s) => (s.optIn ? optIn.includes(s.id) : allServices || needed.has(s.id));
+  const resolvedServices = services.filter(wanted);
 
   return {
     modules: selected,

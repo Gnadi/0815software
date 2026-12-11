@@ -19,6 +19,8 @@ export type { NotifyEventInput, NotifyPrefs, NotifyUrgency, NotificationEntry, P
 export { AiClient } from './ai.js';
 export { IntegrationClient } from './integration.js';
 export { BrowserClient } from './browser.js';
+export { LocalModelsClient } from './local.js';
+export type { LocalModel, LocalModelsStatus } from './local.js';
 export { FilesClient } from './files.js';
 export { AuditClient } from './audit.js';
 export { PaymentsClient } from './payments.js';

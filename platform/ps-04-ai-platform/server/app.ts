@@ -47,8 +47,11 @@ import {
   listChanges,
   listConnections,
   listModels,
+  listTiers,
   runModelChat,
   syncEnvConnections,
+  syncLocalModels,
+  usage,
   updateConnection,
   updateModel,
   vendorModels,
@@ -71,6 +74,11 @@ export interface AppOptions {
   kimiApiKey?: string | null;
   kimiModel?: string;
   kimiBaseUrl?: string;
+  /** PS-14 (LOCAL_MODELS_URL) and PS-04's token for it (PLATFORM_SERVICE_TOKEN). */
+  localModelsUrl?: string | null;
+  localModelsToken?: string | null;
+  /** Handed back so index.ts can approve PS-14's installed models as they appear. */
+  onModels?: (models: ModelsContext) => void;
   imageModel?: string;
   speechModel?: string;
   embedModel?: string;
@@ -118,6 +126,8 @@ export function createApp(opts: AppOptions): express.Express {
     kimiApiKey: opts.kimiApiKey ?? null,
     kimiModel: opts.kimiModel ?? 'moonshot-v1-8k',
     kimiBaseUrl: opts.kimiBaseUrl ?? 'https://api.moonshot.ai/v1',
+    localModelsUrl: opts.localModelsUrl ?? null,
+    localModelsToken: opts.localModelsToken ?? null,
     fetchImpl: opts.fetchImpl,
     providerTimeoutMs: opts.providerTimeoutMs,
   };
@@ -152,6 +162,7 @@ export function createApp(opts: AppOptions): express.Express {
     now,
   };
   syncEnvConnections(models);
+  opts.onModels?.(models);
 
   const app = express();
   if (opts.hardening) {
@@ -280,8 +291,8 @@ export function createApp(opts: AppOptions): express.Express {
     const b = body(req);
     // Naming an approved model is the new way, and it never falls back. The
     // `provider` field keeps its old meaning for callers that predate it.
-    if (b.model_id !== undefined) {
-      res.json(await runModelChat(models, callerOf(res, b), b));
+    if (b.model_id !== undefined || b.tier !== undefined) {
+      res.json(await runModelChat(models, callerOf(res, b), b, { module: (res.locals.caller as ServiceCaller | undefined)?.id }));
       return;
     }
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
@@ -329,6 +340,21 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ models: listModels(models, true) });
   });
 
+  // The models of each class in the order a call by class tries them: a
+  // module can say "this needs a large model, and none is set up" before it asks.
+  app.get('/api/tiers', requireCaller('chat'), (_req, res) => {
+    res.json({ tiers: listTiers(models) });
+  });
+
+  app.get('/api/usage', requireAdmin, (req, res) => {
+    const raw = (req.query as Record<string, unknown>).month;
+    if (raw !== undefined && !(typeof raw === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw))) {
+      fail(422, 'Validation failed', [{ field: 'month', message: 'is a month like 2026-12' }]);
+    }
+    const month = (raw as string | undefined) ?? nowIso(now()).slice(0, 7);
+    res.json({ month, usage: usage(db, month) });
+  });
+
   app.get('/api/models/all', requireAdmin, (_req, res) => {
     res.json({ models: listModels(models, false) });
   });
@@ -355,6 +381,17 @@ export function createApp(opts: AppOptions): express.Express {
     const id = idParam(req);
     if (id === null) fail(404, 'Connection not found');
     res.json({ connection: await updateConnection(models, res.locals.actor as string, id, body(req)) });
+  });
+
+  // Approve what PS-14 installed since the last look, now rather than at the next round.
+  app.post('/api/connections/local/sync', requireAdmin, async (_req, res) => {
+    let added: number;
+    try {
+      added = await syncLocalModels(models);
+    } catch (err) {
+      fail(502, `The local models (PS-14) cannot be asked: ${(err as Error).message}`);
+    }
+    res.json({ added, models: listModels(models, false).filter((m) => m.kind === 'local') });
   });
 
   app.get('/api/connections/:id/models', requireAdmin, async (req, res) => {
