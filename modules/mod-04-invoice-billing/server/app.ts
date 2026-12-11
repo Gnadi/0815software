@@ -121,7 +121,7 @@ import { fmtEur } from '../shared/money.js';
 import { checkBill, releaseMatch } from './bill-match.js';
 import { expenseClaimsOverview, importExpenseClaim, reportExpensePayments } from './expense-claims.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
-import { proposeBill, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
+import { proposeBill, readingRequest, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
 import { apply as applyReceivables, suggest } from './receivables.js';
 import { importTransfer, MODULE_ID } from './transfer-import.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
@@ -383,7 +383,7 @@ function validateBill(input: Record<string, unknown>): BillInput {
 
   // Where it was read from — kept on create only (server/bill-reading.ts).
   const readFrom = optText(input.read_from, 'read_from', errors, 40);
-  if (readFrom !== null && !/^(e-invoice:(cii|ubl|ebinterface)(:pdf)?|text|model:[a-z]+)$/.test(readFrom)) errors.push({ field: 'read_from', message: 'read_from is what /api/bills/read answered' });
+  if (readFrom !== null && !/^(e-invoice:(cii|ubl|ebinterface)(:pdf)?|text|model:[a-z-]+)$/.test(readFrom)) errors.push({ field: 'read_from', message: 'read_from is what /api/bills/read answered' });
   const documentSha256 = optText(input.document_sha256, 'document_sha256', errors, 64);
   if (documentSha256 !== null && !/^[0-9a-f]{64}$/.test(documentSha256)) errors.push({ field: 'document_sha256', message: 'document_sha256 is a SHA-256 in hex' });
 
@@ -1692,7 +1692,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
         filename: typeof b.filename === 'string' ? b.filename.slice(0, 200) : undefined,
         // Our own name, VAT ID and IBAN are on every invoice we receive — as the buyer's.
         own: { names: own(seller?.name), vat_ids: own(seller?.vatId), ibans: own(seller?.iban?.replace(/\s+/g, '')) },
-        provider: settings.model ?? undefined,
+        ...readingRequest(settings.model),
       });
     } catch (err) {
       if (err instanceof OfferFetchError) throw new DomainError([413, 415, 422].includes(err.status) ? err.status : 502, err.message);

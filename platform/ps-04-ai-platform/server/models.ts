@@ -677,6 +677,12 @@ export function listTiers(ctx: ModelsContext): { tier: Tier; models: { id: numbe
 export interface CallOptions {
   /** The module the call is made for (its machine caller id), passed on to PS-14's queue. */
   module?: string;
+  /**
+   * False when the caller promised its data stays out of PS-04's log: a
+   * supplier invoice read by class (extraction.ts) is logged with its tokens,
+   * cost and routing, never its text or the answer (docs/PII-MAP.md).
+   */
+  keepContent?: boolean;
 }
 
 /**
@@ -757,6 +763,7 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     module: opts.module,
     idempotencyKey,
     caller,
+    keepContent: opts.keepContent !== false,
   };
 
   if (tier === undefined) {
@@ -825,6 +832,7 @@ interface Call {
   module: string | undefined;
   idempotencyKey: string | null;
   caller: string;
+  keepContent: boolean;
 }
 
 /** One model, one call: sent, logged with its cost, and its answer checked against the schema. Vendor errors are thrown as they came. */
@@ -875,8 +883,10 @@ async function callModel(ctx: ModelsContext, row: ModelRow, conn: ConnectionRow,
     .run(
       conn.kind,
       row.model,
-      JSON.stringify({ messages, tools: tools?.map((t) => t.name), response_schema: schema !== undefined }),
-      result.text,
+      call.keepContent
+        ? JSON.stringify({ messages, tools: tools?.map((t) => t.name), response_schema: schema !== undefined })
+        : JSON.stringify({ content: 'not kept', messages: messages.length, response_schema: schema !== undefined }),
+      call.keepContent ? result.text : '',
       result.usage.prompt_tokens,
       result.usage.completion_tokens,
       latency,

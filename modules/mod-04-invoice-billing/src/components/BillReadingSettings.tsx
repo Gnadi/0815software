@@ -7,11 +7,14 @@ import { useCan } from '../access';
  * Which model may read supplier invoices (server/bill-reading.ts). E-invoices
  * and printed PDFs are read by PS-04 without one; a model is what reads
  * scans and photos — and it means the invoice leaves the building, so it is
- * the administrator's choice, off by default.
+ * the administrator's choice, off by default. A class of PS-04's models
+ * starts with those on the company's own server, where it does not leave.
  */
 
 const MODELS: { value: Settings['model']; label: string }[] = [
   { value: null, label: 'None — e-invoices and printed PDFs only, nothing leaves PS-04' },
+  { value: 'tier:small', label: 'Class small — models on our own server first (text only)' },
+  { value: 'tier:medium', label: 'Class medium — models on our own server first (text only)' },
   { value: 'anthropic', label: 'Anthropic (reads scans and photos)' },
   { value: 'openai', label: 'OpenAI (text only)' },
   { value: 'gemini', label: 'Google Gemini (text only)' },

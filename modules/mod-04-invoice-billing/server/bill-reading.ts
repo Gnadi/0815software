@@ -22,6 +22,15 @@ import { DomainError } from './invoices.js';
  */
 
 export const READING_PROVIDERS = ['anthropic', 'openai', 'gemini', 'ollama', 'kimi'] as const;
+/** A class of PS-04's approved models: text and text layers only, no scans. */
+export const READING_TIERS = ['tier:small', 'tier:medium', 'tier:large'] as const;
+
+/** What PS-04 is asked for, from the setting: a vendor by name, a class, or neither. */
+export function readingRequest(model: BillReadingSettings['model']): { provider?: string; tier?: 'small' | 'medium' | 'large' } {
+  if (model === null) return {};
+  if (model.startsWith('tier:')) return { tier: model.slice(5) as 'small' | 'medium' | 'large' };
+  return { provider: model };
+}
 
 export const DEFAULT_READING_SETTINGS: BillReadingSettings = { model: null };
 
@@ -35,8 +44,8 @@ export function readReadingSettings(db: Database.Database): BillReadingSettings 
 
 export function validateReadingSettings(input: Record<string, unknown>): BillReadingSettings {
   const model = input.model === undefined || input.model === null || input.model === '' ? null : input.model;
-  if (model !== null && !(READING_PROVIDERS as readonly unknown[]).includes(model)) {
-    const errors: FieldError[] = [{ field: 'model', message: `model is empty (patterns only) or one of: ${READING_PROVIDERS.join(', ')}` }];
+  if (model !== null && ![...READING_PROVIDERS, ...READING_TIERS].includes(model as never)) {
+    const errors: FieldError[] = [{ field: 'model', message: `model is empty (patterns only) or one of: ${[...READING_TIERS, ...READING_PROVIDERS].join(', ')}` }];
     throw new DomainError(422, 'Validation failed', errors);
   }
   return { model: model as BillReadingSettings['model'] };

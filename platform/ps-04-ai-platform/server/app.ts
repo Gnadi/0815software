@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
-import { isProvider, type ChatMessage, type ProviderName } from '../shared/types.js';
+import { isProvider, isTier, type ChatMessage, type ProviderName, type Tier, type WireMessage } from '../shared/types.js';
 import {
   admitService,
   checkCredentials,
@@ -576,7 +576,16 @@ export function createApp(opts: AppOptions): express.Express {
       own: { names: strings(own.names), vat_ids: strings(own.vat_ids), ibans: strings(own.ibans) },
       provider: provider as ProviderName | undefined,
     };
-    res.json(await extractInvoice(db, { chat: chatConfig, fetchImpl: opts.fetchImpl }, input, now()));
+    if (b.tier !== undefined) {
+      if (!isTier(b.tier)) fail(422, 'Validation failed', [{ field: 'tier', message: 'must be small, medium or large' }]);
+      input.tier = b.tier;
+    }
+    const caller = res.locals.caller as ServiceCaller | undefined;
+    // An invoice carries personal data (names, bank accounts): a class model
+    // not approved for it is passed over, and the text stays out of the log.
+    const byClass = (tier: Tier, messages: WireMessage[], schema: Record<string, unknown>) =>
+      runModelChat(models, callerOf(res, b), { tier, messages, response_schema: schema, personal_data: true, temperature: 0, max_tokens: 4000 }, { module: caller?.id, keepContent: false });
+    res.json(await extractInvoice(db, { chat: chatConfig, fetchImpl: opts.fetchImpl, byClass }, input, now()));
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

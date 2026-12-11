@@ -130,8 +130,8 @@ in den Katalog (`platform/ps-14-local-models/server/catalog.ts`,
 | Modul | Aufgabe | Weg heute | Lokal geeignet |
 | --- | --- | --- | --- |
 | MOD-18 KI-Agenten | Werkzeuge wählen, Berichte schreiben, das Interview | **Klasse** (`tier`, neue Agenten: „small“) | Ja, mit ≤ ~8 Aktionen je Agent und Zeitplan in der Nacht. Das Formular weist darauf hin. |
-| MOD-12 Support | Antwortentwurf | alter Anbieterweg (`provider`) | Ja, die Auswertung prüft genau das (`draft`). **Nächster Schritt:** auf eine Klasse umstellen. |
-| MOD-04 Rechnungen | Eingangsrechnung in Felder lesen | `/api/extract/invoice`, Anbieter aus der Umgebung | Ja für Text und PDF mit Textebene (`extract`); gescannte Bilder brauchen ein Bildmodell, das der Katalog nicht hat. **Nächster Schritt:** Extraktion über eine Klasse. |
+| MOD-12 Support | Antwortentwurf | **Klasse „small“**, als personenbezogen markiert; ohne eingerichtete Klasse der frühere Aufruf | Ja, die Auswertung prüft genau das (`draft`). |
+| MOD-04 Rechnungen | Eingangsrechnung in Felder lesen | `/api/extract/invoice`; in den Einstellungen wählbar: **Klasse** (`tier:small`, `tier:medium`) oder ein Anbieter; Standard aus | Ja für Text und PDF mit Textebene (`extract`), mit vorgegebener JSON-Form; der Text kommt nicht ins Protokoll. Gescannte Bilder brauchen ein Bildmodell, das der Katalog nicht hat. |
 | KI-Apps über MCP | Fragen an die Module | das Modell des KI-Assistenten, nicht 0815 | Nicht betroffen. |
 
 **Warum höchstens ~8 Aktionen:** Jede Beschreibung einer Aktion ist Teil
@@ -141,7 +141,7 @@ auch die guten Modelle brauchen für jede weitere Aktion Rechenzeit.
 
 ## 6. Was später kommt
 
-- MOD-12 und MOD-04 auf Klassen umstellen (§ 5).
+- Ein Bildmodell im Katalog, damit auch Scans im Haus gelesen werden.
 - Antworten streamen: PS-04 streamt noch nicht zu seinen Aufrufern.
 - Budget je Modul statt je Modell.
 - Datenklassen: Eine Klasse, deren Modelle personenbezogene Daten nie

@@ -485,7 +485,7 @@ GET    /api/expense-claims             MOD-11's approved claims to pay by transf
 POST   /api/bills/import-expense-claim {claim_number} → the bill (201), or the one it already became (200);
                                         501 without TIME_TRACKING_URL
 GET    /api/settings/bill-reading      {model, available} — which model may read documents
-PUT    /api/settings/bill-reading      {model: null|anthropic|openai|gemini|ollama|kimi} (manage)
+PUT    /api/settings/bill-reading      {model: null|tier:small|tier:medium|tier:large|anthropic|openai|gemini|ollama|kimi} (manage)
 
 GET    /api/payment-runs               the runs + the debtor config
 POST   /api/payment-runs               {bill_ids: [], execution_date?} → the run
@@ -1238,7 +1238,11 @@ PS-04 does the reading ([its README](../../platform/ps-04-ai-platform/README.md#
 - **Which model may read is the administrator's** (Settings → *Bills ·
   reading them from the document*, `manage`): none by default, so nothing
   leaves PS-04; a model reads scans and photos and means the invoice is
-  sent to that provider.
+  sent to that provider. A **class** (`tier:small`, `tier:medium`) asks
+  PS-04's approved models of that class, those on the company's own server
+  (PS-14) first, where the invoice does not leave; they read text and text
+  layers, lines included, not scans. The bill then says `model:local`.
+  *(bill-reading: "may name a class…")*
 - Without `AI_URL` the button is not shown and the form is typed as before.
 
 Pinned by `test/bill-reading.test.ts` (the proposal and our own identity

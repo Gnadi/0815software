@@ -250,8 +250,11 @@ export interface InvoiceExtraction {
   source: 'e-invoice' | 'text' | 'model';
   syntax: 'cii' | 'ubl' | 'ebinterface' | null;
   embedded: boolean;
+  /** A vendor, or for a read by class the model's connection kind (`local`: PS-14). */
   provider: string;
   model: string | null;
+  /** Only for a read by class. */
+  routing?: ModelRouting;
   fields: ExtractedInvoiceFields;
   confidence: Partial<Record<keyof ExtractedInvoiceFields, ExtractionConfidence>>;
   lines: ExtractedInvoiceLine[];
@@ -265,6 +268,8 @@ export interface ExtractInvoiceInput {
   text?: string;
   own?: { names?: string[]; vat_ids?: string[]; ibans?: string[] };
   provider?: string;
+  /** Or a class of approved models (text and text layers only); not with `provider`. */
+  tier?: ModelTier;
 }
 
 // ── PS-05 Integration Hub ──────────────────────────────────────────────

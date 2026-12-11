@@ -7,7 +7,10 @@ import type {
   ExtractInvoiceRequest,
   FieldConfidence,
   InvoiceExtraction,
-  ProviderName,
+  ModelChatResponse,
+  Routing,
+  Tier,
+  WireMessage,
 } from '../shared/types.js';
 import { nowIso } from './auth.js';
 import { resolveChatProvider, type ChatConfig } from './chat.js';
@@ -29,7 +32,8 @@ import { parseXml, XmlError } from './xml.js';
  *   2. Text — a generated PDF's text layer, or pasted text. Read with
  *      labelled patterns by default (deterministic, offline, like every
  *      other PS-04 capability's default), or by a model when the caller asks
- *      for one by name and it is configured.
+ *      for one by name and it is configured, or for a class of approved
+ *      models (local ones first, so the invoice need not leave the server).
  *   3. Pixels — a scan or a photo. Only a vision model reads those
  *      (Anthropic, when keyed). Without one the answer is a refusal that
  *      says so: the default never invents an invoice it cannot see.
@@ -45,6 +49,12 @@ import { parseXml, XmlError } from './xml.js';
 export interface ExtractionConfig {
   chat: ChatConfig;
   fetchImpl?: FetchLike;
+  /**
+   * A call to the class's models (models.ts runModelChat), handed in so this
+   * file needs no model registry. The answer's shape is forced by the schema,
+   * which a small local model needs; the call is logged without content.
+   */
+  byClass?: (tier: Tier, messages: WireMessage[], schema: Record<string, unknown>) => Promise<ModelChatResponse>;
 }
 
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -54,8 +64,9 @@ interface Read {
   source: InvoiceExtraction['source'];
   syntax: EInvoiceSyntax | null;
   embedded: boolean;
-  provider: ProviderName;
+  provider: InvoiceExtraction['provider'];
   model: string | null;
+  routing?: Routing;
   fields: ExtractedFields;
   confidence: InvoiceExtraction['confidence'];
   lines: ExtractedLine[];
@@ -104,6 +115,37 @@ const FIELD_PROMPT = `You read one supplier invoice and answer with ONE JSON obj
 "unit_price":"12.50"|null,"net":"125.00"|null,"vat_rate":number|null}]}
 Rules: copy values exactly as printed; amounts as decimal strings with a dot; null when the invoice
 does not show a value — never estimate. The supplier is who issued the invoice, not who receives it.`;
+
+/** FIELD_PROMPT's object as a schema: PS-14 hands it to the engine as the output format. */
+const nullable = (type: string) => ({ type: [type, 'null'] });
+const FIELD_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    document_type: { type: 'string', enum: ['invoice', 'credit_note'] },
+    ...Object.fromEntries(
+      ['supplier_name', 'supplier_vat_id', 'iban', 'bic', 'invoice_number', 'issue_date', 'due_date', 'currency', 'net', 'tax', 'gross', 'payable', 'po_number', 'payment_reference'].map(
+        (k) => [k, nullable('string')],
+      ),
+    ),
+    lines: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          description: { type: 'string' },
+          item_id: nullable('string'),
+          quantity: nullable('number'),
+          unit: nullable('string'),
+          unit_price: nullable('string'),
+          net: nullable('string'),
+          vat_rate: nullable('number'),
+        },
+        required: ['description'],
+      },
+    },
+  },
+  required: ['document_type', 'supplier_name', 'invoice_number', 'issue_date', 'due_date', 'currency', 'net', 'tax', 'gross', 'iban', 'lines'],
+};
 
 function ownHint(own: OwnIdentity): string {
   const parts = [...(own.names ?? []), ...(own.vat_ids ?? []), ...(own.ibans ?? [])].filter(Boolean);
@@ -235,6 +277,10 @@ export async function extractInvoice(db: Database.Database, cfg: ExtractionConfi
   if (data.length > MAX_BYTES) throw new DomainError(413, `The document is larger than ${MAX_BYTES / 1024 / 1024} MB`);
 
   const type = typeof req.text === 'string' && !req.content_base64 ? 'text/plain' : sniffType(data, req.content_type, req.filename);
+  if (req.tier !== undefined && req.provider !== undefined) {
+    throw new DomainError(422, 'Validation failed', [{ field: 'tier', message: 'send provider or tier, not both' }]);
+  }
+  if (req.tier !== undefined && !cfg.byClass) throw new DomainError(422, 'Reading by class is not available on this AI platform');
   const wanted = req.provider && req.provider !== 'mock' ? req.provider : null;
   const chosen = wanted ? resolveChatProvider(wanted, cfg.chat) : null;
   // An unconfigured vendor falls back to the mock in chat; here that would
@@ -258,7 +304,18 @@ export async function extractInvoice(db: Database.Database, cfg: ExtractionConfi
   }
 
   if (!read && text.trim() !== '') {
-    if (chosen) {
+    if (req.tier !== undefined) {
+      const answer = await cfg.byClass!(
+        req.tier,
+        [
+          { role: 'system', content: FIELD_PROMPT + ownHint(own) },
+          { role: 'user', content: text.slice(0, 40_000) },
+        ],
+        FIELD_SCHEMA,
+      );
+      const { fields, confidence, lines } = fieldsFromModel(answer.text);
+      read = { source: 'model', syntax: null, embedded: false, provider: answer.provider, model: answer.model, routing: answer.routing, fields, confidence, lines, warnings: [] };
+    } else if (chosen) {
       const answer = await chosen.provider.chat(
         [
           { role: 'system', content: FIELD_PROMPT + ownHint(own) },
@@ -281,7 +338,7 @@ export async function extractInvoice(db: Database.Database, cfg: ExtractionConfi
       throw new DomainError(
         422,
         type === 'application/pdf'
-          ? 'This PDF has no readable text layer (a scan?) — reading it takes a vision model: send provider "anthropic" with ANTHROPIC_API_KEY configured'
+          ? 'This PDF has no readable text layer (a scan?) — reading it takes a vision model: send provider "anthropic" with ANTHROPIC_API_KEY configured; the models of a class read text only'
           : 'Reading an image takes a vision model: send provider "anthropic" with ANTHROPIC_API_KEY configured',
       );
     }
@@ -305,6 +362,7 @@ export async function extractInvoice(db: Database.Database, cfg: ExtractionConfi
     embedded: read.embedded,
     provider: read.provider,
     model: read.model,
+    ...(read.routing ? { routing: read.routing } : {}),
     fields: read.fields,
     confidence: read.confidence as Partial<Record<keyof ExtractedFields, FieldConfidence>>,
     lines: read.lines,

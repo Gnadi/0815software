@@ -506,7 +506,12 @@ matching `*_URL` env vars are set:
 - the support mailbox is read through **PS-05 Integration Hub** (IMAP);
 - every attachment is copied to **PS-06 File Storage**;
 - `POST /api/tickets/:ref/suggest-reply` drafts an agent reply from the thread
-  via **PS-04 AI Platform** (returns `501` when `AI_URL` is unset).
+  via **PS-04 AI Platform** (returns `501` when `AI_URL` is unset). It asks
+  PS-04's class **small** — the admin's approved models, those on the
+  company's own server (PS-14) first — flagged as personal data and naming
+  the agent; only a PS-04 with no class set up gets the former call (its
+  configured vendor or demo model). What PS-04 refuses comes back as a `502`
+  with its reason. *(platform: "suggest-reply through PS-04")*
 
 Every hook is best-effort — a downstream outage is logged and never fails
 intake, a reply or a resolution. Everything is opt-in (`NOTIFICATION_URL`,

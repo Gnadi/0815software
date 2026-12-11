@@ -246,7 +246,7 @@ The first route that applies wins, in order of trust:
 | --- | --- | --- |
 | E-invoice XML — CII (XRechnung, Factur-X), UBL 2.1 (XRechnung, PEPPOL), ebInterface | the EN 16931 elements (BT-1, BT-2, BT-9, BT-13, BT-27, BT-31, BT-84, BT-109…BT-115) | `exact` |
 | ZUGFeRD / Factur-X PDF | the embedded XML, as above | `exact` |
-| A generated PDF (text layer), or pasted text | labelled patterns — "Rechnungsnummer", "Fällig am", "Gesamtbetrag", "IBAN" … — offline and deterministic; or the named model when `provider` is sent and configured | `found` / `derived` / `guess`, or `model` |
+| A generated PDF (text layer), or pasted text | labelled patterns — "Rechnungsnummer", "Fällig am", "Gesamtbetrag", "IBAN" … — offline and deterministic; or the named model when `provider` is sent and configured; or a class of approved models (`tier`), local ones first | `found` / `derived` / `guess`, or `model` |
 | A scan or a photo (PNG, JPEG, a PDF without text) | a vision model only: `provider: "anthropic"` with `ANTHROPIC_API_KEY` | `model` |
 
 What it holds to:
@@ -266,6 +266,14 @@ What it holds to:
 - **Nothing is saved, little is logged.** The result is a proposal. The
   `extractions` log keeps the document's SHA-256, the route taken and which
   fields came out — never names, amounts or bank accounts.
+- **By class, the invoice may stay on the server.** With `tier` the text
+  goes to the class's first model that may receive personal data (a
+  PS-14 model always may), the answer's shape forced by a schema — what a
+  small model needs to answer in fields rather than prose. The call log
+  keeps its tokens, cost and routing for the budget, never the text or
+  the answer. The answer says which model read it (`provider: "local"`,
+  `routing`). A scan still needs a vision model; the class models read
+  text only. *(local-models: "reading an invoice by class")*
 - **No dependencies.** The XML reader (`server/xml.ts`) skips DTDs instead of
   expanding entities; the PDF reader (`server/pdf-read.ts`) inflates streams
   with `node:zlib` and reads literal-string text shown in single-byte fonts.

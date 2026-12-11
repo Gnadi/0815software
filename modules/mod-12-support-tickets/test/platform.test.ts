@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
@@ -208,3 +210,72 @@ describe('the session carries who is acting', () => {
     expect(res.status).toBe(401);
   });
 });
+
+/**
+ * The draft goes to PS-04's small class when one is set up — free, and with a
+ * local model the thread stays on the server — and to the former call only
+ * when PS-04 has no class (or predates them). A PS-04 double records what
+ * it was asked.
+ */
+describe('suggest-reply through PS-04', () => {
+  let server: Server;
+  let seen: { path: string; body: Record<string, unknown> | null }[];
+  let tiers: { status: number; json: unknown };
+  let model: { status: number; json: unknown };
+
+  async function ps04(): Promise<string> {
+    seen = [];
+    server = createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        seen.push({ path: req.url ?? '', body: raw ? JSON.parse(raw) : null });
+        const answer =
+          req.url === '/api/tiers' ? tiers
+          : (seen.at(-1)!.body ?? {}).tier ? model
+          : { status: 200, json: { text: 'demo draft', usage: {}, provider: 'mock' } };
+        res.writeHead(answer.status, { 'content-type': 'application/json' }).end(JSON.stringify(answer.json));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  }
+  afterEach(() => new Promise<void>((r) => server.close(() => r())));
+
+  async function draft(): Promise<request.Response> {
+    const app = createApp({ db, auth, platform: buildPlatform({ aiUrl: await ps04(), serviceToken: 't' }) });
+    const cookie = await agentCookie(app);
+    const created = await request(app)
+      .post('/api/intake/web')
+      .send({ requester_name: 'Zoe', requester_email: 'zoe@example.com', subject: 'Checkout kaputt', body: 'Seit 8 Uhr Fehler 500.' });
+    return request(app).post(`/api/tickets/${created.body.ref}/suggest-reply`).set('Cookie', cookie);
+  }
+
+  it('asks the small class, says the thread holds personal data, and names the agent', async () => {
+    tiers = { status: 200, json: { tiers: [{ tier: 'small', models: [{ id: 3, label: 'Qwen 3.5 4B (local)', kind: 'local' }] }] } };
+    model = { status: 200, json: { id: 1, model_id: 3, provider: 'local', model: 'qwen3.5-4b', text: 'Sehr geehrte Frau Zoe …', tool_calls: [], stop_reason: 'end', usage: {}, cost_microcents: 0 } };
+    const res = await draft();
+    expect(res.status).toBe(200);
+    expect(res.body.suggestion).toBe('Sehr geehrte Frau Zoe …');
+    const call = seen.find((x) => x.path === '/api/chat/completions')!.body!;
+    expect(call).toMatchObject({ tier: 'small', personal_data: true, priority: 'interactive', actor: 'agent' });
+    expect(JSON.stringify(call.messages)).toContain('Seit 8 Uhr Fehler 500.');
+  });
+
+  it('keeps the former call while PS-04 has no class set up, or no classes at all', async () => {
+    tiers = { status: 200, json: { tiers: [{ tier: 'small', models: [] }] } };
+    expect((await draft()).body.suggestion).toBe('demo draft');
+    server.close();
+    tiers = { status: 404, json: { error: 'Not found' } };
+    expect((await draft()).body.suggestion).toBe('demo draft');
+  });
+
+  it('says why there is no draft when the class refuses, instead of a bare 500', async () => {
+    tiers = { status: 200, json: { tiers: [{ tier: 'small', models: [{ id: 9, label: 'Cloud', kind: 'openai-compatible' }] }] } };
+    model = { status: 409, json: { error: 'No model of the class "small" can take this call', details: [{ field: 'model:9', message: 'Cloud: not approved for personal data' }] } };
+    const res = await draft();
+    expect(res.status).toBe(502);
+    expect(res.body.error).toMatch(/^No draft: .*class "small"/);
+  });
+});
+

@@ -130,8 +130,11 @@ export interface InvoiceExtraction {
   syntax: EInvoiceSyntax | null;
   /** True when the XML came out of a PDF (ZUGFeRD / Factur-X). */
   embedded: boolean;
-  provider: ProviderName;
+  /** Who read it: a vendor by name, or — read by class — the model's connection kind (`local` for PS-14). */
+  provider: ProviderName | ConnectionKind;
   model: string | null;
+  /** Only when read by class: which model of the class answered, and which were passed over. */
+  routing?: Routing;
   fields: ExtractedFields;
   confidence: Partial<Record<keyof ExtractedFields, FieldConfidence>>;
   lines: ExtractedLine[];
@@ -152,6 +155,11 @@ export interface ExtractInvoiceRequest {
   own?: { names?: string[]; vat_ids?: string[]; ibans?: string[] };
   /** A model to read what has no structured data: scans, photos, odd layouts. */
   provider?: ProviderName;
+  /**
+   * Or a class of approved models (local ones first) to read a text layer or
+   * pasted text. Not with `provider`. A scan still needs a vision model.
+   */
+  tier?: Tier;
 }
 
 // ── Model connections and approved models ────────────────────────────────

@@ -254,4 +254,14 @@ describe('which model may read invoices is the administrator\'s', () => {
     await read().expect(200);
     expect(asked[1]!.provider).toBe('anthropic');
   });
+
+  it('may name a class of PS-04\'s models instead, which is then asked for — and the bill says who read it', async () => {
+    await request(app).put('/api/settings/bill-reading').set('Cookie', ADMIN).send({ model: 'tier:small' }).expect(200);
+    await request(app).put('/api/settings/bill-reading').set('Cookie', ADMIN).send({ model: 'tier:huge' }).expect(422);
+    answer = () => extraction({}, { source: 'model', syntax: null, embedded: false, provider: 'local', model: 'qwen3.5-4b' });
+    const res = (await read().expect(200)).body;
+    expect(asked[0]).toMatchObject({ tier: 'small' });
+    expect(asked[0]!.provider).toBeUndefined();
+    expect(res.proposal.read_from).toBe('model:local');
+  });
 });

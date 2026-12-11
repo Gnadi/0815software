@@ -21,7 +21,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 12,
   secureCookie: false,
-  callers: [serviceCaller('mod-12-support-tickets', 'support-token', ['chat'])],
+  callers: [serviceCaller('mod-12-support-tickets', 'support-token', ['chat']), serviceCaller('mod-04-invoice-billing', 'billing-token', ['extract'])],
 };
 const support = { 'X-Service-Token': 'support-token' };
 const key = Buffer.from('11'.repeat(32), 'hex');
@@ -238,6 +238,54 @@ describe('a call by class', () => {
       ['medium', ['Qwen 3.5 9B (local)']],
       ['large', ['Cloud']],
     ]);
+  });
+});
+
+describe('reading an invoice by class', () => {
+  const billing = { 'X-Service-Token': 'billing-token' };
+  const TEXT = 'Stadtwerke Wien Energie GmbH\nRECHNUNG Nr. SW-2026-004512\nRechnungsdatum: 14.10.2026\nGesamtbetrag: 384,24 EUR\nAT61 1904 3002 3457 3201';
+  const fields = {
+    document_type: 'invoice', supplier_name: 'Stadtwerke Wien Energie GmbH', supplier_vat_id: null, invoice_number: 'SW-2026-004512',
+    issue_date: '2026-10-14', due_date: '2026-11-13', currency: 'EUR', net: '320.20', tax: '64.04', gross: '384.24', iban: 'AT611904300234573201', lines: [],
+  };
+
+  beforeEach(async () => {
+    await syncLocalModels(ctx);
+    net.state.local = () => ({ status: 200, json: { message: { role: 'assistant', content: JSON.stringify(fields) }, done_reason: 'stop', prompt_eval_count: 300, eval_count: 80 } });
+  });
+
+  it('has the local model read the text with the answer shape forced, for personal data, and keeps the text out of the log', async () => {
+    const res = await request(app).post('/api/extract/invoice').set(billing).send({ text: TEXT, tier: 'small' });
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ source: 'model', provider: 'local', model: 'gemma4-e4b', routing: { tier: 'small', fallback_used: false } });
+    expect(res.body.fields).toMatchObject({ invoice_number: 'SW-2026-004512', gross_cents: 38424, iban: 'AT611904300234573201' });
+    const toEngine = net.sent.filter((x) => x.url === `${PS14}/api/chat`).pop()!;
+    expect(toEngine.body!.format).toMatchObject({ type: 'object', required: expect.arrayContaining(['invoice_number', 'gross']) });
+    expect(toEngine.headers['x-on-behalf-of']).toBe('mod-04-invoice-billing');
+    // Tokens, cost and routing for the budget and the admin — never the invoice.
+    const logged = db.prepare('SELECT request, response, routing FROM completions ORDER BY id DESC LIMIT 1').get() as { request: string; response: string; routing: string };
+    expect(logged.request).not.toContain('Stadtwerke');
+    expect(logged.response).toBe('');
+    expect(JSON.parse(logged.routing).tier).toBe('small');
+  });
+
+  it('passes over a class model not approved for personal data', async () => {
+    await cloudModel({ tier: 'medium', personal_data: false });
+    const a = await admin();
+    const local = localIds()['qwen3.5-9b']!;
+    await request(app).patch(`/api/models/${local}`).set(a).send({ withdrawn: true });
+    const res = await request(app).post('/api/extract/invoice').set(billing).send({ text: TEXT, tier: 'medium' });
+    expect(res.status).toBe(409);
+    expect(res.body.details[0].message).toMatch(/personal data/);
+  });
+
+  it('refuses a class and a provider together, and a scan the class cannot see', async () => {
+    expect((await request(app).post('/api/extract/invoice').set(billing).send({ text: TEXT, tier: 'small', provider: 'anthropic' })).status).toBe(422);
+    expect((await request(app).post('/api/extract/invoice').set(billing).send({ text: TEXT, tier: 'tiny' })).status).toBe(422);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]).toString('base64');
+    const scan = await request(app).post('/api/extract/invoice').set(billing).send({ content_base64: png, tier: 'small' });
+    expect(scan.status).toBe(422);
+    expect(scan.body.error).toMatch(/vision model/);
   });
 });
 
