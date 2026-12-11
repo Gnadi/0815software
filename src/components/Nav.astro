@@ -3,9 +3,10 @@ import Monogram from './Monogram.astro';
 
 // One list for the bar and the phone menu, so the two cannot drift apart.
 // In-page anchors follow the order of the sections on the landing page
-// (§02, §05, §06, §07, §08, §09, §10); the two pages of their own sit with
-// the section they belong to (Modules → §06) or at the end (Demo).
+// (§02, §03, §06, §07, §08, §09, §10, §11); the two pages of their own sit with
+// the section they belong to (Modules → §07) or at the end (Demo).
 const links = [
+  { href: '/#ai',           key: 'nav.ai',       label: 'AI & MCP' },
   { href: '/#compare',      key: 'nav.compare',  label: 'Your own SaaS' },
   { href: '/#catch',        key: 'nav.catch',    label: 'Questions' },
   { href: '/modules',       key: 'nav.modules',  label: 'Modules' },
@@ -173,9 +174,9 @@ const links = [
 }
 
 @media (max-width: 1279px) {
-  /* Eight links in German no longer fit beside the GitHub link — the CTA and
+  /* Nine links in German no longer fit beside the GitHub link — the CTA and
      the links matter more, and the code is one click away under the
-     promises (§03). */
+     promises (§04). */
   .nav__github { display: none; }
   .nav__links { gap: 18px; }
 }
@@ -243,9 +244,10 @@ const links = [
 .nav__menu-list a:hover { color: var(--fg); }
 .nav__menu-cta { margin-top: 20px; width: 100%; justify-content: center; }
 
-@media (max-width: 999px) {
-  /* Eight links + actions crowd the bar below this width — the links move
-     into the menu behind the toggle. */
+@media (max-width: 1099px) {
+  /* Nine links + actions crowd the bar below this width (German overflowed
+     at 1000px once "AI & MCP" joined) — the links move into the menu
+     behind the toggle. */
   .nav__links { display: none; }
   .nav__toggle { display: inline-flex; }
 }

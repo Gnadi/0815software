@@ -1,0 +1,382 @@
+---
+// §02 — AI assistants and agents (MCP server, MOD-18)
+// Placed right under the hero because for many buyers it decides the
+// question: "can our AI assistant work with this?" Every claim here has a
+// source in the repo — docs/MCP-CONTRACT.md, docs/MCP-SERVER-PLAN.md and
+// modules/mod-18-ai-agents/README.md — and the module and tool counts are
+// read from the modules' own server/mcp-tools.ts (src/data/mcp.ts), so the
+// section cannot promise more than the code serves.
+// Grid: 120px | 1fr, then two cards and a row of five safeguards.
+import { mcpModules, mcpToolCount } from '../data/mcp';
+
+const REPO = 'https://github.com/Gnadi/0815software';
+
+const mcpPoints = [
+  'Connect once and reach every module in your package: one address, signed in with your own company login.',
+  'Works with Claude, ChatGPT and Microsoft Copilot (through Copilot Studio), and with any other app that speaks MCP.',
+  'Ask in your own words. The assistant picks the tools, the module answers with your figures, to the cent.',
+];
+
+const agentPoints = [
+  'Agents do a person’s recurring tasks on a schedule, for example the overdue invoices every Monday or stock below minimum every morning.',
+  'They use the same tools, with the rights of the person they run for, never those of whoever wrote the agent.',
+  'Microsoft 365, approved websites and a real browser you can watch. Sign-ins and sending stay with you.',
+  'Anything that would change data arrives as a proposal you read and approve.',
+  'Every run recorded step by step, with its cost; reports land in an archive.',
+];
+
+const guards = [
+  { title: 'Off until you switch it on', body: 'A fresh installation answers no assistant. An admin switches the server on per module and decides which AI apps may connect.' },
+  { title: 'Your rights, nothing more',  body: 'Every tool is something the person could already do on screen. The module checks each call exactly like a click.' },
+  { title: 'Reads, never acts alone',    body: 'Issuing, sending, paying and deleting can never be a tool. Changes come only as proposals a person approves.' },
+  { title: 'Every call logged',          body: 'Who, which app, which tool and when, but never the questions or the answers.' },
+  { title: 'Your model, your server',    body: 'Anthropic, OpenAI, Gemini, or Ollama running on your own hardware. The company approves which models are used.' },
+];
+---
+
+<section id="ai" class="ai">
+  <div class="ai__grid">
+    <div class="section-rail" aria-hidden="true">
+      <div class="section-rail__num">§ 02</div>
+      <div class="section-rail__name" data-i18n="rail.ai">AI &amp; MCP</div>
+    </div>
+
+    <div>
+      <div class="section-label-inline" aria-hidden="true">
+        <span class="section-label-inline__num">§ 02</span> · <span data-i18n="rail.ai">AI &amp; MCP</span>
+      </div>
+
+      <p class="ai__eyebrow">
+        <span class="ai__dot" aria-hidden="true">●</span>
+        <span data-i18n="ai.eyebrow">New: MCP server and AI agents</span>
+      </p>
+
+      <h2 class="ai__h2" data-i18n-html="ai.h2">
+        Your AI assistant,<br />working in <em class="ai__serif">your</em> software.
+      </h2>
+
+      <p class="ai__lead" data-i18n-html="ai.lead">
+        Your modules bring their own <a class="term" href="#g-mcp">MCP server</a>,
+        the open standard AI assistants use to reach business software. Claude,
+        ChatGPT or Microsoft Copilot then look up invoices, stock, customers,
+        tickets and working hours for you: on your server, with your rights,
+        and nothing more.
+      </p>
+
+      <div class="ai__cards">
+        <!-- MCP server: the headline feature, so it gets the framed card. -->
+        <article class="ai-card ai-card--primary">
+          <header class="ai-card__head">
+            <span class="ai-card__tag" data-i18n="ai.mcp.tag">MCP SERVER · BUILT IN</span>
+            <span class="ai-card__count">
+              <span>{mcpModules.length}</span> <span data-i18n="ai.mcp.modules">modules</span>{' · '}
+              <span>{mcpToolCount}</span> <span data-i18n="ai.mcp.tools">tools</span>
+            </span>
+          </header>
+          <h3 class="ai-card__title" data-i18n="ai.mcp.title">Ask your software, in plain words.</h3>
+          <ul class="ai-card__list">
+            {mcpPoints.map((p, i) => <li data-i18n={`ai.mcp.${i}`}>{p}</li>)}
+          </ul>
+
+          <!-- One question and the tools it calls. The tool names are real
+               (MOD-04, MOD-10, MOD-14 server/mcp-tools.ts); all three read. -->
+          <figure class="ai-chat" aria-label="Example">
+            <div class="ai-chat__q">
+              <span class="ai-chat__who" data-i18n="ai.chat.you">YOU</span>
+              <span data-i18n="ai.chat.q">What is overdue this week: invoices, customer follow-ups, funding deadlines?</span>
+            </div>
+            <div class="ai-chat__tools">
+              <span class="ai-chat__who" data-i18n="ai.chat.calls">CALLS</span>
+              <code>billing_overdue</code>
+              <code>crm_followups_due</code>
+              <code>funding_deadlines</code>
+              <span class="ai-chat__ro" data-i18n="ai.chat.ro">READ-ONLY</span>
+            </div>
+          </figure>
+
+          <div class="ai-card__mods" aria-label="Modules with an MCP server">
+            {mcpModules.map((m) => (
+              <a class="ai-mod" href={`/modules/${m.slug}`} title={m.tools.join(', ')}>
+                <span class="ai-mod__n">{m.n}</span>
+                <span data-i18n={`mod.${m.slug}.title`}>{m.title}</span>
+              </a>
+            ))}
+          </div>
+        </article>
+
+        <article class="ai-card">
+          <header class="ai-card__head">
+            <span class="ai-card__tag" data-i18n="ai.agents.tag">AI AGENTS · MOD-18</span>
+          </header>
+          <h3 class="ai-card__title" data-i18n="ai.agents.title">Recurring work, done and reported.</h3>
+          <ul class="ai-card__list">
+            {agentPoints.map((p, i) => <li data-i18n={`ai.agents.${i}`}>{p}</li>)}
+          </ul>
+          <a class="ai-card__more" href="/modules/ai-agents" data-i18n="ai.agents.more">More about AI Agents →</a>
+        </article>
+      </div>
+
+      <h3 class="ai__guards-h" data-i18n="ai.guards.h">Safe by design, not by promise.</h3>
+      <div class="ai__guards">
+        {guards.map((g, i) => (
+          <div class="ai-guard">
+            <div class="ai-guard__num">0{i + 1}</div>
+            <h4 class="ai-guard__title" data-i18n={`ai.guard.${i}.title`}>{g.title}</h4>
+            <p class="ai-guard__body" data-i18n={`ai.guard.${i}.body`}>{g.body}</p>
+          </div>
+        ))}
+      </div>
+
+      <div class="ai__ctas">
+        <a href="#contact" class="btn btn--primary" data-i18n="ai.cta">Talk to us about AI →</a>
+        <a
+          href={`${REPO}/blob/main/docs/MCP-CONTRACT.md`}
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn--ghost"
+          data-i18n="ai.contract"
+        >Read the MCP contract ↗</a>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+.ai {
+  padding: var(--sec-y-sm) var(--pad-x);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
+}
+
+.ai__grid {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 48px;
+  align-items: start;
+}
+
+.ai__eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai__dot { color: var(--accent); }
+
+.ai__h2 {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 64px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -2px;
+  max-width: 900px;
+}
+.ai__serif {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+}
+
+.ai__lead {
+  margin-top: 28px;
+  font-size: 19px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+  max-width: 720px;
+}
+
+/* ─── Cards ──────────────────────────────────────────────────────── */
+.ai__cards {
+  display: grid;
+  grid-template-columns: 3fr 2fr;
+  gap: 32px;
+  margin-top: 56px;
+}
+
+.ai-card {
+  border: 1px solid var(--line);
+  padding: 32px;
+  display: flex;
+  flex-direction: column;
+}
+.ai-card--primary { border-color: var(--line-strong); background: rgba(255, 255, 255, 0.015); }
+
+.ai-card__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  color: var(--accent);
+  padding-bottom: 16px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.ai-card__count { color: var(--fg-dim); text-transform: uppercase; }
+
+.ai-card__title {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.6px;
+  margin-bottom: 20px;
+}
+
+.ai-card__list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+}
+.ai-card__list li {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+}
+.ai-card__list li::before {
+  content: '→';
+  font-family: 'JetBrains Mono', monospace;
+  color: var(--fg-mute);
+}
+
+.ai-card__more {
+  margin-top: auto;
+  padding-top: 24px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+.ai-card__more:hover { color: var(--fg); }
+
+/* Example question */
+.ai-chat {
+  margin: 28px 0 0;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.ai-chat__q,
+.ai-chat__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px 12px;
+  padding: 14px 16px;
+}
+.ai-chat__q { color: var(--fg); border-bottom: 1px solid var(--line); }
+.ai-chat__who {
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--fg-mute);
+  min-width: 48px;
+}
+.ai-chat__tools code {
+  color: var(--fg);
+  border: 1px solid var(--line-strong);
+  padding: 1px 8px;
+  font-size: 12px;
+}
+.ai-chat__ro {
+  margin-left: auto;
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--fg-mute);
+}
+
+/* Modules with a server */
+.ai-card__mods {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+.ai-mod {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  border: 1px solid var(--line);
+  padding: 4px 10px;
+  font-size: 13px;
+  color: var(--fg-dim);
+}
+.ai-mod:hover { color: var(--fg); border-color: var(--line-strong); }
+.ai-mod__n {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--fg-mute);
+}
+
+/* ─── Safeguards ─────────────────────────────────────────────────── */
+.ai__guards-h {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 24px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  margin: 64px 0 28px;
+}
+.ai__guards {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 32px;
+}
+.ai-guard {
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.ai-guard__num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: var(--accent);
+  letter-spacing: 0.8px;
+  margin-bottom: 10px;
+}
+.ai-guard__title {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 17px;
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+.ai-guard__body {
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+}
+
+.ai__ctas {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 56px;
+}
+
+/* ─── Responsive ──────────────────────────────────────────────────── */
+@media (max-width: 1199px) {
+  .ai__h2 { font-size: 52px; letter-spacing: -1.6px; }
+  .ai__cards { grid-template-columns: 1fr; }
+  .ai__guards { grid-template-columns: repeat(3, 1fr); }
+}
+
+@media (max-width: 999px) {
+  .ai__grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 767px) {
+  .ai__h2 { font-size: 34px; letter-spacing: -0.8px; }
+  .ai__lead { font-size: 17px; }
+  .ai-card { padding: 24px 20px; }
+  .ai-card__title { font-size: 22px; }
+  .ai__guards { grid-template-columns: 1fr; gap: 24px; }
+  .ai__ctas { flex-direction: column; align-items: flex-start; }
+  .ai-chat__ro { margin-left: 0; }
+}
+</style>
