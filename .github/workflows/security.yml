@@ -1,0 +1,44 @@
+name: Security
+
+# Known vulnerabilities in what the packages install, checked on every change
+# and every Monday — an advisory published today makes yesterday's lockfile
+# vulnerable without a commit. Needs the npm registry, so it is kept out of
+# test.yml, which runs without network.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '.github/workflows/security.yml'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # What runs in production (dependencies) must have no high or critical
+  # advisory; what only builds and tests (devDependencies) no critical one.
+  # Moderate findings are left to Dependabot's pull requests.
+  npm-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit every package
+        run: |
+          failed=0
+          for lock in $(git ls-files '*package-lock.json' | sort); do
+            dir="$(dirname "$lock")"
+            echo "::group::$dir"
+            (cd "$dir" && npm audit --omit=dev --audit-level=high) || { echo "::error::$dir: high or critical advisory in a runtime dependency"; failed=1; }
+            (cd "$dir" && npm audit --audit-level=critical) || { echo "::error::$dir: critical advisory in a build or test dependency"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
