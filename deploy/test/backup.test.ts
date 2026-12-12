@@ -12,7 +12,8 @@
  * package, and the modules that keep files beside the database must copy those
  * too. Offline by construction — it reads source files, it boots nothing.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { modules, services } from '../../modules/registry.mjs';
@@ -108,8 +109,25 @@ describe('deploy/backup.sh and backup.mjs', () => {
     expect(sh).toContain('"${1:-$(dirname "$0")}"');
   });
 
-  it('drives every package the same way: npm run backup', () => {
-    expect(mjs).toContain("'npm', 'run', '--silent', 'backup'");
+  it('drives every package the same way: node scripts/backup.mjs, without npm', () => {
+    // The release images carry no npm (deploy/Dockerfile), so backup.mjs calls
+    // what `npm run backup` would, and every package must say the same.
+    expect(mjs).toContain("'node', 'scripts/backup.mjs'");
+    expect(mjs).not.toMatch(/'npm', 'run'/);
+  });
+
+  it('starts and backs up every package with node alone, as the images do', () => {
+    const packages = ['platform', 'modules'].flatMap((dir) =>
+      readdirSync(join(root, dir)).filter((n) => /^(ps|mod)-\d+/.test(n)).map((n) => join(root, dir, n)),
+    );
+    for (const pkg of packages) {
+      const { scripts } = JSON.parse(readFileSync(join(pkg, 'package.json'), 'utf8'));
+      expect(scripts.start, pkg).toBe('node dist/server/server/index.js');
+      expect(scripts.backup, pkg).toBe('node scripts/backup.mjs');
+    }
+    for (const file of ['Dockerfile', 'module.Dockerfile']) {
+      expect(readFileSync(join(root, 'deploy', file), 'utf8')).toContain('CMD ["node", "dist/server/server/index.js"]');
+    }
   });
 
   it('fails loudly when nothing was backed up', () => {

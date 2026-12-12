@@ -219,7 +219,8 @@ async function snapshotContainers(stackDir, servicesDir, stamp, keepLocal) {
     const runDir = `${probe.dir.replace(/\/+$/, '')}/run-${stamp}`;
     try {
       log(`snapshot ${svc}`);
-      await compose(stackDir, ['exec', '-T', '-e', `BACKUP_DIR=${runDir}`, svc, 'npm', 'run', '--silent', 'backup']);
+      // node, not `npm run backup`: the release images carry no npm (deploy/Dockerfile).
+      await compose(stackDir, ['exec', '-T', '-e', `BACKUP_DIR=${runDir}`, svc, 'node', 'scripts/backup.mjs']);
       await compose(stackDir, ['cp', `${svc}:${runDir}`, join(servicesDir, svc)]);
       done.push(svc);
     } catch (err) {

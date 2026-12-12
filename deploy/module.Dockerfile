@@ -22,7 +22,10 @@ WORKDIR /app
 COPY platform/clients /platform/clients
 RUN cd /platform/clients && npm ci --no-audit --no-fund && npm run build
 
-# Install, build the UI + server, then drop dev dependencies.
+# Install, build the UI + server, then drop dev dependencies — and the
+# clients package's own checkout: install-links put a copy into the module's
+# node_modules, and what stays in /platform/clients is its build tooling (the
+# TypeScript compiler, a native binary a scanner flags), 100 MB nothing runs.
 # better-sqlite3 ships a prebuilt binary for Alpine (linuxmusl), but npm still
 # runs its binding.gyp through node-gyp, which needs Python and make even when
 # the gyp file builds nothing. No compiler: with the prebuild present there is
@@ -33,13 +36,22 @@ RUN apk add --no-cache --virtual .gyp python3 make \
  && apk del .gyp \
  && npx vite build \
  && npx tsc -p tsconfig.server.json \
- && npm prune --omit=dev
+ && npm prune --omit=dev \
+ && rm -rf /platform/clients
 
+
+# The running service needs node, not npm: npm, corepack and yarn come with
+# the base image and carry dependencies of their own (tar, cross-spawn, …)
+# that a scanner rightly flags in every image, while nothing here runs them.
+# Start and backups call node directly (CMD below, deploy/backup.mjs).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 ENV NODE_ENV=production
 # The database (and anything else the module persists: documents, exports,
 # uploads) lives on the mounted volume — see the generated docker-compose.yml.
 ENV DATABASE_PATH=/data/data.db
-# `npm run backup` writes here, on the same volume; deploy/backup.sh drives it.
+# scripts/backup.mjs writes here, on the same volume; deploy/backup.mjs drives it.
 ENV BACKUP_DIR=/data/backups
 
 CMD ["node", "dist/server/server/index.js"]

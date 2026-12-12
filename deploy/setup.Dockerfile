@@ -33,6 +33,13 @@ ENV SETUP_IN_CONTAINER=1 \
 # sftp:// targets. busybox's tar packs the archive. The assistant uses none
 # of it and is never given the socket.
 RUN apk add --no-cache docker-cli docker-cli-compose openssh-client
+# The assistant and backups need node, not npm: npm, corepack and yarn come with
+# the base image and carry dependencies of their own (tar, cross-spawn, …)
+# that a scanner rightly flags in every image, while nothing here runs them.
+# Its entrypoint is node (deploy/image.mjs).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
 WORKDIR /app
 # The same layout as the repository, so REPO_ROOT and every relative import

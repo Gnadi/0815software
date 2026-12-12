@@ -24,9 +24,18 @@ RUN apk add --no-cache --virtual .gyp python3 make \
 COPY platform/${SERVICE}/ ./
 RUN npm run build && npm prune --omit=dev
 
+# The running service needs node, not npm: npm, corepack and yarn come with
+# the base image and carry dependencies of their own (tar, cross-spawn, …)
+# that a scanner rightly flags in every image, while nothing here runs them.
+# Start and backups call node directly (CMD below, deploy/backup.mjs).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+      /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+      /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
+
 ENV NODE_ENV=production
 # Databases (and backups) live on the mounted volume.
 ENV DATABASE_PATH=/data/data.db
 ENV BACKUP_DIR=/data/backups
 
-CMD ["npm", "start"]
+# What `npm start` runs in every package (deploy/test/backup.test.ts holds them to it).
+CMD ["node", "dist/server/server/index.js"]
