@@ -38,7 +38,9 @@ explained:
    the ticker, module bridges, MOD-08's source database, PS-13's browsers.
 4. **Company details** — the seller name, address, VAT id …, written straight
    into `.env`: no `FILL-ME-IN` left to edit by hand.
-5. **Server & DNS** — the A records to create, a memory guideline
+5. **Server & DNS** — from the internet or the company network only, and
+   there where the certificate comes from ([`docs/NETWORK.md`](../docs/NETWORK.md));
+   the A records to create, a memory guideline
    ([`SERVER-SIZING.md`](../docs/SERVER-SIZING.md)) and the output folder.
 6. **Generate** — writes the stack and shows the admin credentials.
 7. **Backups** — NAS folder, SFTP or S3 targets into `backup.env`, the
@@ -125,6 +127,11 @@ ACME contact — are written as `FILL-ME-IN` and listed in the summary.
 Each module gets a subdomain (`invoicing.<domain>`, `offers.<domain>`); the
 Platform Services keep their subpath routes on the bare domain. The ticker
 sidecar is included only when the stack contains a tick-driven service.
+
+For a stack in the company network only, add `--network internal --tls
+internal` (Caddy's own authority) or `--tls files` (the company's certificate
+in `certs/`), and optionally `--bind <ip>` — see
+[`docs/NETWORK.md`](../docs/NETWORK.md).
 
 Useful flags: `--all-services` (include every service regardless of the selection),
 `--source-db <module-id>` (optional — point a module that accepts a source

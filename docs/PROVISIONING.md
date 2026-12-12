@@ -228,6 +228,12 @@ docker compose ps            # every container should become healthy
 DNS for the platform domain **and every module subdomain** must point at the host
 before the first start, or Caddy cannot complete the ACME challenge.
 
+**In the company network only** (`--network internal`, nothing reachable from
+the internet), the names go into the company's own DNS and the certificate
+comes from the company (`--tls files`) or from Caddy's own authority (`--tls
+internal`), whose root the IT hands to every device once. See
+[`NETWORK.md`](./NETWORK.md).
+
 **The first sign-in.** On its first start PS-01 creates the customer's
 organization (`IDENTITY_ORG`) with one owner: `OWNER_EMAIL` (default
 `admin@<domain>`, or `--owner-email`) and `PS01_OWNER_PASSWORD`, both in

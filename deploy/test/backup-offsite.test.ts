@@ -433,6 +433,28 @@ describe('restore onto a new host', () => {
     expect(order).toEqual(['stop', 'create', 'run', 'run', 'up']); // stopped before written, started after
   });
 
+  it('brings Caddy\u2019s own certificate authority back, so devices that trust its root keep trusting the stack', async () => {
+    makeContainers();
+    const nas = makeFolderTarget();
+    const oldStack = makeStack('old-host', { BACKUP_TARGETS: nas });
+    // A company-network stack (docs/NETWORK.md): Caddy's authority lives in the stack folder.
+    mkdirSync(join(oldStack, 'certs', 'caddy-ca'), { recursive: true, mode: 0o700 });
+    writeFileSync(join(oldStack, 'certs', 'caddy-ca', 'root.crt'), 'ROOT CERTIFICATE');
+    writeFileSync(join(oldStack, 'certs', 'caddy-ca', 'root.key'), 'ROOT KEY', { mode: 0o600 });
+    const status = await runBackup(oldStack);
+    expect(status.ok).toBe(true);
+    // The root's private key is in the archive, and only encrypted.
+    expect(readFileSync(join(nas, status.archive!.name)).includes(Buffer.from('ROOT KEY'))).toBe(false);
+
+    const newStack = join(tmp, 'new-host');
+    mkdirSync(newStack);
+    writeFileSync(join(newStack, 'manifest.json'), JSON.stringify({ customer: 'blaustern' }));
+    writeBackupEnv(newStack, { BACKUP_TARGETS: nas });
+    await restore(newStack, {});
+    expect(readFileSync(join(newStack, 'certs', 'caddy-ca', 'root.key'), 'utf8')).toBe('ROOT KEY');
+    expect(statSync(join(newStack, 'certs', 'caddy-ca', 'root.key')).mode & 0o077).toBe(0);
+  });
+
   it('keeps an existing .env and says where the archived one is', async () => {
     makeContainers();
     const nas = makeFolderTarget();

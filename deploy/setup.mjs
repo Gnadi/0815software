@@ -26,14 +26,23 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { chmodSync, existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { get as httpsGet } from 'node:https';
+import { rootCertificates } from 'node:tls';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { modules as allModules, services as allServices, stackServicesOf } from '../modules/registry.mjs';
 import {
   browserMemoryMb,
+  CADDY_ROOT_FILE,
   carryDigests,
   carryOver,
+  CERT_DIR,
+  CERT_FILE,
+  checkStackCertificate,
+  COMPANY_CA_FILE,
   fillSettings,
+  hostNamesOf,
+  KEY_FILE,
   parseArgs,
   parseDotEnv,
   PLACEHOLDER,
@@ -153,6 +162,10 @@ export function argvOf(form) {
   add('--out', form.out || defaultOut(form.customer));
   add('--org', form.org);
   add('--acme-email', form.acmeEmail);
+  // The internet is the default and needs no flag; only a choice is passed on.
+  if (form.network && form.network !== 'public') add('--network', form.network);
+  add('--tls', form.tls);
+  add('--bind', form.bind);
   add('--owner-email', form.ownerEmail);
   add('--source-db', form.sourceDb);
   add('--browsers', form.browsers);
@@ -168,7 +181,7 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -190,7 +203,9 @@ export function folderState(dir) {
   if (!existsSync(dir)) return 'missing';
   if (!statSync(dir).isDirectory()) return 'file';
   const entries = readdirSync(dir);
-  if (entries.length === 0) return 'empty';
+  // Only certs/: the IT put the company's certificate there first — the
+  // stack is written around it, as provision.mjs does.
+  if (entries.every((name) => name === CERT_DIR)) return 'empty';
   return entries.includes('manifest.json') ? 'stack' : 'other';
 }
 
@@ -227,18 +242,45 @@ export function packagesOf(plan) {
 export function fieldErrors(form) {
   const valid = { customer: 'x', domain: 'example.com', modules: [allModules[0].id], out: 'x' };
   const errors = [];
-  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel']) {
+  // Whether a name may have a public certificate depends on where the
+  // certificate comes from, so the domain is judged with the network and
+  // certificate source chosen — when those are valid on their own.
+  const reach = { network: form.network, tls: form.tls };
+  let reachValid = true;
+  try {
+    parseArgs(argvOf({ ...valid, domain: 'example.internal', ...reach }));
+  } catch {
+    reachValid = false;
+  }
+  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel', 'network', 'tls', 'bind']) {
     const value = form[field];
     if (field !== 'customer' && field !== 'domain' && (value === undefined || value === null || value === '')) continue;
     if ((field === 'imageRegistry' || field === 'imageDigests') && !form.imageVersion) continue;
     // The digest list is read against the version and registry it must match.
-    const context = field === 'imageRegistry' ? { imageVersion: '1.0.0' } : field === 'imageDigests' ? { imageVersion: form.imageVersion, imageRegistry: form.imageRegistry } : {};
+    const context =
+      field === 'imageRegistry'
+        ? { imageVersion: '1.0.0' }
+        : field === 'imageDigests'
+          ? { imageVersion: form.imageVersion, imageRegistry: form.imageRegistry }
+          : field === 'domain' && (reachValid || form.network === 'internal')
+            ? reachValid ? reach : { network: 'internal', tls: 'internal' }
+            : field === 'network'
+              ? { tls: form.tls || (value === 'internal' ? 'internal' : undefined), domain: 'example.internal' }
+              : field === 'tls'
+                ? { network: form.network, domain: 'example.internal' }
+                : field === 'bind'
+                  ? { network: 'internal', tls: 'internal' }
+                  : {};
     try {
       parseArgs(argvOf({ ...valid, ...context, [field]: value }));
     } catch (err) {
-      errors.push({ field, message: err.message.split('\n\n')[0] });
+      const message = err.message.split('\n\n')[0];
+      // A name only a network knows is fine — on the internet it is not. The
+      // network is chosen steps after the domain, so that is where it is said.
+      errors.push({ field: field === 'domain' && /exists only inside a network/.test(message) ? 'network' : field, message });
     }
   }
+  if (form.network === 'internal' && !form.tls) errors.push({ field: 'tls', message: 'in the company network, choose where the certificate comes from: the company\u2019s own, or Caddy\u2019s own authority' });
   const modules = Array.isArray(form.modules) ? form.modules : [];
   if (modules.length === 0) errors.push({ field: 'modules', message: 'select at least one module' });
   const unknown = modules.filter((id) => !allModules.some((m) => m.id === id));
@@ -314,7 +356,17 @@ export function previewOf(form) {
       ticker: plan.needsTicker ? plan.tickTargets.map((s) => s.n) : [],
       bridges: plan.modules.flatMap(({ mod, peers }) => peers.map((peer) => ({ from: mod.n, to: allModules.find((m) => m.id === peer.id)?.n ?? peer.id }))),
       settings,
-      dns: [plan.domain, ...plan.modules.map(({ subdomain }) => `${subdomain}.${plan.domain}`)],
+      dns: hostNamesOf(plan),
+      network: plan.network,
+      tls: plan.tls,
+      bind: plan.bind,
+      certificate: {
+        ...checkStackCertificate(plan, out),
+        dir: join(out, CERT_DIR),
+        cert: join(out, CERT_FILE),
+        key: join(out, KEY_FILE),
+        root: join(out, CADDY_ROOT_FILE),
+      },
       acceptsSource: plan.modules.filter(({ mod }) => mod.constraints.acceptsSourceDb).map(({ mod }) => mod.id),
       sourceCandidates: plan.modules.filter(({ mod }) => !mod.constraints.acceptsSourceDb && selected.has(mod.id)).map(({ mod }) => ({ id: mod.id, n: mod.n, views: mod.constraints.publishesReportViews })),
       hasBrowser: plan.services.some(({ service }) => service.id === 'ps-13-browser'),
@@ -398,6 +450,10 @@ export function loadStack(dir) {
     localModelGpu: manifest.localModel?.gpu === true,
     imageVersion: manifest.images?.version ?? '',
     imageRegistry: manifest.images?.registry ?? '',
+    // A stack from before the company-network profile ran on the internet.
+    network: manifest.network ?? 'public',
+    tls: manifest.network === 'internal' || (manifest.tls && manifest.tls !== 'acme') ? manifest.tls : '',
+    bind: manifest.bind ?? '',
     out: abs,
   };
   /** @type {Record<string, string>} */
@@ -664,9 +720,17 @@ export function environment() {
  * point: the assistant never holds the Docker socket (which would be control
  * of the host), so what it can say is what anyone on the internet can see.
  */
-export async function checkHealth(targets, { timeoutMs = 6000 } = {}) {
+/**
+ * @param {{ n: string, url: string }[]} targets
+ * @param {{ timeoutMs?: number, ca?: string }} [options] `ca`: a root to trust beside the system's
+ */
+export async function checkHealth(targets, { timeoutMs = 6000, ca } = {}) {
   return Promise.all(
     targets.map(async ({ n, url }) => {
+      // A stack in the company network is signed by an authority Node does
+      // not know: trust exactly that one in addition — never switch the
+      // check off, which would report a stack healthy that no browser opens.
+      if (ca && url.startsWith('https://')) return healthOverHttps(n, url, ca, timeoutMs);
       try {
         const res = await fetch(`${url.replace(/\/$/, '')}/api/health`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
         return { n, url, ok: res.ok, status: res.status };
@@ -676,6 +740,32 @@ export async function checkHealth(targets, { timeoutMs = 6000 } = {}) {
       }
     }),
   );
+}
+
+function healthOverHttps(n, url, ca, timeoutMs) {
+  return new Promise((done) => {
+    const req = httpsGet(`${url.replace(/\/$/, '')}/api/health`, { ca: [...rootCertificates, ca], timeout: timeoutMs }, (res) => {
+      res.resume();
+      const status = res.statusCode ?? 0;
+      done({ n, url, ok: status >= 200 && status < 300, status });
+    });
+    req.on('timeout', () => req.destroy(Object.assign(new Error('timeout'), { code: 'TimeoutError' })));
+    req.on('error', (err) => done({ n, url, ok: false, status: null, error: String(/** @type {any} */ (err).code ?? 'error') }));
+  });
+}
+
+/**
+ * The authority a company-network stack is signed by, as the stack folder
+ * holds it: Caddy's own root, or the company's root put beside its
+ * certificate. Undefined on the internet, where the system's roots do.
+ */
+export function trustedRootOf(dir) {
+  const abs = stackDirOf(dir);
+  for (const file of [CADDY_ROOT_FILE, COMPANY_CA_FILE]) {
+    const path = join(abs, file);
+    if (existsSync(path)) return readFileSync(path, 'utf8');
+  }
+  return undefined;
 }
 
 export function statusTargets(dir) {
@@ -791,7 +881,7 @@ export function createSetupServer({ token = randomBytes(24).toString('hex'), cop
           }
         case 'POST /api/status':
           try {
-            return send(res, 200, { results: await checkHealth(statusTargets(body.dir)) });
+            return send(res, 200, { results: await checkHealth(statusTargets(body.dir), { ca: trustedRootOf(body.dir) }) });
           } catch (err) {
             return send(res, 422, { error: err.message });
           }

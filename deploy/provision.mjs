@@ -19,7 +19,7 @@
  * test/provision.test.ts can exercise resolution, secret generation and the
  * rendered artifacts offline, with no Docker.
  */
-import { randomBytes } from 'node:crypto';
+import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,6 +87,47 @@ export const PLACEHOLDER_HINTS = {
   SELLER_BIC: 'BIC printed on invoices',
 };
 
+/**
+ * Where the stack is reached from. `public`: the internet, with certificates
+ * from Let's Encrypt. `internal`: the company network only — nothing comes in
+ * from outside, so Let's Encrypt cannot check this host and the certificate
+ * must come from elsewhere (docs/NETWORK.md).
+ */
+export const NETWORKS = ['public', 'internal'];
+
+/**
+ * Where Caddy's certificate comes from. `acme`: Let's Encrypt, which must
+ * reach this host on port 80/443. `files`: the company's own, put into
+ * certs/ by its IT. `internal`: Caddy signs them with a certificate authority
+ * of its own, whose root the IT hands to every device. Plain HTTP is not
+ * offered: sessions use Secure cookies, and installable apps, push and the
+ * camera only work over HTTPS.
+ */
+export const TLS_MODES = ['acme', 'files', 'internal'];
+
+/** The certificate folder beside the stack, and what goes into it. */
+export const CERT_DIR = 'certs';
+export const CERT_FILE = `${CERT_DIR}/site.crt`;
+export const KEY_FILE = `${CERT_DIR}/site.key`;
+/** The company's root, so the assistant's health check can trust a `files` certificate. */
+export const COMPANY_CA_FILE = `${CERT_DIR}/ca.crt`;
+/**
+ * Caddy's own certificate authority (`--tls internal`), kept in the stack
+ * folder rather than a volume: the root every device trusts must come back
+ * with a restore, or every browser of the company warns at once.
+ */
+export const CADDY_CA_DIR = `${CERT_DIR}/caddy-ca`;
+export const CADDY_ROOT_FILE = `${CADDY_CA_DIR}/root.crt`;
+
+/**
+ * Endings no public certificate authority signs for: names that exist only
+ * inside a network. With `--tls acme` they can never get a certificate.
+ */
+const PRIVATE_SUFFIXES = ['internal', 'local', 'lan', 'home.arpa', 'corp', 'home', 'intranet', 'private', 'localdomain'];
+export function isPrivateName(domain) {
+  return PRIVATE_SUFFIXES.some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`));
+}
+
 export class ProvisionError extends Error {}
 
 /** Fail with a message aimed at the operator, not a stack trace. */
@@ -112,6 +153,18 @@ Optional:
   --owner-email <email> Sign-in of the organization's first owner, created by
                         PS-01 on its first start (default: admin@<domain>).
   --acme-email <email>  Email Caddy registers with the ACME CA for TLS.
+  --network <where>     public (default): reached from the internet.
+                        internal: the company network only, no port open to
+                        the internet — needs --tls files or internal.
+  --tls <source>        Where the HTTPS certificate comes from:
+                        acme (default with public): Let's Encrypt, which must
+                          reach this host on port 80/443 from the internet.
+                        files: the company's own, one certificate for every
+                          name below, as certs/site.crt + certs/site.key.
+                        internal: Caddy's own certificate authority; hand its
+                          root (certs/caddy-ca/root.crt) to every device.
+  --bind <ip>           Publish ports 80/443 on this address of the host only
+                        (e.g. its address in the company network), not on all.
   --source-db <id>      Point a module that accepts a source database at another
                         selected module's volume (mounted read-only). Optional:
                         without it such a module runs against its own data.
@@ -154,7 +207,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
@@ -248,6 +301,32 @@ export function parseArgs(argv) {
   }
   if (raw['--local-model-gpu'] && localModel === undefined) fail('--local-model-gpu needs --local-model: without a model there is nothing to run on it');
 
+  const network = raw['--network'] ?? 'public';
+  if (!NETWORKS.includes(network)) fail(`--network "${network}" must be one of: ${NETWORKS.join(', ')}`);
+  const tlsRaw = raw['--tls'];
+  if (tlsRaw !== undefined && tlsRaw.startsWith('dns')) {
+    fail(`--tls "${tlsRaw}": certificates through a DNS challenge are not offered yet — use files (the company's own certificate) or internal (Caddy's own authority)`);
+  }
+  if (tlsRaw !== undefined && !TLS_MODES.includes(tlsRaw)) fail(`--tls "${tlsRaw}" must be one of: ${TLS_MODES.join(', ')}`);
+  // No silent default in the company network: Let's Encrypt cannot reach the
+  // host there, and a stack that comes up without a certificate looks like
+  // it works until the first browser refuses it.
+  if (network === 'internal' && tlsRaw === undefined) {
+    fail('--network internal needs --tls files (the company\u2019s own certificate in certs/) or --tls internal (Caddy\u2019s own authority, whose root the IT hands to every device) — Let\u2019s Encrypt cannot reach a host the internet cannot reach');
+  }
+  if (network === 'internal' && tlsRaw === 'acme') {
+    fail('--tls acme cannot work with --network internal: Let\u2019s Encrypt checks the host from the internet on port 80/443 — use --tls files or --tls internal');
+  }
+  const tls = tlsRaw ?? 'acme';
+  if (tls === 'acme' && isPrivateName(domain)) {
+    fail(`--domain "${domain}" exists only inside a network, and no public authority signs a certificate for it — use --network internal with --tls files or --tls internal, or a domain of the company`);
+  }
+  const bind = raw['--bind'];
+  if (bind !== undefined) {
+    const octets = bind.split('.');
+    if (octets.length !== 4 || !octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255)) fail(`--bind "${bind}" is not an IPv4 address of this host`);
+  }
+
   return {
     help: false,
     customer,
@@ -267,6 +346,9 @@ export function parseArgs(argv) {
     imageVersion,
     imageRegistry,
     imageDigests,
+    network,
+    tls,
+    bind,
   };
 }
 
@@ -455,7 +537,10 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   };
   addSetting('PLATFORM_DOMAIN', options.domain);
   addSetting('IDENTITY_ORG', options.org);
-  addSetting('ACME_EMAIL', options.acmeEmail ?? PLACEHOLDER);
+  const network = options.network ?? 'public';
+  const tls = options.tls ?? 'acme';
+  // Only Let's Encrypt mails about certificates; nobody else reads it.
+  if (tls === 'acme') addSetting('ACME_EMAIL', options.acmeEmail ?? PLACEHOLDER);
   // PS-01 creates the organization and this first owner on its first start
   // (with PS01_OWNER_PASSWORD) — production loads no demo accounts. Only a
   // sign-in name: nothing is sent to it, so a default under the domain works.
@@ -682,6 +767,9 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     generatedAt: now().toISOString(),
     allServices: options.allServices,
     localModel,
+    network,
+    tls,
+    bind: options.bind ?? null,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
     needsTicker: stack.needsTicker,
@@ -896,15 +984,23 @@ export function renderCompose(plan, buildContext) {
     };
   }
 
+  const tls = plan.tls ?? 'acme';
+  const caddyVolumes = ['./Caddyfile:/etc/caddy/Caddyfile:ro', 'caddy-data:/data', 'caddy-config:/config'];
+  // The company's certificate, read-only: Caddy has no business changing it.
+  if (tls === 'files') caddyVolumes.push(`./${CERT_DIR}:/certs:ro`);
+  // Caddy's own authority in the stack folder, so a restore brings back the
+  // root every device of the company already trusts (CADDY_CA_DIR).
+  if (tls === 'internal') caddyVolumes.push(`./${CADDY_CA_DIR}:/data/caddy/pki/authorities/local`);
+  const publish = (port) => (plan.bind ? `${plan.bind}:${port}:${port}` : `${port}:${port}`);
   services.caddy = {
     image: 'caddy:2-alpine',
     restart: 'unless-stopped',
-    ports: ['80:80', '443:443'],
+    ports: [publish(80), publish(443)],
     environment: {
       PLATFORM_DOMAIN: '${PLATFORM_DOMAIN}',
-      ACME_EMAIL: '${ACME_EMAIL}',
+      ...(tls === 'acme' ? { ACME_EMAIL: '${ACME_EMAIL}' } : {}),
     },
-    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro', 'caddy-data:/data', 'caddy-config:/config'],
+    volumes: caddyVolumes,
     networks: ['platform'],
     depends_on: [...plan.services.map((s) => s.name), ...plan.modules.map((m) => m.subdomain)],
   };
@@ -1381,30 +1477,51 @@ export function renderEnv(plan) {
 }
 
 export function renderCaddyfile(plan) {
+  const tls = plan.tls ?? 'acme';
+  const about = {
+    acme: [
+      '# Caddy terminates TLS and provisions certificates from Let\u2019s Encrypt for',
+      '# every name below; DNS for the platform domain AND each module subdomain',
+      '# must point at this host, reachable from the internet, before the first start.',
+    ],
+    files: [
+      '# Caddy terminates TLS with the company\u2019s own certificate (certs/site.crt and',
+      '# certs/site.key), which must cover every name below. Renewing it is the',
+      '# IT\u2019s: replace both files, then `docker compose restart caddy`.',
+    ],
+    internal: [
+      '# Caddy terminates TLS with certificates from its OWN authority, kept in',
+      '# certs/caddy-ca/. Every device must trust certs/caddy-ca/root.crt (see',
+      '# README.md, "In the company network"); Caddy renews the rest itself.',
+    ],
+  }[tls];
+  const global = {
+    acme: ['\temail {$ACME_EMAIL}'],
+    files: [],
+    // Inside a container there is no system trust store worth installing into.
+    internal: ['\tskip_install_trust'],
+  }[tls];
+  const siteTls = { acme: [], files: ['\ttls /certs/site.crt /certs/site.key'], internal: ['\ttls internal'] }[tls];
   const lines = [
     `# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — do not hand-edit.`,
     '#',
-    '# Caddy terminates TLS and provisions certificates automatically for every',
-    '# name below; DNS for the platform domain AND each module subdomain must',
-    '# point at this host before the first start.',
+    ...about,
     '',
-    '{',
-    '\temail {$ACME_EMAIL}',
-    '}',
-    '',
+    ...(global.length > 0 ? ['{', ...global, '}', ''] : []),
   ];
 
   for (const { mod, subdomain } of plan.modules) {
     lines.push(
       `# ${mod.n} ${mod.title}`,
       `${subdomain}.{$PLATFORM_DOMAIN} {`,
+      ...siteTls,
       `\treverse_proxy ${subdomain}:${mod.defaultPort}`,
       '}',
       '',
     );
   }
 
-  lines.push('# Platform Services, on subpaths of the bare domain.', '{$PLATFORM_DOMAIN} {');
+  lines.push('# Platform Services, on subpaths of the bare domain.', '{$PLATFORM_DOMAIN} {', ...siteTls);
   for (const { service, name } of plan.services) {
     lines.push(`\thandle_path ${service.routePrefix}/* {`, `\t\treverse_proxy ${name}:${service.defaultPort}`, '\t}');
   }
@@ -1423,6 +1540,9 @@ export function renderManifest(plan) {
       identityOrg: plan.org,
       allServices: plan.allServices,
       localModel: plan.localModel,
+      network: plan.network ?? 'public',
+      tls: plan.tls ?? 'acme',
+      bind: plan.bind ?? null,
       images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
@@ -1451,6 +1571,103 @@ export function renderManifest(plan) {
     null,
     2,
   )}\n`;
+}
+
+/**
+ * How browsers reach the stack and why they trust it — the part of the README
+ * that differs between the internet and the company network.
+ */
+function renderReach(plan) {
+  const tls = plan.tls ?? 'acme';
+  const names = hostNamesOf(plan);
+  const host = plan.bind ?? '<this host>';
+  const records = names.map((name) => `${name}.  A  ${host}`).join('\n');
+  const bound = plan.bind
+    ? `Ports 80 and 443 are published on \`${plan.bind}\` only, not on every address of the host.`
+    : '';
+  if (tls === 'acme') {
+    return `Point DNS at this host for \`${plan.domain}\` and for every module subdomain
+above; Caddy provisions the certificates on first start. Let\u2019s Encrypt checks
+each name from the internet, so ports 80 and 443 must be reachable from there.${bound ? `\n${bound}` : ''}`;
+  }
+  const internal = (plan.network ?? 'public') === 'internal';
+  const lines = [
+    `## ${internal ? 'In the company network' : 'Certificates'}`,
+    '',
+    internal
+      ? `This stack is meant for the company network only: nothing needs to come in
+from the internet, and nothing should — leave ports 80 and 443 closed at the
+firewall towards the outside. ${bound}`.trim()
+      : bound,
+    '',
+    `**Names.** Every name below must resolve to this host${internal ? ' in the company\u2019s own DNS (the Active Directory DNS server, or the router)' : ''}. One wildcard
+record \`*.${plan.domain}\` plus \`${plan.domain}\` itself covers every module, also
+those added later.${isPrivateName(plan.domain) && plan.domain.endsWith('.local') ? `
+
+> \`.local\` is also multicast DNS: Apple devices, many Linux desktops and
+> Android ask the local network instead of the DNS server and may not find
+> these names. A name under a domain of the company (\`erp.firma.de\`), or
+> under \`.internal\`, avoids that.` : ''}
+
+\`\`\`
+${records}
+\`\`\``,
+    '',
+  ];
+  if (tls === 'files') {
+    lines.push(`**Certificate.** Caddy serves the company\u2019s own certificate. Put it into
+\`${CERT_DIR}/\` beside this file before the first start:
+
+- \`${CERT_FILE}\` — the certificate for every name above (a wildcard
+  \`*.${plan.domain}\` with \`${plan.domain}\` as a second name does it), followed by
+  any intermediate certificates, PEM;
+- \`${KEY_FILE}\` — its private key, PEM, unencrypted (Caddy starts unattended),
+  readable by root only: \`chmod 600 ${KEY_FILE}\`;
+- \`${COMPANY_CA_FILE}\` (optional) — the company\u2019s root, so the setup assistant
+  can check the stack over HTTPS.
+
+Re-running \`deploy/provision.mjs\` (or the assistant) checks them: every name
+covered, valid for at least ${CERT_MIN_DAYS} more days, the key belongs to the certificate.
+Renewing is the IT\u2019s: replace both files, run the check again, then
+\`docker compose restart caddy\`. Every device must already trust the
+authority that signed it — with a certificate of the company\u2019s own authority
+that is normally the case on its Windows machines (Group Policy), but not on
+private phones.`);
+  } else {
+    lines.push(`**Certificate.** Caddy is its own certificate authority here. On its first
+start it creates \`${CADDY_ROOT_FILE}\` (valid ten years) and signs short-lived
+certificates for every name above, renewing them itself. Browsers trust them
+only once they trust that root, so hand it to every device **once**:
+
+- **Windows** (the usual way): Group Policy → Computer Configuration →
+  Windows Settings → Security Settings → Public Key Policies → *Trusted Root
+  Certification Authorities* → Import \`root.crt\`. Single machine:
+  \`certutil -addstore -f Root root.crt\` as administrator.
+- **macOS:** open \`root.crt\` in Keychain Access, System keychain, set it to
+  *Always Trust*.
+- **iPhone / iPad:** install the profile, then Settings → General → About →
+  Certificate Trust Settings → turn it on.
+- **Android:** Settings → Security → Encryption & credentials → Install a
+  certificate → CA certificate.
+- **Firefox** keeps its own store unless \`security.enterprise_roots.enabled\`
+  is on (Group Policy sets it).
+
+The folder also holds the authority\u2019s **private key**. It is what lets
+anyone sign a certificate every device of the company believes, so it stays
+on this host, readable by root only, and goes into every backup (encrypted
+with \`BACKUP_PASSPHRASE\`): after a restore the devices keep trusting the
+stack without a new rollout. Run the backups as root — the key is not
+readable by anyone else. Deleting \`${CADDY_CA_DIR}/\` makes Caddy start a new authority
+that no device trusts.`);
+  }
+  lines.push(
+    '',
+    `**From outside.** Phones and laptops outside the office reach the stack
+through the company\u2019s VPN, as any other internal system. Push notifications
+to phones and anything else that leaves the network are listed in
+\`docs/NETWORK.md\` in the repository.`,
+  );
+  return lines.join('\n');
 }
 
 export function renderReadme(plan) {
@@ -1539,8 +1756,7 @@ print itself onto an invoice. Fill them in first.`
     : 'Nothing is left blank — every value in `.env` is set.'
 }
 
-Point DNS at this host for \`${plan.domain}\` and for every module subdomain
-above; Caddy provisions the certificates on first start.
+${renderReach(plan)}
 
 ## Verify before going live
 
@@ -1783,6 +1999,68 @@ All of this customer's data is on those volumes, so that is the whole erasure.
 `;
 }
 
+// ── Certificates ─────────────────────────────────────────────────────────────
+
+/** Every name a browser opens in this stack: the platform domain and each module's. */
+export function hostNamesOf(plan) {
+  return [plan.domain, ...plan.modules.map(({ subdomain }) => `${subdomain}.${plan.domain}`)];
+}
+
+/** Below this, a certificate is refused: someone is about to be woken by every browser of the company. */
+export const CERT_MIN_DAYS = 30;
+
+/**
+ * What is wrong with the company's certificate for these names, or [] when
+ * nothing is. Checked when the stack is written and again by the assistant,
+ * because Caddy itself only finds out on start — and a certificate that
+ * misses one module's name lets every other module work, which is exactly
+ * how nobody notices until that module's first user.
+ */
+export function certificateProblems({ certPem, keyPem, names, now = Date.now() }) {
+  let cert;
+  try {
+    cert = new X509Certificate(certPem);
+  } catch {
+    return [`${CERT_FILE} is not a PEM certificate`];
+  }
+  const problems = [];
+  const missing = names.filter((name) => cert.checkHost(name) === undefined);
+  if (missing.length > 0) problems.push(`${CERT_FILE} does not cover ${missing.join(', ')} — a wildcard *.<domain> plus the domain itself covers every module`);
+  const notAfter = Date.parse(cert.validTo);
+  if (Date.parse(cert.validFrom) > now) problems.push(`${CERT_FILE} is not valid before ${cert.validFrom}`);
+  if (notAfter <= now) problems.push(`${CERT_FILE} expired on ${cert.validTo}`);
+  else if (notAfter - now < CERT_MIN_DAYS * 86_400_000) problems.push(`${CERT_FILE} expires on ${cert.validTo}, in less than ${CERT_MIN_DAYS} days`);
+  if (keyPem === undefined) {
+    problems.push(`${KEY_FILE} is missing`);
+  } else {
+    try {
+      if (!cert.checkPrivateKey(createPrivateKey(keyPem))) problems.push(`${KEY_FILE} is not the key of ${CERT_FILE}`);
+    } catch {
+      problems.push(`${KEY_FILE} is not a PEM private key (an encrypted key cannot be used: Caddy starts unattended)`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The company certificate in a stack folder: absent (to be put there before
+ * the first start), or present and checked. Present and wrong is a failure,
+ * not a warning — fail closed.
+ */
+export function checkStackCertificate(plan, dir, now = Date.now()) {
+  if ((plan.tls ?? 'acme') !== 'files') return { state: 'not-needed', problems: [] };
+  const cert = join(dir, CERT_FILE);
+  if (!existsSync(cert)) return { state: 'missing', problems: [] };
+  const key = join(dir, KEY_FILE);
+  const problems = certificateProblems({
+    certPem: readFileSync(cert, 'utf8'),
+    keyPem: existsSync(key) ? readFileSync(key, 'utf8') : undefined,
+    names: hostNamesOf(plan),
+    now,
+  });
+  return { state: problems.length === 0 ? 'ok' : 'invalid', problems };
+}
+
 // ── Writing ──────────────────────────────────────────────────────────────────
 
 /**
@@ -1861,12 +2139,18 @@ export function renderAll(plan, buildContext) {
 /** Write a planned stack into `outDir`. Refuses a non-empty directory. */
 export function writeStack(plan, outDir, { force = false } = {}) {
   const abs = isAbsolute(outDir) ? outDir : resolve(process.cwd(), outDir);
-  if (existsSync(abs) && readdirSync(abs).length > 0 && !force) {
+  // A folder holding only certs/ counts as empty: the IT puts the company's
+  // certificate there first, and the stack is written around it.
+  if (existsSync(abs) && readdirSync(abs).some((name) => name !== CERT_DIR) && !force) {
     fail(`${abs} is not empty — pass --force to overwrite it`);
   }
   // The directory holds every secret of the customer: private from the start,
   // so no other account on the host can list or open it, not even in the
   // moment between a file being written and its mode being narrowed.
+  // A certificate already there that cannot serve the stack stops the run
+  // before anything is written, so the folder is left as it was.
+  const cert = checkStackCertificate(plan, abs);
+  if (cert.state === 'invalid') fail(`the certificate in ${join(abs, CERT_DIR)} cannot serve this stack:\n  - ${cert.problems.join('\n  - ')}`);
   mkdirSync(abs, { recursive: true, mode: 0o700 });
   const files = renderAll(plan, buildContextFor(abs));
   for (const [name, contents] of Object.entries(files)) {
@@ -1875,6 +2159,14 @@ export function writeStack(plan, outDir, { force = false } = {}) {
     // .env is created 0600 rather than narrowed after the fact: a umask-022
     // write leaves it world-readable until the chmod below runs.
     writeFileSync(target, contents, name === '.env' ? { mode: 0o600 } : undefined);
+  }
+  // The certificate folder: the company's key goes in here (`files`), or
+  // Caddy's authority with its root key (`internal`). Private like .env, and
+  // never emptied by a re-provision — it is not a generated file.
+  const tls = plan.tls ?? 'acme';
+  if (tls !== 'acme') {
+    mkdirSync(join(abs, CERT_DIR), { recursive: true, mode: 0o700 });
+    if (tls === 'internal') mkdirSync(join(abs, CADDY_CA_DIR), { recursive: true, mode: 0o700 });
   }
   // Secrets: readable by the operator only — also when --force rewrote a
   // .env that already existed, whose mode writeFileSync leaves as it was.
@@ -1924,6 +2216,8 @@ function summarize(plan, written) {
   out.push(`    ${plan.services.map(({ service }) => service.n).join(', ')}`);
   if (plan.localModel) out.push(`  Local AI  ${plan.localModel.id} — engine ${plan.localModel.memoryMb} MB, ${plan.localModel.gpu ? 'GPU' : 'CPU'}`);
   out.push(`  Ticker    ${plan.needsTicker ? `yes — ${plan.tickTargets.map((s) => s.n).join(', ')}` : 'not needed'}`);
+  const tlsLabel = { acme: 'Let\u2019s Encrypt', files: `the company\u2019s own (${CERT_DIR}/)`, internal: `Caddy\u2019s own authority (${CADDY_ROOT_FILE})` }[plan.tls ?? 'acme'];
+  out.push(`  Network   ${plan.network ?? 'public'}${plan.bind ? ` on ${plan.bind}` : ''} — certificate from ${tlsLabel}`);
   const wired = plan.modules.flatMap(({ mod, peers }) =>
     peers.map((peer) => `${mod.n} → ${peer.id} (${peer.urlEnv})`),
   );
@@ -1938,6 +2232,9 @@ function summarize(plan, written) {
   const rel = shorterPath(written.dir);
   out.push('  Next:');
   if (plan.placeholders.length > 0) out.push(`    $EDITOR ${join(rel, '.env')}`);
+  if (plan.tls === 'files' && checkStackCertificate(plan, written.dir).state === 'missing') {
+    out.push(`    cp <certificate> ${join(rel, CERT_FILE)} && cp <key> ${join(rel, KEY_FILE)}    # covering ${hostNamesOf(plan).length} names, see README.md`);
+  }
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
   out.push(
     plan.images
@@ -1949,6 +2246,7 @@ function summarize(plan, written) {
       ? `    ${join(rel, 'backup.sh')} setup    # where backups go (NAS, SFTP, S3)`
       : `    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`,
   );
+  if (plan.tls === 'internal') out.push(`    # after the first start: hand ${join(rel, CADDY_ROOT_FILE)} to every device (README.md)`);
   out.push('');
   return out.join('\n');
 }
