@@ -6,6 +6,7 @@
  *
  *   node deploy/stack-test.mjs --image-version 1.2.0 --build
  *   node deploy/stack-test.mjs --image-version 1.2.0 --from-version 1.1.0
+ *   node deploy/stack-test.mjs --image-version 1.2.0 --offline
  *
  * `smoke-stack.mjs` boots the sources as processes; this boots what a customer
  * actually pulls — the Dockerfiles, the healthchecks, the volumes, the compose
@@ -25,6 +26,12 @@
  *      prescribes, migrations applied on boot;
  *   4. back up, write product B, delete every volume, restore the archive,
  *      and find A but not B — the data came out of the archive, not a volume.
+ *
+ * With --offline the stack is the company-network one installed without
+ * internet (docs/NETWORK.md): provisioned --offline, its images packed into a
+ * bundle with deploy/bundle.mjs, every one of them removed from Docker, and
+ * loaded back only through the bundle's load.sh — so an image the bundle
+ * forgot, or a compose file that still pulls, fails here.
  *
  * Every backup and restore goes through the stack's own backup.sh, which runs
  * backup.mjs from the release's setup image: a customer host has no Node.
@@ -61,12 +68,13 @@ const USAGE = `Usage:
   --build           Build the --image-version images of the stack from this checkout first.
   --modules         Modules besides ${DATA_MODULE}.
   --port            Host port (127.0.0.1) the data module is published on. Default 18003.
+  --offline         Install without internet: from a bundle, every image removed first.
   --keep            Leave the stack running and its folder in place.`;
 
 export class StackTestError extends Error {}
 
 export function parseArgs(argv) {
-  const opts = { version: null, from: null, registry: undefined, modules: [DATA_MODULE], build: false, keep: false, port: 18003 };
+  const opts = { version: null, from: null, registry: undefined, modules: [DATA_MODULE], build: false, keep: false, offline: false, port: 18003 };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     const value = () => {
@@ -81,6 +89,7 @@ export function parseArgs(argv) {
     else if (arg === '--port') opts.port = Number(value());
     else if (arg === '--build') opts.build = true;
     else if (arg === '--keep') opts.keep = true;
+    else if (arg === '--offline') opts.offline = true;
     else if (arg === '--help') return { help: true };
     else throw new StackTestError(`unknown argument ${arg}`);
   }
@@ -88,6 +97,8 @@ export function parseArgs(argv) {
   for (const v of [opts.version, opts.from].filter(Boolean)) {
     if (!VERSION.test(v)) throw new StackTestError(`"${v}" is not a version like 1.2.0`);
   }
+  // An update offline is the same load of another bundle; one path per run keeps the failure readable.
+  if (opts.offline && opts.from) throw new StackTestError('--offline tests a fresh install; run the update test without it');
   if (opts.from === opts.version) throw new StackTestError('--from-version must differ from --image-version');
   if (!Number.isInteger(opts.port) || opts.port < 1024 || opts.port > 65535) throw new StackTestError('--port must be 1024–65535');
   return opts;
@@ -176,8 +187,9 @@ function provision(dir, opts, version, { again = false } = {}) {
   run(process.execPath, [
     join(HERE, 'provision.mjs'),
     '--customer', 'stacktest',
-    '--domain', 'stacktest.example.test',
-    '--acme-email', 'ops@example.test',
+    ...(opts.offline
+      ? ['--domain', 'stacktest.example.internal', '--network', 'internal', '--tls', 'internal', '--offline']
+      : ['--domain', 'stacktest.example.test', '--acme-email', 'ops@example.test']),
     '--modules', opts.modules.join(','),
     '--image-version', version,
     ...(opts.registry ? ['--image-registry', opts.registry] : []),
@@ -199,6 +211,21 @@ function build(manifest) {
     step(`build ${ref}`);
     run('docker', ['build', '-f', dockerfile, '--build-arg', arg, '--build-arg', `VERSION=${manifest.images.version}`, '-t', ref, '.']);
   }
+}
+
+/**
+ * The offline install: pack what is on this machine, forget it, and get it
+ * back only through the bundle — what a host without a registry has.
+ */
+function installFromBundle(dir, base) {
+  const bundle = join(base, 'bundle');
+  step('pack the bundle (bundle.mjs --no-pull: the release images built here)');
+  run(process.execPath, [join(HERE, 'bundle.mjs'), 'create', '--stack', dir, '--out', bundle, '--no-pull']);
+  const refs = readFileSync(join(bundle, 'images.txt'), 'utf8').trim().split('\n');
+  step(`remove all ${refs.length} images from Docker`);
+  run('docker', ['image', 'rm', '-f', ...refs], { quiet: true });
+  step('load them from the bundle (load.sh)');
+  run(join(bundle, 'load.sh'), [dir], { cwd: dir });
 }
 
 function up(dir) {
@@ -329,6 +356,7 @@ async function main(argv) {
     manifest = provision(dir, opts, opts.from ?? opts.version);
     writeFileSync(join(dir, 'backup.env'), withBackupTarget(readFileSync(join(dir, 'backup.env'), 'utf8'), archives));
     if (opts.build && !opts.from) build(manifest);
+    if (opts.offline) installFromBundle(dir, base);
 
     step('start and wait for every healthcheck');
     up(dir);
@@ -356,7 +384,7 @@ async function main(argv) {
     up(dir);
     await expectSkus(opts.port, ownerOf(dir), [a], [b]);
     ok = true;
-    console.log(`\n✓ stack test passed on ${opts.version}${opts.from ? ` (updated from ${opts.from})` : ''}`);
+    console.log(`\n✓ stack test passed on ${opts.version}${opts.from ? ` (updated from ${opts.from})` : ''}${opts.offline ? ' (installed from a bundle)' : ''}`);
   } catch (err) {
     console.error(`\n✗ ${err instanceof StackTestError ? err.message : causeOf(err)}`);
     diagnose(dir);

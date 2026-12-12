@@ -93,11 +93,14 @@ const T = {
     'server.folder': 'Ablageort des Stacks', 'server.folderLabel': 'Ordner', 'server.folderHelp': 'Hier landen docker-compose.yml, .env (alle Schlüssel!), Caddyfile und README. Standard: {d}',
     'server.folder.missing': 'Der Ordner wird neu angelegt.', 'server.folder.empty': 'Der Ordner ist leer.',
     'server.folder.stack': 'Hier liegt schon ein Stack.', 'server.folder.other': 'Der Ordner ist nicht leer.', 'server.folder.file': 'Das ist eine Datei, kein Ordner.',
+    'server.offline': 'Ohne Internet installieren', 'server.offlineHelp': 'Für einen Server, der keine Registry erreicht: Die Images (und das lokale Modell) kommen als Paket, das ein Rechner mit Internet packt und das per USB-Platte oder Freigabe mitkommt. Braucht eine Release-Version und ein Zertifikat ohne Internet (Firmennetz).',
+    'launch.offline': 'Ohne Internet: Erst hier das Paket packen (dieser Rechner braucht dafür Internet und Docker), dann den Ordner bundle/ mit dem Stack-Ordner auf den Server bringen.', 'launch.bundleGo': 'Paket packen', 'launch.offlineThen': 'Auf dem Server, im Stack-Ordner:',
     'server.images': 'Woher die Programme kommen', 'server.imageVersion': 'Release-Version', 'server.imageVersionHelp': 'z. B. 1.0.0 — der Server lädt dann fertige Images und braucht nur Docker. Leer: Die Images werden auf dem Server aus diesem Repository gebaut (dafür braucht er das Repository).',
     'server.imagePrivate': 'Die Images sind privat. Auf dem Server einmal anmelden: docker login ghcr.io — mit einem GitHub-Token, das read:packages darf.',
     'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Nur ändern, wenn die Images woanders liegen. Standard: {d}',
     'server.imageDigests': 'Digest-Liste des Release', 'server.imageDigestsHelp': 'Pfad zur Datei images-<Version>.json aus dem CI-Lauf des Release. Dann läuft jedes Image genau in der Fassung, die CI getestet hat — auch wenn jemand die Version später neu hochlädt. Beim erneuten Erzeugen bleibt die Festlegung erhalten, solange die Version gleich bleibt.',
     'generate.pinned': 'Alle Images sind auf die Digests von {v} festgelegt.',
+    'err.offline': 'Ohne Internet braucht es eine Release-Version und ein Zertifikat, das ohne Internet auskommt (Firmennetz: eigenes Zertifikat oder Caddy als Zertifizierungsstelle).',
     'err.imageVersion': 'Eine Version wie 1.0.0 eingeben.', 'err.imageRegistry': 'Kleinbuchstaben, Form host/pfad, z. B. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Bestehende Dateien überschreiben', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README und manifest.json werden neu erzeugt. Die Daten der Module (Docker-Volumes) bleiben unberührt.',
     'server.keep': 'Passwörter und Schlüssel behalten (empfohlen)', 'server.keepHelp': 'Übernimmt alle Werte aus der vorhandenen .env. Ausschalten meldet alle ab und macht gespeicherte Bankschlüssel unbrauchbar.',
@@ -248,11 +251,14 @@ const T = {
     'server.folder': 'Where the stack goes', 'server.folderLabel': 'Folder', 'server.folderHelp': 'docker-compose.yml, .env (every key!), Caddyfile and README land here. Default: {d}',
     'server.folder.missing': 'The folder will be created.', 'server.folder.empty': 'The folder is empty.',
     'server.folder.stack': 'A stack already lives here.', 'server.folder.other': 'The folder is not empty.', 'server.folder.file': 'That is a file, not a folder.',
+    'server.offline': 'Install without internet', 'server.offlineHelp': 'For a server that reaches no registry: the images (and the local model) come as a bundle, packed on a machine with internet and carried over on a USB disk or file share. Needs a release version and a certificate without internet (company network).',
+    'launch.offline': 'Without internet: pack the bundle here first (this machine needs internet and Docker for it), then bring the bundle/ folder with the stack folder to the server.', 'launch.bundleGo': 'Pack the bundle', 'launch.offlineThen': 'On the server, in the stack folder:',
     'server.images': 'Where the programs come from', 'server.imageVersion': 'Release version', 'server.imageVersionHelp': 'e.g. 1.0.0 — the server then pulls ready-made images and needs nothing but Docker. Empty: the images are built on the server from this repository (which it then needs).',
     'server.imagePrivate': 'The images are private. Sign in on the server once: docker login ghcr.io — with a GitHub token allowed read:packages.',
     'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Only change this if the images live elsewhere. Default: {d}',
     'server.imageDigests': 'Release digest list', 'server.imageDigestsHelp': 'Path to the images-<version>.json from the release’s CI run. Every image then runs exactly as CI tested it — even if someone pushes the version again later. Re-generating keeps the pins while the version stays the same.',
     'generate.pinned': 'Every image is pinned to the {v} digests.',
+    'err.offline': 'Without internet it needs a release version and a certificate that needs no internet (company network: your own certificate or Caddy as authority).',
     'err.imageVersion': 'Enter a version like 1.0.0.', 'err.imageRegistry': 'Lowercase, host/path, e.g. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Overwrite existing files', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README and manifest.json are regenerated. The modules’ data (Docker volumes) is untouched.',
     'server.keep': 'Keep passwords and keys (recommended)', 'server.keepHelp': 'Carries every value over from the existing .env. Turning it off signs everyone out and makes stored bank keys unusable.',
@@ -322,7 +328,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, mail: 'none', imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
+const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, mail: 'none', offline: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -459,7 +465,7 @@ const STEPS = [
   { id: 'modules', render: renderModules, ready: () => (S.form.modules.length > 0 && fieldOk('modules') ? null : t('nav.needModules')) },
   { id: 'platform', render: renderPlatform, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
   { id: 'company', render: renderCompany, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
-  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry', 'imageDigests', 'network', 'tls', 'bind') || PREVIEW.plan.certificate?.state === 'invalid' ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
+  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry', 'imageDigests', 'offline', 'network', 'tls', 'bind') || PREVIEW.plan.certificate?.state === 'invalid' ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
   { id: 'generate', render: renderGenerate, ready: () => (S.result ? null : t('nav.needGenerate')) },
   { id: 'backup', render: renderBackup, ready: () => null },
   { id: 'launch', render: renderLaunch, ready: () => null },
@@ -926,6 +932,10 @@ function renderServer(root) {
     field({ id: 'imageVersion', label: t('server.imageVersion'), help: t('server.imageVersionHelp'), optional: true, errorField: 'imageVersion',
       input: textInput('imageVersion', S.form.imageVersion, (v) => { S.form.imageVersion = v.trim(); changed(); }, { placeholder: '1.0.0' }) }),
     imageNote,
+    h('div', { class: 'field', 'data-field': 'offline', 'data-touched': '1' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.form.offline === true, onchange: (e) => { S.form.offline = e.target.checked; changed(); } }),
+        h('span', {}, h('strong', {}, t('server.offline')), h('div', { class: 'muted small' }, t('server.offlineHelp')))),
+      h('div', { class: 'error' })),
     h('details', {}, h('summary', { class: 'muted' }, t('customer.advanced')),
       h('div', { style: 'margin-top:14px' }, field({ id: 'imageRegistry', label: t('server.imageRegistry'), help: t('server.imageRegistryHelp', { d: CAT.environment.imageRegistry }), optional: true, errorField: 'imageRegistry',
         input: textInput('imageRegistry', S.form.imageRegistry, (v) => { S.form.imageRegistry = v.trim(); changed(); }, { placeholder: CAT.environment.imageRegistry }) }),
@@ -1188,7 +1198,9 @@ function statusCard() {
 function renderLaunch(root) {
   if (CAT.environment.container) {
     const dir = hostPath(S.stackDir);
-    const cmd = `cd "${dir}"\ndocker login ghcr.io\ndocker compose pull\ndocker compose up -d\ndocker compose ps`;
+    const cmd = S.form.offline
+      ? `cd "${dir}"\n./bundle/load.sh .\ndocker compose up -d\ndocker compose ps`
+      : `cd "${dir}"\ndocker login ghcr.io\ndocker compose pull\ndocker compose up -d\ndocker compose ps`;
     root.append(h('h1', {}, t('launch.title')), h('p', { class: 'lead' }, t('launch.containerLead')),
       h('div', { class: 'card' }, h('h3', {}, t('launch.run')), h('p', { class: 'small muted' }, t('launch.runText')), h('pre', { class: 'log' }, cmd), copyBtn(cmd)),
       statusCard());
@@ -1203,7 +1215,13 @@ function renderLaunch(root) {
     installInfo.replaceChildren(h('span', { class: `badge ${missing ? 'warn' : 'ok'}` }, missing ? t('launch.installMissing', { n: missing, t: pk.length }) : t('launch.installOk', { t: pk.length })));
   });
   const dockerCard = h('div', { class: 'card' }, h('h3', {}, t('launch.docker')), h('p', { class: 'small muted' }, t('launch.dockerText')));
-  if (CAT.environment.docker) {
+  if (S.form.offline) {
+    // The bundle is packed here, where Docker reaches the registry, and carried to the offline host.
+    const cmd = `cd ${S.stackDir}\n./bundle/load.sh .\ndocker compose up -d\ndocker compose ps`;
+    dockerCard.append(h('div', { class: 'callout info' }, t('launch.offline')),
+      ...(CAT.environment.docker ? [jobPanel('bundle', t('launch.bundleGo'))] : [h('pre', { class: 'log' }, `node deploy/bundle.mjs create --stack ${S.stackDir}`)]),
+      h('p', { class: 'small muted' }, t('launch.offlineThen')), h('pre', { class: 'log' }, cmd), copyBtn(cmd));
+  } else if (CAT.environment.docker) {
     dockerCard.append(jobPanel('compose-up', t('launch.dockerGo')), jobPanel('compose-ps', t('launch.dockerPs')));
   } else {
     const cmd = PREVIEW?.ok && PREVIEW.plan.images

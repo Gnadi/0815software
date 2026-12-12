@@ -86,6 +86,10 @@ jobs:
           node-version: '22'
       - name: Fresh install, backup and restore
         run: node deploy/stack-test.mjs --image-version "$VERSION" --build
+      # The images of the step above are still here: packed into a bundle,
+      # removed, and loaded back only through it — the company network without internet.
+      - name: Install without internet, from a bundle
+        run: node deploy/stack-test.mjs --image-version "$VERSION" --offline
       - name: Find the release to update from
         id: previous
         env:

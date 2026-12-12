@@ -173,6 +173,7 @@ export function argvOf(form) {
   add('--image-version', form.imageVersion);
   add('--image-registry', form.imageVersion ? form.imageRegistry : '');
   add('--image-digests', form.imageVersion ? form.imageDigests : '');
+  if (form.offline === true) argv.push('--offline');
   if (form.allServices) argv.push('--all-services');
   add('--local-model', form.localModel);
   if (form.localModel && form.localModelGpu) argv.push('--local-model-gpu');
@@ -182,7 +183,7 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind', mail: 'mail' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind', mail: 'mail', offline: 'offline' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -280,6 +281,15 @@ export function fieldErrors(form) {
       // A name only a network knows is fine — on the internet it is not. The
       // network is chosen steps after the domain, so that is where it is said.
       errors.push({ field: field === 'domain' && /exists only inside a network/.test(message) ? 'network' : field, message });
+    }
+  }
+  // Offline is judged with the release and certificate chosen, which it depends on;
+  // with no certificate source yet, that error is already said at the source.
+  if (form.offline === true && !(form.network === 'internal' && !form.tls)) {
+    try {
+      parseArgs(argvOf({ ...valid, imageVersion: form.imageVersion, network: form.network, tls: form.tls, domain: form.network === 'internal' ? 'example.internal' : 'example.com', offline: true }));
+    } catch (err) {
+      errors.push({ field: 'offline', message: err.message.split('\n\n')[0] });
     }
   }
   if (form.network === 'internal' && !form.tls) errors.push({ field: 'tls', message: 'in the company network, choose where the certificate comes from: the company\u2019s own, or Caddy\u2019s own authority' });
@@ -461,6 +471,7 @@ export function loadStack(dir) {
     bind: manifest.bind ?? '',
     // A stack from before the choice sent no mail.
     mail: manifest.mail ?? 'none',
+    offline: manifest.offline === true,
     out: abs,
   };
   /** @type {Record<string, string>} */
@@ -622,6 +633,8 @@ export function commandsFor(kind, dir) {
     case 'compose-up': {
       // A stack on release images pulls them; one without builds from this checkout.
       const manifest = JSON.parse(readFileSync(join(abs, 'manifest.json'), 'utf8'));
+      // Offline the images are loaded from the bundle; compose must not reach for a registry.
+      if (manifest.offline) return [{ label: 'docker compose up -d', cmd: 'docker', args: ['compose', 'up', '-d'], cwd: abs }];
       if (manifest.images) {
         return [
           { label: 'docker compose pull', cmd: 'docker', args: ['compose', 'pull'], cwd: abs },
@@ -630,6 +643,8 @@ export function commandsFor(kind, dir) {
       }
       return [{ label: 'docker compose up -d --build', cmd: 'docker', args: ['compose', 'up', '-d', '--build'], cwd: abs }];
     }
+    case 'bundle':
+      return [{ label: 'bundle create', cmd: node, args: [join(HERE, 'bundle.mjs'), 'create', '--stack', abs, '--force'], cwd: REPO_ROOT }];
     case 'compose-ps':
       return [{ label: 'docker compose ps', cmd: 'docker', args: ['compose', 'ps'], cwd: abs }];
     default:

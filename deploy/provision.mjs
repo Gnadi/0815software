@@ -268,6 +268,11 @@ Optional:
   --local-model-gpu     Hand the engine every NVIDIA GPU of the host (needs the
                         NVIDIA container toolkit). Without it the model runs on
                         the CPU: slower, but the same answers.
+  --offline             For a host that reaches no registry: every image comes
+                        from a bundle (deploy/bundle.mjs) loaded beforehand,
+                        and compose never pulls (pull_policy: never). Needs
+                        --image-version, and a certificate that needs no
+                        internet (--tls files or internal).
   --force               Overwrite a non-empty --out.
   --keep-secrets        With --force: carry every secret and every filled-in
                         value of the .env already in --out into the new one,
@@ -278,12 +283,12 @@ Optional:
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--help']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--offline', '--help']);
 const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
-const ENGINE_NAME = 'ps14-engine';
+export const ENGINE_NAME = 'ps14-engine';
 const ENGINE_VOLUME = 'ps14-engine-models';
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
@@ -395,6 +400,11 @@ export function parseArgs(argv) {
   }
   const mail = raw['--mail'] ?? 'none';
   if (!MAIL_MODES.includes(mail)) fail(`--mail "${mail}" must be one of: ${MAIL_MODES.join(', ')}`);
+  const offline = raw['--offline'] === true;
+  // Nothing to build from (npm needs the internet) and nowhere to pull from:
+  // only released images, brought in as a bundle, can start there.
+  if (offline && imageVersion === undefined) fail('--offline needs --image-version: a host without internet cannot build images, only load a release\u2019s from a bundle');
+  if (offline && tls === 'acme') fail('--offline cannot use --tls acme: Let\u2019s Encrypt is on the internet — use --tls files or --tls internal');
   const bind = raw['--bind'];
   if (bind !== undefined) {
     const octets = bind.split('.');
@@ -424,6 +434,7 @@ export function parseArgs(argv) {
     tls,
     bind,
     mail,
+    offline,
   };
 }
 
@@ -863,6 +874,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     mail,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
+    // Images come from a bundle, never from a registry (deploy/bundle.mjs).
+    offline: options.offline === true,
     needsTicker: stack.needsTicker,
     tickTargets: stack.services.filter((s) => s.tickDriven),
     modules: plannedModules,
@@ -990,11 +1003,22 @@ const HEALTHCHECK = (port, path) => ({
 });
 
 /**
+ * The release as a compose file names it. Offline, by tag alone: `docker load`
+ * restores tags, but the classic image store forgets the registry digest, so
+ * a `@sha256:` reference would not find the loaded image and compose would
+ * try to pull it. The pins still guard the bytes — bundle.mjs refuses to pack
+ * an image whose digest differs, and the bundle's checksums cover the rest.
+ */
+function offlineRelease(plan) {
+  return plan.offline ? { ...plan.images, digests: null } : plan.images;
+}
+
+/**
  * A released image when the plan names a version — nothing of this checkout
  * is needed on the host then — or a build from the checkout otherwise.
  */
 function imageOrBuild(plan, id, buildContext, dockerfile, args) {
-  if (plan.images) return { image: imageRef(id, plan.images) };
+  if (plan.images) return { image: imageRef(id, offlineRelease(plan)) };
   return { build: { context: buildContext, dockerfile, args } };
 }
 
@@ -1177,6 +1201,10 @@ export function renderCompose(plan, buildContext) {
   volumes['caddy-config'] = {};
   volumes['prometheus-data'] = {};
   volumes['alertmanager-data'] = {};
+
+  // Offline, a missing image is an error at once rather than a pull that
+  // hangs on a network that is not there.
+  if (plan.offline) for (const service of Object.values(services)) if (service.image) service.pull_policy = 'never';
 
   return toYaml(
     {
@@ -1641,6 +1669,7 @@ export function renderManifest(plan) {
       allServices: plan.allServices,
       localModel: plan.localModel,
       network: plan.network ?? 'public',
+      offline: plan.offline === true,
       tls: plan.tls ?? 'acme',
       bind: plan.bind ?? null,
       mail: plan.mail ?? 'none',
@@ -1683,12 +1712,13 @@ export function renderManifest(plan) {
 export function egressOf(plan) {
   const rows = [];
   if ((plan.tls ?? 'acme') === 'acme') rows.push({ who: 'Caddy', hosts: ['acme-v02.api.letsencrypt.org'], when: 'certificates, on first start and every ~60 days' });
-  if (plan.images) rows.push({ who: 'Docker', hosts: [plan.images.registry.split('/')[0]], when: 'pulling the release images on install and update' });
+  if (plan.images && !plan.offline) rows.push({ who: 'Docker', hosts: [plan.images.registry.split('/')[0]], when: 'pulling the release images on install and update' });
   for (const { service } of plan.services) {
     for (const entry of EGRESS[service.id] ?? []) {
       // The mail transport is chosen for the stack: list the one it has.
       if (entry.hosts.includes('api.resend.com') && plan.mail !== 'resend') continue;
-      if (service.id === 'ps-14-local-models' && !plan.localModel) continue;
+      // Offline, the model comes in the bundle and nothing is downloaded.
+      if (service.id === 'ps-14-local-models' && (!plan.localModel || plan.offline)) continue;
       rows.push({ who: service.id.toUpperCase().replace(/^PS-(\d+).*/, 'PS-$1'), ...entry });
     }
   }
@@ -1713,6 +1743,36 @@ ${mail}
 Details: \`docs/NETWORK.md\` in the repository.
 
 `;
+}
+
+function renderOfflineBringUp(plan) {
+  const images = plan.images;
+  return `This stack is installed **without internet**: the ${images.version} release
+images${plan.localModel ? ' and the local model' : ''} come from a bundle, and compose never pulls (\`pull_policy: never\`).
+A missing image stops \`docker compose up\` with an error instead of a download
+that waits for a network which is not there.
+
+On a machine **with** internet and Docker, from a checkout of the repository
+and a copy of this folder:
+
+\`\`\`sh
+docker login ${images.registry.split('/')[0]}
+node deploy/bundle.mjs create --stack <this folder> --out bundle
+\`\`\`
+
+It pulls every image this stack names${images.digests ? ' (refusing one whose digest differs from the pinned release)' : ''},
+${plan.localModel ? `downloads the model (${plan.localModel.id}) and checks it against PS-14's catalogue, ` : ''}and writes
+\`bundle/\` with \`SHA256SUMS\` and \`load.sh\`. Carry \`bundle/\` here (USB disk, file
+share) next to this README, then on this host — which needs Docker and nothing else:
+
+\`\`\`sh
+./bundle/load.sh .           # checksums, docker load, every image present?${plan.localModel ? ' model into its volume' : ''}
+docker compose up -d
+docker compose ps            # every container should become healthy
+\`\`\`
+
+\`load.sh\` refuses a bundle whose checksums do not match and changes nothing
+then. The bundle is not part of the backup — keep it until the next update.`;
 }
 
 function renderMail(plan) {
@@ -1962,7 +2022,9 @@ after every upgrade.
 ## Bring-up
 
 ${
-  plan.images
+  plan.offline
+    ? renderOfflineBringUp(plan)
+    : plan.images
     ? `The images are the ${plan.images.version} release from \`${plan.images.registry}\`${plan.images.digests ? ', each pinned to its digest (the tag alone could be pushed again)' : ''}; this
 host needs Docker and nothing else. While the images are private, sign in once
 with a GitHub token that has \`read:packages\`:
@@ -2144,7 +2206,20 @@ data loss into a startup failure; the backup is what actually saves you.
 ## Upgrades
 
 ${
-  plan.images
+  plan.offline
+    ? `Back up first: migrations apply on boot and only go forward. An update comes
+the way the installation did — a bundle of the new release, made on a machine
+with internet from this stack re-provisioned with the new \`--image-version\`
+(and \`--offline --force --keep-secrets\`):
+
+\`\`\`sh
+./bundle/load.sh .           # the new bundle, checked and loaded
+docker compose up -d
+\`\`\`
+
+Images of the previous release stay loaded until \`docker image prune -a\`:
+keep them until the new one has run for a while.`
+    : plan.images
     ? `Back up first: migrations apply on boot and only go forward, so going back
 to the previous images means restoring the backup taken before the upgrade
 (\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
@@ -2258,7 +2333,7 @@ export function checkStackCertificate(plan, dir, now = Date.now()) {
  * hide an unmounted NAS behind a backup that "worked".
  */
 export function renderBackupScript(plan) {
-  const ref = plan.images.digests?.[SETUP_IMAGE]
+  const ref = plan.images.digests?.[SETUP_IMAGE] && !plan.offline
     ? imageRef(SETUP_IMAGE, plan.images)
     : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
   return `#!/bin/sh
@@ -2298,7 +2373,7 @@ TTY=-i
 [ -t 0 ] && [ -t 1 ] && TTY=-it
 
 # shellcheck disable=SC2086 # MOUNTS is a list of options
-exec docker run --rm $TTY --user root --hostname "$(hostname)" \
+exec docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --hostname "$(hostname)" \
   -v /var/run/docker.sock:/var/run/docker.sock $MOUNTS \
   "$IMAGE" backup "$COMMAND" "$STACK" "$@"
 `;
@@ -2420,7 +2495,10 @@ function summarize(plan, written) {
     out.push(`    cp <certificate> ${join(rel, CERT_FILE)} && cp <key> ${join(rel, KEY_FILE)}    # covering ${hostNamesOf(plan).length} names, see README.md`);
   }
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
-  out.push(
+  if (plan.offline) {
+    out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/bundle.mjs'))} create --stack ${rel} --out ${join(rel, 'bundle')}    # here, with internet`);
+    out.push(`    ${join(rel, 'bundle', 'load.sh')} ${rel} && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # on the offline host`);
+  } else out.push(
     plan.images
       ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
       : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,

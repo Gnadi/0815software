@@ -134,6 +134,9 @@ in `certs/`), and optionally `--bind <ip>` — see
 [`docs/NETWORK.md`](../docs/NETWORK.md). `--mail smtp|resend` says how PS-03
 sends mail (default: not at all); the generated README lists, under "What
 leaves the network", every outside host the stack's services may reach.
+`--offline` (with `--image-version`) is for a host without internet: compose
+never pulls, and `node deploy/bundle.mjs create --stack <dir>` packs the images
+(and the local model) into a bundle whose `load.sh` loads them there.
 
 Useful flags: `--all-services` (include every service regardless of the selection),
 `--source-db <module-id>` (optional — point a module that accepts a source

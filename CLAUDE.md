@@ -116,8 +116,9 @@ the EN 16931 and XRechnung schematrons (`npm run einvoice:validate`).
 `.github/workflows/images.yml` builds the release images on a `v*` tag (names
 from `deploy/images.mjs`, private on GHCR); it runs only on a tag or by hand,
 and pushes nothing until `deploy/stack-test.mjs` has run the stack from those
-images under Docker — healthchecks, backup → `down -v` → restore, and the
-update from the previous release.
+images under Docker — healthchecks, backup → `down -v` → restore, the
+update from the previous release, and the install without internet from a
+bundle (`deploy/bundle.mjs`, `--offline`).
 
 ## Where things are
 

@@ -165,7 +165,7 @@ the code, and no module may call an outside host on its own.
 | Who | Hosts (HTTPS, 443) | When |
 | --- | --- | --- |
 | Caddy | `acme-v02.api.letsencrypt.org` | `--tls acme` only — never in the company network |
-| Docker | the image registry (`ghcr.io`) | installing and updating from release images |
+| Docker | the image registry (`ghcr.io`) | installing and updating from release images — none with `--offline` |
 | PS-01 Identity | Google, Microsoft, GitHub sign-in hosts | sign-in with that provider, once configured |
 | PS-02 Workflow | what a webhook names | webhooks an operator configures |
 | PS-03 Notifications | `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com` | push to phones and browsers that subscribed |
@@ -176,7 +176,7 @@ the code, and no module may call an outside host on its own.
 | PS-08 Payments | `api.stripe.com` | card payments |
 | PS-12 Banking | each bank's EBICS server | a bank connection |
 | PS-13 Browser | the sites agents are sent to | an agent task |
-| PS-14 Local models | `registry.ollama.ai` and its download hosts | the model's first download |
+| PS-14 Local models | `registry.ollama.ai` and its download hosts | the model's first download — none with `--offline` |
 
 Two consequences for a closed network:
 
@@ -190,6 +190,82 @@ Two consequences for a closed network:
   own module hosts there already. The mail server is configured by the operator
   in `.env`, not by a user in the app, and is not subject to this guard.
 
-A network that lets nothing out at all — no images, no model download — needs
-the images and the model brought in by hand. That offline bundle is not built
-yet.
+A network that lets nothing out at all — no images, no model download — is
+installed from a bundle, next section.
+
+## Installing without internet
+
+Some company networks let nothing out, not even to an image registry. Such a
+stack is generated with **`--offline`** (assistant: "Install without
+internet") and gets everything it would download as a **bundle**, packed on a
+machine that has internet and carried in on a USB disk or a file share.
+
+`--offline` needs a release (`--image-version`) — an offline host cannot build
+images, `npm ci` needs the internet — and a certificate that needs none
+(`--tls files` or `--tls internal`). It changes how the stack gets its images,
+nothing else:
+
+- every service in `docker-compose.yml` has `pull_policy: never`: a missing
+  image stops `docker compose up` with "No such image" at once, instead of a
+  pull that waits for a network that is not there;
+- release images are named by tag, also when the release is pinned with
+  `--image-digests`. `docker load` restores the tag, but Docker's classic image
+  store forgets the registry digest, so a `…@sha256:` reference would not find
+  the loaded image. The pins still decide the bytes: the bundle pulls each
+  pinned image by its digest;
+- `backup.sh` runs the setup image with `--pull never`;
+- the README of the stack describes the bundle instead of `docker compose pull`,
+  and its "What leaves the network" list has no registry and no model
+  download.
+
+**Packing** — on a machine with Docker and internet, from a checkout and a
+copy of the stack folder (`docker login ghcr.io` first while the images are
+private):
+
+```sh
+node deploy/bundle.mjs create --stack <stack folder>      # → <stack folder>/bundle
+```
+
+It pulls every image the compose file names — the monitoring profile's too,
+so switching monitoring on later needs no internet — and the setup image the
+backups run in. A pinned image is pulled by its digest and tagged, so a tag
+pushed again in the registry changes nothing. With a local model
+(`--local-model`) the engine itself downloads the model into a scratch volume,
+the result is checked against the digest in PS-14's catalogue and packed;
+scratch container and volume are removed either way. The bundle:
+
+| File | |
+| --- | --- |
+| `images.tar` | every image, one `docker save` (shared layers once) |
+| `model.tar` | the model's weights, with a local model only |
+| `images.txt`, `bundle.json` | what is in it: references, release, digests, model |
+| `SHA256SUMS` | checksums over all of the above, `sha256sum -c` format |
+| `load.sh` | the loader for the offline host |
+
+**Loading** — on the offline host, which needs Docker and a shell, nothing
+else:
+
+```sh
+./bundle/load.sh <stack folder>
+docker compose up -d
+```
+
+`load.sh` changes nothing until every check passed: the checksums, then that
+the bundle carries every image the stack's compose file names (a stack
+re-provisioned with another module needs a new bundle). Then `docker load`,
+a check that every image is there, and the model into the engine's volume —
+through `docker compose run` of the stack's own engine service, so the volume
+is the one compose manages. PS-14 finds the model installed at its pinned
+digest and downloads nothing.
+
+**Updates** come the same way: re-provision with the new `--image-version`
+(`--offline --force --keep-secrets`), pack a new bundle, load it, `docker
+compose up -d`. **After a restore** on a new host, load the bundle again
+before `up`: the backup carries data, not images, and the model volume is not
+backed up ([`BACKUP-RESTORE.md`](./BACKUP-RESTORE.md)). Keep the bundle of the
+running release.
+
+The release workflow tests exactly this path (`deploy/stack-test.mjs
+--offline`): the stack's images are packed, removed from Docker, loaded back
+only through `load.sh`, and the stack must come up healthy and survive a
+backup and a restore.
