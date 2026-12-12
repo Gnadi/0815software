@@ -115,6 +115,8 @@ describe('service resolution', () => {
       'ps-10-number',
       'ps-11-customers',
       'ps-12-banking',
+      // MOD-04 reads invoices through PS-15, which brings PS-04 for what only a model reads.
+      'ps-15-document-reading',
     ]);
   });
 
@@ -606,7 +608,7 @@ describe('rendered artifacts', () => {
       supportsSso: true,
       sourceDb: null,
     });
-    expect(manifest.services).toHaveLength(9);
+    expect(manifest.services).toHaveLength(10);
     expect(manifest.services[0]).toMatchObject({ id: 'ps-01-identity', internalUrl: 'http://ps01:4001' });
     expect(manifest.placeholders).toEqual(plan.placeholders);
     expect(Date.parse(manifest.generatedAt)).not.toBeNaN();
@@ -769,6 +771,30 @@ describe('AI on the server (PS-14, --local-model)', () => {
     // …and a module that bounds its wait on PS-04 waits longer than PS-04 waits on the model.
     expect(plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents').env.AI_TIMEOUT_SECONDS).toBe('660');
     expect(planStack(args('--modules', 'mod-18-ai-agents')).modules[0].env.AI_TIMEOUT_SECONDS).toBeUndefined();
+  });
+
+  it('reads invoices through PS-15, which brings PS-04 along — and each hop outwaits the next one on a cold model', () => {
+    // MOD-04 alone: PS-15 is its reader, PS-04 is there because PS-15 uses it.
+    const plain = planStack(args('--modules', 'mod-04-invoice-billing'));
+    expect(idsOf(plain)).toEqual(expect.arrayContaining(['ps-04-ai-platform', 'ps-15-document-reading']));
+    const mod04 = plain.modules[0];
+    expect(mod04.env.READING_URL).toBe('http://ps15:4015');
+    // The module never calls PS-04 itself any more, and holds no grant there.
+    expect(mod04.env.AI_URL).toBeUndefined();
+    expect(svc(plain, 'ps-04-ai-platform').env.SERVICE_CALLERS).not.toContain('mod-04-invoice-billing');
+    const ps15 = svc(plain, 'ps-15-document-reading');
+    expect(ps15.env.SERVICE_CALLERS).toBe('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:read');
+    expect(ps15.env.AI_URL).toBe('http://ps04:4004');
+    expect(ps15.env.PLATFORM_SERVICE_TOKEN).toBe('${PS15_PLATFORM_SERVICE_TOKEN}');
+    expect(svc(plain, 'ps-04-ai-platform').env.SERVICE_CALLERS).toContain('ps-15-document-reading:${PS15_PLATFORM_SERVICE_TOKEN}:extract');
+    expect(ps15.env.AI_TIMEOUT_SECONDS).toBeUndefined();
+    expect(mod04.env.READING_TIMEOUT_SECONDS).toBeUndefined();
+
+    // With a model on the server: PS-14 600 s < PS-04 → PS-15 660 s < MOD-04 → PS-15 720 s.
+    const local = planStack(args('--modules', 'mod-04-invoice-billing', '--local-model', 'qwen3.5-4b'));
+    expect(svc(local, 'ps-04-ai-platform').env.PROVIDER_TIMEOUT_SECONDS).toBe('600');
+    expect(svc(local, 'ps-15-document-reading').env.AI_TIMEOUT_SECONDS).toBe('660');
+    expect(local.modules[0].env.READING_TIMEOUT_SECONDS).toBe('720');
   });
 
   it('fences the engine in: its own network, a memory ceiling PS-14 knows, no port, one model at a time', () => {

@@ -136,6 +136,7 @@ update from the previous release.
 | Mobile use, two-factor sign-in, push & badge | `docs/MOBILE-PLAN.md`, `docs/NOTIFICATIONS-PLAN.md`, PS-01 README |
 | Gaps vs. Odoo, module roadmap | `docs/ODOO-GAP-ANALYSIS.md` |
 | E-invoices (XRechnung, ZUGFeRD), review and gaps in the standards | `docs/E-RECHNUNG.md`, `docs/E-RECHNUNG-REVIEW.md` |
+| Reading supplier invoices into fields | PS-15 README (models only through PS-04 `/api/extract`) |
 
 ## Style
 

@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
-import { isProvider, isTier, type ChatMessage, type ProviderName, type Tier, type WireMessage } from '../shared/types.js';
+import { isProvider, type ChatMessage, type ProviderName, type Tier, type WireMessage } from '../shared/types.js';
 import {
   admitService,
   checkCredentials,
@@ -37,8 +37,8 @@ import { EMBED_DIMS, EMBED_MODEL, embed, embedVendor, openaiEmbedProvider } from
 import { ingestDocument, search } from './rag.js';
 import { MAX_STEPS_CAP, runAgent } from './agents.js';
 import { generateImage, transcribe } from './media.js';
-import { extractInvoice } from './extraction.js';
-import type { ExtractInvoiceRequest } from '../shared/types.js';
+import { extract, readExtractRequest } from './extract.js';
+import type { Schema } from './schema.js';
 import { approxTokens, DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import {
@@ -172,7 +172,7 @@ export function createApp(opts: AppOptions): express.Express {
     app.use(hardeningMiddleware(opts.hardening));
   }
   app.use(requestTelemetry({ service: 'ps-04', log: opts.logRequests === true }));
-  // A scanned invoice is megabytes, base64 a third more; only this route
+  // A scanned document is megabytes, base64 a third more; only this route
   // takes that much, so the parser for it runs before the general one.
   app.use('/api/extract', express.json({ limit: '14mb' }));
   app.use(express.json({ limit: '512kb' }));
@@ -561,31 +561,15 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(result);
   });
 
-  // ── Document extraction ────────────────────────────────────────────
-  app.post('/api/extract/invoice', waitsOnModel(1), requireCaller('extract'), async (req, res) => {
-    const b = body(req);
-    const provider = typeof b.provider === 'string' && b.provider !== '' ? b.provider : undefined;
-    if (provider !== undefined && !isProvider(provider)) fail(422, 'Validation failed', [{ field: 'provider', message: 'is not a known provider' }]);
-    const own = (b.own ?? {}) as Record<string, unknown>;
-    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 10) : undefined);
-    const input: ExtractInvoiceRequest = {
-      content_base64: typeof b.content_base64 === 'string' ? b.content_base64 : undefined,
-      content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
-      filename: typeof b.filename === 'string' ? b.filename : undefined,
-      text: typeof b.text === 'string' ? b.text : undefined,
-      own: { names: strings(own.names), vat_ids: strings(own.vat_ids), ibans: strings(own.ibans) },
-      provider: provider as ProviderName | undefined,
-    };
-    if (b.tier !== undefined) {
-      if (!isTier(b.tier)) fail(422, 'Validation failed', [{ field: 'tier', message: 'must be small, medium or large' }]);
-      input.tier = b.tier;
-    }
+  // ── Reading a document into fields ─────────────────────────────────
+  app.post('/api/extract', waitsOnModel(1), requireCaller('extract'), async (req, res) => {
+    const input = readExtractRequest(body(req));
     const caller = res.locals.caller as ServiceCaller | undefined;
-    // An invoice carries personal data (names, bank accounts): a class model
-    // not approved for it is passed over, and the text stays out of the log.
-    const byClass = (tier: Tier, messages: WireMessage[], schema: Record<string, unknown>) =>
-      runModelChat(models, callerOf(res, b), { tier, messages, response_schema: schema, personal_data: true, temperature: 0, max_tokens: 4000 }, { module: caller?.id, keepContent: false });
-    res.json(await extractInvoice(db, { chat: chatConfig, fetchImpl: opts.fetchImpl, byClass }, input, now()));
+    // A document's text stays out of the log, whoever asks: tokens, cost and
+    // routing are kept for the budget and the admin, never what it said.
+    const byClass = (tier: Tier, messages: WireMessage[], schema: Schema, personalData: boolean) =>
+      runModelChat(models, callerOf(res, body(req)), { tier, messages, response_schema: schema, personal_data: personalData, temperature: 0, max_tokens: 4000 }, { module: caller?.id, keepContent: false });
+    res.json(await extract({ chat: chatConfig, fetchImpl: opts.fetchImpl, byClass }, input));
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

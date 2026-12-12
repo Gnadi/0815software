@@ -499,6 +499,9 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     // the module while PS-04 still has the answer coming, and the reason the
     // person reads is a timeout instead of PS-04's.
     if (localModel && env.AI_URL && mod.env.optional.includes('AI_TIMEOUT_SECONDS')) env.AI_TIMEOUT_SECONDS = '660';
+    // …and one that reads documents through PS-15 must outwait PS-15's own
+    // wait on PS-04 (660 s, below), one hop further out.
+    if (localModel && env.READING_URL && mod.env.optional.includes('READING_TIMEOUT_SECONDS')) env.READING_TIMEOUT_SECONDS = '720';
     // The signed acceptance link must be the customer-facing URL, never an
     // internal container hostname.
     if (mod.constraints.needsPublicBaseUrl) env.PUBLIC_BASE_URL = url;
@@ -605,6 +608,12 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       env.LOCAL_MODELS_GPU = String(localModel.gpu);
       // The operator chose the model by provisioning it: download on first start.
       env.LOCAL_MODELS_AUTO_INSTALL = 'true';
+    }
+    if (service.id === 'ps-15-document-reading' && serviceById.has('ps-04-ai-platform')) {
+      // What only a model reads — a scan, or a text by class — PS-15 asks PS-04.
+      env.AI_URL = internalUrlOf(serviceById.get('ps-04-ai-platform'));
+      // PS-04 waits up to 600 s on a local model; PS-15 must wait longer.
+      if (localModel) env.AI_TIMEOUT_SECONDS = '660';
     }
     if (service.id === 'ps-04-ai-platform' && localModel) {
       env.LOCAL_MODELS_URL = internalUrlOf(serviceById.get(LOCAL_AI));

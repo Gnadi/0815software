@@ -8,9 +8,9 @@ export interface InvoicedLine {
   net_cents: number;
 }
 import {
-  AiClient,
+  DocumentReadingClient,
   ServiceError,
-  type ExtractInvoiceInput,
+  type ReadInvoiceInput,
   type InvoiceExtraction,
   AuditClient,
   BankingClient,
@@ -89,8 +89,10 @@ export interface PlatformConfig {
   /** Base URL of MOD-17 Orders & Delivery Notes, for billing a delivery. */
   ordersUrl?: string;
   procurementUrl?: string;
-  /** Base URL of PS-04 AI Platform, which reads supplier invoices into bills. */
-  aiUrl?: string;
+  /** Base URL of PS-15 Document Reading, which reads supplier invoices into bills. */
+  readingUrl?: string;
+  /** READING_TIMEOUT_SECONDS: how long one reading may take (default 90). */
+  readingTimeoutSeconds?: number;
   /** Base URL of MOD-11 Time Tracking, whose approved expense claims are paid here. */
   timeTrackingUrl?: string;
   serviceToken?: string;
@@ -299,15 +301,15 @@ export interface PlatformHooks {
   expenseClaimHandedOver?(info: { number: string; reference: string; actor: string }): Promise<void>;
   /** Tell MOD-11 the claim's bill is paid. THROWS; the caller keeps it to retry. */
   expenseClaimPaid?(info: { number: string; bill: string; reference: string; actor: string }): Promise<void>;
-  /** Whether PS-04 is wired — decided by configuration, not by asking it. */
-  aiConfigured?: boolean;
+  /** Whether PS-15 is wired — decided by configuration, not by asking it. */
+  readingConfigured?: boolean;
   /**
-   * Have PS-04 read a supplier invoice. THROWS an `OfferFetchError` with
-   * PS-04's status and message (422 for a scan without a vision model, 415
+   * Have PS-15 read a supplier invoice. THROWS an `OfferFetchError` with
+   * PS-15's status and message (422 for a scan without a vision model, 415
    * for a file it cannot read) or 502 when it cannot be reached — the person
    * then types the bill as before.
    */
-  extractInvoice?(input: ExtractInvoiceInput): Promise<InvoiceExtraction>;
+  readInvoice?(input: ReadInvoiceInput): Promise<InvoiceExtraction>;
   /**
    * The stack owner's own party from PS-11 — the seller letterhead. Null when
    * PS-11 is unset or has no `self` party yet: the module then uses Settings /
@@ -507,8 +509,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const procurementUrl = cfg.procurementUrl ? cfg.procurementUrl.replace(/\/+$/, '') : null;
   const timeTrackingUrl = cfg.timeTrackingUrl ? cfg.timeTrackingUrl.replace(/\/+$/, '') : null;
   // A vision model reading a scan takes far longer than any other call here.
-  const ai = cfg.aiUrl ? new AiClient({ baseUrl: cfg.aiUrl, serviceToken: cfg.serviceToken, timeoutMs: 90_000 }) : null;
-  if (!notify && !files && !audit && !payments && !numbers && !customers && !banking && !offersUrl && !ordersUrl && !procurementUrl && !ai && !timeTrackingUrl) {
+  const reading = cfg.readingUrl ? new DocumentReadingClient({ baseUrl: cfg.readingUrl, serviceToken: cfg.serviceToken, timeoutMs: (cfg.readingTimeoutSeconds ?? 90) * 1000 }) : null;
+  if (!notify && !files && !audit && !payments && !numbers && !customers && !banking && !offersUrl && !ordersUrl && !procurementUrl && !reading && !timeTrackingUrl) {
     return noopPlatform;
   }
 
@@ -682,18 +684,18 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       return parsed;
     },
 
-    aiConfigured: Boolean(ai),
+    readingConfigured: Boolean(reading),
 
-    async extractInvoice(input: ExtractInvoiceInput): Promise<InvoiceExtraction> {
-      if (!ai) throw new OfferFetchError(501, 'No AI platform is configured — set AI_URL to read bills from their documents');
+    async readInvoice(input: ReadInvoiceInput): Promise<InvoiceExtraction> {
+      if (!reading) throw new OfferFetchError(501, 'No document reading is configured — set READING_URL to read bills from their documents');
       try {
-        return await ai.extractInvoice(input);
+        return await reading.readInvoice(input);
       } catch (err) {
         if (err instanceof ServiceError) {
           const message = (err.body as { error?: string } | null)?.error ?? err.message;
           throw new OfferFetchError(err.status >= 500 ? 502 : err.status, message);
         }
-        throw new OfferFetchError(502, `The AI platform is unreachable: ${err instanceof Error ? err.message : String(err)}`);
+        throw new OfferFetchError(502, `Document reading is unreachable: ${err instanceof Error ? err.message : String(err)}`);
       }
     },
 

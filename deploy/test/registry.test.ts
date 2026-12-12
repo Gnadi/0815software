@@ -125,7 +125,7 @@ describe('registry document', () => {
 
   it('covers every Platform Service, exactly once, in catalogue order', () => {
     const ids = services.map((s: any) => s.id);
-    expect(ids).toHaveLength(14);
+    expect(ids).toHaveLength(15);
     expect([...ids].sort()).toEqual(ids);
     for (const svc of services) expect(svc.n).toBe(`PS-${svc.id.slice(3, 5)}`);
   });
@@ -356,6 +356,19 @@ describe.each(services.map((s: any) => [s.id, s] as const))('service %s does not
     if (svc.callsModules) expect(serviceSource(svc.id)).toContain('EGRESS_ALLOW_HOSTS');
   });
 
+  it('brings along only services it reads the URL of, holds a grant on, and that are not opt-in', () => {
+    // `uses` puts a service into every stack this one is in (PS-15 -> PS-04);
+    // one the code never calls would cost a container for nothing, and an
+    // opt-in one would download a model nobody asked for.
+    for (const id of (svc.uses ?? []) as string[]) {
+      const used = services.find((s: any) => s.id === id);
+      expect(used, `${svc.id} uses unknown ${id}`).toBeDefined();
+      expect(read.has(used.urlEnv), `${svc.id} config.ts never reads ${used.urlEnv}`).toBe(true);
+      expect(svc.grants?.[id]?.length ?? 0, `${svc.id} uses ${id} but holds no grant there`).toBeGreaterThan(0);
+      expect(used.optIn, `${svc.id} brings opt-in ${id} along`).toBeFalsy();
+    }
+  });
+
   it('is granted scopes only on services that check them', () => {
     for (const [serviceId, scopes] of Object.entries((svc.grants ?? {}) as Record<string, string[]>)) {
       for (const scope of scopes) expect(scopeChecked(serviceId, scope), `${serviceId} never checks ${scope}`).toBe(true);
@@ -485,7 +498,7 @@ describe('catalogue copy is translated in every language', () => {
     expect(missing, `missing ${lang} translations`).toEqual([]);
   });
 
-  it('derived a key set that covers all 11 services and all 18 modules', () => {
+  it('derived a key set that covers every service and all 18 modules', () => {
     expect(serviceSlugs).toHaveLength(services.length);
     expect(respCounts).toHaveLength(services.length);
     expect(featCounts).toHaveLength(modules.length);

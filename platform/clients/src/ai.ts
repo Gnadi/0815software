@@ -1,5 +1,5 @@
 import { BaseClient } from './http.js';
-import type { ApprovedModel, ModelTier, ChatInput, ChatResult, ModelChatInput, ModelChatResult, EmbedResult, ExtractInvoiceInput, InvoiceExtraction, RagResult, RagSearchInput } from './types.js';
+import type { ApprovedModel, ModelTier, ChatInput, ChatResult, ModelChatInput, ModelChatResult, EmbedResult, ExtractInput, ExtractOutput, RagResult, RagSearchInput } from './types.js';
 
 /** Client for PS-04 AI Platform (default port 4004). */
 export class AiClient extends BaseClient {
@@ -45,11 +45,10 @@ export class AiClient extends BaseClient {
   }
 
   /**
-   * Read a supplier invoice into fields: an e-invoice exactly, a generated
-   * PDF or text by labelled patterns, a scan only by a vision model. A
-   * proposal for a person to check — nothing is saved.
+   * A model reads a text or a picture into the fields `schema` names. PS-04
+   * knows no document type — supplier invoices go to PS-15 (`DocumentReadingClient`).
    */
-  extractInvoice(input: ExtractInvoiceInput): Promise<InvoiceExtraction> {
-    return this.apiPost<InvoiceExtraction>('/api/extract/invoice', input);
+  extract(input: ExtractInput): Promise<ExtractOutput> {
+    return this.apiPost<ExtractOutput>('/api/extract', input);
   }
 }

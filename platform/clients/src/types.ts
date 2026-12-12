@@ -218,7 +218,30 @@ export interface EmbedResult {
   usage: { prompt_tokens: number; completion_tokens: number };
 }
 
-/** How sure an extracted field is — see PS-04 `shared/types.ts`. */
+/** PS-04 `POST /api/extract`: a model reads a text or a picture into the fields a JSON Schema names. */
+export interface ExtractInput {
+  instructions: string;
+  schema: Record<string, unknown>;
+  text?: string;
+  content_base64?: string;
+  content_type?: string;
+  /** A class (text only) or a vendor by name — one of them. */
+  tier?: ModelTier;
+  provider?: string;
+  /** Default true: a model not approved for personal data is passed over. */
+  personal_data?: boolean;
+}
+export interface ExtractOutput {
+  /** The first JSON object in the answer, or null — check every field. */
+  data: Record<string, unknown> | null;
+  provider: string;
+  model: string | null;
+  routing?: ModelRouting;
+}
+
+// ── PS-15 Document Reading ─────────────────────────────────────────────
+
+/** How sure a read field is — see PS-15 `shared/types.ts`. */
 export type ExtractionConfidence = 'exact' | 'found' | 'derived' | 'guess' | 'model';
 export interface ExtractedInvoiceFields {
   document_type: 'invoice' | 'credit_note';
@@ -261,14 +284,15 @@ export interface InvoiceExtraction {
   warnings: string[];
   document_sha256: string;
 }
-export interface ExtractInvoiceInput {
+export interface ReadInvoiceInput {
   content_base64?: string;
   content_type?: string;
   filename?: string;
   text?: string;
   own?: { names?: string[]; vat_ids?: string[]; ibans?: string[] };
+  /** A vendor by name (PS-04) for what has no structured data — a scan only with "anthropic" … */
   provider?: string;
-  /** Or a class of approved models (text and text layers only); not with `provider`. */
+  /** … or a class of PS-04's approved models, text and text layers only. Neither: no model is asked. */
   tier?: ModelTier;
 }
 

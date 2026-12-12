@@ -56,6 +56,7 @@ const NOT_APPLICABLE = {
   'ps-08-payments': 'holds pseudonymous references and amounts — financial records, kept for statutory periods',
   'ps-09-search': 'is a mirror of module records; export from the source instead',
   'ps-10-number': 'holds counters only',
+  'ps-15-document-reading': 'holds hashes of documents it read, never their content',
 };
 
 function parseArgs(argv) {

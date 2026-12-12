@@ -7,15 +7,17 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
-import type { FetchLike } from '../server/providers/index.js';
+import type { AiPlatform, ExtractCall, ExtractAnswer } from '../server/ai.js';
 import { ibanValid, parseAmount, readInvoiceText } from '../server/invoice-text.js';
 import { decimalCents } from '../server/einvoice-read.js';
 import { parseXml } from '../server/xml.js';
 import type { InvoiceExtraction } from '../shared/types.js';
 import { serviceCaller } from '../server/callers.js';
+import { DomainError } from '../server/errors.js';
+import { aiPlatform, type AiFetch } from '../server/ai.js';
 
 /**
- * Reading a supplier invoice (server/extraction.ts).
+ * Reading a supplier invoice (server/reading.ts).
  *
  * The e-invoice readers are pinned against published sources, not our own
  * expectations: the EN 16931 example pair (test/fixtures/en16931 — the SAME
@@ -38,7 +40,21 @@ beforeEach(() => {
   app = createApp({ db, auth });
 });
 
-const extract = (body: Record<string, unknown>, a = app) => request(a).post('/api/extract/invoice').set(svc).send(body);
+const extract = (body: Record<string, unknown>, a = app) => request(a).post('/api/read/invoice').set(svc).send(body);
+
+/** PS-04 as this service sees it: what it was asked, and one answer. */
+function fakeAi(answer: Partial<ExtractAnswer> & { data: Record<string, unknown> | null }): { ai: AiPlatform; asked: ExtractCall[] } {
+  const asked: ExtractCall[] = [];
+  return {
+    asked,
+    ai: {
+      async extract(call) {
+        asked.push(call);
+        return { provider: 'anthropic', model: 'vision-model', ...answer };
+      },
+    },
+  };
+}
 const extractFile = async (name: string, extra: Record<string, unknown> = {}) =>
   (await extract({ content_base64: file(name).toString('base64'), filename: name, ...extra }).expect(200)).body as InvoiceExtraction;
 
@@ -46,7 +62,7 @@ describe('structured e-invoices are read exactly', () => {
   it('the EN 16931 example reads the same from UBL and from CII', async () => {
     const ubl = await extractFile('en16931/ubl-tc434-example1.xml');
     const cii = await extractFile('en16931/CII_example1.xml');
-    expect(ubl).toMatchObject({ source: 'e-invoice', syntax: 'ubl', embedded: false, provider: 'mock' });
+    expect(ubl).toMatchObject({ source: 'e-invoice', syntax: 'ubl', embedded: false, provider: 'none' });
     expect(cii.syntax).toBe('cii');
     expect(ubl.fields).toEqual(cii.fields);
     expect(ubl.fields).toMatchObject({
@@ -109,7 +125,7 @@ describe('structured e-invoices are read exactly', () => {
 describe('a generated PDF or pasted text is read from its labels', () => {
   it('reads MOD-04\'s printed invoice — label and amount on one baseline, drawn separately', async () => {
     const r = await extractFile('mod-04/invoice.pdf', { own: { names: ['Kunde AG'], vat_ids: ['DE987654321'] } });
-    expect(r).toMatchObject({ source: 'text', syntax: null, provider: 'mock' });
+    expect(r).toMatchObject({ source: 'text', syntax: null, provider: 'none' });
     expect(r.fields).toMatchObject({
       supplier_name: 'Beispiel GmbH',
       supplier_vat_id: 'DE123456789',
@@ -199,91 +215,85 @@ VAT 20% 160.00`;
 describe('scans and models', () => {
   const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex').toString('base64');
 
-  it('without a vision model a scan is refused — the default never invents an invoice', async () => {
+  it('without a model a scan is refused — the default never invents an invoice', async () => {
     const res = await extract({ content_base64: PNG }).expect(422);
     expect(res.body.error).toContain('vision model');
-    // Asking for a vendor that is not configured is said out loud, not swapped for patterns.
-    expect((await extract({ content_base64: PNG, provider: 'anthropic' }).expect(422)).body.error).toBe('The provider anthropic is not configured on this AI platform');
+    // A model asked for with no AI platform to ask is said out loud, not swapped for the labels.
+    expect((await extract({ content_base64: PNG, provider: 'anthropic' }).expect(422)).body.error).toBe('No AI platform is configured — set AI_URL to read with a model');
+    expect((await extract({ text: 'Rechnungsnummer R-1', tier: 'small' }).expect(422)).body.error).toContain('AI_URL');
   });
 
-  it('a configured vision model reads it; its answer is held to the same shapes and checks', async () => {
-    const sent: { url: string; body: Record<string, unknown> }[] = [];
-    const fetchImpl: FetchLike = async (url, init) => {
-      sent.push({ url, body: JSON.parse(init.body) });
-      const answer = {
-        document_type: 'invoice',
-        supplier_name: 'Scan & Co KG',
-        iban: 'AT61 1904 3002 3457 3201',
-        invoice_number: 'S-9',
-        issue_date: '2026-10-02',
-        due_date: '2026-10-16',
-        net: '100.00',
-        tax: '20.00',
-        gross: '120.00',
-        currency: 'EUR',
-      };
-      return { ok: true, status: 200, json: async () => ({ content: [{ type: 'text', text: `Here it is: ${JSON.stringify(answer)}` }] }) };
-    };
-    const keyed = createApp({ db, auth, anthropicApiKey: 'k', anthropicModel: 'vision-model', fetchImpl });
-    const r = (await extract({ content_base64: PNG, provider: 'anthropic', own: { names: ['Kunde AG'] } }, keyed).expect(200)).body as InvoiceExtraction;
+  it('PS-04 reads it; the answer is held to the same shapes and checks, and PS-04 learns who the recipient is', async () => {
+    const { ai, asked } = fakeAi({
+      data: { document_type: 'invoice', supplier_name: 'Scan & Co KG', iban: 'AT61 1904 3002 3457 3201', invoice_number: 'S-9', issue_date: '2026-10-02', due_date: '2026-10-16', net: '100.00', tax: '20.00', gross: '120.00', currency: 'EUR' },
+    });
+    const withAi = createApp({ db, auth, ai });
+    const r = (await extract({ content_base64: PNG, provider: 'anthropic', own: { names: ['Kunde AG'] } }, withAi).expect(200)).body as InvoiceExtraction;
     expect(r).toMatchObject({ source: 'model', provider: 'anthropic', model: 'vision-model' });
     expect(r.fields).toMatchObject({ supplier_name: 'Scan & Co KG', iban: 'AT611904300234573201', gross_cents: 12000, net_cents: 10000 });
     expect(r.confidence.gross_cents).toBe('model');
     expect(r.lines).toEqual([]);
-    const content = (sent[0]!.body.messages as { content: { type: string }[] }[])[0]!.content;
-    expect(content[0]!.type).toBe('image');
-    expect(sent[0]!.body.system).toContain('RECIPIENT (not the supplier) is: Kunde AG');
+    expect(asked[0]).toMatchObject({ provider: 'anthropic', content_type: 'image/png', personal_data: true });
+    expect(asked[0]!.instructions).toContain('RECIPIENT (not the supplier) is: Kunde AG');
+    expect(asked[0]!.schema).toMatchObject({ type: 'object', required: expect.arrayContaining(['invoice_number', 'gross']) });
 
-    // An e-invoice is never sent to the model, even when one is asked for.
-    const xml = await extract({ content_base64: file('en16931/CII_example1.xml').toString('base64'), provider: 'anthropic' }, keyed).expect(200);
+    // An e-invoice is never sent to a model, even when one is asked for.
+    const xml = await extract({ content_base64: file('en16931/CII_example1.xml').toString('base64'), provider: 'anthropic' }, withAi).expect(200);
     expect(xml.body.source).toBe('e-invoice');
-    expect(sent).toHaveLength(1);
+    expect(asked).toHaveLength(1);
+  });
+
+  it('a class reads the text layer, and says which model of it answered', async () => {
+    const routing = { tier: 'small', fallback_used: true, skipped: [{ model_id: 3, label: 'Gemma 4 E4B (local)', reason: 'busy' }] };
+    const { ai, asked } = fakeAi({ data: { invoice_number: 'INV-2026-0001', gross: '637.78' }, provider: 'local', model: 'qwen3.5-4b', routing: routing as ExtractAnswer['routing'] });
+    const r = (await extract({ content_base64: file('mod-04/invoice.pdf').toString('base64'), tier: 'small' }, createApp({ db, auth, ai })).expect(200)).body as InvoiceExtraction;
+    expect(r).toMatchObject({ source: 'model', provider: 'local', model: 'qwen3.5-4b', routing });
+    expect(r.fields.gross_cents).toBe(63778);
+    expect(asked[0]).toMatchObject({ tier: 'small' });
+    expect(asked[0]!.text).toContain('INV-2026-0001');
+    expect(asked[0]!.provider).toBeUndefined();
+    expect((await extract({ text: 'x', tier: 'small', provider: 'anthropic' }).expect(422)).body.details[0].field).toBe('tier');
+  });
+
+  it('passes PS-04\'s refusal on to the module as it is', async () => {
+    const refusing: AiPlatform = { extract: async () => Promise.reject(new DomainError(409, 'No model of the class small may read this')) };
+    expect((await extract({ text: 'Rechnung', tier: 'small' }, createApp({ db, auth, ai: refusing })).expect(409)).body.error).toMatch(/may read/);
   });
 
   it('the log keeps that a document was read and how — never what it said', async () => {
     const r = await extractFile('mod-04/invoice.pdf');
-    const rows = db.prepare('SELECT * FROM extractions').all() as Record<string, unknown>[];
+    const rows = db.prepare('SELECT * FROM readings').all() as Record<string, unknown>[];
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ document_sha256: r.document_sha256, source: 'text', provider: 'mock', warning_count: 0 });
+    expect(rows[0]).toMatchObject({ document_sha256: r.document_sha256, source: 'text', provider: 'none', warning_count: 0 });
     expect(JSON.stringify(rows[0])).not.toMatch(/Beispiel|DE02|637/);
   });
 
   it('takes a scan-sized body on this route only, and needs a caller', async () => {
-    await request(app).post('/api/extract/invoice').send({ text: 'x' }).expect(401);
+    await request(app).post('/api/read/invoice').send({ text: 'x' }).expect(401);
     const big = Buffer.alloc(3 * 1024 * 1024, 0x41).toString('base64');
     expect((await extract({ content_base64: big }).expect(200)).body.source).toBe('text');
-    await request(app).post('/api/embeddings').set(svc).send({ input: 'x'.repeat(600 * 1024) }).expect(413);
+    await request(app).post('/api/login').send({ username: 'x'.repeat(100 * 1024) }).expect(413);
   });
 });
 
 describe('lines', () => {
   it('a model\'s lines are held to the same shapes; lines that do not add up to the net are flagged', async () => {
-    const fetchImpl: FetchLike = async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        content: [
-          {
-            type: 'text',
-            text: JSON.stringify({
-              invoice_number: 'S-1',
-              net: '150.00',
-              gross: '180.00',
-              tax: '30.00',
-              due_date: '2026-11-30',
-              lines: [
-                { description: 'Widget', item_id: 'W-1', quantity: 10, unit: 'C62', unit_price: '10.00', net: '100.00', vat_rate: 20 },
-                { description: 'Freight', net: 40 },
-                { description: '   ', net: '999.00' },
-                'not a line',
-              ],
-            }),
-          },
+    const { ai } = fakeAi({
+      data: {
+        invoice_number: 'S-1',
+        net: '150.00',
+        gross: '180.00',
+        tax: '30.00',
+        due_date: '2026-11-30',
+        lines: [
+          { description: 'Widget', item_id: 'W-1', quantity: 10, unit: 'C62', unit_price: '10.00', net: '100.00', vat_rate: 20 },
+          { description: 'Freight', net: 40 },
+          { description: '   ', net: '999.00' },
+          'not a line',
         ],
-      }),
+      },
     });
-    const keyed = createApp({ db, auth, anthropicApiKey: 'k', fetchImpl });
-    const r = (await extract({ content_base64: Buffer.from('89504e470d0a1a0a', 'hex').toString('base64'), provider: 'anthropic' }, keyed).expect(200)).body as InvoiceExtraction;
+    const r = (await extract({ content_base64: Buffer.from('89504e470d0a1a0a', 'hex').toString('base64'), provider: 'anthropic' }, createApp({ db, auth, ai })).expect(200)).body as InvoiceExtraction;
     expect(r.lines).toEqual([
       { description: 'Widget', item_id: 'W-1', quantity: 10, unit_code: 'C62', unit_price_cents: 1000, net_cents: 10000, vat_rate: 20 },
       { description: 'Freight', item_id: null, quantity: null, unit_code: null, unit_price_cents: null, net_cents: 4000, vat_rate: null },
@@ -315,5 +325,30 @@ describe('the small parts', () => {
     expect(decimalCents('-5.00')).toBe(-500);
     expect(ibanValid('DE02 1203 0000 0000 2020 51')).toBe(true);
     expect(ibanValid('DE02 1203 0000 0000 2020 52')).toBe(false);
+  });
+});
+
+describe('the call to PS-04', () => {
+  const call: ExtractCall = { instructions: 'Read it.', schema: { type: 'object' }, text: 'x', tier: 'small', personal_data: true };
+  const answering = (status: number, json: unknown, seen: { url?: string; headers?: Record<string, string> } = {}): AiFetch => async (url, init) => {
+    seen.url = url;
+    seen.headers = init.headers;
+    return { ok: status < 300, status, json: async () => json };
+  };
+
+  it('presents its own token at /api/extract and returns what PS-04 read', async () => {
+    const seen: { url?: string; headers?: Record<string, string> } = {};
+    const out = await aiPlatform('http://ai:4004/', 'own-token', 1000, answering(200, { data: { n: 1 }, provider: 'local', model: 'qwen3.5-4b' }, seen)).extract(call);
+    expect(seen.url).toBe('http://ai:4004/api/extract');
+    expect(seen.headers!['x-service-token']).toBe('own-token');
+    expect(out).toEqual({ data: { n: 1 }, provider: 'local', model: 'qwen3.5-4b' });
+  });
+
+  it('passes a refusal on as it is, but its own rejected token and an outage as a 502', async () => {
+    await expect(aiPlatform('http://ai', 't', 1000, answering(422, { error: 'The models of a class read text only' })).extract(call)).rejects.toMatchObject({ status: 422, message: 'The models of a class read text only' });
+    await expect(aiPlatform('http://ai', 't', 1000, answering(403, { error: 'Not granted' })).extract(call)).rejects.toMatchObject({ status: 502, message: expect.stringContaining('PLATFORM_SERVICE_TOKEN') });
+    await expect(aiPlatform('http://ai', 't', 1000, answering(503, { error: 'busy' })).extract(call)).rejects.toMatchObject({ status: 502 });
+    const down: AiFetch = async () => Promise.reject(new Error('ECONNREFUSED'));
+    await expect(aiPlatform('http://ai', 't', 1000, down).extract(call)).rejects.toMatchObject({ status: 502, message: expect.stringContaining('unreachable') });
   });
 });

@@ -733,12 +733,12 @@ export interface RecurringTemplate {
   created_by: string;
 }
 
-// ── Reading a bill from its document (server/bill-reading.ts; PS-04 reads) ──
+// ── Reading a bill from its document (server/bill-reading.ts; PS-15 reads) ──
 
 export interface BillReadingSettings {
   /**
-   * The model PS-04 may ask for documents without structured data; null =
-   * patterns only, offline. `tier:<class>` asks PS-04's class of approved
+   * The model PS-15 may ask PS-04 for, for documents without structured
+   * data; null = patterns only, offline. `tier:<class>` asks PS-04's class of approved
    * models — those on the company's own server (PS-14) first — for text only.
    */
   model: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'kimi' | 'tier:small' | 'tier:medium' | 'tier:large' | null;

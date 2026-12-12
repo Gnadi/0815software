@@ -131,7 +131,7 @@ in den Katalog (`platform/ps-14-local-models/server/catalog.ts`,
 | --- | --- | --- | --- |
 | MOD-18 KI-Agenten | Werkzeuge wählen, Berichte schreiben, das Interview | **Klasse** (`tier`, neue Agenten: „small“) | Ja, mit ≤ ~8 Aktionen je Agent und Zeitplan in der Nacht. Das Formular weist darauf hin. |
 | MOD-12 Support | Antwortentwurf | **Klasse „small“**, als personenbezogen markiert; ohne eingerichtete Klasse der frühere Aufruf | Ja, die Auswertung prüft genau das (`draft`). |
-| MOD-04 Rechnungen | Eingangsrechnung in Felder lesen | `/api/extract/invoice`; in den Einstellungen wählbar: **Klasse** (`tier:small`, `tier:medium`) oder ein Anbieter; Standard aus | Ja für Text und PDF mit Textebene (`extract`), mit vorgegebener JSON-Form; der Text kommt nicht ins Protokoll. Gescannte Bilder brauchen ein Bildmodell, das der Katalog nicht hat. |
+| MOD-04 Rechnungen | Eingangsrechnung in Felder lesen | über PS-15 (`/api/read/invoice`), das PS-04 `/api/extract` ruft; in den Einstellungen wählbar: **Klasse** (`tier:small`, `tier:medium`) oder ein Anbieter; Standard aus | Ja für Text und PDF mit Textebene (`extract`), mit vorgegebener JSON-Form; der Text kommt nicht ins Protokoll. Gescannte Bilder brauchen ein Bildmodell, das der Katalog nicht hat. |
 | KI-Apps über MCP | Fragen an die Module | das Modell des KI-Assistenten, nicht 0815 | Nicht betroffen. |
 
 **Warum höchstens ~8 Aktionen:** Jede Beschreibung einer Aktion ist Teil

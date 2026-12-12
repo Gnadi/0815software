@@ -5,14 +5,15 @@ import { useCan } from '../access';
 
 /**
  * Which model may read supplier invoices (server/bill-reading.ts). E-invoices
- * and printed PDFs are read by PS-04 without one; a model is what reads
+ * and printed PDFs are read by PS-15 without one; a model, asked through
+ * PS-04, is what reads
  * scans and photos — and it means the invoice leaves the building, so it is
  * the administrator's choice, off by default. A class of PS-04's models
  * starts with those on the company's own server, where it does not leave.
  */
 
 const MODELS: { value: Settings['model']; label: string }[] = [
-  { value: null, label: 'None — e-invoices and printed PDFs only, nothing leaves PS-04' },
+  { value: null, label: 'None — e-invoices and printed PDFs only, no model is asked' },
   { value: 'tier:small', label: 'Class small — models on our own server first (text only)' },
   { value: 'tier:medium', label: 'Class medium — models on our own server first (text only)' },
   { value: 'anthropic', label: 'Anthropic (reads scans and photos)' },
@@ -49,8 +50,8 @@ export function BillReadingSettings({ onError }: { onError: (err: unknown) => vo
       <div className="section-title mono">BILLS · READING THEM FROM THE DOCUMENT</div>
       <p className="resource__desc mono">
         {state.available
-          ? 'PS-04 reads e-invoices (XRechnung, ZUGFeRD, ebInterface) exactly and printed PDFs from their labels. A model reads what has no text layer — the invoice is then sent to that provider.'
-          : 'Not connected: set AI_URL to PS-04 AI Platform to read bills from their documents. Bills are typed until then.'}
+          ? 'PS-15 reads e-invoices (XRechnung, ZUGFeRD, ebInterface) exactly and printed PDFs from their labels. A model, through PS-04, reads what has no text layer — the invoice is then sent to that provider.'
+          : 'Not connected: set READING_URL to PS-15 Document Reading to read bills from their documents. Bills are typed until then.'}
         {state.updated_at && ` · Last changed ${state.updated_at.slice(0, 16).replace('T', ' ')} by ${state.updated_by}`}
       </p>
       <div className="editor__meta">

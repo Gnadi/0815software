@@ -55,6 +55,28 @@ export function servicesOf(mod) {
   return [...mod.services.required, ...mod.services.optional].map(serviceById);
 }
 
+/** The services a service calls and brings along into a stack (PS-15 -> PS-04). */
+export function usesOf(service) {
+  return (service.uses ?? []).map(serviceById);
+}
+
+/**
+ * Every service a module brings into a stack: those it calls, and those they
+ * call in turn. MOD-04 reads invoices through PS-15, and PS-15 asks PS-04 for
+ * what only a model reads — so a stack of MOD-04 alone has both, as it had
+ * PS-04 when the reading lived there.
+ */
+export function stackServicesOf(mod) {
+  const found = new Map();
+  const visit = (service) => {
+    if (found.has(service.id)) return;
+    found.set(service.id, service);
+    for (const used of usesOf(service)) visit(used);
+  };
+  for (const service of servicesOf(mod)) visit(service);
+  return [...found.values()];
+}
+
 /**
  * The compose service name for a Platform Service: "ps-07-audit-log" -> "ps07".
  * Matches the names the reference deployment already uses.
@@ -96,7 +118,7 @@ export function resolveSelection(moduleIds, { allServices = false, optIn = [] } 
 
   const needed = new Set();
   for (const mod of selected) {
-    for (const service of servicesOf(mod)) {
+    for (const service of stackServicesOf(mod)) {
       // A module that cannot use SSO must not be handed IDENTITY_URL, and it
       // is the only reason PS-01 would be in its service list.
       if (service.urlEnv === 'IDENTITY_URL' && !mod.constraints.supportsSso) continue;

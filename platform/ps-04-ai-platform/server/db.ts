@@ -82,7 +82,9 @@ export const MIGRATIONS: Migration[] = [
     id: 2,
     name: 'extractions',
     up(db) {
-      // That a document was read and how — never what it said (extraction.ts).
+      // That a document was read and how — never what it said. Written until
+      // invoice reading moved to PS-15 Document Reading; kept, not dropped,
+      // so an upgrade loses no customer's record of what was read when.
       db.exec(`
       CREATE TABLE IF NOT EXISTS extractions (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,

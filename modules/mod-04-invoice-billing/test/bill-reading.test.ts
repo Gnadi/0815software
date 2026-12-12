@@ -1,8 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { Socket } from 'node:net';
+import { hardeningFromEnv } from '../server/hardening.js';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
-import type { AccessLevel, ExtractInvoiceInput, InvoiceExtraction } from '@0815software/platform-clients';
+import type { AccessLevel, InvoiceExtraction, ReadInvoiceInput } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
@@ -11,10 +13,10 @@ import { noopPlatform, OfferFetchError, type PlatformHooks } from '../server/pla
 import type { BillProposal, BillRow } from '../shared/types.js';
 
 /**
- * Reading a bill from its document (server/bill-reading.ts): PS-04 reads,
+ * Reading a bill from its document (server/bill-reading.ts): PS-15 reads,
  * this module proposes — which creditor, which amounts, whether it was
- * entered before — and a person saves. PS-04 is a fake here that answers
- * like the real one (its own suite, test/extraction.test.ts, pins the
+ * entered before — and a person saves. PS-15 is a fake here that answers
+ * like the real one (its own suite, test/reading.test.ts, pins the
  * reading against the EN 16931 examples).
  */
 
@@ -37,7 +39,7 @@ function extraction(fields: Partial<InvoiceExtraction['fields']> = {}, extra: Pa
     source: 'e-invoice',
     syntax: 'cii',
     embedded: true,
-    provider: 'mock',
+    provider: 'none',
     model: null,
     fields: {
       document_type: 'invoice',
@@ -67,13 +69,13 @@ function extraction(fields: Partial<InvoiceExtraction['fields']> = {}, extra: Pa
 
 let db: Database.Database;
 let app: Express;
-let asked: ExtractInvoiceInput[];
+let asked: ReadInvoiceInput[];
 let answer: () => InvoiceExtraction;
 
 const ai: PlatformHooks = {
   ...noopPlatform,
-  aiConfigured: true,
-  async extractInvoice(input) {
+  readingConfigured: true,
+  async readInvoice(input) {
     asked.push(input);
     return answer();
   },
@@ -151,13 +153,13 @@ describe('reading a supplier invoice into the bill form', () => {
     expect(p).toMatchObject({ amount_cents: 70_000, remittance: 'Kd 4711 / R-2026-118' });
   });
 
-  it('PS-04\'s refusals reach the person as they are; an outage is a 502; a viewer cannot read bills in', async () => {
+  it('PS-15\'s refusals reach the person as they are; an outage is a 502; a viewer cannot read bills in', async () => {
     answer = () => {
       throw new OfferFetchError(422, 'This PDF has no readable text layer (a scan?) — reading it takes a vision model');
     };
     expect((await read().expect(422)).body.error).toContain('vision model');
     answer = () => {
-      throw new OfferFetchError(502, 'The AI platform is unreachable: ECONNREFUSED');
+      throw new OfferFetchError(502, 'Document reading is unreachable: ECONNREFUSED');
     };
     await read().expect(502);
     await read(VIEWER).expect(403);
@@ -181,7 +183,21 @@ describe('reading a supplier invoice into the bill form', () => {
     await request(app).post('/api/creditors').set('Cookie', ADMIN).send({ name: 'x'.repeat(2 * 1024 * 1024), iban: 'AT96 2011 1822 0212 0077' }).expect(413);
   });
 
-  it('without PS-04 the route says what is missing, and the form stays as it was', async () => {
+  it('lets the person wait as long as a reading may take — on this route only', async () => {
+    const hardened = createApp({ db, auth, seller, platform: ai, hardening: { ...hardeningFromEnv({}), rateLimitRpm: 0, loginRateLimitRpm: 0 }, readingTimeoutSeconds: 720 });
+    const timeouts = vi.spyOn(Socket.prototype, 'setTimeout');
+    try {
+      await request(hardened).post('/api/bills/read').set('Cookie', CLERK).send({ content_base64: 'eA==' }).expect(200);
+      expect(timeouts.mock.calls.map((c) => c[0])).toContain(750_000);
+      timeouts.mockClear();
+      await request(hardened).get('/api/bills').set('Cookie', CLERK).expect(200);
+      expect(timeouts.mock.calls.map((c) => c[0])).not.toContain(750_000);
+    } finally {
+      timeouts.mockRestore();
+    }
+  });
+
+  it('without PS-15 the route says what is missing, and the form stays as it was', async () => {
     const standalone = createApp({ db, auth, seller });
     expect((await request(standalone).get('/api/settings/bill-reading').set('Cookie', ADMIN).expect(200)).body).toMatchObject({ available: false, model: null });
     await request(standalone).post('/api/bills/read').set('Cookie', ADMIN).send({ content_base64: 'eA==' }).expect(501);
@@ -255,7 +271,7 @@ describe('which model may read invoices is the administrator\'s', () => {
     expect(asked[1]!.provider).toBe('anthropic');
   });
 
-  it('may name a class of PS-04\'s models instead, which is then asked for — and the bill says who read it', async () => {
+  it('may name a class of PS-04\'s models instead, which PS-15 asks for, which is then asked for — and the bill says who read it', async () => {
     await request(app).put('/api/settings/bill-reading').set('Cookie', ADMIN).send({ model: 'tier:small' }).expect(200);
     await request(app).put('/api/settings/bill-reading').set('Cookie', ADMIN).send({ model: 'tier:huge' }).expect(422);
     answer = () => extraction({}, { source: 'model', syntax: null, embedded: false, provider: 'local', model: 'qwen3.5-4b' });

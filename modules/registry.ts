@@ -21,6 +21,10 @@ export interface PlatformServiceEntry {
   callsModules: boolean;
   /** Scopes this service holds on the services it calls (PS-01 -> PS-03). */
   grants?: Grants;
+  /** Services this one brings into a stack because it calls them (PS-15 -> PS-04). */
+  uses?: string[];
+  /** Joins a stack only on the operator's explicit request (PS-14). */
+  optIn?: boolean;
 }
 
 /** Service id -> the scopes a caller is granted there (its own token, per service). */

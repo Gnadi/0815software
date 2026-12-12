@@ -116,14 +116,14 @@ export const platform: PlatformService[] = [
     port: 4004,
     source: `${REPO}/ps-04-ai-platform`,
     overview:
-      'One API for AI features, provider-agnostic. The default provider is a deterministic built-in mock that makes zero external calls, so chat, embeddings and RAG are reproducible offline and in CI. Real adapters for Anthropic, OpenAI, Google Gemini, Kimi (Moonshot AI) and Ollama (the open-source, local option) activate only when configured and requested by name; an unconfigured vendor falls back to the mock. Prompts are versioned with an active-version pointer, embeddings are cached, and RAG offers cosine search over ingested documents. It also reads supplier invoices into fields: an e-invoice (XRechnung, ZUGFeRD, UBL, ebInterface) exactly, a printed PDF from its labels, a scan only with a vision model — and without one it refuses rather than invent an invoice.',
+      'One API for AI features, provider-agnostic. The default provider is a deterministic built-in mock that makes zero external calls, so chat, embeddings and RAG are reproducible offline and in CI. Real adapters for Anthropic, OpenAI, Google Gemini, Kimi (Moonshot AI) and Ollama (the open-source, local option) activate only when configured and requested by name; an unconfigured vendor falls back to the mock. Prompts are versioned with an active-version pointer, embeddings are cached, and RAG offers cosine search over ingested documents. It also reads a text or a picture into the fields a caller names as a JSON Schema — by a class of approved models or a vendor by name, the text never in the log — without knowing what the document is: supplier invoices are PS-15 Document Reading’s.',
     responsibilities: [
       'Chat completions with an append-only call log and idempotency',
       'Deterministic mock provider by default; falls back to it when a vendor is unconfigured',
       'Real adapters for Anthropic, OpenAI, Gemini, Kimi and Ollama (open-source, local)',
       'Embeddings from a local model, cached by (model, input hash); RAG cosine search',
       'Versioned prompt templates with an active-version pointer',
-      'Invoice extraction: e-invoices read exactly, printed PDFs from their labels, scans by a vision model',
+      'Reading into fields: a text or a picture into the caller’s JSON Schema, by class or by vendor, never logged',
     ],
     api: [
       'POST /api/chat/completions · POST /api/embeddings',
@@ -131,9 +131,9 @@ export const platform: PlatformService[] = [
       'POST /api/prompts/:key/render',
       'POST /api/rag/documents · POST /api/rag/search',
       'GET /api/completions',
-      'POST /api/extract/invoice',
+      'POST /api/extract',
     ],
-    consumers: 'Any module that needs chat, embeddings, retrieval or prompts — MOD-12 for ticket replies, MOD-04 to read supplier invoices into bills.',
+    consumers: 'Any module that needs chat, embeddings, retrieval or prompts — MOD-12 for ticket replies, MOD-18 for AI agents — and PS-15, for what only a model reads.',
   },
   {
     n: 'PS-05',
@@ -414,6 +414,32 @@ export const platform: PlatformService[] = [
       'GET /api/model-events · GET /api/usage (admin)',
     ],
     consumers: 'PS-04 AI Platform, for every module that uses AI.',
+  },
+  {
+    n: 'PS-15',
+    slug: 'document-reading',
+    folder: 'ps-15-document-reading',
+    title: 'Document Reading',
+    purpose: 'Supplier invoices into fields a person checks: an e-invoice exactly, a printed PDF from its labels, a scan only by a vision model — never an invented invoice.',
+    status: 'Available',
+    port: 4015,
+    source: `${REPO}/ps-15-document-reading`,
+    overview:
+      'Reading a document is mostly not AI. An e-invoice — XRechnung, ZUGFeRD, UBL, ebInterface — is structured data whose meaning EN 16931 fixes, so PS-15 parses it and never asks a model what it says. A generated PDF says “Rechnungsnummer” next to the number, so its labels are read, offline and deterministically. Only a scan, or a layout the labels miss, needs a model, and that one step goes to PS-04, which decides which model may read it — approvals, budget, personal data — and keeps the text out of its log. Without one, a scan is refused rather than guessed. Every result is checked the same way, whoever read it: IBAN check digits, net plus tax against gross, lines against the net, a credit note, a due date before the issue date. Nothing is saved here; the module shows a proposal, a person corrects and saves. What is kept is that a document was read and how — its hash, the route, which fields came out — never what it said.',
+    responsibilities: [
+      'E-invoices read exactly: CII (XRechnung, Factur-X), UBL 2.1, ebInterface, and the XML inside a ZUGFeRD PDF',
+      'Printed PDFs and pasted text read from their labels, offline and deterministic',
+      'Scans and odd layouts by a model through PS-04 only — refused, never guessed, without one',
+      'The buyer never taken for the supplier: the caller’s own names, VAT IDs and IBANs are excluded',
+      'Every result checked: IBAN check digits, totals, lines, credit notes, dates',
+      'Tested against the EN 16931 example invoices and MOD-04’s schema-validated output',
+      'A record that a document was read and how — never what it said',
+    ],
+    api: [
+      'POST /api/read/invoice',
+      'GET /api/status · GET /api/readings (admin)',
+    ],
+    consumers: 'MOD-04 Invoicing, to read supplier invoices into bills.',
   },
 ];
 

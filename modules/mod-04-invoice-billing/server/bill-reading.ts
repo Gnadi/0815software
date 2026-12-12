@@ -5,7 +5,7 @@ import { DomainError } from './invoices.js';
 
 /**
  * Reading a supplier invoice into a bill instead of typing it — this
- * module's side of it. PS-04 reads the document (an e-invoice exactly, a
+ * module's side of it. PS-15 reads the document (an e-invoice exactly, a
  * printed PDF from its labels, a scan only with a vision model) and answers
  * with fields and how sure it is of each; this file turns that into a
  * proposal for the bill form:
@@ -25,7 +25,7 @@ export const READING_PROVIDERS = ['anthropic', 'openai', 'gemini', 'ollama', 'ki
 /** A class of PS-04's approved models: text and text layers only, no scans. */
 export const READING_TIERS = ['tier:small', 'tier:medium', 'tier:large'] as const;
 
-/** What PS-04 is asked for, from the setting: a vendor by name, a class, or neither. */
+/** What PS-15 is asked for, from the setting: a vendor by name, a class, or neither — passed on to PS-04. */
 export function readingRequest(model: BillReadingSettings['model']): { provider?: string; tier?: 'small' | 'medium' | 'large' } {
   if (model === null) return {};
   if (model.startsWith('tier:')) return { tier: model.slice(5) as 'small' | 'medium' | 'large' };

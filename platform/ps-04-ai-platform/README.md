@@ -31,10 +31,11 @@ only).
   similarity.
 - **Prompt management**: versioned prompt templates with `{{variable}}`
   interpolation and an active-version pointer.
-- **Document extraction** (`POST /api/extract/invoice`): a supplier invoice
-  in, fields a person checks out — supplier, VAT ID, IBAN, number, dates,
-  net/tax/gross, purchase order — each with how sure it is. See
-  [Document extraction](#document-extraction).
+- **Reading into fields** (`POST /api/extract`): a text or a picture in,
+  the fields the caller's JSON Schema names out — by a class of models or a
+  vendor by name, the text never in the log. PS-04 knows no document type:
+  supplier invoices are PS-15 Document Reading's, which asks this only for
+  what a model must read. See [Reading into fields](#reading-into-fields).
 - **Agents, image generation and speech** run on a deterministic offline
   mock by default (an agent is a bounded tool-less loop over the chat
   provider; images are placeholder SVG data URIs; transcription echoes a
@@ -112,7 +113,7 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `GET /api/completions`, `GET /api/completions/:id` | caller | Call log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ completions, total, limit, offset }`. Prompts stay whole: configuration, not a growing record. |
 | `POST /api/rag/documents` | caller | Ingest + embed a document. |
 | `POST /api/rag/search` | caller | Top-k cosine search. |
-| `POST /api/extract/invoice` | caller | `{content_base64\|text, own?, provider?}` → fields + confidence + lines + warnings. Saves nothing. |
+| `POST /api/extract` | caller (`extract`) | `{instructions, schema, text\|content_base64+content_type, tier\|provider, personal_data?}` → `{data, provider, model, routing?}`. Saves nothing; the text never in the log. |
 | `POST /api/agents/run` | caller | Bounded agent loop over the chat provider; `{goal, prompt_key?, max_steps?}`. |
 | `POST /api/images/generate` | caller | `{prompt}` → image (mock SVG data URI, or OpenAI when keyed). |
 | `POST /api/speech/transcribe` | caller | `{audio_ref}` → transcript (mock, or OpenAI when keyed). |
@@ -234,63 +235,38 @@ Pinned by `test/local-models.test.ts`: the `local` connection and what it
 sends PS-14, approval without re-approval, the class order, fallback only on
 unreachable, refusals that do not fall back, routing in the log, usage.
 
-## Document extraction
+## Reading into fields
 
-Reading a supplier invoice so nobody types it in — the incoming side of
-what MOD-04 writes as e-invoices. Consumed by MOD-04 (bills); the expenses
-module and MOD-09 are the next intended callers.
+A model reads a text, or a picture of a document, into the fields the
+caller names as a JSON Schema — and nothing else. Which document it is, what
+its fields mean and how they are checked belongs to the caller: supplier
+invoices to [PS-15 Document Reading](../ps-15-document-reading), which reads
+an e-invoice exactly and a printed PDF from its labels without asking any
+model, and calls this only for what a model must read. Until PS-15 existed
+that reading lived here, as `POST /api/extract/invoice`; it moved so this
+service holds models and their rules, not the law of e-invoices.
 
-The first route that applies wins, in order of trust:
-
-| Document | Read by | Confidence |
-| --- | --- | --- |
-| E-invoice XML — CII (XRechnung, Factur-X), UBL 2.1 (XRechnung, PEPPOL), ebInterface | the EN 16931 elements (BT-1, BT-2, BT-9, BT-13, BT-27, BT-31, BT-84, BT-109…BT-115) | `exact` |
-| ZUGFeRD / Factur-X PDF | the embedded XML, as above | `exact` |
-| A generated PDF (text layer), or pasted text | labelled patterns — "Rechnungsnummer", "Fällig am", "Gesamtbetrag", "IBAN" … — offline and deterministic; or the named model when `provider` is sent and configured; or a class of approved models (`tier`), local ones first | `found` / `derived` / `guess`, or `model` |
-| A scan or a photo (PNG, JPEG, a PDF without text) | a vision model only: `provider: "anthropic"` with `ANTHROPIC_API_KEY` | `model` |
+| Sent | Read by |
+| --- | --- |
+| `text` with `tier` | the class's first model that fits — personal data (default), budget — the answer's shape forced by the schema, falling back only when a model is unreachable |
+| `text` with `provider` | that vendor, if configured; the schema goes into its prompt |
+| `content_base64` (PDF, PNG, JPEG, WebP, GIF) with `provider: "anthropic"` | the vision model, with `ANTHROPIC_API_KEY` |
+| a picture with `tier`, or with any other provider | refused (422): the class models read text only, and an answer from instructions alone would be invented |
 
 What it holds to:
 
-- **No model is asked what an XML says.** An e-invoice is structured data;
-  reading it is parsing, and a model could only make it worse.
-- **The default never invents.** A scan without a vision model is a 422
-  that says what is needed, not plausible placeholder values — the mock
-  posture of the other capabilities would be dangerous here. A field
-  without a label next to it stays empty.
-- **The buyer is not the supplier.** The caller sends its own names, VAT IDs
-  and IBANs (`own`); they are never taken as the supplier's, and a model is
-  told who the recipient is.
-- **Checked, not trusted.** IBAN check digits (ISO 13616), net + tax =
-  gross, prepaid amounts, a non-EUR currency, a credit note, a due date
-  before the issue date — each a warning the person sees before saving.
-- **Nothing is saved, little is logged.** The result is a proposal. The
-  `extractions` log keeps the document's SHA-256, the route taken and which
-  fields came out — never names, amounts or bank accounts.
-- **By class, the invoice may stay on the server.** With `tier` the text
-  goes to the class's first model that may receive personal data (a
-  PS-14 model always may), the answer's shape forced by a schema — what a
-  small model needs to answer in fields rather than prose. The call log
-  keeps its tokens, cost and routing for the budget, never the text or
-  the answer. The answer says which model read it (`provider: "local"`,
-  `routing`). A scan still needs a vision model; the class models read
-  text only. *(local-models: "reading an invoice by class")*
-- **No dependencies.** The XML reader (`server/xml.ts`) skips DTDs instead of
-  expanding entities; the PDF reader (`server/pdf-read.ts`) inflates streams
-  with `node:zlib` and reads literal-string text shown in single-byte fonts.
-  Composite fonts without a usable map yield no text, and the PDF goes the
-  vision route or is refused.
+- **No silent mock.** An unconfigured provider is a 422, not the mock's
+  made-up fields; neither a class nor a provider named is a 422 too.
+- **Personal data by default.** A document names people and bank accounts
+  unless the caller says `personal_data: false`; a class model not approved
+  for it is passed over (409 when none is left).
+- **The text stays out of the log.** By class, the call log keeps tokens,
+  cost and routing for the budget, never the text or the answer
+  (`keepContent: false`); by provider nothing is logged here at all.
+- **Parsed, never trusted.** `data` is the first JSON object in the answer,
+  or `null`. The caller checks every field against its own rules.
 
-**Lines** come with the fields: description, the supplier's article number
-(BT-155 — what a PO line's SKU is compared with), quantity and unit, unit
-price, net, VAT rate. An e-invoice gives them exactly, a model gives them
-when it read the document; the labelled-pattern reader does not guess a
-table. When the lines do not add up to the net, a warning says so — an
-allowance or charge on the whole invoice is legal (BT-107/108).
-
-Pinned by `test/extraction.test.ts`: the EN 16931 example invoice from the
-European Commission's eInvoicing-EN16931 repository (EUPL 1.2), in UBL and
-CII, must read to identical fields; MOD-04's schema-validated XRechnung,
-ebInterface and ZUGFeRD output must read back to what MOD-04 wrote.
+Pinned by `test/local-models.test.ts` ("reading into fields by class").
 
 ## Consumed by
 

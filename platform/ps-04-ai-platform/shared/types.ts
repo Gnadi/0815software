@@ -74,92 +74,39 @@ export interface FieldError {
   message: string;
 }
 
-// ── Document extraction ──────────────────────────────────────────────────
+// ── Reading a document into fields ───────────────────────────────────────
 
 /**
- * How sure a field is:
- *   exact    read from a structured e-invoice (XRechnung, ZUGFeRD, UBL, ebInterface)
- *   found    read from the text next to a label that names it
- *   derived  computed from other fields (gross − tax, issue date + payment term)
- *   guess    a pattern without a label (the supplier's name from its legal form)
- *   model    read by a vision/language model — check it against the document
+ * POST /api/extract: a model reads a text, or a picture, into the fields the
+ * caller's JSON Schema names. PS-04 knows no document type — PS-15 Document
+ * Reading knows invoices and asks this for what only a model can read.
  */
-export const FIELD_CONFIDENCES = ['exact', 'found', 'derived', 'guess', 'model'] as const;
-export type FieldConfidence = (typeof FIELD_CONFIDENCES)[number];
-
-export const EXTRACTION_SOURCES = ['e-invoice', 'text', 'model'] as const;
-export type ExtractionSource = (typeof EXTRACTION_SOURCES)[number];
-
-export type EInvoiceSyntax = 'cii' | 'ubl' | 'ebinterface';
-
-export interface ExtractedFields {
-  document_type: 'invoice' | 'credit_note';
-  supplier_name: string | null;
-  supplier_vat_id: string | null;
-  /** Normalized (no spaces, upper case). */
-  iban: string | null;
-  bic: string | null;
-  invoice_number: string | null;
-  issue_date: string | null;
-  due_date: string | null;
-  currency: string | null;
-  net_cents: number | null;
-  tax_cents: number | null;
-  gross_cents: number | null;
-  /** What is still to pay — below the gross when something was prepaid. */
-  payable_cents: number | null;
-  /** The buyer's purchase order (EN 16931 BT-13), not the buyer reference. */
-  po_number: string | null;
-  payment_reference: string | null;
+export interface ExtractRequest {
+  /** What to read and how — the caller's prompt. */
+  instructions: string;
+  /** The fields, as a JSON Schema object: forced on a class's models, written into the prompt for a vendor by name. */
+  schema: Record<string, unknown>;
+  /** The document's text … */
+  text?: string;
+  /** … or a picture of it (a scan, a photo), for a vision model only. */
+  content_base64?: string;
+  content_type?: string;
+  /** A class of approved models (text only) … */
+  tier?: Tier;
+  /** … or a vendor by name. Not both. */
+  provider?: ProviderName;
+  /** Whether the document holds personal data (default true): a model not approved for it is passed over. */
+  personal_data?: boolean;
 }
 
-export interface ExtractedLine {
-  description: string;
-  /** The supplier's article number (EN 16931 BT-155) — what a PO line's SKU is compared with. */
-  item_id: string | null;
-  quantity: number | null;
-  unit_code: string | null;
-  unit_price_cents: number | null;
-  net_cents: number | null;
-  vat_rate: number | null;
-}
-
-export interface InvoiceExtraction {
-  source: ExtractionSource;
-  /** The e-invoice syntax, when the source is one. */
-  syntax: EInvoiceSyntax | null;
-  /** True when the XML came out of a PDF (ZUGFeRD / Factur-X). */
-  embedded: boolean;
+export interface ExtractResult {
+  /** The answer as a JSON object, or null when the model gave none — the caller checks every field. */
+  data: Record<string, unknown> | null;
   /** Who read it: a vendor by name, or — read by class — the model's connection kind (`local` for PS-14). */
   provider: ProviderName | ConnectionKind;
   model: string | null;
   /** Only when read by class: which model of the class answered, and which were passed over. */
   routing?: Routing;
-  fields: ExtractedFields;
-  confidence: Partial<Record<keyof ExtractedFields, FieldConfidence>>;
-  lines: ExtractedLine[];
-  /** What a person should look at before saving: inconsistent totals, a bad IBAN, a credit note … */
-  warnings: string[];
-  /** SHA-256 of the document bytes — lets the caller spot the same document twice. */
-  document_sha256: string;
-}
-
-export interface ExtractInvoiceRequest {
-  /** The document, base64 — PDF, XML, plain text, PNG or JPEG. */
-  content_base64?: string;
-  content_type?: string;
-  filename?: string;
-  /** Or the invoice's text, pasted. */
-  text?: string;
-  /** The caller's own identifiers, never taken as the supplier's. */
-  own?: { names?: string[]; vat_ids?: string[]; ibans?: string[] };
-  /** A model to read what has no structured data: scans, photos, odd layouts. */
-  provider?: ProviderName;
-  /**
-   * Or a class of approved models (local ones first) to read a text layer or
-   * pasted text. Not with `provider`. A scan still needs a vision model.
-   */
-  tier?: Tier;
 }
 
 // ── Model connections and approved models ────────────────────────────────

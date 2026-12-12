@@ -679,7 +679,7 @@ export interface CallOptions {
   module?: string;
   /**
    * False when the caller promised its data stays out of PS-04's log: a
-   * supplier invoice read by class (extraction.ts) is logged with its tokens,
+   * document read by class (extract.ts, POST /api/extract) is logged with its tokens,
    * cost and routing, never its text or the answer (docs/PII-MAP.md).
    */
   keepContent?: boolean;

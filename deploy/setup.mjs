@@ -28,7 +28,7 @@ import { chmodSync, existsSync, readdirSync, readFileSync, statSync, unlinkSync,
 import { createServer } from 'node:http';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { modules as allModules, services as allServices, servicesOf } from '../modules/registry.mjs';
+import { modules as allModules, services as allServices, stackServicesOf } from '../modules/registry.mjs';
 import {
   browserMemoryMb,
   carryDigests,
@@ -96,7 +96,9 @@ export function catalogue(copy = readCopy()) {
       body: pick(`mod.${slugOfModule(mod)}.body`),
       task: pick(`mod.${slugOfModule(mod)}.task`),
       constraints: mod.constraints,
-      services: servicesOf(mod).map((s) => s.id),
+      // What the module brings into a stack, PS-15's PS-04 included — the form
+      // offers a model on this server only when PS-04 is among them.
+      services: stackServicesOf(mod).map((s) => s.id),
     })),
     services: allServices.map((service) => ({
       id: service.id,
@@ -284,7 +286,7 @@ export function previewOf(form) {
   const out = resolve(options.out);
   const selected = new Set(options.moduleIds);
   const neededBy = (serviceId) =>
-    plan.modules.filter(({ mod }) => servicesOf(mod).some((s) => s.id === serviceId) && (serviceId !== 'ps-01-identity' || mod.constraints.supportsSso)).map(({ mod }) => mod.n);
+    plan.modules.filter(({ mod }) => stackServicesOf(mod).some((s) => s.id === serviceId) && (serviceId !== 'ps-01-identity' || mod.constraints.supportsSso)).map(({ mod }) => mod.n);
   const settings = Object.keys(plan.settings)
     .filter((name) => !DERIVED_SETTINGS.has(name))
     .map((name) => ({ name, hint: PLACEHOLDER_HINTS[name] ?? '', required: plan.settings[name] === PLACEHOLDER }));

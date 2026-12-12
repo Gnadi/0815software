@@ -239,9 +239,13 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // MOD-06 Procurement — when set, a bill naming a purchase order is
       // matched against what was ordered and received before it is paid.
       procurementUrl: env.PROCUREMENT_URL || undefined,
-      // PS-04 AI Platform — when set, a supplier invoice (e-invoice, PDF,
-      // scan) can be read into the bill form instead of typed.
-      aiUrl: env.AI_URL || undefined,
+      // PS-15 Document Reading — when set, a supplier invoice (e-invoice,
+      // PDF, scan) can be read into the bill form instead of typed.
+      readingUrl: env.READING_URL || undefined,
+      // How long one reading may take. A scan read by a vision model, or a
+      // text by a model on the company's own server loading from disk, takes
+      // minutes; provision.mjs sets 720 there, above PS-15's own wait on PS-04.
+      readingTimeoutSeconds: numberFromEnv('READING_TIMEOUT_SECONDS', env.READING_TIMEOUT_SECONDS, 90, 10, 3600),
       // MOD-11 Time Tracking — when set, an approved expense claim can be
       // taken over as a bill and paid by bank transfer like any other.
       timeTrackingUrl: env.TIME_TRACKING_URL || undefined,

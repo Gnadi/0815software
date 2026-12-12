@@ -25,8 +25,8 @@ Abschnitt 5.*
   - **MOD-04:** E-Rechnung (XRechnung, ZUGFeRD, ebInterface 6.1), Mahnwesen,
     wiederkehrende Rechnungen, Teilgutschriften, BMD-/DATEV-Export.
   - **Eingangsseite:** 3-Way-Match (MOD-06 ↔ MOD-04) und Belegerkennung —
-    PS-04 liest Eingangsrechnungen (E-Rechnung exakt, PDF über Labels, Scan
-    per Vision-Modell), MOD-04 füllt daraus die Eingangsrechnung vor.
+    PS-15 liest Eingangsrechnungen (E-Rechnung exakt, PDF über Labels, Scan
+    per Vision-Modell über PS-04), MOD-04 füllt daraus die Eingangsrechnung vor.
   - **Self-Service:** Timer, Erinnerungen und „Mein Bereich“ in MOD-11;
     eigene Kontaktdaten in MOD-05 (Name und Privatadresse mit HR-Freigabe).
   - **Helpdesk:** Anhänge, Textbausteine, Geschäftszeiten-SLA mit Feiertagen
@@ -69,7 +69,7 @@ Legende: ✅ vorhanden · 🟡 teilweise · ❌ fehlt · ⛔ bewusst nicht bauen
 | Bankabgleich (E) | ✅ PS-12 EBICS, camt.053 → Zuordnung zu offenen Rechnungen | **stärker als Odoo Community**, real-bank-ungetestet |
 | SEPA-Zahlungen | ✅ MOD-04 pain.001, Finanzamtszahlung, EACT | DACH-Vorsprung |
 | Hauptbuch, Analytik, Budgets, Konsolidierung (E) | ❌ | ⛔ Volle FiBu nicht bauen — Steuerberater nutzt BMD/DATEV. Stattdessen **Export** (siehe 2.) |
-| Vendor-Bill-OCR (E) | ✅ PS-04 `/api/extract/invoice` (XRechnung/ZUGFeRD/UBL/ebInterface exakt, PDF-Textlayer über Labels, Scans per Vision-Modell nur wenn vom Admin freigegeben) → MOD-04 *Read from document* (Kreditor per IBAN, Duplikat per Datei-Hash, Positionen samt Lieferanten-Artikelnummer übernommen) und **3-Way-Match auf Positionsebene** (Artikelnummer ↔ SKU der Bestellposition, Menge gegen Eingang und Bestellung, Preis gegen Bestellpreis) | Spesen lesen Belege bewusst **ohne** Modell: RKSV-QR-Code am Handy, sonst Eingabe (siehe Expenses) |
+| Vendor-Bill-OCR (E) | ✅ PS-15 `/api/read/invoice` (XRechnung/ZUGFeRD/UBL/ebInterface exakt, PDF-Textlayer über Labels, Scans per Vision-Modell nur wenn vom Admin freigegeben) → MOD-04 *Read from document* (Kreditor per IBAN, Duplikat per Datei-Hash, Positionen samt Lieferanten-Artikelnummer übernommen) und **3-Way-Match auf Positionsebene** (Artikelnummer ↔ SKU der Bestellposition, Menge gegen Eingang und Bestellung, Preis gegen Bestellpreis) | Spesen lesen Belege bewusst **ohne** Modell: RKSV-QR-Code am Handy, sonst Eingabe (siehe Expenses) |
 | Expenses (E: OCR) | ✅ MOD-11 (Reisen mit Taggeld nach § 26 Z 4 EStG — Zwölftel, 24 h oder Kalendertag, Essenskürzung, Auslandsreisesätze für 173 Länder/Orte mit Grenzübertritt —, Kilometergeld nach § 10 RGV, Belege per **RKSV-QR-Code** im Browser gelesen und am Server neu geprüft, jeder Kassenbeleg nur einmal; versionierte Sätze, Abrechnung mit Freigabe nie durch sich selbst, Auszahlung per Lohnexport oder SEPA über MOD-04; installierbare **PWA** mit Offline-Erfassung) | Offen: andere Länder (DE), Fremdwährung, Vorschüsse, „Mittelpunkt der Tätigkeit“, Kreditkartenabgleich |
 | Documents (E) | ✅ MOD-09 (Matters, Versionen, Vorschau PDF/Bild/Text, Volltextsuche im eigenen Index — PDF-Textebene, Office, OpenDocument —, Freigabelinks mit Ablauf/Passwort/Download-Limit, Löschfristen AT/DE mit Legal Hold und manueller Vernichtung; PS-09 optional für modulübergreifende Suche) | Offen: OCR für Scans, Upload-Links für Externe |
 | Spreadsheet/BI (E) | ✅ MOD-08 (SQL-Reports mit Parametern und relativen Daten, Pivot, SVG-Charts Balken/Linie/Fläche/Kreis mit mehreren Reihen, XLSX-Export inkl. Pivot-Blatt — gegen ECMA-376 validiert, geplant und manuell) | ⛔ kein Spreadsheet nachbauen. Offen: Mehrfachauswahl-Parameter, Versand per Mail |
@@ -169,7 +169,7 @@ Reihenfolge nach Nutzen ÷ Aufwand. Alles bleibt opt-in, wie im Repo üblich.
    die Stufe weiter; der lokale Admin bleibt der Standalone-Modus.
 2. ✅ **MOD-04: E-Rechnung.** XRechnung/ZUGFeRD (DE, PR #37) und
    ebInterface 6.1 (AT, Bund), jeweils gegen das offizielle Schema geprüft
-   (`docs/E-RECHNUNG.md`). Eingangsrechnungen lesen: ✅ über PS-04 (UBL, CII,
+   (`docs/E-RECHNUNG.md`). Eingangsrechnungen lesen: ✅ über PS-15 (UBL, CII,
    ebInterface). Offen: UBL/PEPPOL-Versand.
 3. ✅ **MOD-04: Wiederkehrende Rechnungen** (= Odoo Subscriptions light:
    Vorlage → höchstens ein Entwurf je Periode). ✅ **Teilgutschriften** als
@@ -194,7 +194,7 @@ Reihenfolge nach Nutzen ÷ Aufwand. Alles bleibt opt-in, wie im Repo üblich.
    auch für andere Module nutzbar), MOD-12 holt die Post als Maschine ab.
 9. ✅ **MOD-06: 3-Way-Match** Bestellung ↔ Wareneingang (in MOD-06, Lagerzugang
    in MOD-03) ↔ Eingangsrechnung (MOD-04 Bills, Zahlungssperre mit Freigabe).
-10. ✅ **PS-04: Dokumentextraktion** (Rechnung/Beleg → strukturierte Felder),
+10. ✅ **PS-15: Dokumentlesen** (Rechnung/Beleg → strukturierte Felder),
     deterministisch ohne Modell als Standard (E-Rechnung exakt, PDF-Textlayer
     über Labels); ein Scan nur mit Vision-Modell, sonst eine ehrliche
     Ablehnung statt Platzhalterwerten. Konsument: MOD-04 Bills; offen: MOD-09.
@@ -225,8 +225,8 @@ Reihenfolge nach Nutzen ÷ Aufwand. Alles bleibt opt-in, wie im Repo üblich.
    lagen schon dort; Board, Meilensteine, Zuständige, Schätzungen, Budget).
 4. ✅ **3-Way-Match** (umgesetzt — Wareneingang in MOD-06, Prüfung in MOD-06,
    Zahlungssperre in MOD-04).
-5. ✅ **PS-04 Dokumentextraktion** (umgesetzt — eine PS-04-Fähigkeit, kein
-   Modul; erster Konsument MOD-04 Bills, die Rechnung wird eingelesen statt
+5. ✅ **PS-15 Dokumentlesen** (umgesetzt — ein eigener Dienst, kein
+   Modul; Modelle nur über PS-04; erster Konsument MOD-04 Bills, die Rechnung wird eingelesen statt
    abgetippt).
 6. ✅ **MOD-11 Timer/„Mein Bereich“ + MOD-05 Self-Service** (umgesetzt).
 7. ✅ **MOD-12 Helpdesk-Ausbau + PS-05 Postfach** (umgesetzt).
