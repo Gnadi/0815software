@@ -79,6 +79,9 @@ export const STACK_CALLERS = [
 /** What to tell the operator about a value they have to fill in themselves. */
 export const PLACEHOLDER_HINTS = {
   ACME_EMAIL: 'address the ACME CA (Let\u2019s Encrypt) mails about certificate problems',
+  SMTP_HOST: 'the company\u2019s mail server, e.g. mail.firma.internal (README.md, "Email")',
+  MAIL_FROM: 'the sender of every mail, e.g. Firma GmbH <rechnung@firma.de> — an address the mail server may send as',
+  RESEND_API_KEY: 'API key of the Resend account mail is sent through',
   SELLER_ADDRESS: 'pipe-separated address lines, e.g. Beispielgasse 8/15|1010 Wien|Austria',
   SELLER_VAT_ID: 'VAT identification number, e.g. ATU12345678',
   SELLER_EMAIL: 'reply-to address printed on offers',
@@ -128,6 +131,71 @@ export function isPrivateName(domain) {
   return PRIVATE_SUFFIXES.some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`));
 }
 
+/**
+ * How PS-03 sends email (platform/ps-03-notification-hub README, "Sending
+ * email"). `smtp`: the company's own mail server — what a stack in the
+ * company network has. `resend`: the Resend API. `none`: nothing leaves;
+ * every mail is only logged, which is a test stack, not a customer's.
+ */
+export const MAIL_MODES = ['smtp', 'resend', 'none'];
+
+/**
+ * What each service reaches outside the stack, and when (docs/NETWORK.md).
+ * A company that lets nothing out by default needs this list to open exactly
+ * these holes, and an auditor needs it to see that nothing else leaves. Every
+ * entry is conditional: nothing here is called until someone configures it.
+ * `deploy/test/egress.test.ts` holds it to the code — every `https://` host a
+ * service's server code names is listed here, and every service has an entry,
+ * so a new outbound call cannot ship without the list saying so.
+ */
+export const EGRESS = {
+  'ps-01-identity': [
+    { hosts: ['accounts.google.com', 'oauth2.googleapis.com', 'openidconnect.googleapis.com'], when: 'sign-in with Google, once configured' },
+    { hosts: ['login.microsoftonline.com', 'graph.microsoft.com'], when: 'sign-in with Microsoft, once configured' },
+    { hosts: ['github.com', 'api.github.com'], when: 'sign-in with GitHub, once configured' },
+  ],
+  'ps-02-workflow-engine': [{ hosts: [], when: 'webhooks to the addresses an operator configures (internal addresses only with EGRESS_ALLOW_HOSTS)' }],
+  'ps-03-notification-hub': [
+    { hosts: ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com', '*.notify.windows.com'], when: 'push to phones and browsers that subscribed' },
+    { hosts: ['api.resend.com'], when: 'mail through Resend (--mail resend)' },
+    { hosts: ['api.twilio.com'], when: 'SMS, once a Twilio channel is configured' },
+    { hosts: [], when: 'Slack, Teams, Discord and webhook channels: the URL each channel names' },
+  ],
+  'ps-04-ai-platform': [
+    { hosts: ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com', 'api.moonshot.ai'], when: 'an AI vendor, once its key is set and the vendor approved' },
+  ],
+  'ps-05-integration-hub': [
+    { hosts: ['login.microsoftonline.com', 'graph.microsoft.com', 'workiq.svc.cloud.microsoft'], when: 'a Microsoft 365 connection' },
+    { hosts: ['www.googleapis.com'], when: 'a Google connection' },
+    { hosts: ['api.github.com'], when: 'a GitHub connection' },
+    { hosts: ['api.stripe.com'], when: 'a Stripe connection' },
+    { hosts: ['*.myshopify.com'], when: 'a Shopify connection (the shop’s own name)' },
+    { hosts: ['api.search.brave.com'], when: 'web search, once its key is set' },
+    { hosts: [], when: 'generic REST and GraphQL connections, IMAP mailboxes: the server each connection names' },
+  ],
+  'ps-06-file-storage': [],
+  'ps-07-audit-log': [],
+  'ps-08-payments': [{ hosts: ['api.stripe.com'], when: 'card payments, once a Stripe key is set' }],
+  'ps-09-search': [],
+  'ps-10-number': [],
+  'ps-11-customers': [],
+  'ps-12-banking': [{ hosts: [], when: 'the EBICS server of each bank connection' }],
+  'ps-13-browser': [{ hosts: [], when: 'the sites the agents are sent to' }],
+  'ps-14-local-models': [{ hosts: ['registry.ollama.ai'], when: 'the engine downloads the model on first start (and the hosts that registry redirects to)' }],
+  'ps-15-document-reading': [],
+};
+
+/**
+ * The mail settings in .env, and what PS-03 reads them as. All of them are
+ * the operator's: a re-provision keeps whatever they set (carryOver), blank or
+ * not, so switching SMTP_SECURE to tls survives adding a module.
+ */
+export const MAIL_SETTINGS = {
+  smtp: ['SMTP_HOST', 'SMTP_SECURE', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_ALLOW_PLAINTEXT', 'SMTP_CA_FILE', 'MAIL_FROM'],
+  resend: ['RESEND_API_KEY', 'MAIL_FROM'],
+  none: [],
+};
+
 export class ProvisionError extends Error {}
 
 /** Fail with a message aimed at the operator, not a stack trace. */
@@ -165,6 +233,10 @@ Optional:
                           root (certs/caddy-ca/root.crt) to every device.
   --bind <ip>           Publish ports 80/443 on this address of the host only
                         (e.g. its address in the company network), not on all.
+  --mail <how>          How email is sent (invoices, reminders, notifications):
+                        smtp: the company's own mail server (SMTP_* in .env);
+                        resend: the Resend API (RESEND_API_KEY in .env);
+                        none (default): nothing is sent, only logged.
   --source-db <id>      Point a module that accepts a source database at another
                         selected module's volume (mounted read-only). Optional:
                         without it such a module runs against its own data.
@@ -207,7 +279,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
@@ -321,6 +393,8 @@ export function parseArgs(argv) {
   if (tls === 'acme' && isPrivateName(domain)) {
     fail(`--domain "${domain}" exists only inside a network, and no public authority signs a certificate for it — use --network internal with --tls files or --tls internal, or a domain of the company`);
   }
+  const mail = raw['--mail'] ?? 'none';
+  if (!MAIL_MODES.includes(mail)) fail(`--mail "${mail}" must be one of: ${MAIL_MODES.join(', ')}`);
   const bind = raw['--bind'];
   if (bind !== undefined) {
     const octets = bind.split('.');
@@ -349,6 +423,7 @@ export function parseArgs(argv) {
     network,
     tls,
     bind,
+    mail,
   };
 }
 
@@ -545,6 +620,19 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   // (with PS01_OWNER_PASSWORD) — production loads no demo accounts. Only a
   // sign-in name: nothing is sent to it, so a default under the domain works.
   if (serviceById.has('ps-01-identity')) addSetting('OWNER_EMAIL', options.ownerEmail ?? `admin@${options.domain}`);
+  // Mail goes out through PS-03 only: without it in the stack there is nothing to configure.
+  const mail = serviceById.has('ps-03-notification-hub') ? (options.mail ?? 'none') : 'none';
+  if (mail === 'smtp') {
+    addSetting('SMTP_HOST', PLACEHOLDER);
+    addSetting('SMTP_SECURE', 'starttls');
+    addSetting('SMTP_PORT', '');
+    addSetting('SMTP_USER', '');
+    addSetting('SMTP_PASSWORD', '');
+    addSetting('SMTP_ALLOW_PLAINTEXT', '');
+    addSetting('SMTP_CA_FILE', '');
+  }
+  if (mail === 'resend') addSetting('RESEND_API_KEY', PLACEHOLDER);
+  if (mail !== 'none') addSetting('MAIL_FROM', PLACEHOLDER);
 
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
@@ -647,6 +735,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (service.id === 'ps-03-notification-hub') {
       // The backup's ops-event script reports as the `ops` caller, as Alertmanager does.
       env.OPS_EVENT_TOKEN = '${STACK_OPS_TOKEN}';
+      // The mail settings are the operator's, in .env; compose only passes them on.
+      for (const name of MAIL_SETTINGS[mail]) env[name] = `\${${name}}`;
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
@@ -770,6 +860,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     network,
     tls,
     bind: options.bind ?? null,
+    mail,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
     needsTicker: stack.needsTicker,
@@ -830,7 +921,9 @@ export function fillSettings(plan, values = {}) {
     const value = String(raw ?? '').trim();
     if (value === '' || value === PLACEHOLDER) continue;
     formatEnvValue(name, value);
-    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
+    // PS-03 refuses these at start-up too; said here, the operator hears it before the stack is written.
+    if (name === 'SMTP_SECURE' && !['starttls', 'tls', 'none'].includes(value)) fail(`SMTP_SECURE "${value}" must be starttls, tls or none`);
+    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL' || name === 'MAIL_FROM') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
     settings[name] = value;
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
@@ -858,6 +951,11 @@ export function carryOver(plan, existingEnvText) {
   const settings = { ...plan.settings };
   for (const name of Object.keys(settings)) {
     if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
+    // The mail settings are the operator's, blank defaults and all: what they
+    // set (SMTP_SECURE=tls, a user) survives a module being added.
+    if (MAIL_SETTINGS.smtp.includes(name) || MAIL_SETTINGS.resend.includes(name)) {
+      if (name in old && old[name] !== PLACEHOLDER) settings[name] = old[name];
+    }
     // PS-01 read it once, on the first start; a different value now would
     // name an owner who does not exist. The .env keeps saying who it is.
     if (name === 'OWNER_EMAIL' && old[name]) settings[name] = old[name];
@@ -908,7 +1006,9 @@ export function renderCompose(plan, buildContext) {
       ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
       environment: env,
-      volumes: [`${volume}:/data`],
+      // With the company's mail server, its root (certs/ca.crt, SMTP_CA_FILE=/certs/ca.crt)
+      // may be what signed that server's certificate.
+      volumes: service.id === 'ps-03-notification-hub' && plan.mail === 'smtp' ? [`${volume}:/data`, `./${CERT_DIR}:/certs:ro`] : [`${volume}:/data`],
       healthcheck: HEALTHCHECK(service.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(env.IDENTITY_URL ? { depends_on: ['ps01'] } : {}),
@@ -1543,6 +1643,7 @@ export function renderManifest(plan) {
       network: plan.network ?? 'public',
       tls: plan.tls ?? 'acme',
       bind: plan.bind ?? null,
+      mail: plan.mail ?? 'none',
       images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
@@ -1577,6 +1678,88 @@ export function renderManifest(plan) {
  * How browsers reach the stack and why they trust it — the part of the README
  * that differs between the internet and the company network.
  */
+/** How the stack's mail leaves it — or that it does not. */
+/** The outbound list for this stack only: its services, its certificate, its mail. */
+export function egressOf(plan) {
+  const rows = [];
+  if ((plan.tls ?? 'acme') === 'acme') rows.push({ who: 'Caddy', hosts: ['acme-v02.api.letsencrypt.org'], when: 'certificates, on first start and every ~60 days' });
+  if (plan.images) rows.push({ who: 'Docker', hosts: [plan.images.registry.split('/')[0]], when: 'pulling the release images on install and update' });
+  for (const { service } of plan.services) {
+    for (const entry of EGRESS[service.id] ?? []) {
+      // The mail transport is chosen for the stack: list the one it has.
+      if (entry.hosts.includes('api.resend.com') && plan.mail !== 'resend') continue;
+      if (service.id === 'ps-14-local-models' && !plan.localModel) continue;
+      rows.push({ who: service.id.toUpperCase().replace(/^PS-(\d+).*/, 'PS-$1'), ...entry });
+    }
+  }
+  return rows;
+}
+
+function renderEgress(plan) {
+  const rows = egressOf(plan);
+  const internal = (plan.network ?? 'public') === 'internal';
+  const lines = rows.map(({ who, hosts, when }) => `| ${who} | ${hosts.length > 0 ? hosts.map((h) => `\`${h}\``).join(', ') : '—'} | ${when} |`).join('\n');
+  const mail = plan.mail === 'smtp' ? '\nMail goes to `SMTP_HOST` — inside the company network when the server is there.\n' : '';
+  return `## What leaves the network
+
+${internal ? 'Nothing below is needed for the modules to work: each line is a feature that is\noff until someone configures it. Open a host in the firewall only for a feature\nthe company wants; refused, that feature reports the error and nothing else stops.' : 'Each line is a feature that is off until someone configures it.'}
+A named host is reached over HTTPS on port 443; a line without one goes where its
+configuration points (an IMAP mailbox on 993, a bank's EBICS server, a webhook).
+
+| Who | Hosts | When |
+| --- | --- | --- |
+${lines}
+${mail}
+Details: \`docs/NETWORK.md\` in the repository.
+
+`;
+}
+
+function renderMail(plan) {
+  if (!plan.services.some(({ service }) => service.id === 'ps-03-notification-hub')) return '';
+  const mail = plan.mail ?? 'none';
+  if (mail === 'none') {
+    return `## Email
+
+**Nothing is sent.** This stack was generated without \`--mail\`, so PS-03 logs every
+mail (invoices, reminders, sign-in codes) instead of sending it. Re-run the
+generator with \`--mail smtp\` (the company's own mail server) or \`--mail resend\`
+and \`--force --keep-secrets\`.
+
+`;
+  }
+  if (mail === 'resend') {
+    return `## Email
+
+Mail goes out through the Resend API: \`RESEND_API_KEY\` and \`MAIL_FROM\` in \`.env\`.
+The sender's domain must be verified in that Resend account. PS-03 reaches
+\`api.resend.com\` on port 443 — in a company network that host must be let out.
+
+`;
+  }
+  return `## Email
+
+Mail goes out through the company's own mail server (PS-03, \`SMTP_*\` in \`.env\`):
+
+- \`SMTP_HOST\` — the server, e.g. \`mail.firma.internal\`;
+- \`SMTP_SECURE\` — \`starttls\` (port 587, refused when the server does not offer
+  it), \`tls\` (465) or \`none\` (an internal relay, only with
+  \`SMTP_ALLOW_PLAINTEXT=true\`); \`SMTP_PORT\` only when it is not the usual one;
+- \`SMTP_USER\` / \`SMTP_PASSWORD\` — both, or neither for a relay that knows this
+  host by its address (Exchange: a receive connector for it);
+- \`MAIL_FROM\` — the sender, e.g. \`Firma GmbH <rechnung@firma.de>\`: an address
+  the server lets this account send as;
+- \`SMTP_CA_FILE=/certs/ca.crt\` — when the company's own authority signed the
+  mail server's certificate: put its root into \`${COMPANY_CA_FILE}\`.
+
+PS-03 refuses to start on a half configuration, so a mistake shows in
+\`docker compose logs ps03\` at once rather than as invoices that never arrive.
+A mail the server rejects for good (an unknown recipient) is marked dead with
+the server's reason; one it defers is tried again.
+
+`;
+}
+
 function renderReach(plan) {
   const tls = plan.tls ?? 'acme';
   const names = hostNamesOf(plan);
@@ -1834,7 +2017,7 @@ Optional per-module settings with working defaults are listed in each module's
 \`.env.example\`; a value absent from this stack's \`.env\` simply keeps its
 default.
 
-## Monitoring
+${renderMail(plan)}${renderEgress(plan)}## Monitoring
 
 \`\`\`sh
 $EDITOR monitoring/alertmanager.yml     # put a real receiver in first
@@ -2164,8 +2347,9 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   // Caddy's authority with its root key (`internal`). Private like .env, and
   // never emptied by a re-provision — it is not a generated file.
   const tls = plan.tls ?? 'acme';
+  // PS-03 mounts certs/ too when it sends through the company's mail server.
+  if (tls !== 'acme' || plan.mail === 'smtp') mkdirSync(join(abs, CERT_DIR), { recursive: true, mode: 0o700 });
   if (tls !== 'acme') {
-    mkdirSync(join(abs, CERT_DIR), { recursive: true, mode: 0o700 });
     if (tls === 'internal') mkdirSync(join(abs, CADDY_CA_DIR), { recursive: true, mode: 0o700 });
   }
   // Secrets: readable by the operator only — also when --force rewrote a

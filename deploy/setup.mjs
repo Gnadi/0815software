@@ -166,6 +166,7 @@ export function argvOf(form) {
   if (form.network && form.network !== 'public') add('--network', form.network);
   add('--tls', form.tls);
   add('--bind', form.bind);
+  if (form.mail && form.mail !== 'none') add('--mail', form.mail);
   add('--owner-email', form.ownerEmail);
   add('--source-db', form.sourceDb);
   add('--browsers', form.browsers);
@@ -181,7 +182,7 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind', mail: 'mail' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -252,7 +253,7 @@ export function fieldErrors(form) {
   } catch {
     reachValid = false;
   }
-  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel', 'network', 'tls', 'bind']) {
+  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel', 'network', 'tls', 'bind', 'mail']) {
     const value = form[field];
     if (field !== 'customer' && field !== 'domain' && (value === undefined || value === null || value === '')) continue;
     if ((field === 'imageRegistry' || field === 'imageDigests') && !form.imageVersion) continue;
@@ -265,7 +266,8 @@ export function fieldErrors(form) {
           : field === 'domain' && (reachValid || form.network === 'internal')
             ? reachValid ? reach : { network: 'internal', tls: 'internal' }
             : field === 'network'
-              ? { tls: form.tls || (value === 'internal' ? 'internal' : undefined), domain: 'example.internal' }
+              ? // Judged on its own: a private name on the internet is the domain's error, said above.
+                value === 'internal' ? { tls: form.tls || 'internal', domain: 'example.internal' } : { tls: form.tls }
               : field === 'tls'
                 ? { network: form.network, domain: 'example.internal' }
                 : field === 'bind'
@@ -373,6 +375,9 @@ export function previewOf(form) {
       browsers: options.browsers,
       // AI on this server is offered only where PS-04 runs: it is PS-14's only caller.
       hasAi: plan.services.some(({ service }) => service.id === 'ps-04-ai-platform'),
+      // Only PS-03 sends mail; without it the choice would change nothing.
+      hasMail: plan.services.some(({ service }) => service.id === 'ps-03-notification-hub'),
+      mail: plan.mail,
       localModel: plan.localModel,
       localModels: LOCAL_MODELS,
       images: plan.images,
@@ -454,6 +459,8 @@ export function loadStack(dir) {
     network: manifest.network ?? 'public',
     tls: manifest.network === 'internal' || (manifest.tls && manifest.tls !== 'acme') ? manifest.tls : '',
     bind: manifest.bind ?? '',
+    // A stack from before the choice sent no mail.
+    mail: manifest.mail ?? 'none',
     out: abs,
   };
   /** @type {Record<string, string>} */

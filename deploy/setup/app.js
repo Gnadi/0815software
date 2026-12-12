@@ -49,6 +49,8 @@ const T = {
     'platform.source': 'Datenquelle für das Berichtswesen', 'platform.sourceNone': 'Eigene Daten (eigenständig)', 'platform.sourceHelp': 'Das Berichtswesen kann die Datenbank eines anderen Moduls nur lesend auswerten. Ohne Auswahl arbeitet es mit eigenen Daten.',
     'platform.sourceViews': '{n} veröffentlicht Berichtsansichten — das Berichtswesen sieht nur diese, nie die internen Tabellen.',
     'platform.browsers': 'Gleichzeitige Browser für KI-Agenten: {n}', 'platform.browsersHelp': 'Jeder Browser braucht rund 400 MB Arbeitsspeicher. Für die meisten Betriebe reichen 2.',
+    'platform.mail': 'E-Mail-Versand', 'platform.mail.none': 'Keiner — Benachrichtigungen bleiben im Protokoll', 'platform.mail.smtp': 'Eigener Mailserver (SMTP, z. B. Exchange)', 'platform.mail.resend': 'Resend (Versanddienst im Internet)',
+    'platform.mailHelp': 'Für Einladungen, Freigaben und Erinnerungen. Im Firmennetz ist der eigene Mailserver der Weg, der ohne Internet auskommt. Server und Absender tragen Sie im nächsten Schritt ein.',
     'platform.ai': 'KI auf diesem Server', 'platform.aiNone': 'Keine — KI nur über Anbieter, die Sie in PS-04 freigeben', 'platform.aiHelp': 'Das Modell läuft auf Ihrem Server: keine Kosten pro Anfrage, und kein Text verlässt das Haus. Es braucht so viel Arbeitsspeicher wie angegeben zusätzlich und wird beim ersten Start heruntergeladen. Ohne Grafikkarte dauert eine Antwort Sekunden bis Minuten — gut für nächtliche Agenten, zäh im Gespräch.',
     'platform.aiModel': '{id} — Klasse {tier}, {gb} GB Arbeitsspeicher, {dl} GB Download', 'platform.aiGpu': 'NVIDIA-Grafikkarte verwenden', 'platform.aiGpuHelp': 'Nur wenn der Server eine hat und das NVIDIA Container Toolkit installiert ist.',
     'platform.ebics': 'Bankanbindung (PS-12) ist dabei', 'platform.ebicsText': 'Der Schlüssel EBICS_KEY_SECRET schützt die Bankschlüssel. Geht er verloren, muss die Bankverbindung neu beantragt werden (INI-Brief, Tage ohne Zahlungen). Der Assistent bewahrt ihn bei späteren Änderungen automatisch — und die Backups sichern ihn mit.',
@@ -56,6 +58,14 @@ const T = {
     'company.lead': 'Diese Angaben stehen auf Rechnungen und Angeboten. Sie werden direkt in die Konfiguration geschrieben — kein Nachbearbeiten von Dateien nötig.',
     'company.none': 'Für diese Auswahl sind keine Firmendaten nötig.',
     'company.missing': '{n} Angabe(n) fehlen noch. Sie können weitergehen und sie später nachtragen — der Probelauf meldet sie dann, und auf Rechnungen stünde „FILL-ME-IN“.',
+    'set.SMTP_HOST': 'Mailserver', 'set.SMTP_HOSTHelp': 'Name oder Adresse im Firmennetz, z. B. mail.firma.internal',
+    'set.SMTP_SECURE': 'Verschlüsselung', 'set.SMTP_SECUREHelp': 'starttls (Port 587), tls (Port 465) oder none (nur interne Relays, braucht SMTP_ALLOW_PLAINTEXT=true)',
+    'set.SMTP_PORT': 'Port', 'set.SMTP_PORTHelp': 'Leer: 587, 465 oder 25 je nach Verschlüsselung.',
+    'set.SMTP_USER': 'Benutzer am Mailserver', 'set.SMTP_PASSWORD': 'Passwort am Mailserver', 'set.SMTP_PASSWORDHelp': 'Leer, wenn der Server diesen Rechner ohne Anmeldung annimmt.',
+    'set.SMTP_ALLOW_PLAINTEXT': 'Unverschlüsselt erlauben', 'set.SMTP_ALLOW_PLAINTEXTHelp': 'Nur „true“ bei Verschlüsselung none.',
+    'set.SMTP_CA_FILE': 'Zertifikat der Firmen-CA', 'set.SMTP_CA_FILEHelp': 'z. B. /certs/ca.crt — die Datei liegt im Ordner certs des Stacks.',
+    'set.MAIL_FROM': 'Absenderadresse', 'set.MAIL_FROMHelp': 'z. B. erp@firma.at — der Mailserver muss sie für diesen Rechner annehmen.',
+    'set.RESEND_API_KEY': 'Resend-API-Schlüssel',
     'set.SELLER_NAME': 'Firmenname laut Firmenbuch', 'set.SELLER_ADDRESS': 'Anschrift', 'set.SELLER_ADDRESSHelp': 'Eine Zeile pro Adresszeile, z. B. Straße, PLZ Ort, Land.',
     'set.SELLER_VAT_ID': 'UID-Nummer', 'set.SELLER_VAT_IDHelp': 'z. B. ATU12345678 oder DE123456789',
     'set.SELLER_EMAIL': 'Antwortadresse auf Angeboten', 'set.SELLER_IBAN': 'IBAN', 'set.SELLER_BIC': 'BIC',
@@ -193,6 +203,8 @@ const T = {
     'platform.allServices': 'Start every Platform Service', 'platform.allServicesHelp': 'Useful when more modules are coming soon. Costs a little more memory.',
     'platform.source': 'Data source for reporting', 'platform.sourceNone': 'Its own data (standalone)', 'platform.sourceHelp': 'The Reporting Suite can read another module’s database, read-only. Without a choice it works on its own data.',
     'platform.sourceViews': '{n} publishes report views — reporting sees only those, never the internal tables.',
+    'platform.mail': 'Sending email', 'platform.mail.none': 'None — notifications stay in the log', 'platform.mail.smtp': 'Your own mail server (SMTP, e.g. Exchange)', 'platform.mail.resend': 'Resend (sending service on the internet)',
+    'platform.mailHelp': 'For invitations, approvals and reminders. In the company network your own mail server is the way that needs no internet. Server and sender go in the next step.',
     'platform.ai': 'AI on this server', 'platform.aiNone': 'None — AI only from vendors you approve in PS-04', 'platform.aiHelp': 'The model runs on your server: no cost per request, and no text leaves the house. It needs the memory shown on top and is downloaded on first start. Without a graphics card an answer takes seconds to minutes — fine for agents at night, slow in a conversation.',
     'platform.aiModel': '{id} — class {tier}, {gb} GB memory, {dl} GB download', 'platform.aiGpu': 'Use the NVIDIA graphics card', 'platform.aiGpuHelp': 'Only if the server has one and the NVIDIA container toolkit is installed.',
     'platform.browsers': 'Browsers for AI agents at once: {n}', 'platform.browsersHelp': 'Each browser needs about 400 MB of memory. Two are enough for most businesses.',
@@ -201,6 +213,14 @@ const T = {
     'company.lead': 'These details are printed on invoices and offers. They go straight into the configuration — no file editing afterwards.',
     'company.none': 'This selection needs no company details.',
     'company.missing': '{n} detail(s) still missing. You can continue and add them later — the trial run will report them, and invoices would show “FILL-ME-IN”.',
+    'set.SMTP_HOST': 'Mail server', 'set.SMTP_HOSTHelp': 'Name or address in the company network, e.g. mail.company.internal',
+    'set.SMTP_SECURE': 'Encryption', 'set.SMTP_SECUREHelp': 'starttls (port 587), tls (port 465) or none (internal relays only, needs SMTP_ALLOW_PLAINTEXT=true)',
+    'set.SMTP_PORT': 'Port', 'set.SMTP_PORTHelp': 'Blank: 587, 465 or 25 depending on encryption.',
+    'set.SMTP_USER': 'Mail server user', 'set.SMTP_PASSWORD': 'Mail server password', 'set.SMTP_PASSWORDHelp': 'Blank when the server accepts this machine without signing in.',
+    'set.SMTP_ALLOW_PLAINTEXT': 'Allow unencrypted', 'set.SMTP_ALLOW_PLAINTEXTHelp': 'Only "true" with encryption none.',
+    'set.SMTP_CA_FILE': 'Company CA certificate', 'set.SMTP_CA_FILEHelp': 'e.g. /certs/ca.crt — the file lives in the stack\'s certs folder.',
+    'set.MAIL_FROM': 'Sender address', 'set.MAIL_FROMHelp': 'e.g. erp@company.com — the mail server must accept it from this machine.',
+    'set.RESEND_API_KEY': 'Resend API key',
     'set.SELLER_NAME': 'Registered company name', 'set.SELLER_ADDRESS': 'Address', 'set.SELLER_ADDRESSHelp': 'One line per address line, e.g. street, postcode and city, country.',
     'set.SELLER_VAT_ID': 'VAT ID', 'set.SELLER_VAT_IDHelp': 'e.g. ATU12345678 or DE123456789',
     'set.SELLER_EMAIL': 'Reply-to address on offers', 'set.SELLER_IBAN': 'IBAN', 'set.SELLER_BIC': 'BIC',
@@ -302,7 +322,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
+const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, mail: 'none', imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -763,7 +783,7 @@ function renderPlatform(root) {
     services.replaceChildren(...kids);
 
     // Options are rebuilt only when what they offer changes, so a slider being dragged keeps its focus.
-    const key = JSON.stringify([p.acceptsSource, p.sourceCandidates.map((c) => c.id), p.hasBrowser, p.hasAi, S.lang]);
+    const key = JSON.stringify([p.acceptsSource, p.sourceCandidates.map((c) => c.id), p.hasBrowser, p.hasAi, p.hasMail, S.lang]);
     if (options.dataset.key === key) return;
     options.dataset.key = key;
     const opt = [h('h2', {}, t('platform.options')),
@@ -801,6 +821,12 @@ function renderPlatform(root) {
         h('span', {}, h('strong', {}, t('platform.aiGpu')), h('div', { class: 'muted small' }, t('platform.aiGpuHelp'))));
       gpu.hidden = !S.form.localModel;
       opt.push(h('div', { class: 'field', 'data-field': 'localModel' }, h('label', { for: 'localModel' }, t('platform.ai')), select, h('div', { class: 'help' }, t('platform.aiHelp')), gpu, h('div', { class: 'error' })));
+    }
+    if (p.hasMail) {
+      const select = h('select', { id: 'mail', onchange: (e) => { S.form.mail = e.target.value; changed(); } },
+        ['none', 'smtp', 'resend'].map((m) => h('option', { value: m }, t(`platform.mail.${m}`))));
+      select.value = S.form.mail || 'none';
+      opt.push(h('div', { class: 'field', 'data-field': 'mail' }, h('label', { for: 'mail' }, t('platform.mail')), select, h('div', { class: 'help' }, t('platform.mailHelp')), h('div', { class: 'error' })));
     }
     options.replaceChildren(...opt);
   });

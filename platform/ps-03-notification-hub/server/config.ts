@@ -1,6 +1,9 @@
 import type { AuthConfig } from './auth.js';
 import { parseServiceCallers } from './callers.js';
 import { egressPolicyFromEnv, type EgressPolicy } from './egress.js';
+import { readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+import type { SmtpConfig, SmtpSecurity } from './providers/smtp-email.js';
 import type { TwilioConfig } from './providers/twilio-sms.js';
 import { DEFAULT_PUSH_HOSTS, vapidPublicKey } from './webpush.js';
 
@@ -10,8 +13,12 @@ export interface ServerConfig {
   port: number;
   databasePath: string;
   auth: AuthConfig;
-  /** When set, email channels use the real Resend provider; otherwise console. */
+  /** When set (and SMTP is not), email channels use the real Resend provider; otherwise console. */
   resendApiKey: string | null;
+  /** When set, email channels go through this SMTP server — before Resend. */
+  smtp: SmtpConfig | null;
+  /** The stack's sender (MAIL_FROM); required with SMTP. */
+  mailFrom: string | null;
   /** When set, sms channels use the real Twilio provider; otherwise console. */
   twilio: TwilioConfig | null;
   /** When > 0, run the delivery queue on an internal timer (ms). */
@@ -79,6 +86,51 @@ function numberFromEnv(
   return value;
 }
 
+const SMTP_PORTS: Record<SmtpSecurity, number> = { starttls: 587, tls: 465, none: 25 };
+
+/**
+ * The company's mail server (docs/NETWORK.md). Unset SMTP_HOST: no SMTP. Every
+ * half-configuration stops the start — a password without a user, a relay in
+ * the clear nobody agreed to, an unreadable CA file — because the alternative
+ * is a stack whose invoices quietly fail one by one in the queue.
+ */
+function smtpFromEnv(env: NodeJS.ProcessEnv): SmtpConfig | null {
+  const host = env.SMTP_HOST?.trim();
+  if (!host) return null;
+  const security = (env.SMTP_SECURE?.trim() || 'starttls') as SmtpSecurity;
+  if (!(security in SMTP_PORTS)) throw new Error(`SMTP_SECURE must be starttls, tls or none — got ${JSON.stringify(env.SMTP_SECURE)}`);
+  if (security === 'none' && env.SMTP_ALLOW_PLAINTEXT !== 'true') {
+    throw new Error('SMTP_SECURE=none sends every mail unencrypted — set SMTP_ALLOW_PLAINTEXT=true if this relay is meant to be used that way');
+  }
+  const user = env.SMTP_USER?.trim() || null;
+  const password = env.SMTP_PASSWORD ?? null;
+  if (password && !user) throw new Error('SMTP_PASSWORD is set but SMTP_USER is not');
+  if (user && !password) throw new Error('SMTP_USER is set but SMTP_PASSWORD is not');
+  if (user && security === 'none') throw new Error('SMTP_USER with SMTP_SECURE=none would send the password in the clear');
+  const from = env.MAIL_FROM?.trim();
+  if (!from) throw new Error('SMTP_HOST is set but MAIL_FROM is not — the address mail is sent from');
+  const caFile = env.SMTP_CA_FILE?.trim();
+  let ca: string | null = null;
+  if (caFile) {
+    try {
+      ca = readFileSync(caFile, 'utf8');
+    } catch {
+      throw new Error(`SMTP_CA_FILE ${caFile} cannot be read`);
+    }
+  }
+  return {
+    host,
+    port: numberFromEnv('SMTP_PORT', env.SMTP_PORT, SMTP_PORTS[security], 1, 65535),
+    security,
+    user,
+    password,
+    from,
+    ca,
+    clientName: env.SMTP_CLIENT_NAME?.trim() || hostname(),
+    timeoutMs: numberFromEnv('SMTP_TIMEOUT_SECONDS', env.SMTP_TIMEOUT_SECONDS, 30, 5, 300) * 1000,
+  };
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   const twilio: TwilioConfig | null =
     env.TWILIO_ACCOUNT_SID && env.TWILIO_AUTH_TOKEN
@@ -100,6 +152,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityUrl: env.IDENTITY_URL || undefined,
     },
     resendApiKey: env.RESEND_API_KEY ?? null,
+    smtp: smtpFromEnv(env),
+    mailFrom: env.MAIL_FROM?.trim() || null,
     twilio,
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
     retentionDays: numberFromEnv('RETENTION_DAYS', env.RETENTION_DAYS, 0, 0, 3650),

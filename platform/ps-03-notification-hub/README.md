@@ -105,8 +105,41 @@ TOKEN=$(curl -s -X POST localhost:4003/api/login \
 curl -s -X POST localhost:4003/api/tick -H "Authorization: Bearer $TOKEN"
 ```
 
-Set `RESEND_API_KEY` to send real email; otherwise email degrades to
-console. Production build: `npm run build && npm start`.
+Production build: `npm run build && npm start`.
+
+## Sending email
+
+Every email channel goes out through the stack's one mail transport:
+
+1. **The company's own mail server** when `SMTP_HOST` is set (Exchange,
+   Postfix, a provider's relay). This is the usual choice for a stack in the
+   company network ([`docs/NETWORK.md`](../../docs/NETWORK.md)).
+2. **Resend** when only `RESEND_API_KEY` is set.
+3. **The console** otherwise: marked sent, nothing leaves.
+
+The vendor name a channel was created with (`resend-email`, `smtp-email`)
+does not pick the transport. Every database has a seeded `resend-email`
+channel, and switching a running stack to its own server should be a
+setting, not a database edit.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `SMTP_HOST` | — | the server; unset = no SMTP |
+| `SMTP_SECURE` | `starttls` | `starttls` (refused when the server does not offer it), `tls` (from the first byte), `none` (only with `SMTP_ALLOW_PLAINTEXT=true`) |
+| `SMTP_PORT` | 587 / 465 / 25 | by `SMTP_SECURE` |
+| `SMTP_USER`, `SMTP_PASSWORD` | — | both or neither; never sent over an unencrypted connection |
+| `MAIL_FROM` | — | required with SMTP, e.g. `Firma GmbH <rechnung@firma.de>`; a channel's own `config.from` wins unless it is a reserved example domain such as the seeded `notify@example.com` |
+| `SMTP_CA_FILE` | — | PEM of the company's root, for a server whose certificate it signed |
+| `SMTP_TIMEOUT_SECONDS` | 30 | 5–300 |
+
+Every half-configuration stops the start instead of failing mail by mail:
+a password without a user, a plaintext relay nobody agreed to, an unreadable
+CA file. A reply the server will give again (a `5xx`, a recipient that is not
+one address) marks the message dead at once, with the server's own words in
+`last_error`. A `4xx` (greylisting, a busy server) and a server that cannot be
+reached go back to the queue's backoff. `test/smtp.test.ts` runs the whole
+dialogue (STARTTLS, AUTH PLAIN and LOGIN, DATA) against an SMTP server in the
+test.
 
 ## API
 

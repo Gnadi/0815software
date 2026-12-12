@@ -131,7 +131,9 @@ sidecar is included only when the stack contains a tick-driven service.
 For a stack in the company network only, add `--network internal --tls
 internal` (Caddy's own authority) or `--tls files` (the company's certificate
 in `certs/`), and optionally `--bind <ip>` — see
-[`docs/NETWORK.md`](../docs/NETWORK.md).
+[`docs/NETWORK.md`](../docs/NETWORK.md). `--mail smtp|resend` says how PS-03
+sends mail (default: not at all); the generated README lists, under "What
+leaves the network", every outside host the stack's services may reach.
 
 Useful flags: `--all-services` (include every service regardless of the selection),
 `--source-db <module-id>` (optional — point a module that accepts a source

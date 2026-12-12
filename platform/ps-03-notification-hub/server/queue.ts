@@ -241,7 +241,7 @@ async function drainDue(
       continue;
     }
 
-    const backoff = nextBackoffMs(attempts);
+    const backoff = outcome.permanent ? null : nextBackoffMs(attempts);
     if (backoff === null) {
       db.prepare(`UPDATE messages SET status = 'dead', attempts = ?, last_error = ?, updated_at = ? WHERE id = ?`).run(
         attempts,

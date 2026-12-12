@@ -118,3 +118,78 @@ A stack in the company network is reached from elsewhere the way any internal
 system is: through the company's VPN. That includes phones; see
 [`MOBILE-PLAN.md`](./MOBILE-PLAN.md). Two-factor sign-in stays useful inside
 the network too.
+
+## Sending mail
+
+Invitations, sign-in codes, approvals and reminders leave through PS-03, the
+only service that sends mail. The generator asks how (`--mail`, assistant step
+"Platform"):
+
+| `--mail` | Goes to | Settings in `.env` |
+| --- | --- | --- |
+| `none` (default) | nowhere — PS-03 logs each mail instead, and the README says so | — |
+| `smtp` | the company's own mail server (Exchange, Postfix, the provider's relay) | `SMTP_HOST`, `SMTP_SECURE`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_ALLOW_PLAINTEXT`, `SMTP_CA_FILE`, `MAIL_FROM` |
+| `resend` | the Resend API on the internet | `RESEND_API_KEY`, `MAIL_FROM` |
+
+In the company network `smtp` is the way that needs no internet. PS-03 speaks
+SMTP itself (Node's `net` and `tls`, no library):
+
+- **`SMTP_SECURE=starttls`** (port 587) is the default, and it is required, not
+  tried: a server that does not offer STARTTLS is refused rather than sent the
+  password in clear. **`tls`** is port 465. **`none`** is for an internal relay
+  that takes mail from this host's address without a login, and only with
+  `SMTP_ALLOW_PLAINTEXT=true` written out — a password is never sent over it.
+- **A certificate from the company's own authority** is trusted with
+  `SMTP_CA_FILE=/certs/ca.crt`: the root goes into the stack's `certs/` folder,
+  which PS-03 sees read-only. Nothing else is trusted beyond the public roots.
+- **`MAIL_FROM`** is the sender the server must let this account send as. A
+  channel that names its own sender keeps it, unless that is a placeholder at
+  `example.com` — then `MAIL_FROM` is used, rather than a mail the server
+  rejects.
+- PS-03 refuses to start on a half configuration (a host without a sender, a
+  user without a password), so the mistake shows in `docker compose logs ps03`.
+  A recipient the server refuses for good (5xx) marks the mail dead with the
+  server's reason; a deferral (4xx) or a network error is tried again.
+
+## What leaves the network
+
+Nothing a module needs to work calls outside the stack. What does is a feature
+someone switches on — a sign-in with Microsoft, an AI vendor, push to phones —
+and each generated README lists the hosts for the services that stack runs,
+under "What leaves the network", so the IT opens exactly those and nothing
+more. The list lives in `deploy/provision.mjs` (`EGRESS`), and
+`deploy/test/egress.test.ts` holds it to the code: every `https://` host a
+service's server code names must be listed, nothing listed may be absent from
+the code, and no module may call an outside host on its own.
+
+| Who | Hosts (HTTPS, 443) | When |
+| --- | --- | --- |
+| Caddy | `acme-v02.api.letsencrypt.org` | `--tls acme` only — never in the company network |
+| Docker | the image registry (`ghcr.io`) | installing and updating from release images |
+| PS-01 Identity | Google, Microsoft, GitHub sign-in hosts | sign-in with that provider, once configured |
+| PS-02 Workflow | what a webhook names | webhooks an operator configures |
+| PS-03 Notifications | `fcm.googleapis.com`, `updates.push.services.mozilla.com`, `web.push.apple.com`, `*.notify.windows.com` | push to phones and browsers that subscribed |
+| | `api.resend.com`, `api.twilio.com` | mail through Resend, SMS through Twilio |
+| | what a channel names | Slack, Teams, Discord, webhooks |
+| PS-04 AI | `api.anthropic.com`, `api.openai.com`, `generativelanguage.googleapis.com`, `api.moonshot.ai` | a vendor approved and given a key |
+| PS-05 Integrations | Microsoft 365, Google, GitHub, Stripe, Shopify, Brave Search; any REST, GraphQL or IMAP server a connection names | that connection |
+| PS-08 Payments | `api.stripe.com` | card payments |
+| PS-12 Banking | each bank's EBICS server | a bank connection |
+| PS-13 Browser | the sites agents are sent to | an agent task |
+| PS-14 Local models | `registry.ollama.ai` and its download hosts | the model's first download |
+
+Two consequences for a closed network:
+
+- **Push to phones needs those four hosts.** Without them push fails and is
+  reported; sign-in, mail and everything else work. A company that wants no
+  push leaves them closed.
+- **Calls to the company's own systems.** PS-02, PS-03 and PS-04 refuse targets
+  in private address ranges (a guard against a configured URL being turned
+  against the internal network); a webhook to an internal system needs its
+  host in `EGRESS_ALLOW_HOSTS` of that service. The generator puts the stack's
+  own module hosts there already. The mail server is configured by the operator
+  in `.env`, not by a user in the app, and is not subject to this guard.
+
+A network that lets nothing out at all — no images, no model download — needs
+the images and the model brought in by hand. That offline bundle is not built
+yet.

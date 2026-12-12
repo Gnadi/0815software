@@ -234,6 +234,12 @@ describe('the setup assistant in the company network', () => {
     expect(loadStack(out).form).toMatchObject({ network: 'internal', tls: 'internal', bind: '10.0.0.5' });
   });
 
+  it('accepts the internet chosen out loud, as the form and a loaded stack both say it', async () => {
+    const { previewOf } = await import('../setup.mjs');
+    expect(previewOf({ ...FORM, domain: 'erp.firma.at', network: 'public' }).ok).toBe(true);
+    expect(previewOf({ ...FORM, network: 'public' }).errors.map((e: { field: string }) => e.field)).toEqual(['network']);
+  });
+
   it('checks a stack over HTTPS trusting exactly its own root, and fails without it', async () => {
     const { checkHealth } = await import('../setup.mjs');
     const { createServer } = await import('node:https');
