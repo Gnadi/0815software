@@ -7,7 +7,12 @@ import { nowIso } from './auth.js';
  * and messages across every status. Re-running is a no-op once any channel
  * exists.
  */
-export function seed(db: Database.Database): void {
+/**
+ * `from`: the stack's sender (MAIL_FROM). A seeded channel saying
+ * notify@example.com would put a domain nobody owns on every invoice mail —
+ * which the company's own server refuses, and other servers file as spam.
+ */
+export function seed(db: Database.Database, opts: { from?: string } = {}): void {
   const existing = db.prepare('SELECT COUNT(*) AS n FROM channels').get() as { n: number };
   if (existing.n > 0) return;
 
@@ -21,7 +26,7 @@ export function seed(db: Database.Database): void {
         .run(type, name, provider, config, at);
       return Number(info.lastInsertRowid);
     };
-    const emailId = channel('email', 'transactional-email', 'resend-email', JSON.stringify({ from: 'notify@example.com' }));
+    const emailId = channel('email', 'transactional-email', 'resend-email', JSON.stringify({ from: opts.from ?? 'notify@example.com' }));
     channel('sms', 'sms-default');
     channel('push', 'push-default');
     channel('slack', 'slack-ops', 'webhook', JSON.stringify({ url: 'https://hooks.slack.invalid/xxx' }));

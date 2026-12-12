@@ -116,8 +116,9 @@ the EN 16931 and XRechnung schematrons (`npm run einvoice:validate`).
 `.github/workflows/images.yml` builds the release images on a `v*` tag (names
 from `deploy/images.mjs`, private on GHCR); it runs only on a tag or by hand,
 and pushes nothing until `deploy/stack-test.mjs` has run the stack from those
-images under Docker — healthchecks, backup → `down -v` → restore, and the
-update from the previous release.
+images under Docker — healthchecks, backup → `down -v` → restore, the
+update from the previous release, and the install without internet from a
+bundle (`deploy/bundle.mjs`, `--offline`).
 
 ## Where things are
 
@@ -129,6 +130,7 @@ update from the previous release.
 | Customer master data | `docs/CUSTOMER-MASTER-DATA.md`, PS-11 |
 | Reporting views (`report_*`) | `docs/REPORTING-CONTRACT.md` |
 | Deploying a customer stack | `docs/PROVISIONING.md`, `deploy/` |
+| Internet or company network only, certificates, what leaves the network | `docs/NETWORK.md` |
 | Server size for a customer, vs. other SME products | `docs/SERVER-SIZING.md` |
 | Backups, off-host targets, restore | `docs/BACKUP-RESTORE.md`, `deploy/backup.mjs` |
 | What personal data lives where | `docs/PII-MAP.md` |

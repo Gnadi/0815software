@@ -228,6 +228,22 @@ docker compose ps            # every container should become healthy
 DNS for the platform domain **and every module subdomain** must point at the host
 before the first start, or Caddy cannot complete the ACME challenge.
 
+**In the company network only** (`--network internal`, nothing reachable from
+the internet), the names go into the company's own DNS and the certificate
+comes from the company (`--tls files`) or from Caddy's own authority (`--tls
+internal`), whose root the IT hands to every device once. Mail then goes
+through the company's own server (`--mail smtp`). Each stack's README lists
+what leaves the network, host by host. See [`NETWORK.md`](./NETWORK.md).
+
+**Without internet** (`--offline`, needs `--image-version`): compose never
+pulls; the images and the local model come as a bundle from `deploy/bundle.mjs`,
+loaded on the host with the bundle's `load.sh`. See [`NETWORK.md`](./NETWORK.md),
+"Installing without internet".
+
+**Mail.** Without `--mail` a stack sends nothing: PS-03 logs each mail and the
+README says so. `--mail smtp` (the company's mail server) or `--mail resend`
+adds the settings to fill in.
+
 **The first sign-in.** On its first start PS-01 creates the customer's
 organization (`IDENTITY_ORG`) with one owner: `OWNER_EMAIL` (default
 `admin@<domain>`, or `--owner-email`) and `PS01_OWNER_PASSWORD`, both in

@@ -68,8 +68,11 @@ export const ARCHIVE_FORMAT = 1;
  * on a new host it is what runs the restore. A list, not
  * "everything in the folder": the reference stack's folder is deploy/ itself,
  * with node_modules beside it, and backup.env must never be in an archive.
+ * certs/ holds the company's certificate or Caddy's own authority (a stack
+ * in the company network, docs/NETWORK.md): without it a restored stack
+ * either does not start or signs with a root no device trusts.
  */
-const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring|backup\.sh)$/;
+const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring|backup\.sh|certs)$/;
 
 class BackupError extends Error {}
 

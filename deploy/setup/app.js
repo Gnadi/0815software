@@ -49,6 +49,8 @@ const T = {
     'platform.source': 'Datenquelle für das Berichtswesen', 'platform.sourceNone': 'Eigene Daten (eigenständig)', 'platform.sourceHelp': 'Das Berichtswesen kann die Datenbank eines anderen Moduls nur lesend auswerten. Ohne Auswahl arbeitet es mit eigenen Daten.',
     'platform.sourceViews': '{n} veröffentlicht Berichtsansichten — das Berichtswesen sieht nur diese, nie die internen Tabellen.',
     'platform.browsers': 'Gleichzeitige Browser für KI-Agenten: {n}', 'platform.browsersHelp': 'Jeder Browser braucht rund 400 MB Arbeitsspeicher. Für die meisten Betriebe reichen 2.',
+    'platform.mail': 'E-Mail-Versand', 'platform.mail.none': 'Keiner — Benachrichtigungen bleiben im Protokoll', 'platform.mail.smtp': 'Eigener Mailserver (SMTP, z. B. Exchange)', 'platform.mail.resend': 'Resend (Versanddienst im Internet)',
+    'platform.mailHelp': 'Für Einladungen, Freigaben und Erinnerungen. Im Firmennetz ist der eigene Mailserver der Weg, der ohne Internet auskommt. Server und Absender tragen Sie im nächsten Schritt ein.',
     'platform.ai': 'KI auf diesem Server', 'platform.aiNone': 'Keine — KI nur über Anbieter, die Sie in PS-04 freigeben', 'platform.aiHelp': 'Das Modell läuft auf Ihrem Server: keine Kosten pro Anfrage, und kein Text verlässt das Haus. Es braucht so viel Arbeitsspeicher wie angegeben zusätzlich und wird beim ersten Start heruntergeladen. Ohne Grafikkarte dauert eine Antwort Sekunden bis Minuten — gut für nächtliche Agenten, zäh im Gespräch.',
     'platform.aiModel': '{id} — Klasse {tier}, {gb} GB Arbeitsspeicher, {dl} GB Download', 'platform.aiGpu': 'NVIDIA-Grafikkarte verwenden', 'platform.aiGpuHelp': 'Nur wenn der Server eine hat und das NVIDIA Container Toolkit installiert ist.',
     'platform.ebics': 'Bankanbindung (PS-12) ist dabei', 'platform.ebicsText': 'Der Schlüssel EBICS_KEY_SECRET schützt die Bankschlüssel. Geht er verloren, muss die Bankverbindung neu beantragt werden (INI-Brief, Tage ohne Zahlungen). Der Assistent bewahrt ihn bei späteren Änderungen automatisch — und die Backups sichern ihn mit.',
@@ -56,6 +58,14 @@ const T = {
     'company.lead': 'Diese Angaben stehen auf Rechnungen und Angeboten. Sie werden direkt in die Konfiguration geschrieben — kein Nachbearbeiten von Dateien nötig.',
     'company.none': 'Für diese Auswahl sind keine Firmendaten nötig.',
     'company.missing': '{n} Angabe(n) fehlen noch. Sie können weitergehen und sie später nachtragen — der Probelauf meldet sie dann, und auf Rechnungen stünde „FILL-ME-IN“.',
+    'set.SMTP_HOST': 'Mailserver', 'set.SMTP_HOSTHelp': 'Name oder Adresse im Firmennetz, z. B. mail.firma.internal',
+    'set.SMTP_SECURE': 'Verschlüsselung', 'set.SMTP_SECUREHelp': 'starttls (Port 587), tls (Port 465) oder none (nur interne Relays, braucht SMTP_ALLOW_PLAINTEXT=true)',
+    'set.SMTP_PORT': 'Port', 'set.SMTP_PORTHelp': 'Leer: 587, 465 oder 25 je nach Verschlüsselung.',
+    'set.SMTP_USER': 'Benutzer am Mailserver', 'set.SMTP_PASSWORD': 'Passwort am Mailserver', 'set.SMTP_PASSWORDHelp': 'Leer, wenn der Server diesen Rechner ohne Anmeldung annimmt.',
+    'set.SMTP_ALLOW_PLAINTEXT': 'Unverschlüsselt erlauben', 'set.SMTP_ALLOW_PLAINTEXTHelp': 'Nur „true“ bei Verschlüsselung none.',
+    'set.SMTP_CA_FILE': 'Zertifikat der Firmen-CA', 'set.SMTP_CA_FILEHelp': 'z. B. /certs/ca.crt — die Datei liegt im Ordner certs des Stacks.',
+    'set.MAIL_FROM': 'Absenderadresse', 'set.MAIL_FROMHelp': 'z. B. erp@firma.at — der Mailserver muss sie für diesen Rechner annehmen.',
+    'set.RESEND_API_KEY': 'Resend-API-Schlüssel',
     'set.SELLER_NAME': 'Firmenname laut Firmenbuch', 'set.SELLER_ADDRESS': 'Anschrift', 'set.SELLER_ADDRESSHelp': 'Eine Zeile pro Adresszeile, z. B. Straße, PLZ Ort, Land.',
     'set.SELLER_VAT_ID': 'UID-Nummer', 'set.SELLER_VAT_IDHelp': 'z. B. ATU12345678 oder DE123456789',
     'set.SELLER_EMAIL': 'Antwortadresse auf Angeboten', 'set.SELLER_IBAN': 'IBAN', 'set.SELLER_BIC': 'BIC',
@@ -63,15 +73,34 @@ const T = {
     'server.lead': 'Bevor der Stack startet, müssen diese Namen auf den Server zeigen — sonst kann Caddy keine HTTPS-Zertifikate holen.',
     'server.dns': 'DNS-Einträge beim Domain-Anbieter', 'server.dnsHelp': 'Für jeden Namen einen A-Eintrag (und bei IPv6 einen AAAA-Eintrag) auf die IP-Adresse des Servers.',
     'server.name': 'Name', 'server.type': 'Typ', 'server.target': 'Ziel', 'server.ip': 'IP-Adresse des Servers', 'server.copyAll': 'Alle Namen kopieren',
+    'server.leadInternal': 'Bevor der Stack startet, müssen diese Namen im Firmennetz auf den Server zeigen.',
+    'server.dnsInternal': 'Einträge im internen DNS', 'server.dnsInternalHelp': 'Im DNS-Server der Firma (Active Directory oder Router), nicht beim Domain-Anbieter. Ein Wildcard-Eintrag *.{d} und {d} selbst decken alle Module ab, auch später hinzugefügte.',
+    'net.title': 'Erreichbarkeit',
+    'net.public': 'Aus dem Internet erreichbar', 'net.publicHelp': 'Zertifikate kommen automatisch von Let’s Encrypt. Dafür müssen die Ports 80 und 443 aus dem Internet erreichbar sein.',
+    'net.internal': 'Nur im Firmennetz', 'net.internalHelp': 'Von außen ist nichts erreichbar, kein Port wird ins Internet geöffnet. Von unterwegs kommt man über das VPN der Firma herein.',
+    'net.tls': 'Woher das HTTPS-Zertifikat kommt',
+    'net.tls.files': 'Eigenes Zertifikat der Firma', 'net.tls.filesHelp': 'Die IT legt ein Zertifikat für alle Namen (z. B. *.erp.firma.de) und den Schlüssel in den Ordner certs/ des Stacks.',
+    'net.tls.internal': 'Caddy als eigene Zertifizierungsstelle', 'net.tls.internalHelp': 'Caddy erstellt beim ersten Start ein Stammzertifikat; die IT verteilt es einmal an alle Geräte (Gruppenrichtlinie). Gut ohne eigene Zertifizierungsstelle.',
+    'net.bind': 'Interne IP-Adresse des Servers', 'net.bindHelp': 'Die Ports 80 und 443 werden nur auf dieser Adresse geöffnet. Leer: auf allen Adressen des Servers.',
+    'net.noHttp': 'Reines HTTP ohne Zertifikat gibt es bewusst nicht: Anmeldung, installierbare App, Push und Kamera funktionieren nur über HTTPS.',
+    'cert.title': 'Zertifikat',
+    'cert.missing': 'Im Ordner liegt noch kein Zertifikat. Vor dem ersten Start ablegen:', 'cert.missingCert': 'Zertifikat für alle Namen oben, danach Zwischenzertifikate (PEM)', 'cert.missingKey': 'privater Schlüssel, unverschlüsselt (PEM)', 'cert.missingCa': 'optional: Stammzertifikat der Firma, damit die Prüfung am Ende über HTTPS klappt',
+    'cert.ok': 'Das Zertifikat passt: alle Namen abgedeckt, der Schlüssel gehört dazu, noch mindestens 30 Tage gültig.',
+    'cert.invalid': 'Das Zertifikat im Ordner passt nicht zu diesem Stack:',
+    'cert.internal': 'Nach dem ersten Start liegt das Stammzertifikat unter {p}. Die IT verteilt es einmal an alle Geräte — wie, steht in der README des Stacks. Der Ordner kommt mit ins Backup, damit die Geräte nach einer Wiederherstellung weiter vertrauen.',
+    'cert.local': '.local ist auch Multicast-DNS: Apple-Geräte, viele Linux-Rechner und Android fragen dann das lokale Netz statt des DNS-Servers und finden die Namen womöglich nicht. Besser ein Name unter einer Domain der Firma (erp.firma.de) oder unter .internal.',
     'server.size': 'Servergröße', 'server.sizeText': 'Richtwert: {gb} GB Arbeitsspeicher', 'server.sizeDetail': '{p} Prozesse, geschätzt {mb} MB im Betrieb. Dazu 2 vCPU und 20 GB SSD als Untergrenze. Details: docs/SERVER-SIZING.md.',
     'server.folder': 'Ablageort des Stacks', 'server.folderLabel': 'Ordner', 'server.folderHelp': 'Hier landen docker-compose.yml, .env (alle Schlüssel!), Caddyfile und README. Standard: {d}',
     'server.folder.missing': 'Der Ordner wird neu angelegt.', 'server.folder.empty': 'Der Ordner ist leer.',
     'server.folder.stack': 'Hier liegt schon ein Stack.', 'server.folder.other': 'Der Ordner ist nicht leer.', 'server.folder.file': 'Das ist eine Datei, kein Ordner.',
+    'server.offline': 'Ohne Internet installieren', 'server.offlineHelp': 'Für einen Server, der keine Registry erreicht: Die Images (und das lokale Modell) kommen als Paket, das ein Rechner mit Internet packt und das per USB-Platte oder Freigabe mitkommt. Braucht eine Release-Version und ein Zertifikat ohne Internet (Firmennetz).',
+    'launch.offline': 'Ohne Internet: Erst hier das Paket packen (dieser Rechner braucht dafür Internet und Docker), dann den Ordner bundle/ mit dem Stack-Ordner auf den Server bringen.', 'launch.bundleGo': 'Paket packen', 'launch.offlineThen': 'Auf dem Server, im Stack-Ordner:',
     'server.images': 'Woher die Programme kommen', 'server.imageVersion': 'Release-Version', 'server.imageVersionHelp': 'z. B. 1.0.0 — der Server lädt dann fertige Images und braucht nur Docker. Leer: Die Images werden auf dem Server aus diesem Repository gebaut (dafür braucht er das Repository).',
     'server.imagePrivate': 'Die Images sind privat. Auf dem Server einmal anmelden: docker login ghcr.io — mit einem GitHub-Token, das read:packages darf.',
     'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Nur ändern, wenn die Images woanders liegen. Standard: {d}',
     'server.imageDigests': 'Digest-Liste des Release', 'server.imageDigestsHelp': 'Pfad zur Datei images-<Version>.json aus dem CI-Lauf des Release. Dann läuft jedes Image genau in der Fassung, die CI getestet hat — auch wenn jemand die Version später neu hochlädt. Beim erneuten Erzeugen bleibt die Festlegung erhalten, solange die Version gleich bleibt.',
     'generate.pinned': 'Alle Images sind auf die Digests von {v} festgelegt.',
+    'err.offline': 'Ohne Internet braucht es eine Release-Version und ein Zertifikat, das ohne Internet auskommt (Firmennetz: eigenes Zertifikat oder Caddy als Zertifizierungsstelle).',
     'err.imageVersion': 'Eine Version wie 1.0.0 eingeben.', 'err.imageRegistry': 'Kleinbuchstaben, Form host/pfad, z. B. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Bestehende Dateien überschreiben', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README und manifest.json werden neu erzeugt. Die Daten der Module (Docker-Volumes) bleiben unberührt.',
     'server.keep': 'Passwörter und Schlüssel behalten (empfohlen)', 'server.keepHelp': 'Übernimmt alle Werte aus der vorhandenen .env. Ausschalten meldet alle ab und macht gespeicherte Bankschlüssel unbrauchbar.',
@@ -131,6 +160,7 @@ const T = {
     'err.domain': 'Bitte eine Domain wie „erp.beispiel.at“ eingeben.',
     'err.org': 'Nur Kleinbuchstaben, Ziffern und Bindestriche.',
     'err.acmeEmail': 'Bitte eine gültige E-Mail-Adresse eingeben.',
+    'err.tls': 'Bitte wählen, woher das Zertifikat kommt.', 'err.network': 'Diese Domain gibt es nur in einem internen Netz — kein öffentliches Zertifikat möglich. „Nur im Firmennetz“ wählen oder eine Domain der Firma verwenden.', 'err.bind': 'Bitte eine IPv4-Adresse wie 10.0.0.5 eingeben.',
     'err.modules': 'Bitte mindestens ein Modul auswählen.',
     'err.connection': 'Keine Verbindung zum Assistenten. Läuft „node deploy/setup.mjs“ noch?',
     'err.token': 'Der Zugangsschlüssel fehlt. Öffnen Sie den Link, den der Assistent im Terminal ausgegeben hat.',
@@ -176,6 +206,8 @@ const T = {
     'platform.allServices': 'Start every Platform Service', 'platform.allServicesHelp': 'Useful when more modules are coming soon. Costs a little more memory.',
     'platform.source': 'Data source for reporting', 'platform.sourceNone': 'Its own data (standalone)', 'platform.sourceHelp': 'The Reporting Suite can read another module’s database, read-only. Without a choice it works on its own data.',
     'platform.sourceViews': '{n} publishes report views — reporting sees only those, never the internal tables.',
+    'platform.mail': 'Sending email', 'platform.mail.none': 'None — notifications stay in the log', 'platform.mail.smtp': 'Your own mail server (SMTP, e.g. Exchange)', 'platform.mail.resend': 'Resend (sending service on the internet)',
+    'platform.mailHelp': 'For invitations, approvals and reminders. In the company network your own mail server is the way that needs no internet. Server and sender go in the next step.',
     'platform.ai': 'AI on this server', 'platform.aiNone': 'None — AI only from vendors you approve in PS-04', 'platform.aiHelp': 'The model runs on your server: no cost per request, and no text leaves the house. It needs the memory shown on top and is downloaded on first start. Without a graphics card an answer takes seconds to minutes — fine for agents at night, slow in a conversation.',
     'platform.aiModel': '{id} — class {tier}, {gb} GB memory, {dl} GB download', 'platform.aiGpu': 'Use the NVIDIA graphics card', 'platform.aiGpuHelp': 'Only if the server has one and the NVIDIA container toolkit is installed.',
     'platform.browsers': 'Browsers for AI agents at once: {n}', 'platform.browsersHelp': 'Each browser needs about 400 MB of memory. Two are enough for most businesses.',
@@ -184,22 +216,49 @@ const T = {
     'company.lead': 'These details are printed on invoices and offers. They go straight into the configuration — no file editing afterwards.',
     'company.none': 'This selection needs no company details.',
     'company.missing': '{n} detail(s) still missing. You can continue and add them later — the trial run will report them, and invoices would show “FILL-ME-IN”.',
+    'set.SMTP_HOST': 'Mail server', 'set.SMTP_HOSTHelp': 'Name or address in the company network, e.g. mail.company.internal',
+    'set.SMTP_SECURE': 'Encryption', 'set.SMTP_SECUREHelp': 'starttls (port 587), tls (port 465) or none (internal relays only, needs SMTP_ALLOW_PLAINTEXT=true)',
+    'set.SMTP_PORT': 'Port', 'set.SMTP_PORTHelp': 'Blank: 587, 465 or 25 depending on encryption.',
+    'set.SMTP_USER': 'Mail server user', 'set.SMTP_PASSWORD': 'Mail server password', 'set.SMTP_PASSWORDHelp': 'Blank when the server accepts this machine without signing in.',
+    'set.SMTP_ALLOW_PLAINTEXT': 'Allow unencrypted', 'set.SMTP_ALLOW_PLAINTEXTHelp': 'Only "true" with encryption none.',
+    'set.SMTP_CA_FILE': 'Company CA certificate', 'set.SMTP_CA_FILEHelp': 'e.g. /certs/ca.crt — the file lives in the stack\'s certs folder.',
+    'set.MAIL_FROM': 'Sender address', 'set.MAIL_FROMHelp': 'e.g. erp@company.com — the mail server must accept it from this machine.',
+    'set.RESEND_API_KEY': 'Resend API key',
     'set.SELLER_NAME': 'Registered company name', 'set.SELLER_ADDRESS': 'Address', 'set.SELLER_ADDRESSHelp': 'One line per address line, e.g. street, postcode and city, country.',
     'set.SELLER_VAT_ID': 'VAT ID', 'set.SELLER_VAT_IDHelp': 'e.g. ATU12345678 or DE123456789',
     'set.SELLER_EMAIL': 'Reply-to address on offers', 'set.SELLER_IBAN': 'IBAN', 'set.SELLER_BIC': 'BIC',
     'server.title': 'Server, DNS and location',
     'server.lead': 'Before the stack starts, these names must point at the server — otherwise Caddy cannot obtain HTTPS certificates.',
     'server.dns': 'DNS records at the domain provider', 'server.dnsHelp': 'One A record (and an AAAA record for IPv6) per name, pointing at the server’s IP address.',
+    'server.leadInternal': 'Before the stack starts, these names must point at the server inside the company network.',
+    'server.dnsInternal': 'Records in the internal DNS', 'server.dnsInternalHelp': 'In the company’s DNS server (Active Directory or the router), not at the domain provider. One wildcard record *.{d} plus {d} itself covers every module, also those added later.',
+    'net.title': 'Where it is reached from',
+    'net.public': 'From the internet', 'net.publicHelp': 'Certificates come from Let’s Encrypt automatically. Ports 80 and 443 must be reachable from the internet for that.',
+    'net.internal': 'The company network only', 'net.internalHelp': 'Nothing is reachable from outside, no port is opened to the internet. From elsewhere, people come in through the company’s VPN.',
+    'net.tls': 'Where the HTTPS certificate comes from',
+    'net.tls.files': 'The company’s own certificate', 'net.tls.filesHelp': 'The IT puts a certificate for every name (e.g. *.erp.firma.de) and its key into the stack’s certs/ folder.',
+    'net.tls.internal': 'Caddy as its own certificate authority', 'net.tls.internalHelp': 'Caddy creates a root certificate on its first start; the IT hands it to every device once (Group Policy). Good where there is no company authority.',
+    'net.bind': 'The server’s internal IP address', 'net.bindHelp': 'Ports 80 and 443 are opened on this address only. Empty: on every address of the server.',
+    'net.noHttp': 'Plain HTTP without a certificate is deliberately not offered: sign-in, the installable app, push and the camera only work over HTTPS.',
+    'cert.title': 'Certificate',
+    'cert.missing': 'There is no certificate in the folder yet. Put it there before the first start:', 'cert.missingCert': 'certificate for every name above, followed by intermediates (PEM)', 'cert.missingKey': 'private key, unencrypted (PEM)', 'cert.missingCa': 'optional: the company’s root, so the check at the end works over HTTPS',
+    'cert.ok': 'The certificate fits: every name covered, the key belongs to it, valid for at least 30 more days.',
+    'cert.invalid': 'The certificate in the folder does not fit this stack:',
+    'cert.internal': 'After the first start the root certificate is at {p}. The IT hands it to every device once — how is in the stack’s README. The folder goes into every backup, so devices keep trusting the stack after a restore.',
+    'cert.local': '.local is also multicast DNS: Apple devices, many Linux desktops and Android then ask the local network instead of the DNS server and may not find these names. A name under a domain of the company (erp.firma.de), or under .internal, is better.',
     'server.name': 'Name', 'server.type': 'Type', 'server.target': 'Target', 'server.ip': 'IP address of the server', 'server.copyAll': 'Copy all names',
     'server.size': 'Server size', 'server.sizeText': 'Guideline: {gb} GB of memory', 'server.sizeDetail': '{p} processes, an estimated {mb} MB in operation. Plus 2 vCPU and 20 GB SSD as a floor. Details: docs/SERVER-SIZING.md.',
     'server.folder': 'Where the stack goes', 'server.folderLabel': 'Folder', 'server.folderHelp': 'docker-compose.yml, .env (every key!), Caddyfile and README land here. Default: {d}',
     'server.folder.missing': 'The folder will be created.', 'server.folder.empty': 'The folder is empty.',
     'server.folder.stack': 'A stack already lives here.', 'server.folder.other': 'The folder is not empty.', 'server.folder.file': 'That is a file, not a folder.',
+    'server.offline': 'Install without internet', 'server.offlineHelp': 'For a server that reaches no registry: the images (and the local model) come as a bundle, packed on a machine with internet and carried over on a USB disk or file share. Needs a release version and a certificate without internet (company network).',
+    'launch.offline': 'Without internet: pack the bundle here first (this machine needs internet and Docker for it), then bring the bundle/ folder with the stack folder to the server.', 'launch.bundleGo': 'Pack the bundle', 'launch.offlineThen': 'On the server, in the stack folder:',
     'server.images': 'Where the programs come from', 'server.imageVersion': 'Release version', 'server.imageVersionHelp': 'e.g. 1.0.0 — the server then pulls ready-made images and needs nothing but Docker. Empty: the images are built on the server from this repository (which it then needs).',
     'server.imagePrivate': 'The images are private. Sign in on the server once: docker login ghcr.io — with a GitHub token allowed read:packages.',
     'server.imageRegistry': 'Registry', 'server.imageRegistryHelp': 'Only change this if the images live elsewhere. Default: {d}',
     'server.imageDigests': 'Release digest list', 'server.imageDigestsHelp': 'Path to the images-<version>.json from the release’s CI run. Every image then runs exactly as CI tested it — even if someone pushes the version again later. Re-generating keeps the pins while the version stays the same.',
     'generate.pinned': 'Every image is pinned to the {v} digests.',
+    'err.offline': 'Without internet it needs a release version and a certificate that needs no internet (company network: your own certificate or Caddy as authority).',
     'err.imageVersion': 'Enter a version like 1.0.0.', 'err.imageRegistry': 'Lowercase, host/path, e.g. ghcr.io/gnadi/0815software.',
     'server.overwrite': 'Overwrite existing files', 'server.overwriteHelp': 'docker-compose.yml, Caddyfile, README and manifest.json are regenerated. The modules’ data (Docker volumes) is untouched.',
     'server.keep': 'Keep passwords and keys (recommended)', 'server.keepHelp': 'Carries every value over from the existing .env. Turning it off signs everyone out and makes stored bank keys unusable.',
@@ -259,6 +318,7 @@ const T = {
     'err.domain': 'Please enter a domain like “erp.example.com”.',
     'err.org': 'Lowercase letters, digits and dashes only.',
     'err.acmeEmail': 'Please enter a valid email address.',
+    'err.tls': 'Please choose where the certificate comes from.', 'err.network': 'This domain exists only inside a network — no public certificate is possible. Choose “The company network only”, or use a domain of the company.', 'err.bind': 'Please enter an IPv4 address such as 10.0.0.5.',
     'err.modules': 'Please select at least one module.',
     'err.connection': 'No connection to the assistant. Is “node deploy/setup.mjs” still running?',
     'err.token': 'The access key is missing. Open the link the assistant printed in the terminal.',
@@ -268,7 +328,7 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
+const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, mail: 'none', offline: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
 
 const S = {
   lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
@@ -405,7 +465,7 @@ const STEPS = [
   { id: 'modules', render: renderModules, ready: () => (S.form.modules.length > 0 && fieldOk('modules') ? null : t('nav.needModules')) },
   { id: 'platform', render: renderPlatform, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
   { id: 'company', render: renderCompany, ready: () => (PREVIEW?.ok ? null : t('nav.needValid')) },
-  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry', 'imageDigests') ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
+  { id: 'server', render: renderServer, ready: () => (!PREVIEW?.ok || PREVIEW.plan.folder === 'file' || !fieldOk('imageVersion', 'imageRegistry', 'imageDigests', 'offline', 'network', 'tls', 'bind') || PREVIEW.plan.certificate?.state === 'invalid' ? t('nav.needValid') : folderNeedsConfirm() ? t('nav.needOverwrite') : null) },
   { id: 'generate', render: renderGenerate, ready: () => (S.result ? null : t('nav.needGenerate')) },
   { id: 'backup', render: renderBackup, ready: () => null },
   { id: 'launch', render: renderLaunch, ready: () => null },
@@ -729,7 +789,7 @@ function renderPlatform(root) {
     services.replaceChildren(...kids);
 
     // Options are rebuilt only when what they offer changes, so a slider being dragged keeps its focus.
-    const key = JSON.stringify([p.acceptsSource, p.sourceCandidates.map((c) => c.id), p.hasBrowser, p.hasAi, S.lang]);
+    const key = JSON.stringify([p.acceptsSource, p.sourceCandidates.map((c) => c.id), p.hasBrowser, p.hasAi, p.hasMail, S.lang]);
     if (options.dataset.key === key) return;
     options.dataset.key = key;
     const opt = [h('h2', {}, t('platform.options')),
@@ -767,6 +827,12 @@ function renderPlatform(root) {
         h('span', {}, h('strong', {}, t('platform.aiGpu')), h('div', { class: 'muted small' }, t('platform.aiGpuHelp'))));
       gpu.hidden = !S.form.localModel;
       opt.push(h('div', { class: 'field', 'data-field': 'localModel' }, h('label', { for: 'localModel' }, t('platform.ai')), select, h('div', { class: 'help' }, t('platform.aiHelp')), gpu, h('div', { class: 'error' })));
+    }
+    if (p.hasMail) {
+      const select = h('select', { id: 'mail', onchange: (e) => { S.form.mail = e.target.value; changed(); } },
+        ['none', 'smtp', 'resend'].map((m) => h('option', { value: m }, t(`platform.mail.${m}`))));
+      select.value = S.form.mail || 'none';
+      opt.push(h('div', { class: 'field', 'data-field': 'mail' }, h('label', { for: 'mail' }, t('platform.mail')), select, h('div', { class: 'help' }, t('platform.mailHelp')), h('div', { class: 'error' })));
     }
     options.replaceChildren(...opt);
   });
@@ -808,7 +874,12 @@ function renderCompany(root) {
 // ── 5 Server ─────────────────────────────────────────────────────────────────
 
 function renderServer(root) {
-  root.append(h('h1', {}, t('server.title')), h('p', { class: 'lead' }, t('server.lead')));
+  const lead = h('p', { class: 'lead' }, t('server.lead'));
+  root.append(h('h1', {}, t('server.title')), lead);
+  const dnsTitle = h('h2', {}, t('server.dns'));
+  const dnsHelp = h('p', { class: 'muted small' }, t('server.dnsHelp'));
+  const reach = h('div');
+  const cert = h('div');
   const dns = h('div');
   const size = h('div');
   const folderState = h('div');
@@ -818,16 +889,53 @@ function renderServer(root) {
   dynamic.push(() => imageNote.replaceChildren(
     CAT.environment.container ? h('div', { class: 'callout info' }, t('server.imageFixed', { v: CAT.environment.imageVersion })) : '',
     PREVIEW?.ok && PREVIEW.plan.images ? h('div', { class: 'callout info' }, t('server.imagePrivate')) : ''));
+  // Where the stack is reached from, and where its certificate comes from.
+  // Rebuilt when the choice changes, so only what applies is shown.
+  const renderReach = () => {
+    const internal = S.form.network === 'internal';
+    const radio = (name, value, current, label, help, onpick) => h('label', { class: 'check' },
+      h('input', { type: 'radio', name, value, checked: current === value, onchange: () => onpick(value) }),
+      h('span', {}, h('strong', {}, label), h('div', { class: 'muted small' }, help)));
+    const pickNetwork = (value) => {
+      S.form.network = value;
+      // The internet's default needs no choice; the company network needs one.
+      if (value === 'public') { S.form.tls = ''; S.form.bind = ''; }
+      changed(); renderReach();
+    };
+    const pickTls = (value) => { S.form.tls = value; changed(); renderReach(); };
+    reach.replaceChildren(
+      h('div', { class: 'field', 'data-field': 'network', 'data-touched': '1' },
+        radio('network', 'public', S.form.network || 'public', t('net.public'), t('net.publicHelp'), pickNetwork),
+        radio('network', 'internal', S.form.network, t('net.internal'), t('net.internalHelp'), pickNetwork),
+        h('div', { class: 'error', role: 'alert' })),
+      internal ? h('div', { class: 'field', 'data-field': 'tls', 'data-touched': '1' },
+        h('label', {}, t('net.tls')),
+        radio('tls', 'internal', S.form.tls, t('net.tls.internal'), t('net.tls.internalHelp'), pickTls),
+        radio('tls', 'files', S.form.tls, t('net.tls.files'), t('net.tls.filesHelp'), pickTls),
+        h('div', { class: 'error', role: 'alert' })) : '',
+      internal ? field({ id: 'bind', label: t('net.bind'), help: t('net.bindHelp'), optional: true, errorField: 'bind',
+        input: textInput('bind', S.form.bind, (v) => { S.form.bind = v.trim(); changed(); }, { placeholder: '10.0.0.5' }) }) : '',
+      internal ? h('div', { class: 'callout info' }, t('net.noHttp')) : '');
+  };
+  renderReach();
+  // In the company network the address is the one the ports are bound to.
+  const ipField = h('div', { class: 'field' }, h('label', { for: 'ip' }, t('server.ip'), h('span', { class: 'optional' }, ' ', t('optional'))),
+    textInput('ip', S.ip, (v) => { S.ip = v.trim(); save(); dynamic.forEach((f) => f()); }, { placeholder: '203.0.113.10' }));
   root.append(
-    h('h2', {}, t('server.dns')), h('p', { class: 'muted small' }, t('server.dnsHelp')),
-    h('div', { class: 'field' }, h('label', { for: 'ip' }, t('server.ip'), h('span', { class: 'optional' }, ' ', t('optional'))),
-      textInput('ip', S.ip, (v) => { S.ip = v.trim(); save(); dynamic.forEach((f) => f()); }, { placeholder: '203.0.113.10' })),
+    h('h2', {}, t('net.title')), reach,
+    dnsTitle, dnsHelp,
+    ipField,
     dns,
+    cert,
     h('h2', {}, t('server.size')), size,
     h('h2', {}, t('server.images')),
     field({ id: 'imageVersion', label: t('server.imageVersion'), help: t('server.imageVersionHelp'), optional: true, errorField: 'imageVersion',
       input: textInput('imageVersion', S.form.imageVersion, (v) => { S.form.imageVersion = v.trim(); changed(); }, { placeholder: '1.0.0' }) }),
     imageNote,
+    h('div', { class: 'field', 'data-field': 'offline', 'data-touched': '1' },
+      h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: S.form.offline === true, onchange: (e) => { S.form.offline = e.target.checked; changed(); } }),
+        h('span', {}, h('strong', {}, t('server.offline')), h('div', { class: 'muted small' }, t('server.offlineHelp')))),
+      h('div', { class: 'error' })),
     h('details', {}, h('summary', { class: 'muted' }, t('customer.advanced')),
       h('div', { style: 'margin-top:14px' }, field({ id: 'imageRegistry', label: t('server.imageRegistry'), help: t('server.imageRegistryHelp', { d: CAT.environment.imageRegistry }), optional: true, errorField: 'imageRegistry',
         input: textInput('imageRegistry', S.form.imageRegistry, (v) => { S.form.imageRegistry = v.trim(); changed(); }, { placeholder: CAT.environment.imageRegistry }) }),
@@ -839,9 +947,33 @@ function renderServer(root) {
   );
   let folderKey = '';
   dynamic.push(() => {
-    if (!PREVIEW?.ok) return;
+    // What the choice on this page says applies at once, also while the
+    // preview is invalid — stale hints from the other network would mislead.
+    const chosenInternal = S.form.network === 'internal';
+    lead.textContent = t(chosenInternal ? 'server.leadInternal' : 'server.lead');
+    ipField.hidden = chosenInternal;
+    dnsTitle.textContent = t(chosenInternal ? 'server.dnsInternal' : 'server.dns');
+    dnsHelp.textContent = chosenInternal ? t('server.dnsInternalHelp', { d: S.form.domain }) : t('server.dnsHelp');
+    if (!PREVIEW?.ok) {
+      cert.replaceChildren();
+      dns.replaceChildren();
+      return;
+    }
     const p = PREVIEW.plan;
-    const target = S.ip || '<IP>';
+    const internal = p.network === 'internal';
+    const target = (internal && p.bind) || S.ip || '<IP>';
+    const c = p.certificate ?? { state: 'not-needed', problems: [] };
+    cert.replaceChildren(
+      p.domain.endsWith('.local') ? h('div', { class: 'callout warn' }, t('cert.local')) : '',
+      p.tls === 'files' ? h('div', {},
+        h('h2', {}, t('cert.title')),
+        c.state === 'ok' ? h('div', { class: 'callout ok' }, t('cert.ok'))
+          : c.state === 'invalid' ? h('div', { class: 'callout bad' }, t('cert.invalid'), h('ul', {}, c.problems.map((x) => h('li', {}, x))))
+            : h('div', { class: 'callout warn' }, t('cert.missing'), h('ul', {},
+              h('li', {}, h('span', { class: 'mono small' }, hostPath(c.cert)), ' — ', t('cert.missingCert')),
+              h('li', {}, h('span', { class: 'mono small' }, hostPath(c.key)), ' — ', t('cert.missingKey')),
+              h('li', {}, h('span', { class: 'mono small' }, hostPath(`${c.dir}/ca.crt`)), ' — ', t('cert.missingCa'))))) : '',
+      p.tls === 'internal' ? h('div', {}, h('h2', {}, t('cert.title')), h('div', { class: 'callout info' }, t('cert.internal', { p: hostPath(c.root) }))) : '');
     dns.replaceChildren(
       h('div', { class: 'table-wrap' }, h('table', {},
         h('thead', {}, h('tr', {}, h('th', {}, t('server.name')), h('th', {}, t('server.type')), h('th', {}, t('server.target')), h('th', {}, ''))),
@@ -1066,7 +1198,9 @@ function statusCard() {
 function renderLaunch(root) {
   if (CAT.environment.container) {
     const dir = hostPath(S.stackDir);
-    const cmd = `cd "${dir}"\ndocker login ghcr.io\ndocker compose pull\ndocker compose up -d\ndocker compose ps`;
+    const cmd = S.form.offline
+      ? `cd "${dir}"\n./bundle/load.sh .\ndocker compose up -d\ndocker compose ps`
+      : `cd "${dir}"\ndocker login ghcr.io\ndocker compose pull\ndocker compose up -d\ndocker compose ps`;
     root.append(h('h1', {}, t('launch.title')), h('p', { class: 'lead' }, t('launch.containerLead')),
       h('div', { class: 'card' }, h('h3', {}, t('launch.run')), h('p', { class: 'small muted' }, t('launch.runText')), h('pre', { class: 'log' }, cmd), copyBtn(cmd)),
       statusCard());
@@ -1081,7 +1215,13 @@ function renderLaunch(root) {
     installInfo.replaceChildren(h('span', { class: `badge ${missing ? 'warn' : 'ok'}` }, missing ? t('launch.installMissing', { n: missing, t: pk.length }) : t('launch.installOk', { t: pk.length })));
   });
   const dockerCard = h('div', { class: 'card' }, h('h3', {}, t('launch.docker')), h('p', { class: 'small muted' }, t('launch.dockerText')));
-  if (CAT.environment.docker) {
+  if (S.form.offline) {
+    // The bundle is packed here, where Docker reaches the registry, and carried to the offline host.
+    const cmd = `cd ${S.stackDir}\n./bundle/load.sh .\ndocker compose up -d\ndocker compose ps`;
+    dockerCard.append(h('div', { class: 'callout info' }, t('launch.offline')),
+      ...(CAT.environment.docker ? [jobPanel('bundle', t('launch.bundleGo'))] : [h('pre', { class: 'log' }, `node deploy/bundle.mjs create --stack ${S.stackDir}`)]),
+      h('p', { class: 'small muted' }, t('launch.offlineThen')), h('pre', { class: 'log' }, cmd), copyBtn(cmd));
+  } else if (CAT.environment.docker) {
     dockerCard.append(jobPanel('compose-up', t('launch.dockerGo')), jobPanel('compose-ps', t('launch.dockerPs')));
   } else {
     const cmd = PREVIEW?.ok && PREVIEW.plan.images

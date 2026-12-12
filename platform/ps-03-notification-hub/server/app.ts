@@ -15,6 +15,7 @@ import {
   type SeamFetch,
 } from './auth.js';
 import type { TwilioConfig } from './providers/twilio-sms.js';
+import type { SmtpConfig } from './providers/smtp-email.js';
 import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type { EgressPolicy, ResolveHost } from './egress.js';
@@ -49,6 +50,8 @@ export interface AppOptions {
   /** Override provider resolution (tests). Otherwise built from config. */
   resolve?: ProviderResolver;
   resendApiKey?: string | null;
+  smtp?: SmtpConfig | null;
+  mailFrom?: string | null;
   twilio?: TwilioConfig | null;
   fetchImpl?: FetchLike;
   /** Days to keep terminal (sent/dead) messages; pruned on tick. 0 = keep. */
@@ -86,6 +89,8 @@ export function createApp(opts: AppOptions): express.Express {
     opts.resolve ??
     buildResolver({
       resendApiKey: opts.resendApiKey ?? null,
+      smtp: opts.smtp ?? null,
+      mailFrom: opts.mailFrom ?? null,
       twilio: opts.twilio ?? null,
       fetchImpl: opts.fetchImpl,
       egress: opts.egress,

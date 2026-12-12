@@ -10,7 +10,7 @@ import { engineMemoryMb, LOCAL_MODELS } from '../local-models.mjs';
 
 describe('the local model list', () => {
   it('is PS-14\'s catalogue, entry for entry', () => {
-    expect(LOCAL_MODELS).toEqual(CATALOG.map((m) => ({ id: m.id, tier: m.tier, ramMb: m.ram_mb, sizeMb: m.size_mb })));
+    expect(LOCAL_MODELS).toEqual(CATALOG.map((m) => ({ id: m.id, tier: m.tier, ramMb: m.ram_mb, sizeMb: m.size_mb, engineModel: m.engine_model, digest: m.digest })));
   });
 
   it('gives the engine room for every model it may be asked to hold', () => {

@@ -82,3 +82,10 @@ describe('the release workflow', () => {
     expect(job).toContain('--from-version "$PREVIOUS"');
   });
 });
+
+describe('the offline run', () => {
+  it('is a fresh install only, and is said apart from the update test', () => {
+    expect(parseArgs(['--image-version', '1.2.0', '--offline'])).toMatchObject({ offline: true });
+    expect(() => parseArgs(['--image-version', '1.2.0', '--from-version', '1.1.0', '--offline'])).toThrow(/fresh install/);
+  });
+});

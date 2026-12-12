@@ -19,7 +19,7 @@
  * test/provision.test.ts can exercise resolution, secret generation and the
  * rendered artifacts offline, with no Docker.
  */
-import { randomBytes } from 'node:crypto';
+import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -79,12 +79,121 @@ export const STACK_CALLERS = [
 /** What to tell the operator about a value they have to fill in themselves. */
 export const PLACEHOLDER_HINTS = {
   ACME_EMAIL: 'address the ACME CA (Let\u2019s Encrypt) mails about certificate problems',
+  SMTP_HOST: 'the company\u2019s mail server, e.g. mail.firma.internal (README.md, "Email")',
+  MAIL_FROM: 'the sender of every mail, e.g. Firma GmbH <rechnung@firma.de> — an address the mail server may send as',
+  RESEND_API_KEY: 'API key of the Resend account mail is sent through',
   SELLER_ADDRESS: 'pipe-separated address lines, e.g. Beispielgasse 8/15|1010 Wien|Austria',
   SELLER_VAT_ID: 'VAT identification number, e.g. ATU12345678',
   SELLER_EMAIL: 'reply-to address printed on offers',
   SELLER_NAME: 'legal company name as it appears on invoices and offers',
   SELLER_IBAN: 'IBAN printed on invoices',
   SELLER_BIC: 'BIC printed on invoices',
+};
+
+/**
+ * Where the stack is reached from. `public`: the internet, with certificates
+ * from Let's Encrypt. `internal`: the company network only — nothing comes in
+ * from outside, so Let's Encrypt cannot check this host and the certificate
+ * must come from elsewhere (docs/NETWORK.md).
+ */
+export const NETWORKS = ['public', 'internal'];
+
+/**
+ * Where Caddy's certificate comes from. `acme`: Let's Encrypt, which must
+ * reach this host on port 80/443. `files`: the company's own, put into
+ * certs/ by its IT. `internal`: Caddy signs them with a certificate authority
+ * of its own, whose root the IT hands to every device. Plain HTTP is not
+ * offered: sessions use Secure cookies, and installable apps, push and the
+ * camera only work over HTTPS.
+ */
+export const TLS_MODES = ['acme', 'files', 'internal'];
+
+/** The certificate folder beside the stack, and what goes into it. */
+export const CERT_DIR = 'certs';
+export const CERT_FILE = `${CERT_DIR}/site.crt`;
+export const KEY_FILE = `${CERT_DIR}/site.key`;
+/** The company's root, so the assistant's health check can trust a `files` certificate. */
+export const COMPANY_CA_FILE = `${CERT_DIR}/ca.crt`;
+/**
+ * Caddy's own certificate authority (`--tls internal`), kept in the stack
+ * folder rather than a volume: the root every device trusts must come back
+ * with a restore, or every browser of the company warns at once.
+ */
+export const CADDY_CA_DIR = `${CERT_DIR}/caddy-ca`;
+export const CADDY_ROOT_FILE = `${CADDY_CA_DIR}/root.crt`;
+
+/**
+ * Endings no public certificate authority signs for: names that exist only
+ * inside a network. With `--tls acme` they can never get a certificate.
+ */
+const PRIVATE_SUFFIXES = ['internal', 'local', 'lan', 'home.arpa', 'corp', 'home', 'intranet', 'private', 'localdomain'];
+export function isPrivateName(domain) {
+  return PRIVATE_SUFFIXES.some((suffix) => domain === suffix || domain.endsWith(`.${suffix}`));
+}
+
+/**
+ * How PS-03 sends email (platform/ps-03-notification-hub README, "Sending
+ * email"). `smtp`: the company's own mail server — what a stack in the
+ * company network has. `resend`: the Resend API. `none`: nothing leaves;
+ * every mail is only logged, which is a test stack, not a customer's.
+ */
+export const MAIL_MODES = ['smtp', 'resend', 'none'];
+
+/**
+ * What each service reaches outside the stack, and when (docs/NETWORK.md).
+ * A company that lets nothing out by default needs this list to open exactly
+ * these holes, and an auditor needs it to see that nothing else leaves. Every
+ * entry is conditional: nothing here is called until someone configures it.
+ * `deploy/test/egress.test.ts` holds it to the code — every `https://` host a
+ * service's server code names is listed here, and every service has an entry,
+ * so a new outbound call cannot ship without the list saying so.
+ */
+export const EGRESS = {
+  'ps-01-identity': [
+    { hosts: ['accounts.google.com', 'oauth2.googleapis.com', 'openidconnect.googleapis.com'], when: 'sign-in with Google, once configured' },
+    { hosts: ['login.microsoftonline.com', 'graph.microsoft.com'], when: 'sign-in with Microsoft, once configured' },
+    { hosts: ['github.com', 'api.github.com'], when: 'sign-in with GitHub, once configured' },
+  ],
+  'ps-02-workflow-engine': [{ hosts: [], when: 'webhooks to the addresses an operator configures (internal addresses only with EGRESS_ALLOW_HOSTS)' }],
+  'ps-03-notification-hub': [
+    { hosts: ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com', '*.notify.windows.com'], when: 'push to phones and browsers that subscribed' },
+    { hosts: ['api.resend.com'], when: 'mail through Resend (--mail resend)' },
+    { hosts: ['api.twilio.com'], when: 'SMS, once a Twilio channel is configured' },
+    { hosts: [], when: 'Slack, Teams, Discord and webhook channels: the URL each channel names' },
+  ],
+  'ps-04-ai-platform': [
+    { hosts: ['api.anthropic.com', 'api.openai.com', 'generativelanguage.googleapis.com', 'api.moonshot.ai'], when: 'an AI vendor, once its key is set and the vendor approved' },
+  ],
+  'ps-05-integration-hub': [
+    { hosts: ['login.microsoftonline.com', 'graph.microsoft.com', 'workiq.svc.cloud.microsoft'], when: 'a Microsoft 365 connection' },
+    { hosts: ['www.googleapis.com'], when: 'a Google connection' },
+    { hosts: ['api.github.com'], when: 'a GitHub connection' },
+    { hosts: ['api.stripe.com'], when: 'a Stripe connection' },
+    { hosts: ['*.myshopify.com'], when: 'a Shopify connection (the shop’s own name)' },
+    { hosts: ['api.search.brave.com'], when: 'web search, once its key is set' },
+    { hosts: [], when: 'generic REST and GraphQL connections, IMAP mailboxes: the server each connection names' },
+  ],
+  'ps-06-file-storage': [],
+  'ps-07-audit-log': [],
+  'ps-08-payments': [{ hosts: ['api.stripe.com'], when: 'card payments, once a Stripe key is set' }],
+  'ps-09-search': [],
+  'ps-10-number': [],
+  'ps-11-customers': [],
+  'ps-12-banking': [{ hosts: [], when: 'the EBICS server of each bank connection' }],
+  'ps-13-browser': [{ hosts: [], when: 'the sites the agents are sent to' }],
+  'ps-14-local-models': [{ hosts: ['registry.ollama.ai'], when: 'the engine downloads the model on first start (and the hosts that registry redirects to)' }],
+  'ps-15-document-reading': [],
+};
+
+/**
+ * The mail settings in .env, and what PS-03 reads them as. All of them are
+ * the operator's: a re-provision keeps whatever they set (carryOver), blank or
+ * not, so switching SMTP_SECURE to tls survives adding a module.
+ */
+export const MAIL_SETTINGS = {
+  smtp: ['SMTP_HOST', 'SMTP_SECURE', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'SMTP_ALLOW_PLAINTEXT', 'SMTP_CA_FILE', 'MAIL_FROM'],
+  resend: ['RESEND_API_KEY', 'MAIL_FROM'],
+  none: [],
 };
 
 export class ProvisionError extends Error {}
@@ -112,6 +221,22 @@ Optional:
   --owner-email <email> Sign-in of the organization's first owner, created by
                         PS-01 on its first start (default: admin@<domain>).
   --acme-email <email>  Email Caddy registers with the ACME CA for TLS.
+  --network <where>     public (default): reached from the internet.
+                        internal: the company network only, no port open to
+                        the internet — needs --tls files or internal.
+  --tls <source>        Where the HTTPS certificate comes from:
+                        acme (default with public): Let's Encrypt, which must
+                          reach this host on port 80/443 from the internet.
+                        files: the company's own, one certificate for every
+                          name below, as certs/site.crt + certs/site.key.
+                        internal: Caddy's own certificate authority; hand its
+                          root (certs/caddy-ca/root.crt) to every device.
+  --bind <ip>           Publish ports 80/443 on this address of the host only
+                        (e.g. its address in the company network), not on all.
+  --mail <how>          How email is sent (invoices, reminders, notifications):
+                        smtp: the company's own mail server (SMTP_* in .env);
+                        resend: the Resend API (RESEND_API_KEY in .env);
+                        none (default): nothing is sent, only logged.
   --source-db <id>      Point a module that accepts a source database at another
                         selected module's volume (mounted read-only). Optional:
                         without it such a module runs against its own data.
@@ -143,6 +268,11 @@ Optional:
   --local-model-gpu     Hand the engine every NVIDIA GPU of the host (needs the
                         NVIDIA container toolkit). Without it the model runs on
                         the CPU: slower, but the same answers.
+  --offline             For a host that reaches no registry: every image comes
+                        from a bundle (deploy/bundle.mjs) loaded beforehand,
+                        and compose never pulls (pull_policy: never). Needs
+                        --image-version, and a certificate that needs no
+                        internet (--tls files or internal).
   --force               Overwrite a non-empty --out.
   --keep-secrets        With --force: carry every secret and every filled-in
                         value of the .env already in --out into the new one,
@@ -153,12 +283,12 @@ Optional:
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--offline', '--help']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
-const ENGINE_NAME = 'ps14-engine';
+export const ENGINE_NAME = 'ps14-engine';
 const ENGINE_VOLUME = 'ps14-engine-models';
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
@@ -248,6 +378,39 @@ export function parseArgs(argv) {
   }
   if (raw['--local-model-gpu'] && localModel === undefined) fail('--local-model-gpu needs --local-model: without a model there is nothing to run on it');
 
+  const network = raw['--network'] ?? 'public';
+  if (!NETWORKS.includes(network)) fail(`--network "${network}" must be one of: ${NETWORKS.join(', ')}`);
+  const tlsRaw = raw['--tls'];
+  if (tlsRaw !== undefined && tlsRaw.startsWith('dns')) {
+    fail(`--tls "${tlsRaw}": certificates through a DNS challenge are not offered yet — use files (the company's own certificate) or internal (Caddy's own authority)`);
+  }
+  if (tlsRaw !== undefined && !TLS_MODES.includes(tlsRaw)) fail(`--tls "${tlsRaw}" must be one of: ${TLS_MODES.join(', ')}`);
+  // No silent default in the company network: Let's Encrypt cannot reach the
+  // host there, and a stack that comes up without a certificate looks like
+  // it works until the first browser refuses it.
+  if (network === 'internal' && tlsRaw === undefined) {
+    fail('--network internal needs --tls files (the company\u2019s own certificate in certs/) or --tls internal (Caddy\u2019s own authority, whose root the IT hands to every device) — Let\u2019s Encrypt cannot reach a host the internet cannot reach');
+  }
+  if (network === 'internal' && tlsRaw === 'acme') {
+    fail('--tls acme cannot work with --network internal: Let\u2019s Encrypt checks the host from the internet on port 80/443 — use --tls files or --tls internal');
+  }
+  const tls = tlsRaw ?? 'acme';
+  if (tls === 'acme' && isPrivateName(domain)) {
+    fail(`--domain "${domain}" exists only inside a network, and no public authority signs a certificate for it — use --network internal with --tls files or --tls internal, or a domain of the company`);
+  }
+  const mail = raw['--mail'] ?? 'none';
+  if (!MAIL_MODES.includes(mail)) fail(`--mail "${mail}" must be one of: ${MAIL_MODES.join(', ')}`);
+  const offline = raw['--offline'] === true;
+  // Nothing to build from (npm needs the internet) and nowhere to pull from:
+  // only released images, brought in as a bundle, can start there.
+  if (offline && imageVersion === undefined) fail('--offline needs --image-version: a host without internet cannot build images, only load a release\u2019s from a bundle');
+  if (offline && tls === 'acme') fail('--offline cannot use --tls acme: Let\u2019s Encrypt is on the internet — use --tls files or --tls internal');
+  const bind = raw['--bind'];
+  if (bind !== undefined) {
+    const octets = bind.split('.');
+    if (octets.length !== 4 || !octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255)) fail(`--bind "${bind}" is not an IPv4 address of this host`);
+  }
+
   return {
     help: false,
     customer,
@@ -267,6 +430,11 @@ export function parseArgs(argv) {
     imageVersion,
     imageRegistry,
     imageDigests,
+    network,
+    tls,
+    bind,
+    mail,
+    offline,
   };
 }
 
@@ -455,11 +623,27 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   };
   addSetting('PLATFORM_DOMAIN', options.domain);
   addSetting('IDENTITY_ORG', options.org);
-  addSetting('ACME_EMAIL', options.acmeEmail ?? PLACEHOLDER);
+  const network = options.network ?? 'public';
+  const tls = options.tls ?? 'acme';
+  // Only Let's Encrypt mails about certificates; nobody else reads it.
+  if (tls === 'acme') addSetting('ACME_EMAIL', options.acmeEmail ?? PLACEHOLDER);
   // PS-01 creates the organization and this first owner on its first start
   // (with PS01_OWNER_PASSWORD) — production loads no demo accounts. Only a
   // sign-in name: nothing is sent to it, so a default under the domain works.
   if (serviceById.has('ps-01-identity')) addSetting('OWNER_EMAIL', options.ownerEmail ?? `admin@${options.domain}`);
+  // Mail goes out through PS-03 only: without it in the stack there is nothing to configure.
+  const mail = serviceById.has('ps-03-notification-hub') ? (options.mail ?? 'none') : 'none';
+  if (mail === 'smtp') {
+    addSetting('SMTP_HOST', PLACEHOLDER);
+    addSetting('SMTP_SECURE', 'starttls');
+    addSetting('SMTP_PORT', '');
+    addSetting('SMTP_USER', '');
+    addSetting('SMTP_PASSWORD', '');
+    addSetting('SMTP_ALLOW_PLAINTEXT', '');
+    addSetting('SMTP_CA_FILE', '');
+  }
+  if (mail === 'resend') addSetting('RESEND_API_KEY', PLACEHOLDER);
+  if (mail !== 'none') addSetting('MAIL_FROM', PLACEHOLDER);
 
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
@@ -562,6 +746,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (service.id === 'ps-03-notification-hub') {
       // The backup's ops-event script reports as the `ops` caller, as Alertmanager does.
       env.OPS_EVENT_TOKEN = '${STACK_OPS_TOKEN}';
+      // The mail settings are the operator's, in .env; compose only passes them on.
+      for (const name of MAIL_SETTINGS[mail]) env[name] = `\${${name}}`;
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
@@ -682,8 +868,14 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     generatedAt: now().toISOString(),
     allServices: options.allServices,
     localModel,
+    network,
+    tls,
+    bind: options.bind ?? null,
+    mail,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
+    // Images come from a bundle, never from a registry (deploy/bundle.mjs).
+    offline: options.offline === true,
     needsTicker: stack.needsTicker,
     tickTargets: stack.services.filter((s) => s.tickDriven),
     modules: plannedModules,
@@ -742,7 +934,9 @@ export function fillSettings(plan, values = {}) {
     const value = String(raw ?? '').trim();
     if (value === '' || value === PLACEHOLDER) continue;
     formatEnvValue(name, value);
-    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
+    // PS-03 refuses these at start-up too; said here, the operator hears it before the stack is written.
+    if (name === 'SMTP_SECURE' && !['starttls', 'tls', 'none'].includes(value)) fail(`SMTP_SECURE "${value}" must be starttls, tls or none`);
+    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL' || name === 'MAIL_FROM') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
     settings[name] = value;
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
@@ -770,6 +964,11 @@ export function carryOver(plan, existingEnvText) {
   const settings = { ...plan.settings };
   for (const name of Object.keys(settings)) {
     if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
+    // The mail settings are the operator's, blank defaults and all: what they
+    // set (SMTP_SECURE=tls, a user) survives a module being added.
+    if (MAIL_SETTINGS.smtp.includes(name) || MAIL_SETTINGS.resend.includes(name)) {
+      if (name in old && old[name] !== PLACEHOLDER) settings[name] = old[name];
+    }
     // PS-01 read it once, on the first start; a different value now would
     // name an owner who does not exist. The .env keeps saying who it is.
     if (name === 'OWNER_EMAIL' && old[name]) settings[name] = old[name];
@@ -804,11 +1003,22 @@ const HEALTHCHECK = (port, path) => ({
 });
 
 /**
+ * The release as a compose file names it. Offline, by tag alone: `docker load`
+ * restores tags, but the classic image store forgets the registry digest, so
+ * a `@sha256:` reference would not find the loaded image and compose would
+ * try to pull it. The pins still guard the bytes — bundle.mjs refuses to pack
+ * an image whose digest differs, and the bundle's checksums cover the rest.
+ */
+function offlineRelease(plan) {
+  return plan.offline ? { ...plan.images, digests: null } : plan.images;
+}
+
+/**
  * A released image when the plan names a version — nothing of this checkout
  * is needed on the host then — or a build from the checkout otherwise.
  */
 function imageOrBuild(plan, id, buildContext, dockerfile, args) {
-  if (plan.images) return { image: imageRef(id, plan.images) };
+  if (plan.images) return { image: imageRef(id, offlineRelease(plan)) };
   return { build: { context: buildContext, dockerfile, args } };
 }
 
@@ -820,7 +1030,9 @@ export function renderCompose(plan, buildContext) {
       ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
       environment: env,
-      volumes: [`${volume}:/data`],
+      // With the company's mail server, its root (certs/ca.crt, SMTP_CA_FILE=/certs/ca.crt)
+      // may be what signed that server's certificate.
+      volumes: service.id === 'ps-03-notification-hub' && plan.mail === 'smtp' ? [`${volume}:/data`, `./${CERT_DIR}:/certs:ro`] : [`${volume}:/data`],
       healthcheck: HEALTHCHECK(service.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(env.IDENTITY_URL ? { depends_on: ['ps01'] } : {}),
@@ -896,15 +1108,23 @@ export function renderCompose(plan, buildContext) {
     };
   }
 
+  const tls = plan.tls ?? 'acme';
+  const caddyVolumes = ['./Caddyfile:/etc/caddy/Caddyfile:ro', 'caddy-data:/data', 'caddy-config:/config'];
+  // The company's certificate, read-only: Caddy has no business changing it.
+  if (tls === 'files') caddyVolumes.push(`./${CERT_DIR}:/certs:ro`);
+  // Caddy's own authority in the stack folder, so a restore brings back the
+  // root every device of the company already trusts (CADDY_CA_DIR).
+  if (tls === 'internal') caddyVolumes.push(`./${CADDY_CA_DIR}:/data/caddy/pki/authorities/local`);
+  const publish = (port) => (plan.bind ? `${plan.bind}:${port}:${port}` : `${port}:${port}`);
   services.caddy = {
     image: 'caddy:2-alpine',
     restart: 'unless-stopped',
-    ports: ['80:80', '443:443'],
+    ports: [publish(80), publish(443)],
     environment: {
       PLATFORM_DOMAIN: '${PLATFORM_DOMAIN}',
-      ACME_EMAIL: '${ACME_EMAIL}',
+      ...(tls === 'acme' ? { ACME_EMAIL: '${ACME_EMAIL}' } : {}),
     },
-    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro', 'caddy-data:/data', 'caddy-config:/config'],
+    volumes: caddyVolumes,
     networks: ['platform'],
     depends_on: [...plan.services.map((s) => s.name), ...plan.modules.map((m) => m.subdomain)],
   };
@@ -981,6 +1201,10 @@ export function renderCompose(plan, buildContext) {
   volumes['caddy-config'] = {};
   volumes['prometheus-data'] = {};
   volumes['alertmanager-data'] = {};
+
+  // Offline, a missing image is an error at once rather than a pull that
+  // hangs on a network that is not there.
+  if (plan.offline) for (const service of Object.values(services)) if (service.image) service.pull_policy = 'never';
 
   return toYaml(
     {
@@ -1381,30 +1605,51 @@ export function renderEnv(plan) {
 }
 
 export function renderCaddyfile(plan) {
+  const tls = plan.tls ?? 'acme';
+  const about = {
+    acme: [
+      '# Caddy terminates TLS and provisions certificates from Let\u2019s Encrypt for',
+      '# every name below; DNS for the platform domain AND each module subdomain',
+      '# must point at this host, reachable from the internet, before the first start.',
+    ],
+    files: [
+      '# Caddy terminates TLS with the company\u2019s own certificate (certs/site.crt and',
+      '# certs/site.key), which must cover every name below. Renewing it is the',
+      '# IT\u2019s: replace both files, then `docker compose restart caddy`.',
+    ],
+    internal: [
+      '# Caddy terminates TLS with certificates from its OWN authority, kept in',
+      '# certs/caddy-ca/. Every device must trust certs/caddy-ca/root.crt (see',
+      '# README.md, "In the company network"); Caddy renews the rest itself.',
+    ],
+  }[tls];
+  const global = {
+    acme: ['\temail {$ACME_EMAIL}'],
+    files: [],
+    // Inside a container there is no system trust store worth installing into.
+    internal: ['\tskip_install_trust'],
+  }[tls];
+  const siteTls = { acme: [], files: ['\ttls /certs/site.crt /certs/site.key'], internal: ['\ttls internal'] }[tls];
   const lines = [
     `# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — do not hand-edit.`,
     '#',
-    '# Caddy terminates TLS and provisions certificates automatically for every',
-    '# name below; DNS for the platform domain AND each module subdomain must',
-    '# point at this host before the first start.',
+    ...about,
     '',
-    '{',
-    '\temail {$ACME_EMAIL}',
-    '}',
-    '',
+    ...(global.length > 0 ? ['{', ...global, '}', ''] : []),
   ];
 
   for (const { mod, subdomain } of plan.modules) {
     lines.push(
       `# ${mod.n} ${mod.title}`,
       `${subdomain}.{$PLATFORM_DOMAIN} {`,
+      ...siteTls,
       `\treverse_proxy ${subdomain}:${mod.defaultPort}`,
       '}',
       '',
     );
   }
 
-  lines.push('# Platform Services, on subpaths of the bare domain.', '{$PLATFORM_DOMAIN} {');
+  lines.push('# Platform Services, on subpaths of the bare domain.', '{$PLATFORM_DOMAIN} {', ...siteTls);
   for (const { service, name } of plan.services) {
     lines.push(`\thandle_path ${service.routePrefix}/* {`, `\t\treverse_proxy ${name}:${service.defaultPort}`, '\t}');
   }
@@ -1423,6 +1668,11 @@ export function renderManifest(plan) {
       identityOrg: plan.org,
       allServices: plan.allServices,
       localModel: plan.localModel,
+      network: plan.network ?? 'public',
+      offline: plan.offline === true,
+      tls: plan.tls ?? 'acme',
+      bind: plan.bind ?? null,
+      mail: plan.mail ?? 'none',
       images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
@@ -1451,6 +1701,216 @@ export function renderManifest(plan) {
     null,
     2,
   )}\n`;
+}
+
+/**
+ * How browsers reach the stack and why they trust it — the part of the README
+ * that differs between the internet and the company network.
+ */
+/** How the stack's mail leaves it — or that it does not. */
+/** The outbound list for this stack only: its services, its certificate, its mail. */
+export function egressOf(plan) {
+  const rows = [];
+  if ((plan.tls ?? 'acme') === 'acme') rows.push({ who: 'Caddy', hosts: ['acme-v02.api.letsencrypt.org'], when: 'certificates, on first start and every ~60 days' });
+  if (plan.images && !plan.offline) rows.push({ who: 'Docker', hosts: [plan.images.registry.split('/')[0]], when: 'pulling the release images on install and update' });
+  for (const { service } of plan.services) {
+    for (const entry of EGRESS[service.id] ?? []) {
+      // The mail transport is chosen for the stack: list the one it has.
+      if (entry.hosts.includes('api.resend.com') && plan.mail !== 'resend') continue;
+      // Offline, the model comes in the bundle and nothing is downloaded.
+      if (service.id === 'ps-14-local-models' && (!plan.localModel || plan.offline)) continue;
+      rows.push({ who: service.id.toUpperCase().replace(/^PS-(\d+).*/, 'PS-$1'), ...entry });
+    }
+  }
+  return rows;
+}
+
+function renderEgress(plan) {
+  const rows = egressOf(plan);
+  const internal = (plan.network ?? 'public') === 'internal';
+  const lines = rows.map(({ who, hosts, when }) => `| ${who} | ${hosts.length > 0 ? hosts.map((h) => `\`${h}\``).join(', ') : '—'} | ${when} |`).join('\n');
+  const mail = plan.mail === 'smtp' ? '\nMail goes to `SMTP_HOST` — inside the company network when the server is there.\n' : '';
+  return `## What leaves the network
+
+${internal ? 'Nothing below is needed for the modules to work: each line is a feature that is\noff until someone configures it. Open a host in the firewall only for a feature\nthe company wants; refused, that feature reports the error and nothing else stops.' : 'Each line is a feature that is off until someone configures it.'}
+A named host is reached over HTTPS on port 443; a line without one goes where its
+configuration points (an IMAP mailbox on 993, a bank's EBICS server, a webhook).
+
+| Who | Hosts | When |
+| --- | --- | --- |
+${lines}
+${mail}
+Details: \`docs/NETWORK.md\` in the repository.
+
+`;
+}
+
+function renderOfflineBringUp(plan) {
+  const images = plan.images;
+  return `This stack is installed **without internet**: the ${images.version} release
+images${plan.localModel ? ' and the local model' : ''} come from a bundle, and compose never pulls (\`pull_policy: never\`).
+A missing image stops \`docker compose up\` with an error instead of a download
+that waits for a network which is not there.
+
+On a machine **with** internet and Docker, from a checkout of the repository
+and a copy of this folder:
+
+\`\`\`sh
+docker login ${images.registry.split('/')[0]}
+node deploy/bundle.mjs create --stack <this folder> --out bundle
+\`\`\`
+
+It pulls every image this stack names${images.digests ? ' (refusing one whose digest differs from the pinned release)' : ''},
+${plan.localModel ? `downloads the model (${plan.localModel.id}) and checks it against PS-14's catalogue, ` : ''}and writes
+\`bundle/\` with \`SHA256SUMS\` and \`load.sh\`. Carry \`bundle/\` here (USB disk, file
+share) next to this README, then on this host — which needs Docker and nothing else:
+
+\`\`\`sh
+./bundle/load.sh .           # checksums, docker load, every image present?${plan.localModel ? ' model into its volume' : ''}
+docker compose up -d
+docker compose ps            # every container should become healthy
+\`\`\`
+
+\`load.sh\` refuses a bundle whose checksums do not match and changes nothing
+then. The bundle is not part of the backup — keep it until the next update.`;
+}
+
+function renderMail(plan) {
+  if (!plan.services.some(({ service }) => service.id === 'ps-03-notification-hub')) return '';
+  const mail = plan.mail ?? 'none';
+  if (mail === 'none') {
+    return `## Email
+
+**Nothing is sent.** This stack was generated without \`--mail\`, so PS-03 logs every
+mail (invoices, reminders, sign-in codes) instead of sending it. Re-run the
+generator with \`--mail smtp\` (the company's own mail server) or \`--mail resend\`
+and \`--force --keep-secrets\`.
+
+`;
+  }
+  if (mail === 'resend') {
+    return `## Email
+
+Mail goes out through the Resend API: \`RESEND_API_KEY\` and \`MAIL_FROM\` in \`.env\`.
+The sender's domain must be verified in that Resend account. PS-03 reaches
+\`api.resend.com\` on port 443 — in a company network that host must be let out.
+
+`;
+  }
+  return `## Email
+
+Mail goes out through the company's own mail server (PS-03, \`SMTP_*\` in \`.env\`):
+
+- \`SMTP_HOST\` — the server, e.g. \`mail.firma.internal\`;
+- \`SMTP_SECURE\` — \`starttls\` (port 587, refused when the server does not offer
+  it), \`tls\` (465) or \`none\` (an internal relay, only with
+  \`SMTP_ALLOW_PLAINTEXT=true\`); \`SMTP_PORT\` only when it is not the usual one;
+- \`SMTP_USER\` / \`SMTP_PASSWORD\` — both, or neither for a relay that knows this
+  host by its address (Exchange: a receive connector for it);
+- \`MAIL_FROM\` — the sender, e.g. \`Firma GmbH <rechnung@firma.de>\`: an address
+  the server lets this account send as;
+- \`SMTP_CA_FILE=/certs/ca.crt\` — when the company's own authority signed the
+  mail server's certificate: put its root into \`${COMPANY_CA_FILE}\`.
+
+PS-03 refuses to start on a half configuration, so a mistake shows in
+\`docker compose logs ps03\` at once rather than as invoices that never arrive.
+A mail the server rejects for good (an unknown recipient) is marked dead with
+the server's reason; one it defers is tried again.
+
+`;
+}
+
+function renderReach(plan) {
+  const tls = plan.tls ?? 'acme';
+  const names = hostNamesOf(plan);
+  const host = plan.bind ?? '<this host>';
+  const records = names.map((name) => `${name}.  A  ${host}`).join('\n');
+  const bound = plan.bind
+    ? `Ports 80 and 443 are published on \`${plan.bind}\` only, not on every address of the host.`
+    : '';
+  if (tls === 'acme') {
+    return `Point DNS at this host for \`${plan.domain}\` and for every module subdomain
+above; Caddy provisions the certificates on first start. Let\u2019s Encrypt checks
+each name from the internet, so ports 80 and 443 must be reachable from there.${bound ? `\n${bound}` : ''}`;
+  }
+  const internal = (plan.network ?? 'public') === 'internal';
+  const lines = [
+    `## ${internal ? 'In the company network' : 'Certificates'}`,
+    '',
+    internal
+      ? `This stack is meant for the company network only: nothing needs to come in
+from the internet, and nothing should — leave ports 80 and 443 closed at the
+firewall towards the outside. ${bound}`.trim()
+      : bound,
+    '',
+    `**Names.** Every name below must resolve to this host${internal ? ' in the company\u2019s own DNS (the Active Directory DNS server, or the router)' : ''}. One wildcard
+record \`*.${plan.domain}\` plus \`${plan.domain}\` itself covers every module, also
+those added later.${isPrivateName(plan.domain) && plan.domain.endsWith('.local') ? `
+
+> \`.local\` is also multicast DNS: Apple devices, many Linux desktops and
+> Android ask the local network instead of the DNS server and may not find
+> these names. A name under a domain of the company (\`erp.firma.de\`), or
+> under \`.internal\`, avoids that.` : ''}
+
+\`\`\`
+${records}
+\`\`\``,
+    '',
+  ];
+  if (tls === 'files') {
+    lines.push(`**Certificate.** Caddy serves the company\u2019s own certificate. Put it into
+\`${CERT_DIR}/\` beside this file before the first start:
+
+- \`${CERT_FILE}\` — the certificate for every name above (a wildcard
+  \`*.${plan.domain}\` with \`${plan.domain}\` as a second name does it), followed by
+  any intermediate certificates, PEM;
+- \`${KEY_FILE}\` — its private key, PEM, unencrypted (Caddy starts unattended),
+  readable by root only: \`chmod 600 ${KEY_FILE}\`;
+- \`${COMPANY_CA_FILE}\` (optional) — the company\u2019s root, so the setup assistant
+  can check the stack over HTTPS.
+
+Re-running \`deploy/provision.mjs\` (or the assistant) checks them: every name
+covered, valid for at least ${CERT_MIN_DAYS} more days, the key belongs to the certificate.
+Renewing is the IT\u2019s: replace both files, run the check again, then
+\`docker compose restart caddy\`. Every device must already trust the
+authority that signed it — with a certificate of the company\u2019s own authority
+that is normally the case on its Windows machines (Group Policy), but not on
+private phones.`);
+  } else {
+    lines.push(`**Certificate.** Caddy is its own certificate authority here. On its first
+start it creates \`${CADDY_ROOT_FILE}\` (valid ten years) and signs short-lived
+certificates for every name above, renewing them itself. Browsers trust them
+only once they trust that root, so hand it to every device **once**:
+
+- **Windows** (the usual way): Group Policy → Computer Configuration →
+  Windows Settings → Security Settings → Public Key Policies → *Trusted Root
+  Certification Authorities* → Import \`root.crt\`. Single machine:
+  \`certutil -addstore -f Root root.crt\` as administrator.
+- **macOS:** open \`root.crt\` in Keychain Access, System keychain, set it to
+  *Always Trust*.
+- **iPhone / iPad:** install the profile, then Settings → General → About →
+  Certificate Trust Settings → turn it on.
+- **Android:** Settings → Security → Encryption & credentials → Install a
+  certificate → CA certificate.
+- **Firefox** keeps its own store unless \`security.enterprise_roots.enabled\`
+  is on (Group Policy sets it).
+
+The folder also holds the authority\u2019s **private key**. It is what lets
+anyone sign a certificate every device of the company believes, so it stays
+on this host, readable by root only, and goes into every backup (encrypted
+with \`BACKUP_PASSPHRASE\`): after a restore the devices keep trusting the
+stack without a new rollout. Run the backups as root — the key is not
+readable by anyone else. Deleting \`${CADDY_CA_DIR}/\` makes Caddy start a new authority
+that no device trusts.`);
+  }
+  lines.push(
+    '',
+    `**From outside.** Phones and laptops outside the office reach the stack
+through the company\u2019s VPN, as any other internal system. Push notifications
+to phones and anything else that leaves the network are listed in
+\`docs/NETWORK.md\` in the repository.`,
+  );
+  return lines.join('\n');
 }
 
 export function renderReadme(plan) {
@@ -1539,8 +1999,7 @@ print itself onto an invoice. Fill them in first.`
     : 'Nothing is left blank — every value in `.env` is set.'
 }
 
-Point DNS at this host for \`${plan.domain}\` and for every module subdomain
-above; Caddy provisions the certificates on first start.
+${renderReach(plan)}
 
 ## Verify before going live
 
@@ -1563,7 +2022,9 @@ after every upgrade.
 ## Bring-up
 
 ${
-  plan.images
+  plan.offline
+    ? renderOfflineBringUp(plan)
+    : plan.images
     ? `The images are the ${plan.images.version} release from \`${plan.images.registry}\`${plan.images.digests ? ', each pinned to its digest (the tag alone could be pushed again)' : ''}; this
 host needs Docker and nothing else. While the images are private, sign in once
 with a GitHub token that has \`read:packages\`:
@@ -1618,7 +2079,7 @@ Optional per-module settings with working defaults are listed in each module's
 \`.env.example\`; a value absent from this stack's \`.env\` simply keeps its
 default.
 
-## Monitoring
+${renderMail(plan)}${renderEgress(plan)}## Monitoring
 
 \`\`\`sh
 $EDITOR monitoring/alertmanager.yml     # put a real receiver in first
@@ -1745,7 +2206,20 @@ data loss into a startup failure; the backup is what actually saves you.
 ## Upgrades
 
 ${
-  plan.images
+  plan.offline
+    ? `Back up first: migrations apply on boot and only go forward. An update comes
+the way the installation did — a bundle of the new release, made on a machine
+with internet from this stack re-provisioned with the new \`--image-version\`
+(and \`--offline --force --keep-secrets\`):
+
+\`\`\`sh
+./bundle/load.sh .           # the new bundle, checked and loaded
+docker compose up -d
+\`\`\`
+
+Images of the previous release stay loaded until \`docker image prune -a\`:
+keep them until the new one has run for a while.`
+    : plan.images
     ? `Back up first: migrations apply on boot and only go forward, so going back
 to the previous images means restoring the backup taken before the upgrade
 (\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
@@ -1783,6 +2257,68 @@ All of this customer's data is on those volumes, so that is the whole erasure.
 `;
 }
 
+// ── Certificates ─────────────────────────────────────────────────────────────
+
+/** Every name a browser opens in this stack: the platform domain and each module's. */
+export function hostNamesOf(plan) {
+  return [plan.domain, ...plan.modules.map(({ subdomain }) => `${subdomain}.${plan.domain}`)];
+}
+
+/** Below this, a certificate is refused: someone is about to be woken by every browser of the company. */
+export const CERT_MIN_DAYS = 30;
+
+/**
+ * What is wrong with the company's certificate for these names, or [] when
+ * nothing is. Checked when the stack is written and again by the assistant,
+ * because Caddy itself only finds out on start — and a certificate that
+ * misses one module's name lets every other module work, which is exactly
+ * how nobody notices until that module's first user.
+ */
+export function certificateProblems({ certPem, keyPem, names, now = Date.now() }) {
+  let cert;
+  try {
+    cert = new X509Certificate(certPem);
+  } catch {
+    return [`${CERT_FILE} is not a PEM certificate`];
+  }
+  const problems = [];
+  const missing = names.filter((name) => cert.checkHost(name) === undefined);
+  if (missing.length > 0) problems.push(`${CERT_FILE} does not cover ${missing.join(', ')} — a wildcard *.<domain> plus the domain itself covers every module`);
+  const notAfter = Date.parse(cert.validTo);
+  if (Date.parse(cert.validFrom) > now) problems.push(`${CERT_FILE} is not valid before ${cert.validFrom}`);
+  if (notAfter <= now) problems.push(`${CERT_FILE} expired on ${cert.validTo}`);
+  else if (notAfter - now < CERT_MIN_DAYS * 86_400_000) problems.push(`${CERT_FILE} expires on ${cert.validTo}, in less than ${CERT_MIN_DAYS} days`);
+  if (keyPem === undefined) {
+    problems.push(`${KEY_FILE} is missing`);
+  } else {
+    try {
+      if (!cert.checkPrivateKey(createPrivateKey(keyPem))) problems.push(`${KEY_FILE} is not the key of ${CERT_FILE}`);
+    } catch {
+      problems.push(`${KEY_FILE} is not a PEM private key (an encrypted key cannot be used: Caddy starts unattended)`);
+    }
+  }
+  return problems;
+}
+
+/**
+ * The company certificate in a stack folder: absent (to be put there before
+ * the first start), or present and checked. Present and wrong is a failure,
+ * not a warning — fail closed.
+ */
+export function checkStackCertificate(plan, dir, now = Date.now()) {
+  if ((plan.tls ?? 'acme') !== 'files') return { state: 'not-needed', problems: [] };
+  const cert = join(dir, CERT_FILE);
+  if (!existsSync(cert)) return { state: 'missing', problems: [] };
+  const key = join(dir, KEY_FILE);
+  const problems = certificateProblems({
+    certPem: readFileSync(cert, 'utf8'),
+    keyPem: existsSync(key) ? readFileSync(key, 'utf8') : undefined,
+    names: hostNamesOf(plan),
+    now,
+  });
+  return { state: problems.length === 0 ? 'ok' : 'invalid', problems };
+}
+
 // ── Writing ──────────────────────────────────────────────────────────────────
 
 /**
@@ -1797,7 +2333,7 @@ All of this customer's data is on those volumes, so that is the whole erasure.
  * hide an unmounted NAS behind a backup that "worked".
  */
 export function renderBackupScript(plan) {
-  const ref = plan.images.digests?.[SETUP_IMAGE]
+  const ref = plan.images.digests?.[SETUP_IMAGE] && !plan.offline
     ? imageRef(SETUP_IMAGE, plan.images)
     : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
   return `#!/bin/sh
@@ -1837,7 +2373,7 @@ TTY=-i
 [ -t 0 ] && [ -t 1 ] && TTY=-it
 
 # shellcheck disable=SC2086 # MOUNTS is a list of options
-exec docker run --rm $TTY --user root --hostname "$(hostname)" \
+exec docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --hostname "$(hostname)" \
   -v /var/run/docker.sock:/var/run/docker.sock $MOUNTS \
   "$IMAGE" backup "$COMMAND" "$STACK" "$@"
 `;
@@ -1861,12 +2397,18 @@ export function renderAll(plan, buildContext) {
 /** Write a planned stack into `outDir`. Refuses a non-empty directory. */
 export function writeStack(plan, outDir, { force = false } = {}) {
   const abs = isAbsolute(outDir) ? outDir : resolve(process.cwd(), outDir);
-  if (existsSync(abs) && readdirSync(abs).length > 0 && !force) {
+  // A folder holding only certs/ counts as empty: the IT puts the company's
+  // certificate there first, and the stack is written around it.
+  if (existsSync(abs) && readdirSync(abs).some((name) => name !== CERT_DIR) && !force) {
     fail(`${abs} is not empty — pass --force to overwrite it`);
   }
   // The directory holds every secret of the customer: private from the start,
   // so no other account on the host can list or open it, not even in the
   // moment between a file being written and its mode being narrowed.
+  // A certificate already there that cannot serve the stack stops the run
+  // before anything is written, so the folder is left as it was.
+  const cert = checkStackCertificate(plan, abs);
+  if (cert.state === 'invalid') fail(`the certificate in ${join(abs, CERT_DIR)} cannot serve this stack:\n  - ${cert.problems.join('\n  - ')}`);
   mkdirSync(abs, { recursive: true, mode: 0o700 });
   const files = renderAll(plan, buildContextFor(abs));
   for (const [name, contents] of Object.entries(files)) {
@@ -1875,6 +2417,15 @@ export function writeStack(plan, outDir, { force = false } = {}) {
     // .env is created 0600 rather than narrowed after the fact: a umask-022
     // write leaves it world-readable until the chmod below runs.
     writeFileSync(target, contents, name === '.env' ? { mode: 0o600 } : undefined);
+  }
+  // The certificate folder: the company's key goes in here (`files`), or
+  // Caddy's authority with its root key (`internal`). Private like .env, and
+  // never emptied by a re-provision — it is not a generated file.
+  const tls = plan.tls ?? 'acme';
+  // PS-03 mounts certs/ too when it sends through the company's mail server.
+  if (tls !== 'acme' || plan.mail === 'smtp') mkdirSync(join(abs, CERT_DIR), { recursive: true, mode: 0o700 });
+  if (tls !== 'acme') {
+    if (tls === 'internal') mkdirSync(join(abs, CADDY_CA_DIR), { recursive: true, mode: 0o700 });
   }
   // Secrets: readable by the operator only — also when --force rewrote a
   // .env that already existed, whose mode writeFileSync leaves as it was.
@@ -1924,6 +2475,8 @@ function summarize(plan, written) {
   out.push(`    ${plan.services.map(({ service }) => service.n).join(', ')}`);
   if (plan.localModel) out.push(`  Local AI  ${plan.localModel.id} — engine ${plan.localModel.memoryMb} MB, ${plan.localModel.gpu ? 'GPU' : 'CPU'}`);
   out.push(`  Ticker    ${plan.needsTicker ? `yes — ${plan.tickTargets.map((s) => s.n).join(', ')}` : 'not needed'}`);
+  const tlsLabel = { acme: 'Let\u2019s Encrypt', files: `the company\u2019s own (${CERT_DIR}/)`, internal: `Caddy\u2019s own authority (${CADDY_ROOT_FILE})` }[plan.tls ?? 'acme'];
+  out.push(`  Network   ${plan.network ?? 'public'}${plan.bind ? ` on ${plan.bind}` : ''} — certificate from ${tlsLabel}`);
   const wired = plan.modules.flatMap(({ mod, peers }) =>
     peers.map((peer) => `${mod.n} → ${peer.id} (${peer.urlEnv})`),
   );
@@ -1938,8 +2491,14 @@ function summarize(plan, written) {
   const rel = shorterPath(written.dir);
   out.push('  Next:');
   if (plan.placeholders.length > 0) out.push(`    $EDITOR ${join(rel, '.env')}`);
+  if (plan.tls === 'files' && checkStackCertificate(plan, written.dir).state === 'missing') {
+    out.push(`    cp <certificate> ${join(rel, CERT_FILE)} && cp <key> ${join(rel, KEY_FILE)}    # covering ${hostNamesOf(plan).length} names, see README.md`);
+  }
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
-  out.push(
+  if (plan.offline) {
+    out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/bundle.mjs'))} create --stack ${rel} --out ${join(rel, 'bundle')}    # here, with internet`);
+    out.push(`    ${join(rel, 'bundle', 'load.sh')} ${rel} && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # on the offline host`);
+  } else out.push(
     plan.images
       ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
       : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,
@@ -1949,6 +2508,7 @@ function summarize(plan, written) {
       ? `    ${join(rel, 'backup.sh')} setup    # where backups go (NAS, SFTP, S3)`
       : `    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/backup.mjs'))} setup ${rel}    # where backups go (NAS, SFTP, S3)`,
   );
+  if (plan.tls === 'internal') out.push(`    # after the first start: hand ${join(rel, CADDY_ROOT_FILE)} to every device (README.md)`);
   out.push('');
   return out.join('\n');
 }

@@ -14,6 +14,12 @@ export interface SendOutcome {
   ok: boolean;
   providerMessageId?: string;
   error?: string;
+  /**
+   * The provider knows another try gets the same answer (an SMTP 5xx, an
+   * address that is not one): the message is dead now instead of after
+   * every backoff, and the reason is the one the server gave.
+   */
+  permanent?: boolean;
 }
 
 export interface Provider {

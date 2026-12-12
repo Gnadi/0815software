@@ -1,4 +1,5 @@
 import type { FetchLike, OutboundMessage, Provider, SendOutcome } from './index.js';
+import { senderOf } from './sender.js';
 
 /**
  * Real email provider, modelled on the marketing site's contact form:
@@ -6,11 +7,11 @@ import type { FetchLike, OutboundMessage, Provider, SendOutcome } from './index.
  * when RESEND_API_KEY is present — otherwise the resolver hands back the
  * console provider instead.
  */
-export function resendProvider(apiKey: string, fetchImpl: FetchLike): Provider {
+export function resendProvider(apiKey: string, fetchImpl: FetchLike, defaultFrom = 'notifications@example.com'): Provider {
   return {
     name: 'resend-email',
     async send(msg: OutboundMessage): Promise<SendOutcome> {
-      const from = typeof msg.config.from === 'string' ? msg.config.from : 'notifications@example.com';
+      const from = senderOf(msg.config, defaultFrom);
       try {
         const res = await fetchImpl('https://api.resend.com/emails', {
           method: 'POST',

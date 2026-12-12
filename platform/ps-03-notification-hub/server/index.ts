@@ -16,9 +16,9 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-seed(db);
+seed(db, { from: config.mailFrom ?? undefined });
 
-const app = createApp({ db, auth: config.auth, resendApiKey: config.resendApiKey, twilio: config.twilio, retentionDays: config.retentionDays, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true, vapid: config.vapid, pushAllowedHosts: config.pushAllowedHosts });
+const app = createApp({ db, auth: config.auth, resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, retentionDays: config.retentionDays, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true, vapid: config.vapid, pushAllowedHosts: config.pushAllowedHosts });
 
 app.listen(config.port, () => {
   console.log(`[ps-03] notification hub API on http://localhost:${config.port}`);
@@ -28,14 +28,16 @@ app.listen(config.port, () => {
   if (!config.vapid) {
     console.log('[ps-03] note: VAPID_PRIVATE_KEY unset — no push; person notifications go by mail and digest');
   }
-  if (!config.resendApiKey) {
-    console.log('[ps-03] note: RESEND_API_KEY unset — email channels degrade to the console provider');
+  if (config.smtp) {
+    console.log(`[ps-03] email goes through ${config.smtp.host}:${config.smtp.port} (${config.smtp.security}) as ${config.smtp.from}`);
+  } else if (!config.resendApiKey) {
+    console.log('[ps-03] note: neither SMTP_HOST nor RESEND_API_KEY set — email channels degrade to the console provider');
   }
 
   if (config.tickIntervalMs > 0) {
     // Optional internal ticker: drain the delivery queue on a timer so no
     // external cron is needed. POST /api/tick still works either way.
-    const resolve = buildResolver({ resendApiKey: config.resendApiKey, twilio: config.twilio, egress: config.egress });
+    const resolve = buildResolver({ resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, egress: config.egress });
     const timer = setInterval(() => {
       notifyTick(db, { vapid: config.vapid }, Date.now())
         .then(() => tick(db, resolve, Date.now(), config.retentionDays, { egress: config.egress }))
