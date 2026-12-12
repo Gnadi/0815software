@@ -3,6 +3,7 @@ import SubPage from '../../layouts/SubPage.astro';
 import ModuleScreenshot from '../../components/ModuleScreenshot.astro';
 import { modules } from '../../data/modules';
 import { useCases } from '../../data/use-cases';
+import { videoFor } from '../../data/videos';
 import { T } from '../../i18n/translations';
 
 export const prerender = true;
@@ -19,6 +20,9 @@ export function getStaticPaths() {
 }
 
 const { mod, prev, next } = Astro.props;
+
+// The recording of the real module, where there is one; the drawn mock-up otherwise.
+const video = videoFor(mod.slug);
 
 // The example businesses (/use-cases/<id>) that run this module, then those that
 // could add it. The copy is the same sentence the use case's own page shows.
@@ -50,13 +54,26 @@ const inPractice = [
         <div class="section-rail__num">§ P1.01</div>
         <div class="section-rail__name" data-i18n="page.rail.preview">Preview</div>
       </div>
-      <figure class="detail-shot">
-        <ModuleScreenshot module={mod} />
-        <figcaption class="detail-shot__cap">
-          {mod.n} · <span data-i18n={`mod.${mod.slug}.title`}>{mod.title}</span> —
-          <span data-i18n="detail.previewNote">representative interface. Every module ships MIT-licensed with full source.</span>
-        </figcaption>
-      </figure>
+      {video ? (
+        <figure class="detail-shot">
+          <video class="detail-video" controls playsinline preload="none" poster={video.poster} width="1280" height="800">
+            <source src={video.src} type="video/mp4" />
+          </video>
+          <figcaption class="detail-shot__cap">
+            <span class="detail-video__tag" data-i18n="detail.videoTag">VIDEO</span> {video.length} ·
+            <span data-i18n="detail.videoNote">the real module with its demo data, every click a real one. In German.</span>
+            <a href={`/videos#${mod.slug}`} data-i18n="detail.videoAll">All module videos →</a>
+          </figcaption>
+        </figure>
+      ) : (
+        <figure class="detail-shot">
+          <ModuleScreenshot module={mod} />
+          <figcaption class="detail-shot__cap">
+            {mod.n} · <span data-i18n={`mod.${mod.slug}.title`}>{mod.title}</span> —
+            <span data-i18n="detail.previewNote">representative interface. Every module ships MIT-licensed with full source.</span>
+          </figcaption>
+        </figure>
+      )}
     </div>
   </section>
 
@@ -172,6 +189,10 @@ const inPractice = [
   color: var(--fg-mute);
   line-height: 1.6;
 }
+.detail-video { display: block; width: 100%; height: auto; background: #000; }
+.detail-video__tag { color: var(--fg); }
+.detail-shot__cap a { color: var(--fg-dim); margin-left: 6px; }
+.detail-shot__cap a:hover { color: var(--fg); }
 
 /* ─── Overview body ───────────────────────────────────────────────── */
 .detail-body-section {

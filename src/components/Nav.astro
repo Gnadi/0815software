@@ -3,12 +3,15 @@ import Monogram from './Monogram.astro';
 
 // One list for the bar and the phone menu, so the two cannot drift apart.
 // In-page anchors follow the order of the sections on the landing page
-// (§02, §05, §06, §07, §08, §09, §10); the two pages of their own sit with
-// the section they belong to (Modules → §06) or at the end (Demo).
+// (§02, §03, §07, §08, §09, §10, §11, §12); the two pages of their own sit with
+// the section they belong to (Modules → §08, its Videos beside it) or at the end (Demo).
+// AI & MCP points at the short §03, which links on to §05.
 const links = [
   { href: '/#compare',      key: 'nav.compare',  label: 'Your own SaaS' },
+  { href: '/#ai',           key: 'nav.ai',       label: 'AI & MCP' },
   { href: '/#catch',        key: 'nav.catch',    label: 'Questions' },
   { href: '/modules',       key: 'nav.modules',  label: 'Modules' },
+  { href: '/videos',        key: 'nav.videos',   label: 'Videos', wide: true },
   { href: '/#use-cases',    key: 'nav.usecases', label: 'Use cases' },
   { href: '/#how-it-works', key: 'nav.how',      label: 'How it works' },
   { href: '/#glossary',     key: 'nav.glossary', label: 'Glossary' },
@@ -24,7 +27,7 @@ const links = [
   </a>
 
   <div class="nav__links">
-    {links.map((l) => <a href={l.href} data-i18n={l.key}>{l.label}</a>)}
+    {links.map((l) => <a href={l.href} data-i18n={l.key} class:list={{ 'nav__wide': l.wide }}>{l.label}</a>)}
   </div>
 
   <div class="nav__actions">
@@ -172,10 +175,18 @@ const links = [
   .nav__links { gap: 24px; }
 }
 
+@media (max-width: 1535px) {
+  /* Below this the bar was already full before Videos joined it (15px to
+     spare at 1440). Videos stays in the phone menu and the footer and is
+     linked from every module page and from §05, so dropping it here hides
+     nothing. */
+  .nav__wide { display: none; }
+}
+
 @media (max-width: 1279px) {
-  /* Eight links in German no longer fit beside the GitHub link — the CTA and
+  /* Nine links in German no longer fit beside the GitHub link — the CTA and
      the links matter more, and the code is one click away under the
-     promises (§03). */
+     promises (§04). */
   .nav__github { display: none; }
   .nav__links { gap: 18px; }
 }
@@ -243,9 +254,10 @@ const links = [
 .nav__menu-list a:hover { color: var(--fg); }
 .nav__menu-cta { margin-top: 20px; width: 100%; justify-content: center; }
 
-@media (max-width: 999px) {
-  /* Eight links + actions crowd the bar below this width — the links move
-     into the menu behind the toggle. */
+@media (max-width: 1099px) {
+  /* Nine links + actions crowd the bar below this width (German overflowed
+     at 1000px once "AI & MCP" joined) — the links move into the menu
+     behind the toggle. */
   .nav__links { display: none; }
   .nav__toggle { display: inline-flex; }
 }

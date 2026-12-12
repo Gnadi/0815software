@@ -412,7 +412,11 @@ export function createRunner(opts: RunnerOptions): Runner {
       let answer;
       try {
         answer = await gateway.chat({
-          model_id: def.model_id,
+          ...(def.tier ? { tier: def.tier } : { model_id: def.model_id ?? -1 }),
+          // A run on a schedule or an event has no one watching it: on a
+          // local model it waits behind the people asking in the meantime.
+          // A run someone started now goes as interactive.
+          priority: run.trigger === 'schedule' || run.trigger === 'event' ? 'background' : 'interactive',
           messages,
           tools: toolSpecs.length ? toolSpecs : undefined,
           actor: run.person,

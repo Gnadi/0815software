@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import type Database from 'better-sqlite3';
-import { isProvider, type ChatMessage, type ProviderName } from '../shared/types.js';
+import { isProvider, type ChatMessage, type ProviderName, type Tier, type WireMessage } from '../shared/types.js';
 import {
   admitService,
   checkCredentials,
@@ -35,11 +35,11 @@ import {
 import { runChat, type ChatConfig } from './chat.js';
 import { EMBED_DIMS, EMBED_MODEL, embed, embedVendor, openaiEmbedProvider } from './embeddings.js';
 import { ingestDocument, search } from './rag.js';
-import { runAgent } from './agents.js';
+import { MAX_STEPS_CAP, runAgent } from './agents.js';
 import { generateImage, transcribe } from './media.js';
-import { extractInvoice } from './extraction.js';
-import type { ExtractInvoiceRequest } from '../shared/types.js';
-import { approxTokens, defaultFetch, type FetchLike } from './providers/index.js';
+import { extract, readExtractRequest } from './extract.js';
+import type { Schema } from './schema.js';
+import { approxTokens, DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
 import {
   approveModel,
@@ -47,8 +47,11 @@ import {
   listChanges,
   listConnections,
   listModels,
+  listTiers,
   runModelChat,
   syncEnvConnections,
+  syncLocalModels,
+  usage,
   updateConnection,
   updateModel,
   vendorModels,
@@ -71,6 +74,11 @@ export interface AppOptions {
   kimiApiKey?: string | null;
   kimiModel?: string;
   kimiBaseUrl?: string;
+  /** PS-14 (LOCAL_MODELS_URL) and PS-04's token for it (PLATFORM_SERVICE_TOKEN). */
+  localModelsUrl?: string | null;
+  localModelsToken?: string | null;
+  /** Handed back so index.ts can approve PS-14's installed models as they appear. */
+  onModels?: (models: ModelsContext) => void;
   imageModel?: string;
   speechModel?: string;
   embedModel?: string;
@@ -87,7 +95,14 @@ export interface AppOptions {
   egress?: EgressPolicy;
   /** Injectable DNS for the egress check (tests). */
   resolveHost?: ResolveHost;
+  /** One vendor call's limit (PROVIDER_TIMEOUT_SECONDS). Default DEFAULT_PROVIDER_TIMEOUT_MS. */
+  providerTimeoutMs?: number;
 }
+
+/** Up to three calls per vendor request: withRetry repeats a 429 or 5xx twice (retry-fetch.ts). */
+const ATTEMPTS_PER_CALL = 3;
+/** Backoff between those attempts, and the time to answer once the vendor has. */
+const CALL_SLACK_MS = 15_000;
 
 function idParam(req: Request): number | null {
   const raw = req.params.id as string;
@@ -111,7 +126,30 @@ export function createApp(opts: AppOptions): express.Express {
     kimiApiKey: opts.kimiApiKey ?? null,
     kimiModel: opts.kimiModel ?? 'moonshot-v1-8k',
     kimiBaseUrl: opts.kimiBaseUrl ?? 'https://api.moonshot.ai/v1',
+    localModelsUrl: opts.localModelsUrl ?? null,
+    localModelsToken: opts.localModelsToken ?? null,
     fetchImpl: opts.fetchImpl,
+    providerTimeoutMs: opts.providerTimeoutMs,
+  };
+  const providerTimeoutMs = opts.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  const providerFetch = opts.fetchImpl ?? timedFetch(providerTimeoutMs);
+  /** Embeddings call the vendor once per text. */
+  const textsIn = (req: Request) => (Array.isArray(req.body?.input) ? Math.max(1, req.body.input.length) : 1);
+
+  /**
+   * A route that waits on a model. REQUEST_TIMEOUT_MS (hardening.ts, 30 s by
+   * default) closes an idle socket — and while a model thinks, the socket IS
+   * idle. Without this, any completion longer than 30 s died as "fetch
+   * failed" at the caller while the model was still writing, however high
+   * PROVIDER_TIMEOUT_SECONDS was set. So these routes, and only these, wait
+   * as long as their vendor calls may take; every other route keeps the
+   * short limit that protects against slow clients.
+   */
+  const waitsOnModel = (calls: number | ((req: Request) => number)) => (req: Request, _res: Response, next: NextFunction) => {
+    const limit = opts.hardening?.requestTimeoutMs ?? 0;
+    const n = typeof calls === 'number' ? calls : calls(req);
+    if (limit > 0) req.socket.setTimeout?.(Math.max(limit, n * (ATTEMPTS_PER_CALL * providerTimeoutMs + CALL_SLACK_MS)));
+    next();
   };
 
   const models: ModelsContext = {
@@ -124,6 +162,7 @@ export function createApp(opts: AppOptions): express.Express {
     now,
   };
   syncEnvConnections(models);
+  opts.onModels?.(models);
 
   const app = express();
   if (opts.hardening) {
@@ -133,7 +172,7 @@ export function createApp(opts: AppOptions): express.Express {
     app.use(hardeningMiddleware(opts.hardening));
   }
   app.use(requestTelemetry({ service: 'ps-04', log: opts.logRequests === true }));
-  // A scanned invoice is megabytes, base64 a third more; only this route
+  // A scanned document is megabytes, base64 a third more; only this route
   // takes that much, so the parser for it runs before the general one.
   app.use('/api/extract', express.json({ limit: '14mb' }));
   app.use(express.json({ limit: '512kb' }));
@@ -248,12 +287,12 @@ export function createApp(opts: AppOptions): express.Express {
     return (res.locals.actor as string | undefined) ?? 'ps-01';
   };
 
-  app.post('/api/chat/completions', requireCaller('chat'), async (req, res) => {
+  app.post('/api/chat/completions', waitsOnModel(1), requireCaller('chat'), async (req, res) => {
     const b = body(req);
     // Naming an approved model is the new way, and it never falls back. The
     // `provider` field keeps its old meaning for callers that predate it.
-    if (b.model_id !== undefined) {
-      res.json(await runModelChat(models, callerOf(res, b), b));
+    if (b.model_id !== undefined || b.tier !== undefined) {
+      res.json(await runModelChat(models, callerOf(res, b), b, { module: (res.locals.caller as ServiceCaller | undefined)?.id }));
       return;
     }
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
@@ -270,7 +309,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(response);
   });
 
-  app.post('/api/embeddings', requireCaller('embeddings'), async (req, res) => {
+  app.post('/api/embeddings', waitsOnModel(textsIn), requireCaller('embeddings'), async (req, res) => {
     const b = body(req);
     const input = Array.isArray(b.input) ? b.input : typeof b.input === 'string' ? [b.input] : null;
     if (!input || input.length === 0 || !input.every((s) => typeof s === 'string')) {
@@ -283,7 +322,7 @@ export function createApp(opts: AppOptions): express.Express {
     // otherwise the deterministic local mock model produces the vectors.
     const wantsVendor = b.provider === 'openai' && opts.openaiApiKey;
     if (wantsVendor) {
-      const provider = openaiEmbedProvider(opts.openaiApiKey!, opts.embedModel ?? 'text-embedding-3-small', opts.fetchImpl ?? defaultFetch);
+      const provider = openaiEmbedProvider(opts.openaiApiKey!, opts.embedModel ?? 'text-embedding-3-small', providerFetch);
       const vectors: number[][] = [];
       for (const t of texts) vectors.push(await embedVendor(db, provider, t, now()));
       res.json({ model: provider.model, dims: vectors[0]?.length ?? 0, vectors, usage: { prompt_tokens: promptTokens, completion_tokens: 0 } });
@@ -299,6 +338,21 @@ export function createApp(opts: AppOptions): express.Express {
   // approved, usable ones and nothing about keys.
   app.get('/api/models', requireCaller('chat'), (_req, res) => {
     res.json({ models: listModels(models, true) });
+  });
+
+  // The models of each class in the order a call by class tries them: a
+  // module can say "this needs a large model, and none is set up" before it asks.
+  app.get('/api/tiers', requireCaller('chat'), (_req, res) => {
+    res.json({ tiers: listTiers(models) });
+  });
+
+  app.get('/api/usage', requireAdmin, (req, res) => {
+    const raw = (req.query as Record<string, unknown>).month;
+    if (raw !== undefined && !(typeof raw === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(raw))) {
+      fail(422, 'Validation failed', [{ field: 'month', message: 'is a month like 2026-12' }]);
+    }
+    const month = (raw as string | undefined) ?? nowIso(now()).slice(0, 7);
+    res.json({ month, usage: usage(db, month) });
   });
 
   app.get('/api/models/all', requireAdmin, (_req, res) => {
@@ -327,6 +381,17 @@ export function createApp(opts: AppOptions): express.Express {
     const id = idParam(req);
     if (id === null) fail(404, 'Connection not found');
     res.json({ connection: await updateConnection(models, res.locals.actor as string, id, body(req)) });
+  });
+
+  // Approve what PS-14 installed since the last look, now rather than at the next round.
+  app.post('/api/connections/local/sync', requireAdmin, async (_req, res) => {
+    let added: number;
+    try {
+      added = await syncLocalModels(models);
+    } catch (err) {
+      fail(502, `The local models (PS-14) cannot be asked: ${(err as Error).message}`);
+    }
+    res.json({ added, models: listModels(models, false).filter((m) => m.kind === 'local') });
   });
 
   app.get('/api/connections/:id/models', requireAdmin, async (req, res) => {
@@ -457,9 +522,9 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Agents · images · speech ───────────────────────────────────────
-  const mediaFetch = opts.fetchImpl ?? defaultFetch;
+  const mediaFetch = providerFetch;
 
-  app.post('/api/agents/run', requireCaller('agents'), async (req, res) => {
+  app.post('/api/agents/run', waitsOnModel(MAX_STEPS_CAP), requireCaller('agents'), async (req, res) => {
     const b = body(req);
     const provider = typeof b.provider === 'string' && isProvider(b.provider) ? (b.provider as ProviderName) : undefined;
     const run = await runAgent(db, chatConfig, {
@@ -473,7 +538,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ id: run.id, output: run.output, steps: run.steps });
   });
 
-  app.post('/api/images/generate', requireCaller('images'), async (req, res) => {
+  app.post('/api/images/generate', waitsOnModel(1), requireCaller('images'), async (req, res) => {
     const prompt = reqText(body(req), 'prompt', 2000);
     const result = await generateImage(prompt, {
       openaiApiKey: opts.openaiApiKey ?? null,
@@ -483,7 +548,7 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(result);
   });
 
-  app.post('/api/speech/transcribe', requireCaller('speech'), async (req, res) => {
+  app.post('/api/speech/transcribe', waitsOnModel(1), requireCaller('speech'), async (req, res) => {
     const b = body(req);
     // Accept a reference/URL or inline text stand-in for the audio.
     const ref = typeof b.audio_ref === 'string' ? b.audio_ref : typeof b.input === 'string' ? b.input : '';
@@ -496,22 +561,15 @@ export function createApp(opts: AppOptions): express.Express {
     res.json(result);
   });
 
-  // ── Document extraction ────────────────────────────────────────────
-  app.post('/api/extract/invoice', requireCaller('extract'), async (req, res) => {
-    const b = body(req);
-    const provider = typeof b.provider === 'string' && b.provider !== '' ? b.provider : undefined;
-    if (provider !== undefined && !isProvider(provider)) fail(422, 'Validation failed', [{ field: 'provider', message: 'is not a known provider' }]);
-    const own = (b.own ?? {}) as Record<string, unknown>;
-    const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 10) : undefined);
-    const input: ExtractInvoiceRequest = {
-      content_base64: typeof b.content_base64 === 'string' ? b.content_base64 : undefined,
-      content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
-      filename: typeof b.filename === 'string' ? b.filename : undefined,
-      text: typeof b.text === 'string' ? b.text : undefined,
-      own: { names: strings(own.names), vat_ids: strings(own.vat_ids), ibans: strings(own.ibans) },
-      provider: provider as ProviderName | undefined,
-    };
-    res.json(await extractInvoice(db, { chat: chatConfig, fetchImpl: opts.fetchImpl }, input, now()));
+  // ── Reading a document into fields ─────────────────────────────────
+  app.post('/api/extract', waitsOnModel(1), requireCaller('extract'), async (req, res) => {
+    const input = readExtractRequest(body(req));
+    const caller = res.locals.caller as ServiceCaller | undefined;
+    // A document's text stays out of the log, whoever asks: tokens, cost and
+    // routing are kept for the budget and the admin, never what it said.
+    const byClass = (tier: Tier, messages: WireMessage[], schema: Schema, personalData: boolean) =>
+      runModelChat(models, callerOf(res, body(req)), { tier, messages, response_schema: schema, personal_data: personalData, temperature: 0, max_tokens: 4000 }, { module: caller?.id, keepContent: false });
+    res.json(await extract({ chat: chatConfig, fetchImpl: opts.fetchImpl, byClass }, input));
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

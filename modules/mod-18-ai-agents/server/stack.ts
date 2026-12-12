@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { accessLevelFor, isAccessLevel, type AccessLevel, type AccessRule, type AccessTokenVerdict, type OAuthGrant } from '@0815software/platform-clients';
 import { MCP_PROTOCOL_VERSIONS, ROLES_META, validate, type JsonSchema } from './mcp.js';
-import { ModuleError, rpc, seal, unseal, type Delegator, type FetchLike, type McpTool, type ModuleLink } from './connectors.js';
+import { ModuleError, rpc, seal, stackClient, unseal, type Delegator, type FetchLike, type McpTool, type ModuleLink } from './connectors.js';
 
 /**
  * The stack's ONE MCP address (docs/MCP-SERVER-PLAN.md § 4, phase M2):
@@ -299,9 +299,9 @@ export function mountStack(app: Express, options: StackOptions): void {
     return value;
   };
 
-  const callModule = async (person: string, listed: Listed, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
-    const token = await delegationFor(person, offered().map((m) => m.slug));
-    return rpc(fetchImpl, listed.module, token, 'tools/call', { name: listed.tool.name, arguments: args });
+  const callModule = async (who: Person, listed: Listed, args: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const token = await delegationFor(who.email, offered().map((m) => m.slug));
+    return rpc(fetchImpl, listed.module, token, 'tools/call', { name: listed.tool.name, arguments: args }, stackClient(who.client));
   };
 
   const structured = (result: Record<string, unknown>): unknown =>
@@ -357,7 +357,7 @@ export function mountStack(app: Express, options: StackOptions): void {
       asked.map(async (t) => {
         const takesLimit = typeof (t.tool.inputSchema as { properties?: Record<string, unknown> } | undefined)?.properties?.limit === 'object';
         try {
-          const result = await callModule(who.email, t, takesLimit ? { query, limit } : { query });
+          const result = await callModule(who, t, takesLimit ? { query, limit } : { query });
           if (result.isError === true) return { module: t.module.label, tool: t.name, error: structured(result) };
           return { module: t.module.label, tool: t.name, result: structured(result) };
         } catch (err) {
@@ -492,7 +492,7 @@ export function mountStack(app: Express, options: StackOptions): void {
             const listed = (await listFor(who.email)).tools.find((t) => t.name === name);
             if (!listed) throw new RpcError(-32602, `Unknown tool: ${name}`);
             try {
-              result = await callModule(who.email, listed, args);
+              result = await callModule(who, listed, args);
             } catch (err) {
               result = toolError((err as Error).message);
             }

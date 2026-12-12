@@ -82,7 +82,9 @@ export const MIGRATIONS: Migration[] = [
     id: 2,
     name: 'extractions',
     up(db) {
-      // That a document was read and how — never what it said (extraction.ts).
+      // That a document was read and how — never what it said. Written until
+      // invoice reading moved to PS-15 Document Reading; kept, not dropped,
+      // so an upgrade loses no customer's record of what was read when.
       db.exec(`
       CREATE TABLE IF NOT EXISTS extractions (
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -162,6 +164,22 @@ export const MIGRATIONS: Migration[] = [
       if (!cols.has('tool_calls')) db.exec('ALTER TABLE completions ADD COLUMN tool_calls TEXT');
       if (!cols.has('stop_reason')) db.exec('ALTER TABLE completions ADD COLUMN stop_reason TEXT');
       db.exec('CREATE INDEX IF NOT EXISTS idx_completions_model_at ON completions(approved_model_id, created_at)');
+    },
+  },
+  {
+    id: 4,
+    name: 'model-tiers',
+    up(db) {
+      // A call may ask for a class instead of a model (server/models.ts);
+      // `think` is the switch an Ollama model like Qwen 3.5 needs, which
+      // thinks by default and then answers nothing. `routing` records which
+      // models a call by class passed over and why.
+      const cols = new Set((db.prepare('PRAGMA table_info(approved_models)').all() as { name: string }[]).map((c) => c.name));
+      if (!cols.has('tier')) db.exec('ALTER TABLE approved_models ADD COLUMN tier TEXT');
+      if (!cols.has('tier_rank')) db.exec('ALTER TABLE approved_models ADD COLUMN tier_rank INTEGER NOT NULL DEFAULT 100');
+      if (!cols.has('think')) db.exec('ALTER TABLE approved_models ADD COLUMN think INTEGER');
+      const calls = new Set((db.prepare('PRAGMA table_info(completions)').all() as { name: string }[]).map((c) => c.name));
+      if (!calls.has('routing')) db.exec('ALTER TABLE completions ADD COLUMN routing TEXT');
     },
   },
 ];

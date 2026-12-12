@@ -18,6 +18,10 @@ export interface ServerConfig {
   kimiApiKey: string | null;
   kimiModel: string;
   kimiBaseUrl: string;
+  /** LOCAL_MODELS_URL: PS-14, the open-weight models on this server; unset, none. */
+  localModelsUrl: string | null;
+  /** PLATFORM_SERVICE_TOKEN: PS-04's own token when it calls PS-14. */
+  platformServiceToken: string;
   /** Optional real vendor for images / speech / embeddings (OpenAI). */
   imageModel: string;
   speechModel: string;
@@ -26,6 +30,8 @@ export interface ServerConfig {
   encryptionKey: Buffer;
   /** Where an admin-made connection may point (server/egress.ts). */
   egress: EgressPolicy;
+  /** One vendor call's limit in ms (PROVIDER_TIMEOUT_SECONDS, 5–3600 s, default 120). */
+  providerTimeoutMs: number;
 }
 
 /**
@@ -88,11 +94,16 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     kimiApiKey: env.KIMI_API_KEY ?? null,
     kimiModel: env.KIMI_MODEL ?? 'moonshot-v1-8k',
     kimiBaseUrl: env.KIMI_BASE_URL ?? 'https://api.moonshot.ai/v1',
+    localModelsUrl: env.LOCAL_MODELS_URL || null,
+    platformServiceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token',
     imageModel: env.OPENAI_IMAGE_MODEL ?? 'gpt-image-1',
     speechModel: env.OPENAI_SPEECH_MODEL ?? 'whisper-1',
     embedModel: env.OPENAI_EMBED_MODEL ?? 'text-embedding-3-small',
     // All zeros in development, like PS-05; the production guard refuses it.
     encryptionKey: loadKey(env.AI_ENCRYPTION_KEY ?? '0'.repeat(64)),
     egress: egressPolicyFromEnv(env),
+    // One vendor call's limit. A cloud model answers in seconds; a local one on
+    // CPU cores can need minutes for one report, and was cut off at 120 s.
+    providerTimeoutMs: numberFromEnv('PROVIDER_TIMEOUT_SECONDS', env.PROVIDER_TIMEOUT_SECONDS, 120, 5, 3600) * 1000,
   };
 }

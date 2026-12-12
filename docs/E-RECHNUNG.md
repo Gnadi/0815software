@@ -412,7 +412,7 @@ if a customer needs it.
   wired, the archive gets what the customer receives: the e-invoice in the
   format set on the customer, the bytes every download serves, else the PDF.
   Delivering the file itself over a channel is a separate integration.
-- **Receiving.** With PS-04 wired (`AI_URL`), the Bills screen reads an
+- **Receiving.** With PS-15 wired (`READING_URL`), the Bills screen reads an
   incoming XRechnung, ZUGFeRD or ebInterface file into the bill form, lines
   included (MOD-04 README, *Read from the document*). The bill keeps the
   file's SHA-256, not the file: keeping the received XML as it came, as

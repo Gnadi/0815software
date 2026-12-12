@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Agent, AgentDefinition, ModelChoice, Schedule } from '../../shared/types';
+import type { Agent, AgentDefinition, ModelChoice, Schedule, Tier, TierChoice } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Head } from './common';
 
@@ -11,6 +11,15 @@ import { Head } from './common';
  */
 /** What the interview proposed: it only fills the form, the person saves it. */
 export type Draft = Pick<AgentDefinition, 'title' | 'goal' | 'instructions' | 'tools' | 'run_budget_cents' | 'default_schedule'>;
+
+/**
+ * More actions than this and a model on the company's own server picks the
+ * wrong one or none (docs/LOCAL-AI.md): every action's description is part of
+ * each question, and a small model loses track of a long list.
+ */
+const LOCAL_TOOLS_HINT = 8;
+
+const TIER_LABEL: Record<Tier, string> = { small: 'Klasse klein', medium: 'Klasse mittel', large: 'Klasse groß' };
 
 export function AgentForm({
   agent,
@@ -26,11 +35,13 @@ export function AgentForm({
 }) {
   const start = agent ?? draft ?? null;
   const [models, setModels] = useState<ModelChoice[]>([]);
+  const [tiers, setTiers] = useState<TierChoice[]>([]);
   const [demo, setDemo] = useState(false);
   const [title, setTitle] = useState(start?.title ?? '');
   const [goal, setGoal] = useState(start?.goal ?? '');
   const [instructions, setInstructions] = useState(start?.instructions ?? '');
-  const [modelId, setModelId] = useState<number | null>(agent?.model_id ?? null);
+  // "tier:small" or "model:3" — one select for both, a class first.
+  const [choice, setChoice] = useState<string | null>(agent ? (agent.tier ? `tier:${agent.tier}` : `model:${agent.model_id}`) : null);
   const [budget, setBudget] = useState(start?.run_budget_cents == null ? '' : String(start.run_budget_cents / 100));
   const initial = start?.default_schedule ?? { kind: 'manual' };
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
@@ -53,8 +64,12 @@ export function AgentForm({
       .models()
       .then((r) => {
         setModels(r.models);
+        setTiers(r.tiers);
         setDemo(r.demo);
-        setModelId((m) => m ?? r.models[0]?.id ?? null);
+        // A new agent gets the small class: the admin's own order, local
+        // models first, and it survives the model behind it being swapped.
+        const preset = r.tiers.find((t) => t.tier === 'small') ?? r.tiers[0];
+        setChoice((c) => c ?? (preset ? `tier:${preset.tier}` : r.models[0] ? `model:${r.models[0].id}` : null));
       })
       .catch((err) => (err instanceof ApiError && err.status === 401 ? onAuthLost() : setError(err instanceof ApiError ? err.message : 'Modelle nicht abrufbar')));
     api
@@ -88,7 +103,7 @@ export function AgentForm({
       title,
       goal,
       instructions,
-      model_id: modelId ?? -1,
+      ...(choice?.startsWith('tier:') ? { model_id: null, tier: choice.slice(5) as Tier } : { model_id: choice ? Number(choice.slice(6)) : -1 }),
       tools,
       run_budget_cents: budget.trim() === '' ? null : Math.round(Number(budget.replace(',', '.')) * 100),
       default_schedule: schedule,
@@ -109,6 +124,9 @@ export function AgentForm({
       setError(err instanceof ApiError ? err.message : 'Speichern fehlgeschlagen');
     }
   }
+
+  const local =
+    (choice?.startsWith('tier:') ? tiers.find((t) => `tier:${t.tier}` === choice)?.local : models.find((m) => `model:${m.id}` === choice)?.local) === true;
 
   const field = (name: string, label: string, input: React.ReactNode, hint?: string) => (
     <label className="field">
@@ -156,15 +174,33 @@ export function AgentForm({
         {field(
           'model_id',
           'Modell',
-          <select className="field__input" value={modelId ?? ''} onChange={(e) => setModelId(Number(e.target.value))}>
-            {models.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.label}
-                {m.personal_data ? '' : ' — keine personenbezogenen Daten'}
-              </option>
-            ))}
+          <select className="field__input" value={choice ?? ''} onChange={(e) => setChoice(e.target.value)}>
+            {tiers.length > 0 && (
+              <optgroup label="Klasse — die Administration legt die Modelle fest">
+                {tiers.map((t) => (
+                  <option key={t.tier} value={`tier:${t.tier}`}>
+                    {TIER_LABEL[t.tier]} ({t.models.join(', ')}){t.local ? ' — auf eigenem Server' : ''}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="Ein bestimmtes Modell">
+              {models.map((m) => (
+                <option key={m.id} value={`model:${m.id}`}>
+                  {m.label}
+                  {m.personal_data ? '' : ' — keine personenbezogenen Daten'}
+                </option>
+              ))}
+            </optgroup>
           </select>,
-          'Nur Modelle, die die Administration freigegeben hat.',
+          local
+            ? 'Läuft auf dem eigenen Server: kostet nichts pro Lauf, braucht aber Sekunden bis Minuten je Schritt. Am besten mit wenigen Aktionen und nachts geplant.'
+            : 'Nur Modelle, die die Administration freigegeben hat. Eine Klasse bleibt gültig, wenn die Administration das Modell dahinter tauscht.',
+        )}
+        {local && tools.length > LOCAL_TOOLS_HINT && (
+          <div className="notice">
+            {tools.length} Aktionen für ein Modell auf dem eigenen Server: ab etwa {LOCAL_TOOLS_HINT} wählt es öfter die falsche. Lass nur die Aktionen an, die dieser Agent wirklich braucht.
+          </div>
         )}
         {field(
           'tools',
@@ -237,17 +273,19 @@ export function AgentForm({
             )}
           </div>,
           kind === 'cron'
-            ? 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Höchstens alle 15 Minuten.'
+            ? local
+              ? 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Auf dem eigenen Server am besten nachts (etwa CRON_TZ=Europe/Vienna 0 2 * * 1-5): dann wartet niemand hinter dem Agenten.'
+              : 'Minute Stunde Tag Monat Wochentag, mit Zeitzone davor. Höchstens alle 15 Minuten.'
             : kind === 'event'
               ? 'Der Agent startet, wenn das im Modul passiert, und liest den Datensatz mit seinen Aktionen — wählen Sie dafür eine Aktion dieses Moduls. Höchstens 20 Läufe am Tag.'
               : undefined,
         )}
         <div className="form__actions">
-          <button className="btn btn--primary" type="submit" disabled={title.trim() === '' || goal.trim() === '' || modelId === null}>
+          <button className="btn btn--primary" type="submit" disabled={title.trim() === '' || goal.trim() === '' || choice === null}>
             {agent ? 'NEUE VERSION SPEICHERN' : 'AGENT ANLEGEN'}
           </button>
           {!agent && (
-            <button className="btn" type="submit" data-trial="yes" disabled={title.trim() === '' || goal.trim() === '' || modelId === null}>
+            <button className="btn" type="submit" data-trial="yes" disabled={title.trim() === '' || goal.trim() === '' || choice === null}>
               ANLEGEN &amp; PROBELAUF
             </button>
           )}

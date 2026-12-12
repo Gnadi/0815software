@@ -1,0 +1,163 @@
+---
+// §03 — AI & MCP, the short version
+// Right after "SaaS, but yours", because for many buyers it decides the
+// question "can our AI assistant work with this?" — but only the answer, in
+// three facts.
+// The cards, the video and the safeguards are §05 (AiMcp.astro), after the
+// reader has seen what 0815 is; this section points there.
+// Counts come from the modules' own server/mcp-tools.ts (src/data/mcp.ts).
+import { mcpModules, mcpToolCount } from '../data/mcp';
+
+const facts = [
+  { title: 'MCP server built in', body: 'Claude, ChatGPT or Copilot look up invoices, stock, customers and tickets for you.' },
+  { title: 'AI agents',           body: 'Recurring work on a schedule, with a report, and changes only as proposals you approve.' },
+  { title: 'Yours, not theirs',   body: 'On your server, with your rights, with the model your company approves.' },
+];
+---
+
+<section id="ai" class="ai-intro">
+  <div class="ai-intro__grid">
+    <div class="section-rail" aria-hidden="true">
+      <div class="section-rail__num">§ 03</div>
+      <div class="section-rail__name" data-i18n="rail.ai">AI &amp; MCP</div>
+    </div>
+
+    <div>
+      <div class="section-label-inline" aria-hidden="true">
+        <span class="section-label-inline__num">§ 03</span> · <span data-i18n="rail.ai">AI &amp; MCP</span>
+      </div>
+
+      <p class="ai-intro__eyebrow">
+        <span class="ai-intro__dot" aria-hidden="true">●</span>
+        <span data-i18n="ai.eyebrow">New: MCP server and AI agents</span>
+      </p>
+
+      <h2 class="ai-intro__h2" data-i18n-html="ai.h2">
+        Your AI assistant,<br />working in <em class="ai__serif">your</em> software.
+      </h2>
+
+      <p class="ai-intro__lead" data-i18n-html="ai.intro.lead">
+        Your modules bring their own <a class="term" href="#g-mcp">MCP server</a>,
+        the open standard AI assistants use to reach business software. Ask in
+        your own words; the modules answer with your figures.
+      </p>
+
+      <ul class="ai-intro__facts">
+        {facts.map((f, i) => (
+          <li class="ai-intro__fact">
+            <h3 class="ai-intro__fact-title" data-i18n={`ai.intro.f.${i}.title`}>{f.title}</h3>
+            <p class="ai-intro__fact-body" data-i18n={`ai.intro.f.${i}.body`}>{f.body}</p>
+          </li>
+        ))}
+      </ul>
+
+      <p class="ai-intro__foot">
+        <span class="ai-intro__count">
+          {mcpModules.length} <span data-i18n="ai.mcp.modules">modules</span>{' · '}
+          {mcpToolCount} <span data-i18n="ai.mcp.tools">tools</span>
+        </span>
+        <a class="ai-intro__more" href="#ai-detail" data-i18n="ai.intro.more">How it works, with a real agent run on video ↓</a>
+      </p>
+    </div>
+  </div>
+</section>
+
+<style>
+.ai-intro {
+  padding: var(--sec-y-sm) var(--pad-x);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-3);
+}
+.ai-intro__grid {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 48px;
+  align-items: start;
+}
+
+.ai-intro__eyebrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--fg-dim);
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ai-intro__dot { color: var(--accent); }
+
+.ai-intro__h2 {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 64px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -2px;
+  max-width: 900px;
+}
+/* The German text replaces the heading's HTML, and the new <em> carries no
+   scoping attribute — so the serif is styled from the heading down. */
+.ai-intro__h2 :global(em) {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+}
+
+.ai-intro__lead {
+  margin-top: 28px;
+  font-size: 19px;
+  line-height: 1.55;
+  color: var(--fg-dim);
+  max-width: 720px;
+}
+
+.ai-intro__facts {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 32px;
+  margin-top: 48px;
+  padding-top: 28px;
+  border-top: 1px solid var(--line);
+}
+.ai-intro__fact-title {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.3px;
+  margin-bottom: 8px;
+}
+.ai-intro__fact-body {
+  font-size: 15px;
+  line-height: 1.6;
+  color: var(--fg-dim);
+}
+
+.ai-intro__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px 32px;
+  margin-top: 36px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+.ai-intro__count { color: var(--fg-dim); }
+.ai-intro__more { color: var(--accent); }
+.ai-intro__more:hover { text-decoration: underline; }
+
+@media (max-width: 1199px) {
+  .ai-intro__h2 { font-size: 52px; letter-spacing: -1.6px; }
+}
+@media (max-width: 999px) {
+  .ai-intro__grid { grid-template-columns: 1fr; }
+  .ai-intro__facts { grid-template-columns: 1fr; gap: 20px; }
+}
+@media (max-width: 767px) {
+  .ai-intro__h2 { font-size: 34px; letter-spacing: -0.8px; }
+  .ai-intro__lead { font-size: 17px; }
+}
+</style>

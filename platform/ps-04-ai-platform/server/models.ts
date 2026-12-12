@@ -1,7 +1,10 @@
 import type Database from 'better-sqlite3';
 import {
   isConnectionKind,
+  isTier,
   type ApprovedModel,
+  type Routing,
+  type Tier,
   type FieldError,
   type ConnectionKind,
   type ModelChatResponse,
@@ -17,8 +20,8 @@ import type { ChatConfig } from './chat.js';
 import { decrypt, encrypt } from './crypto.js';
 import { checkEgressTarget, egressFetch, type EgressPolicy, type ResolveHost } from './egress.js';
 import { DomainError, fail, failValidation } from './errors.js';
-import { defaultFetch, type FetchLike } from './providers/index.js';
-import { complete, listVendorModels, ProviderError, type Endpoint, type VendorModel } from './providers/wire.js';
+import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type FetchLike } from './providers/index.js';
+import { complete, listVendorModels, localCatalogue, ProviderError, type Endpoint, type VendorModel } from './providers/wire.js';
 import { withRetry } from './retry-fetch.js';
 import { schemaProblem, validate, type Schema } from './schema.js';
 
@@ -79,6 +82,9 @@ interface ModelRow {
   monthly_budget_cents: number | null;
   personal_data: number;
   withdrawn_at: string | null;
+  tier: string | null;
+  tier_rank: number;
+  think: number | null;
   created_at: string;
   created_by: string;
 }
@@ -87,7 +93,6 @@ interface ModelRow {
 const NEEDS_KEY: ReadonlySet<ConnectionKind> = new Set(['anthropic', 'openai', 'gemini']);
 /** Kinds with no fixed address: the admin names one. */
 const NEEDS_URL: ReadonlySet<ConnectionKind> = new Set(['openai-compatible', 'ollama']);
-const PROVIDER_TIMEOUT_MS = 120_000;
 const MAX_PRICE = 10_000_000; // cents per million tokens — €100,000; anything above is a typo
 
 // ── Change log ──────────────────────────────────────────────────────────────
@@ -130,6 +135,7 @@ function envEntries(chat: ChatConfig): EnvEntry[] {
   if (chat.geminiApiKey) out.push({ envKey: 'gemini', kind: 'gemini', name: 'Gemini (GEMINI_API_KEY)', baseUrl: null, apiKey: chat.geminiApiKey, model: chat.geminiModel });
   if (chat.ollamaBaseUrl) out.push({ envKey: 'ollama', kind: 'ollama', name: 'Ollama (OLLAMA_BASE_URL)', baseUrl: chat.ollamaBaseUrl, apiKey: null, model: chat.ollamaModel });
   if (chat.kimiApiKey) out.push({ envKey: 'kimi', kind: 'openai-compatible', name: 'Kimi (KIMI_API_KEY)', baseUrl: chat.kimiBaseUrl, apiKey: chat.kimiApiKey, model: chat.kimiModel });
+  if (chat.localModelsUrl) out.push({ envKey: 'local', kind: 'local', name: 'Local models (PS-14)', baseUrl: chat.localModelsUrl, apiKey: chat.localModelsToken ?? null, model: '' });
   return out;
 }
 
@@ -215,10 +221,11 @@ function endpointOf(ctx: ModelsContext, row: ConnectionRow): Endpoint {
  */
 function fetchFor(ctx: ModelsContext, row: ConnectionRow): FetchLike {
   if (ctx.fetchImpl) return ctx.fetchImpl;
-  if (row.env_key || row.kind === 'mock') return withRetry(defaultFetch);
+  const timeoutMs = ctx.chat.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS;
+  if (row.env_key || row.kind === 'mock') return withRetry(timedFetch(timeoutMs));
   const send = egressFetch(ctx.egress, ctx.resolveHost);
   return withRetry(async (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => {
-    const res = await send(url, { ...init, signal: AbortSignal.timeout(PROVIDER_TIMEOUT_MS) });
+    const res = await send(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     return { ok: res.ok, status: res.status, json: async () => JSON.parse(res.body.toString('utf8')) as unknown };
   });
 }
@@ -249,6 +256,9 @@ function viewModel(ctx: ModelsContext, row: ModelRow, conn: ConnectionRow): Appr
     personal_data: row.personal_data === 1,
     spent_this_month_cents: Math.ceil(spentMicrocents(ctx.db, row.id, ctx.now()) / 1_000_000),
     withdrawn: row.withdrawn_at !== null,
+    tier: isTier(row.tier) ? row.tier : null,
+    tier_rank: row.tier_rank,
+    think: row.think === null ? null : row.think === 1,
     created_at: row.created_at,
     created_by: row.created_by,
   };
@@ -302,7 +312,7 @@ async function checkBaseUrl(ctx: ModelsContext, raw: string, errors: FieldError[
 export async function createConnection(ctx: ModelsContext, actor: string, b: Record<string, unknown>): Promise<ModelConnection> {
   const errors: FieldError[] = [];
   const kind = b.kind;
-  if (!isConnectionKind(kind)) errors.push({ field: 'kind', message: `must be one of anthropic, openai, gemini, ollama, openai-compatible, mock` });
+  if (!isConnectionKind(kind)) errors.push({ field: 'kind', message: `must be one of anthropic, openai, gemini, ollama, openai-compatible, local, mock` });
   const name = str(b.name);
   if (!name || name.length > 80) errors.push({ field: 'name', message: 'is required, at most 80 characters' });
   const baseUrl = str(b.base_url) || null;
@@ -311,6 +321,9 @@ export async function createConnection(ctx: ModelsContext, actor: string, b: Rec
     if (NEEDS_URL.has(kind) && !baseUrl) errors.push({ field: 'base_url', message: `is required for ${kind}` });
     if (NEEDS_KEY.has(kind) && !apiKey) errors.push({ field: 'api_key', message: `is required for ${kind}` });
     if (kind === 'mock' && (apiKey || baseUrl)) errors.push({ field: 'kind', message: 'mock takes no key and no URL' });
+    // PS-14 is part of the stack: its address and token come from the
+    // deployment (LOCAL_MODELS_URL), not from a form an admin fills in.
+    if (kind === 'local') errors.push({ field: 'kind', message: 'local models come from LOCAL_MODELS_URL, set when the stack is provisioned' });
   }
   if (apiKey && apiKey.length > 4096) errors.push({ field: 'api_key', message: 'is too long' });
   if (baseUrl) await checkBaseUrl(ctx, baseUrl, errors);
@@ -381,6 +394,9 @@ interface ModelFields {
   output_cents_per_mtok?: number;
   monthly_budget_cents?: number | null;
   personal_data?: number;
+  tier?: string | null;
+  tier_rank?: number;
+  think?: number | null;
 }
 
 function modelFields(b: Record<string, unknown>, errors: FieldError[], creating: boolean): ModelFields {
@@ -412,6 +428,20 @@ function modelFields(b: Record<string, unknown>, errors: FieldError[], creating:
   int('input_cents_per_mtok', MAX_PRICE, false);
   int('output_cents_per_mtok', MAX_PRICE, false);
   int('monthly_budget_cents', 1_000_000_000, true);
+  if ('tier' in b) {
+    if (b.tier === null || isTier(b.tier)) out.tier = b.tier as Tier | null;
+    else errors.push({ field: 'tier', message: 'must be small, medium, large or null' });
+  } else if (creating) out.tier = null;
+  if ('tier_rank' in b) {
+    const r = b.tier_rank;
+    if (typeof r === 'number' && Number.isInteger(r) && r >= 0 && r <= 10_000) out.tier_rank = r;
+    else errors.push({ field: 'tier_rank', message: 'must be a whole number from 0 to 10000' });
+  } else if (creating) out.tier_rank = 100;
+  if ('think' in b) {
+    if (b.think === null) out.think = null;
+    else if (typeof b.think === 'boolean') out.think = b.think ? 1 : 0;
+    else errors.push({ field: 'think', message: 'must be true, false or null' });
+  } else if (creating) out.think = null;
   return out;
 }
 
@@ -431,8 +461,8 @@ export function approveModel(ctx: ModelsContext, actor: string, b: Record<string
     .prepare(
       `INSERT INTO approved_models
          (connection_id, model, label, supports_tools, supports_vision, context_tokens, input_cents_per_mtok,
-          output_cents_per_mtok, monthly_budget_cents, personal_data, created_at, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          output_cents_per_mtok, monthly_budget_cents, personal_data, tier, tier_rank, think, created_at, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       conn!.id,
@@ -445,6 +475,9 @@ export function approveModel(ctx: ModelsContext, actor: string, b: Record<string
       fields.output_cents_per_mtok,
       fields.monthly_budget_cents,
       fields.personal_data,
+      fields.tier,
+      fields.tier_rank,
+      fields.think,
       nowIso(ctx.now()),
       actor,
     );
@@ -468,7 +501,7 @@ export function updateModel(ctx: ModelsContext, actor: string, id: number, b: Re
   ctx.db
     .prepare(
       `UPDATE approved_models SET label = ?, supports_tools = ?, supports_vision = ?, context_tokens = ?, input_cents_per_mtok = ?,
-         output_cents_per_mtok = ?, monthly_budget_cents = ?, personal_data = ?, withdrawn_at = ? WHERE id = ?`,
+         output_cents_per_mtok = ?, monthly_budget_cents = ?, personal_data = ?, tier = ?, tier_rank = ?, think = ?, withdrawn_at = ? WHERE id = ?`,
     )
     .run(
       next.label,
@@ -479,6 +512,9 @@ export function updateModel(ctx: ModelsContext, actor: string, id: number, b: Re
       next.output_cents_per_mtok,
       next.monthly_budget_cents,
       next.personal_data,
+      next.tier,
+      next.tier_rank,
+      next.think,
       next.withdrawn_at,
       id,
     );
@@ -594,10 +630,96 @@ function replay(row: CompletionRow, schema: Schema | undefined): ModelChatRespon
   };
 }
 
-export async function runModelChat(ctx: ModelsContext, caller: string, b: Record<string, unknown>): Promise<ModelChatResponse> {
+/**
+ * Approve the models PS-14 holds, as they appear. A local model is approved
+ * by its own nature: it costs nothing per call and nothing it reads leaves
+ * the server, so price 0 and personal data allowed; its class comes from
+ * PS-14's catalogue, and it goes before every model the admin approved in
+ * the same class (tier_rank 10+), so free is where a call by class starts.
+ * The admin can reorder, withdraw or change any of that, and a model once
+ * approved is never approved again behind their back.
+ */
+export async function syncLocalModels(ctx: ModelsContext): Promise<number> {
+  const conn = ctx.db.prepare("SELECT * FROM model_connections WHERE env_key = 'local'").get() as ConnectionRow | undefined;
+  if (!conn || conn.disabled === 1 || !reachable(ctx, conn)) return 0;
+  const endpoint = endpointOf(ctx, conn);
+  const res = await fetchFor(ctx, conn)(`${endpoint.baseUrl}/api/models`, { method: 'GET', headers: endpoint.apiKey ? { 'x-service-token': endpoint.apiKey } : {} });
+  if (!res.ok) throw new ProviderError(res.status, `The local models (PS-14) answered HTTP ${res.status}`);
+  let added = 0;
+  localCatalogue(await res.json()).forEach((m, i) => {
+    if (ctx.db.prepare('SELECT 1 FROM approved_models WHERE connection_id = ? AND model = ?').get(conn.id, m.id)) return;
+    const info = ctx.db
+      .prepare(
+        `INSERT INTO approved_models
+           (connection_id, model, label, supports_tools, supports_vision, context_tokens, input_cents_per_mtok,
+            output_cents_per_mtok, monthly_budget_cents, personal_data, tier, tier_rank, think, created_at, created_by)
+         VALUES (?, ?, ?, ?, 0, ?, 0, 0, NULL, 1, ?, ?, NULL, ?, 'ps-14-local-models')`,
+      )
+      .run(conn.id, m.id, `${m.label} (local)`, m.supports_tools ? 1 : 0, m.context_tokens || null, m.tier, 10 + i, nowIso(ctx.now()));
+    record(ctx, 'ps-14-local-models', 'model.approved', `model:${info.lastInsertRowid}`, { connection_id: conn.id, model: m.id, tier: m.tier, source: 'local catalogue' });
+    added += 1;
+  });
+  return added;
+}
+
+/** The models of each class in the order a call by class tries them — for callers to show what is set up. */
+export function listTiers(ctx: ModelsContext): { tier: Tier; models: { id: number; label: string; kind: ConnectionKind }[] }[] {
+  const usable = listModels(ctx, true);
+  return (['small', 'medium', 'large'] as const).map((tier) => ({
+    tier,
+    models: usable
+      .filter((m) => m.tier === tier)
+      .sort((x, y) => x.tier_rank - y.tier_rank || x.id - y.id)
+      .map((m) => ({ id: m.id, label: m.label, kind: m.kind })),
+  }));
+}
+
+export interface CallOptions {
+  /** The module the call is made for (its machine caller id), passed on to PS-14's queue. */
+  module?: string;
+  /**
+   * False when the caller promised its data stays out of PS-04's log: a
+   * document read by class (extract.ts, POST /api/extract) is logged with its tokens,
+   * cost and routing, never its text or the answer (docs/PII-MAP.md).
+   */
+  keepContent?: boolean;
+}
+
+/**
+ * Whether a model of a class cannot take this call at all — and why. Those
+ * are passed over before anything is sent; they are requirements, never a
+ * reason to fall back from a model that was tried.
+ */
+function unfit(ctx: ModelsContext, row: ModelRow, need: { tools: boolean; personalData: boolean }): string | null {
+  if (need.personalData && row.personal_data === 0) return 'not approved for personal data';
+  if (need.tools && row.supports_tools === 0) return 'takes no tools';
+  if (row.monthly_budget_cents !== null && spentMicrocents(ctx.db, row.id, ctx.now()) >= row.monthly_budget_cents * 1_000_000) {
+    return 'its monthly budget is used up';
+  }
+  return null;
+}
+
+/**
+ * Whether a failed call means "this model cannot be reached right now" —
+ * the one case in which a call by class goes on to the next model. A vendor
+ * that is down, overloaded or rate-limited is; so is a local model still
+ * downloading. A request the vendor refused (a 400, a bad key) is not: the
+ * next model would be asked the same wrong thing, and an answer outside the
+ * schema is a quality problem, which a different model must not paper over.
+ */
+function unavailable(err: unknown, kind: ConnectionKind): boolean {
+  if (err instanceof ProviderError) return err.status === 429 || err.status >= 500 || (kind === 'local' && err.status === 409);
+  return !(err instanceof DomainError);
+}
+
+export async function runModelChat(ctx: ModelsContext, caller: string, b: Record<string, unknown>, opts: CallOptions = {}): Promise<ModelChatResponse> {
   const errors: FieldError[] = [];
   const modelId = b.model_id;
-  if (typeof modelId !== 'number' || !Number.isInteger(modelId)) errors.push({ field: 'model_id', message: 'must be the id of an approved model' });
+  const tier = b.tier;
+  if (modelId !== undefined && tier !== undefined) errors.push({ field: 'tier', message: 'send model_id or tier, not both' });
+  else if (tier !== undefined) {
+    if (!isTier(tier)) errors.push({ field: 'tier', message: 'must be small, medium or large' });
+  } else if (typeof modelId !== 'number' || !Number.isInteger(modelId)) errors.push({ field: 'model_id', message: 'must be the id of an approved model' });
   const messages = readMessages(b.messages, errors);
   const tools = readTools(b.tools, errors);
   const toolChoice = readToolChoice(b.tool_choice, tools, errors);
@@ -617,6 +739,8 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     errors.push({ field: 'temperature', message: 'must be from 0 to 2' });
   }
   if (b.personal_data !== undefined && typeof b.personal_data !== 'boolean') errors.push({ field: 'personal_data', message: 'must be true or false' });
+  const priority = b.priority;
+  if (priority !== undefined && priority !== 'interactive' && priority !== 'background') errors.push({ field: 'priority', message: 'must be interactive or background' });
   const idempotencyKey = typeof b.idempotency_key === 'string' && b.idempotency_key !== '' ? b.idempotency_key.slice(0, 200) : null;
   if (errors.length) failValidation(errors);
 
@@ -628,39 +752,110 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     }
   }
 
-  const row = ctx.db.prepare('SELECT * FROM approved_models WHERE id = ?').get(modelId) as ModelRow | undefined;
-  if (!row) fail(404, 'Model not found — only approved models can be called by id');
-  const conn = connectionRow(ctx.db, row.connection_id)!;
-  if (row.withdrawn_at !== null) fail(409, 'The admin withdrew this model');
-  if (conn.disabled === 1) fail(409, 'The admin disabled the connection of this model');
-  if (b.personal_data === true && row.personal_data === 0) fail(409, 'This model is not approved for personal data');
-  if (tools?.length && row.supports_tools === 0) fail(422, 'This model is not approved for tool calls', [{ field: 'tools', message: 'the model does not take tools' }]);
-  // Checked before the call, so a spent budget costs nothing more. Calls
-  // already in flight can still overshoot it by their own cost.
-  if (row.monthly_budget_cents !== null && spentMicrocents(ctx.db, row.id, ctx.now()) >= row.monthly_budget_cents * 1_000_000) {
-    fail(409, 'The monthly budget of this model is used up');
+  const call: Call = {
+    messages,
+    tools,
+    toolChoice,
+    schema,
+    maxTokens: maxTokens as number | undefined,
+    temperature: temperature as number | undefined,
+    priority: (priority as 'interactive' | 'background' | undefined) ?? 'interactive',
+    module: opts.module,
+    idempotencyKey,
+    caller,
+    keepContent: opts.keepContent !== false,
+  };
+
+  if (tier === undefined) {
+    const row = ctx.db.prepare('SELECT * FROM approved_models WHERE id = ?').get(modelId) as ModelRow | undefined;
+    if (!row) fail(404, 'Model not found — only approved models can be called by id');
+    const conn = connectionRow(ctx.db, row.connection_id)!;
+    if (row.withdrawn_at !== null) fail(409, 'The admin withdrew this model');
+    if (conn.disabled === 1) fail(409, 'The admin disabled the connection of this model');
+    if (b.personal_data === true && row.personal_data === 0) fail(409, 'This model is not approved for personal data');
+    if (tools?.length && row.supports_tools === 0) fail(422, 'This model is not approved for tool calls', [{ field: 'tools', message: 'the model does not take tools' }]);
+    // Checked before the call, so a spent budget costs nothing more. Calls
+    // already in flight can still overshoot it by their own cost.
+    if (row.monthly_budget_cents !== null && spentMicrocents(ctx.db, row.id, ctx.now()) >= row.monthly_budget_cents * 1_000_000) {
+      fail(409, 'The monthly budget of this model is used up');
+    }
+    try {
+      return await callModel(ctx, row, conn, call, null);
+    } catch (err) {
+      throw unreachable(err);
+    }
   }
 
+  // By class: the admin's order, the unfit passed over, the unreachable left
+  // for the next — never a model of another class, and never one that was
+  // tried and answered badly.
+  const routing: Routing = { tier: tier as Tier, fallback_used: false, skipped: [] };
+  const need = { tools: (tools?.length ?? 0) > 0, personalData: b.personal_data === true };
+  const candidates = (ctx.db.prepare('SELECT * FROM approved_models WHERE tier = ? AND withdrawn_at IS NULL ORDER BY tier_rank, id').all(tier) as ModelRow[])
+    .map((row) => ({ row, conn: connectionRow(ctx.db, row.connection_id)! }))
+    .filter(({ conn }) => conn.disabled === 0 && reachable(ctx, conn));
+  if (candidates.length === 0) fail(409, `No model is set up for the class "${tier}" — the admin assigns approved models to classes`);
+  const fit = candidates.filter(({ row }) => {
+    const reason = unfit(ctx, row, need);
+    if (reason) routing.skipped.push({ model_id: row.id, label: row.label, reason });
+    return reason === null;
+  });
+  if (fit.length === 0) {
+    fail(409, `No model of the class "${tier}" can take this call`, routing.skipped.map((s) => ({ field: `model:${s.model_id}`, message: `${s.label}: ${s.reason}` })));
+  }
+  let last: unknown;
+  for (const { row, conn } of fit) {
+    try {
+      return await callModel(ctx, row, conn, call, routing);
+    } catch (err) {
+      if (!unavailable(err, conn.kind as ConnectionKind)) throw unreachable(err);
+      last = err;
+      routing.skipped.push({ model_id: row.id, label: row.label, reason: unreachable(err).message });
+      routing.fallback_used = true;
+    }
+  }
+  throw new DomainError(
+    502,
+    `No model of the class "${tier}" could be reached: ${unreachable(last).message}`,
+    routing.skipped.map((s) => ({ field: `model:${s.model_id}`, message: `${s.label}: ${s.reason}` })),
+  );
+}
+
+interface Call {
+  messages: WireMessage[];
+  tools: ToolSpec[] | undefined;
+  toolChoice: ToolChoice | undefined;
+  schema: Schema | undefined;
+  maxTokens: number | undefined;
+  temperature: number | undefined;
+  priority: 'interactive' | 'background';
+  module: string | undefined;
+  idempotencyKey: string | null;
+  caller: string;
+  keepContent: boolean;
+}
+
+/** One model, one call: sent, logged with its cost, and its answer checked against the schema. Vendor errors are thrown as they came. */
+async function callModel(ctx: ModelsContext, row: ModelRow, conn: ConnectionRow, call: Call, routing: Routing | null): Promise<ModelChatResponse> {
+  const { messages, tools, schema, idempotencyKey } = call;
   const endpoint = endpointOf(ctx, conn);
   const started = Date.now();
-  let result;
-  try {
-    result = await complete(
-      endpoint,
-      {
-        model: row.model,
-        messages,
-        tools,
-        toolChoice,
-        responseSchema: schema,
-        maxTokens: maxTokens as number | undefined,
-        temperature: temperature as number | undefined,
-      },
-      fetchFor(ctx, conn),
-    );
-  } catch (err) {
-    throw unreachable(err);
-  }
+  const result = await complete(
+    endpoint,
+    {
+      model: row.model,
+      messages,
+      tools,
+      toolChoice: call.toolChoice,
+      responseSchema: schema,
+      maxTokens: call.maxTokens,
+      temperature: call.temperature,
+      think: row.think === null ? null : row.think === 1,
+      priority: call.priority,
+      onBehalfOf: call.module,
+    },
+    fetchFor(ctx, conn),
+  );
   const latency = Date.now() - started;
   const cost = result.usage.prompt_tokens * row.input_cents_per_mtok + result.usage.completion_tokens * row.output_cents_per_mtok;
 
@@ -682,14 +877,16 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     .prepare(
       `INSERT INTO completions
          (provider, model, prompt_key, request, response, prompt_tokens, completion_tokens, latency_ms, idempotency_key,
-          created_at, approved_model_id, cost_microcents, caller, tool_calls, stop_reason)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          created_at, approved_model_id, cost_microcents, caller, tool_calls, stop_reason, routing)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       conn.kind,
       row.model,
-      JSON.stringify({ messages, tools: tools?.map((t) => t.name), response_schema: schema !== undefined }),
-      result.text,
+      call.keepContent
+        ? JSON.stringify({ messages, tools: tools?.map((t) => t.name), response_schema: schema !== undefined })
+        : JSON.stringify({ content: 'not kept', messages: messages.length, response_schema: schema !== undefined }),
+      call.keepContent ? result.text : '',
       result.usage.prompt_tokens,
       result.usage.completion_tokens,
       latency,
@@ -697,9 +894,10 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
       nowIso(ctx.now()),
       row.id,
       cost,
-      caller,
+      call.caller,
       result.toolCalls.length ? JSON.stringify(result.toolCalls) : null,
       result.stopReason,
+      routing ? JSON.stringify(routing) : null,
     );
   let info: { lastInsertRowid: number | bigint };
   try {
@@ -733,5 +931,26 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     ...(schema ? { json } : {}),
     usage: result.usage,
     cost_microcents: cost,
+    ...(routing ? { routing } : {}),
   };
+}
+
+/**
+ * What each module spent in a month, per model — calls, tokens, cost and
+ * time, summed from the call log. The module is the machine caller; "for
+ * <person>" after it is who the module acted for, kept in the log, not here.
+ */
+export function usage(db: Database.Database, month: string) {
+  return db
+    .prepare(
+      `SELECT CASE WHEN instr(c.caller, ' for ') > 0 THEN substr(c.caller, 1, instr(c.caller, ' for ') - 1) ELSE COALESCE(c.caller, 'unknown') END AS caller,
+              c.approved_model_id AS model_id, m.label AS label, COUNT(*) AS calls,
+              SUM(c.prompt_tokens) AS prompt_tokens, SUM(c.completion_tokens) AS completion_tokens,
+              SUM(c.cost_microcents) AS cost_microcents, SUM(c.latency_ms) AS latency_ms,
+              SUM(CASE WHEN c.routing IS NOT NULL AND json_extract(c.routing, '$.fallback_used') = 1 THEN 1 ELSE 0 END) AS fallbacks
+       FROM completions c LEFT JOIN approved_models m ON m.id = c.approved_model_id
+       WHERE c.approved_model_id IS NOT NULL AND substr(c.created_at, 1, 7) = ?
+       GROUP BY 1, 2 ORDER BY 1, 3`,
+    )
+    .all(month);
 }

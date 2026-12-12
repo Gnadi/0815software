@@ -115,7 +115,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [reading, setReading] = useState<BillReadingState | null>(null);
-  /** What PS-04 read for the bill in the form — null when it is typed. */
+  /** What PS-15 read for the bill in the form — null when it is typed. */
   const [proposal, setProposal] = useState<BillProposal | null>(null);
 
   const handle = useCallback(

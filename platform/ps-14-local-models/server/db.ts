@@ -1,0 +1,29 @@
+import Database from 'better-sqlite3';
+import { runMigrations, type Migration } from './migrations.js';
+import { callsSchema } from './chat.js';
+import { modelEventsSchema } from './models.js';
+
+/**
+ * Ordered schema migrations. Never edit a shipped migration; append a new one
+ * instead. PS-14 keeps little: the call log (no content) and who installed
+ * or removed which model. The weights live in the engine's volume, not here —
+ * and not in the backup: they are downloaded again, and checked again.
+ */
+export const MIGRATIONS: Migration[] = [
+  {
+    id: 1,
+    name: 'baseline',
+    up(db) {
+      db.exec(callsSchema);
+      db.exec(modelEventsSchema);
+    },
+  },
+];
+
+export function openDb(path: string): Database.Database {
+  const db = new Database(path);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  runMigrations(db, MIGRATIONS);
+  return db;
+}

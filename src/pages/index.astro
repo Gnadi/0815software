@@ -3,6 +3,8 @@ import Base from '../layouts/Base.astro';
 import MetaStrip from '../components/MetaStrip.astro';
 import Nav from '../components/Nav.astro';
 import Hero from '../components/Hero.astro';
+import AiIntro from '../components/AiIntro.astro';
+import AiMcp from '../components/AiMcp.astro';
 import UseCases from '../components/UseCases.astro';
 import Pillars from '../components/Pillars.astro';
 import RentOrOwn from '../components/RentOrOwn.astro';
@@ -26,7 +28,9 @@ export const prerender = true;
   <main id="main">
     <Hero />
     <RentOrOwn />
+    <AiIntro />
     <Pillars />
+    <AiMcp />
     <Why />
     <Catch />
     <Platform />

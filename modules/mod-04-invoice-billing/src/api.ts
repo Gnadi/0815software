@@ -257,7 +257,7 @@ export const api = {
   markBillPaid: (id: number) => request<BillRow>(`/api/bills/${id}/mark-paid`, post()),
   checkBillMatch: (id: number) => request<BillRow>(`/api/bills/${id}/check-match`, post()),
   releaseBillMatch: (id: number, reason: string) => request<BillRow>(`/api/bills/${id}/release-match`, post({ reason })),
-  /** Have PS-04 read a supplier invoice into a proposal for the form. Saves nothing. */
+  /** Have PS-15 read a supplier invoice into a proposal for the form. Saves nothing. */
   /** MOD-11's approved claims to pay by transfer, and the bills they became. */
   expenseClaims: () => request<ExpenseClaimsState>('/api/expense-claims'),
   /** Take one over as a bill — idempotent on the claim number. */
@@ -425,7 +425,7 @@ export function paymentRunXmlUrl(id: number): string {
 
 /** Who may read bills in, and with what (server/bill-reading.ts). */
 export interface BillReadingState extends BillReadingSettings {
-  /** False when AI_URL is unset: the form is typed, as before. */
+  /** False when READING_URL is unset: the form is typed, as before. */
   available: boolean;
   updated_at: string | null;
   updated_by: string | null;

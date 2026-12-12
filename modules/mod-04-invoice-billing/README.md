@@ -369,7 +369,8 @@ the Settings screen by whoever holds `manage`, and what is saved there wins (see
 | `SELLER_EINVOICE_ADDRESS` | *(`SELLER_EMAIL`)* | E-invoice: seller electronic address (BT-34) |
 | `SELLER_LEGAL_INFORMATION` | — | Geschäftsbriefangaben: registered office, register court, managing directors (§ 35a GmbHG, § 14 UGB). Footer of invoices and dunning letters; BT-33 in the XML |
 | `PROCUREMENT_URL` | — | MOD-06 Procurement: match bills naming a PO before they are paid |
-| `AI_URL` | — | PS-04 AI Platform: read a supplier invoice (e-invoice, PDF, scan) into the bill form |
+| `READING_URL` | — | PS-15 Document Reading: read a supplier invoice (e-invoice, PDF, scan) into the bill form |
+| `READING_TIMEOUT_SECONDS` | `90` | How long one reading may take (10–3600); a stack with models on its own server sets 720 |
 | `TIME_TRACKING_URL` | — | MOD-11 Time Tracking: take an employee's approved expense claim over as a bill, and report back when it is paid |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
@@ -479,13 +480,13 @@ POST   /api/bills/:id/mark-paid        settled outside a run; scheduled → 409
 POST   /api/bills/:id/check-match      ask MOD-06 again (501 without PROCUREMENT_URL)
 POST   /api/bills/:id/release-match    {reason} — pay a held bill anyway (manage)
 POST   /api/bills/read                 {content_base64, content_type, filename} → {extraction,
-                                        proposal} — PS-04 reads, nothing saved (501 without AI_URL)
+                                        proposal} — PS-15 reads, nothing saved (501 without READING_URL)
 GET    /api/expense-claims             MOD-11's approved claims to pay by transfer, the bills they became,
                                         and the paid reports MOD-11 has not confirmed (sent again here)
 POST   /api/bills/import-expense-claim {claim_number} → the bill (201), or the one it already became (200);
                                         501 without TIME_TRACKING_URL
 GET    /api/settings/bill-reading      {model, available} — which model may read documents
-PUT    /api/settings/bill-reading      {model: null|anthropic|openai|gemini|ollama|kimi} (manage)
+PUT    /api/settings/bill-reading      {model: null|tier:small|tier:medium|tier:large|anthropic|openai|gemini|ollama|kimi} (manage)
 
 GET    /api/payment-runs               the runs + the debtor config
 POST   /api/payment-runs               {bill_ids: [], execution_date?} → the run
@@ -1202,12 +1203,13 @@ standalone, the release and its scope; line by line: the lines sent so far
 and only with lines, a line issue holding a matched amount, the issue
 counted here, the release).
 
-### Read from the document (PS-04)
+### Read from the document (PS-15)
 
-With `AI_URL`, *Read from document* on the Bills screen takes the supplier's
+With `READING_URL`, *Read from document* on the Bills screen takes the supplier's
 invoice — an XRechnung, a ZUGFeRD PDF, an ebInterface file, a printed PDF,
 or (with a model set in Settings) a scan — and fills the bill form from it.
-PS-04 does the reading ([its README](../../platform/ps-04-ai-platform/README.md#document-extraction));
+PS-15 does the reading ([its README](../../platform/ps-15-document-reading/README.md)), and asks
+PS-04 only when a model must read;
 `server/bill-reading.ts` turns what it read into a proposal:
 
 - **The creditor** by IBAN (the account the money goes to), else by exact
@@ -1233,18 +1235,27 @@ PS-04 does the reading ([its README](../../platform/ps-04-ai-platform/README.md#
 - **Nothing is saved.** The person checks, corrects and saves; the bill then
   records how it was read (`read_from`: `e-invoice:cii:pdf`, `text`,
   `model:anthropic` …) and from which document (`document_sha256`). Warnings
-  from PS-04 (totals that do not add up, a failing IBAN check, a credit
+  from PS-15 (totals that do not add up, a failing IBAN check, a credit
   note) stand above the form.
 - **Which model may read is the administrator's** (Settings → *Bills ·
   reading them from the document*, `manage`): none by default, so nothing
-  leaves PS-04; a model reads scans and photos and means the invoice is
-  sent to that provider.
-- Without `AI_URL` the button is not shown and the form is typed as before.
+  leaves PS-15; a model reads scans and photos and means the invoice is
+  sent to that provider. A **class** (`tier:small`, `tier:medium`) asks
+  PS-04's approved models of that class, those on the company's own server
+  (PS-14) first, where the invoice does not leave; they read text and text
+  layers, lines included, not scans. The bill then says `model:local`.
+  *(bill-reading: "may name a class…")*
+- **Waiting is allowed on this route only.** A scan, or a model on the
+  company's own server loading from disk, takes minutes; the route keeps the
+  person's connection open for `READING_TIMEOUT_SECONDS` (+30 s), every
+  other route closes an idle one after `REQUEST_TIMEOUT_MS`.
+- Without `READING_URL` the button is not shown and the form is typed as before.
 
 Pinned by `test/bill-reading.test.ts` (the proposal and our own identity
 sent along, the lines proposed, saved, kept, replaced, removed and
 validated, creditor by IBAN and the changed-IBAN warning, read-from kept
-and both duplicate paths, a part-paid invoice, PS-04's refusals and outage,
+and both duplicate paths, a part-paid invoice, PS-15's refusals and outage,
+the longer wait on this route only,
 standalone, and the settings with their level).
 
 ### An employee's expense claim (MOD-11)
@@ -1382,8 +1393,8 @@ these, that's commissioned work — exactly the kind 0815software does:
   MT940 and PSP settlement files are not read.
 - **UBL and PEPPOL transport** — the e-invoices are downloaded; nothing is
   sent over PEPPOL, and the UBL syntax is not written. Incoming e-invoices are
-  read into a bill only with PS-04 wired (see
-  [Read from the document](#read-from-the-document-ps-04)), and the received
+  read into a bill only with PS-15 wired (see
+  [Read from the document](#read-from-the-document-ps-15)), and the received
   file is not kept. See [`docs/E-RECHNUNG.md`](../../docs/E-RECHNUNG.md).
 - **Bank transport other than EBICS** — standalone the module produces the
   file and stops there; PS-12 Banking sends it over EBICS. See

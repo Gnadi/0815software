@@ -754,7 +754,15 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
         .filter((e) => e.type === 'comment' && e.payload.body)
         .map((e) => `${e.actor}: ${e.payload.body}`),
     ].join('\n');
-    const reply = await platform.suggestReply({ ref: detail.ref, subject: detail.subject, thread });
+    let reply: string | null;
+    try {
+      reply = await platform.suggestReply({ ref: detail.ref, subject: detail.subject, thread, actor: actorOf(res, auth) });
+    } catch (err) {
+      // PS-04 said why (no model of the class may take personal data, the
+      // budget is spent, every model unreachable): the agent reads that, not
+      // a bare 500, and writes the reply themselves.
+      throw new DomainError(502, `No draft: ${(err as Error).message}`);
+    }
     if (reply === null) {
       res.status(501).json({ error: 'AI suggestions are not configured (set AI_URL)' });
       return;

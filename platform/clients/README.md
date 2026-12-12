@@ -14,7 +14,8 @@ wrapper over the built-in `fetch`, matching the services' own "no SDKs" rule.
   `NotificationClient` (PS-03), `AiClient` (PS-04), `IntegrationClient`
   (PS-05), `FilesClient` (PS-06), `AuditClient` (PS-07), `PaymentsClient`
   (PS-08), `SearchClient` (PS-09), `NumberClient` (PS-10), `CustomersClient`
-  (PS-11).
+  (PS-11), `BankingClient` (PS-12), `BrowserClient` (PS-13),
+  `LocalModelsClient` (PS-14, for PS-04 only), `DocumentReadingClient` (PS-15).
 - Module access levels (`accessLevelFor`, `compileAccessPolicy`, `permits`) — the
   module side of the multi-user contract, see `docs/ACCESS-LEVELS.md`.
 - Every client extends a shared `BaseClient` that presents `X-Service-Token`

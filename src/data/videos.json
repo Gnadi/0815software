@@ -1,0 +1,58 @@
+{
+  "mod-01-customer-portal": {
+    "seconds": 48
+  },
+  "mod-02-admin-dashboard": {
+    "seconds": 45
+  },
+  "mod-03-inventory-management": {
+    "seconds": 61
+  },
+  "mod-04-invoice-billing": {
+    "seconds": 75
+  },
+  "mod-05-employee-directory": {
+    "seconds": 53
+  },
+  "mod-06-procurement-tracker": {
+    "seconds": 53
+  },
+  "mod-07-storefront": {
+    "seconds": 46
+  },
+  "mod-08-reporting-suite": {
+    "seconds": 50
+  },
+  "mod-09-document-management": {
+    "seconds": 50
+  },
+  "mod-10-crm-lite": {
+    "seconds": 79
+  },
+  "mod-11-time-tracking": {
+    "seconds": 57
+  },
+  "mod-12-support-tickets": {
+    "seconds": 58
+  },
+  "mod-13-offers": {
+    "seconds": 50
+  },
+  "mod-14-subsidies-funds": {
+    "seconds": 43
+  },
+  "mod-15-workspace": {
+    "seconds": 67
+  },
+  "mod-16-mosaic": {
+    "seconds": 84
+  },
+  "mod-17-orders-delivery": {
+    "seconds": 50
+  },
+  "mod-18-ai-agents": {
+    "seconds": 98,
+    "src": "/video/agent-mcp-demo.mp4",
+    "poster": "/video/agent-mcp-demo.jpg"
+  }
+}

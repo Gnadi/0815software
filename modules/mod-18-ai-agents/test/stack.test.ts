@@ -36,7 +36,7 @@ let identityApp: express.Express;
 let identityUrl = '';
 let inventoryUrl = '';
 let offersUrl = '';
-const asked: { module: string; tool: string; person: string; args: unknown }[] = [];
+const asked: { module: string; tool: string; person: string; args: unknown; client?: string }[] = [];
 const inboxAsked: { module: string; person: string; level: string }[] = [];
 
 async function listen(app: express.Express): Promise<string> {
@@ -62,7 +62,7 @@ function fakeModule(slug: string, tools: Tool[]): express.Express {
     if (method === 'tools/list') return void res.json({ jsonrpc: '2.0', id, result: { tools: may ? tools : [] } });
     if (method === 'tools/call') {
       if (!may || !tools.some((t) => t.name === params.name)) return void res.json({ jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${params.name}` } });
-      asked.push({ module: slug, tool: params.name!, person: verdict.email, args: params.arguments });
+      asked.push({ module: slug, tool: params.name!, person: verdict.email, args: params.arguments, client: req.headers['user-agent'] });
       const data = { rows: [{ module: slug, tool: params.name }] };
       return void res.json({ jsonrpc: '2.0', id, result: { isError: false, structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }] } });
     }
@@ -242,7 +242,8 @@ describe('the stack’s one address', () => {
     const owner = await connect('owner@acme.test', 'demo-owner');
     const res = await rpc(owner, 'tools/call', { name: 'stock_low', arguments: {} }).expect(200);
     expect(res.body.result.structuredContent).toEqual({ rows: [{ module: 'inventory-management', tool: 'stock_low' }] });
-    expect(asked).toEqual([{ module: 'inventory-management', tool: 'stock_low', person: 'owner@acme.test', args: {} }]);
+    // The module's own call log names the app, not "node": its log column reads the User-Agent.
+    expect(asked).toEqual([{ module: 'inventory-management', tool: 'stock_low', person: 'owner@acme.test', args: {}, client: 'Claude via MOD-18' }]);
     const call = db.prepare('SELECT actor, key_id, client, tool, ok FROM mcp_calls').get() as Record<string, unknown>;
     expect(call).toMatchObject({ actor: 'owner@acme.test', client: 'Claude', tool: 'stock_low', ok: 1 });
     expect(String(call.key_id)).toMatch(/^oauth:[a-f0-9]{24}$/);

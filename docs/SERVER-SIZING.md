@@ -29,7 +29,8 @@ auf einem Server, SAP B1 auf HANA ein Vielfaches davon.
 
 - **Ein Modul oder Dienst** (Node + Express + SQLite, gebaut, im Leerlauf):
   **~70 MB** RSS (MOD-03 gemessen). Ein vollständiger Stack hat 18 Module und
-  13 Dienste, also 31 Prozesse: **rund 2,2–3 GB** inklusive Puffer für Last.
+  13 Dienste (PS-14 nur auf Wunsch dazu), also 31 Prozesse: **rund 2,2–3 GB**
+  inklusive Puffer für Last.
   Eine eigene Datenbank-Server-Instanz gibt es nicht; jede Datenbank ist eine
   SQLite-Datei im Prozess. Das ist der Hauptunterschied zu Odoo, ERPNext und
   BC, wo PostgreSQL, MariaDB oder SQL Server einen großen Teil des Speichers
@@ -39,8 +40,9 @@ auf einem Server, SAP B1 auf HANA ein Vielfaches davon.
   ~400 MB, jede weitere ~225 MB**, davon ~75 MB für Playwright MCP. Echte
   Portale mit viel Skript liegen höher. Zum Planen gilt **400 MB je Browser**,
   dazu 0,5 GB Grundlast.
-- **KI-Modelle** laufen nicht auf dem Server: PS-04 ruft die freigegebenen
-  Anbieter auf. Ein lokales Modell wäre eine eigene Größenfrage (GPU).
+- **KI-Modelle** laufen nur auf Wunsch auf dem Server (PS-14,
+  `--local-model`, § 5). Sonst ruft PS-04 die freigegebenen Anbieter auf und
+  braucht dafür nichts.
 
 ## 3. Empfehlung für einen 0815-Kundenstack
 
@@ -73,3 +75,29 @@ fest: **0,5 GB + 0,4 GB je Browser, mindestens 2 GB**. Für 10 Browser sind das
 1,5 Kernen: Zu wenig CPU macht Browser nur langsamer, nicht 0815
 (AI-AGENTS-BROWSER § 6). Abgesichert durch `deploy/test/provision.test.ts`
 („grows the memory ceiling …“).
+
+## 5. KI auf dem eigenen Server (PS-14)
+
+Ein lokales Modell ist der größte Posten im Stack. Die Engine bekommt eine
+eigene Speichergrenze: den beim Antworten gemessenen Bedarf des Modells plus
+1 GB (`deploy/local-models.mjs`). Die Werte kommen aus der Messung in
+`docs/LOCAL-AI.md`.
+
+| Modell (`--local-model`) | Grenze der Engine | Download | Server mit 0815 „Standard“ |
+| --- | --- | --- | --- |
+| `qwen3.5-4b` | 5,2 GB | 3,3 GB | **16 GB RAM**, 4 vCPU, 100 GB SSD |
+| `qwen3.5-9b` | 7,8 GB | 6,6 GB | **16 GB RAM**, 4–8 vCPU, 100 GB SSD |
+| `gemma4-e4b` | 8,3 GB | 6,6 GB | **16 GB RAM**, 4–8 vCPU, 100 GB SSD |
+
+- **RAM:** Stack (~3 GB) + Browser (2 GB) + Engine + Betriebssystem. Mit
+  8 GB passt kein Modell daneben. Der Einrichtungsassistent rechnet die
+  Engine in seinen Richtwert ein.
+- **CPU:** Ein Modell rechnet mit allen Kernen, die es bekommt. Auf 4 vCPU
+  dauert eine Werkzeug-Antwort 20–120 s. Das passt zu Agenten in der Nacht,
+  im Gespräch ist es zäh. Mehr Kerne helfen etwa linear, eine GPU um ein
+  Vielfaches (`--local-model-gpu`, NVIDIA Container Toolkit auf dem Host).
+- **Platte:** Die Gewichte liegen im Volume `ps14-engine-models` und werden
+  nicht gesichert: Nach einem Verlust lädt PS-14 sie wieder, geprüft am Digest.
+- **Zum Vergleich:** Ein Cloud-Anbieter braucht auf dem Server nichts, kostet
+  aber je Anfrage, und die Texte verlassen das Haus.
+

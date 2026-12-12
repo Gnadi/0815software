@@ -23,6 +23,7 @@ import {
   renderCompose,
   renderEnv,
   renderManifest,
+  renderReadme,
   writeStack,
   browserMemoryMb,
 } from '../provision.mjs';
@@ -114,12 +115,15 @@ describe('service resolution', () => {
       'ps-10-number',
       'ps-11-customers',
       'ps-12-banking',
+      // MOD-04 reads invoices through PS-15, which brings PS-04 for what only a model reads.
+      'ps-15-document-reading',
     ]);
   });
 
   it('brings up every service with --all-services', () => {
     const all = idsOf(planStack(args('--modules', 'mod-04-invoice-billing,mod-13-offers', '--all-services')));
-    expect(all).toHaveLength(registryServices.length);
+    // Every service but the opt-in ones (PS-14), which only their own flag brings.
+    expect(all).toEqual(registryServices.filter((s: any) => !s.optIn).map((s: any) => s.id));
     expect(all).toContain('ps-02-workflow-engine');
   });
 
@@ -604,7 +608,7 @@ describe('rendered artifacts', () => {
       supportsSso: true,
       sourceDb: null,
     });
-    expect(manifest.services).toHaveLength(9);
+    expect(manifest.services).toHaveLength(10);
     expect(manifest.services[0]).toMatchObject({ id: 'ps-01-identity', internalUrl: 'http://ps01:4001' });
     expect(manifest.placeholders).toEqual(plan.placeholders);
     expect(Date.parse(manifest.generatedAt)).not.toBeNaN();
@@ -734,6 +738,99 @@ describe('writeStack', () => {
 describe('PLACEHOLDER value', () => {
   it('is obvious enough that nobody ships it by accident', () => {
     expect(PLACEHOLDER).toBe('FILL-ME-IN');
+  });
+});
+
+describe('AI on the server (PS-14, --local-model)', () => {
+  const idsOf = (plan: any) => plan.services.map((s: any) => s.service.id);
+  const svc = (plan: any, id: string) => plan.services.find((s: any) => s.service.id === id);
+
+  it('is never in a stack nobody asked it for, --all-services included', () => {
+    // A 4–7 GB download and as much memory: "every service" must not mean that.
+    expect(idsOf(planStack(args('--modules', 'mod-18-ai-agents', '--all-services')))).not.toContain('ps-14-local-models');
+    expect(renderCompose(planStack(args('--modules', 'mod-18-ai-agents', '--all-services')), '..')).not.toContain('ps14-engine');
+  });
+
+  it('wires PS-04 to PS-14 and PS-14 to its engine, and gives PS-04 the time a cold model takes', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--local-model', 'qwen3.5-4b'));
+    const ps04 = svc(plan, 'ps-04-ai-platform');
+    const ps14 = svc(plan, 'ps-14-local-models');
+    expect(ps04.env.LOCAL_MODELS_URL).toBe('http://ps14:4014');
+    expect(ps04.env.PROVIDER_TIMEOUT_SECONDS).toBe('600');
+    expect(ps14.env.SERVICE_CALLERS).toBe('ps-04-ai-platform:${PS04_PLATFORM_SERVICE_TOKEN}:chat');
+    expect(ps04.env.PLATFORM_SERVICE_TOKEN).toBe('${PS04_PLATFORM_SERVICE_TOKEN}');
+    expect(ps14.env).toMatchObject({
+      ENGINE_URL: 'http://ps14-engine:11434',
+      LOCAL_MODEL: 'qwen3.5-4b',
+      LOCAL_MODELS_MEMORY_MB: '5324',
+      LOCAL_MODELS_GPU: 'false',
+      LOCAL_MODELS_AUTO_INSTALL: 'true',
+    });
+    // No module reaches PS-14 itself: PS-04 is its only caller.
+    for (const m of plan.modules) expect(m.env.LOCAL_MODELS_URL).toBeUndefined();
+    // …and a module that bounds its wait on PS-04 waits longer than PS-04 waits on the model.
+    expect(plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents').env.AI_TIMEOUT_SECONDS).toBe('660');
+    expect(planStack(args('--modules', 'mod-18-ai-agents')).modules[0].env.AI_TIMEOUT_SECONDS).toBeUndefined();
+  });
+
+  it('reads invoices through PS-15, which brings PS-04 along — and each hop outwaits the next one on a cold model', () => {
+    // MOD-04 alone: PS-15 is its reader, PS-04 is there because PS-15 uses it.
+    const plain = planStack(args('--modules', 'mod-04-invoice-billing'));
+    expect(idsOf(plain)).toEqual(expect.arrayContaining(['ps-04-ai-platform', 'ps-15-document-reading']));
+    const mod04 = plain.modules[0];
+    expect(mod04.env.READING_URL).toBe('http://ps15:4015');
+    // The module never calls PS-04 itself any more, and holds no grant there.
+    expect(mod04.env.AI_URL).toBeUndefined();
+    expect(svc(plain, 'ps-04-ai-platform').env.SERVICE_CALLERS).not.toContain('mod-04-invoice-billing');
+    const ps15 = svc(plain, 'ps-15-document-reading');
+    expect(ps15.env.SERVICE_CALLERS).toBe('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:read');
+    expect(ps15.env.AI_URL).toBe('http://ps04:4004');
+    expect(ps15.env.PLATFORM_SERVICE_TOKEN).toBe('${PS15_PLATFORM_SERVICE_TOKEN}');
+    expect(svc(plain, 'ps-04-ai-platform').env.SERVICE_CALLERS).toContain('ps-15-document-reading:${PS15_PLATFORM_SERVICE_TOKEN}:extract');
+    expect(ps15.env.AI_TIMEOUT_SECONDS).toBeUndefined();
+    expect(mod04.env.READING_TIMEOUT_SECONDS).toBeUndefined();
+
+    // With a model on the server: PS-14 600 s < PS-04 → PS-15 660 s < MOD-04 → PS-15 720 s.
+    const local = planStack(args('--modules', 'mod-04-invoice-billing', '--local-model', 'qwen3.5-4b'));
+    expect(svc(local, 'ps-04-ai-platform').env.PROVIDER_TIMEOUT_SECONDS).toBe('600');
+    expect(svc(local, 'ps-15-document-reading').env.AI_TIMEOUT_SECONDS).toBe('660');
+    expect(local.modules[0].env.READING_TIMEOUT_SECONDS).toBe('720');
+  });
+
+  it('fences the engine in: its own network, a memory ceiling PS-14 knows, no port, one model at a time', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--local-model', 'gemma4-e4b'));
+    const compose = renderCompose(plan, '..');
+    const engine = /\n  ps14-engine:\n((?:    .*\n|\s*\n)*)/.exec(compose)![1]!;
+    expect(compose).toContain('image: "ollama/ollama:');
+    expect(compose).toMatch(/ps14-engine:[\s\S]*?mem_limit: "8524m"/);
+    expect(svc(plan, 'ps-14-local-models').env.LOCAL_MODELS_MEMORY_MB).toBe('8524');
+    expect(compose).toMatch(/OLLAMA_MAX_LOADED_MODELS: "1"/);
+    expect(compose).toMatch(/ps14-engine:[\s\S]*?networks:\n\s+- "local-ai"\n/);
+    expect(compose).toMatch(/ps14:[\s\S]*?networks:\n\s+- "platform"\n\s+- "local-ai"/);
+    expect(compose).toContain('ps14-engine-models:');
+    expect(engine).not.toMatch(/ports:/);
+    expect(compose).not.toContain('nvidia');
+    // Only PS-14 shares the engine's network.
+    expect(compose.match(/- "local-ai"/g)).toHaveLength(2);
+  });
+
+  it('hands the engine the GPU only when asked', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--local-model', 'qwen3.5-9b', '--local-model-gpu'));
+    expect(renderCompose(plan, '..')).toMatch(/driver: "nvidia"/);
+    expect(svc(plan, 'ps-14-local-models').env.LOCAL_MODELS_GPU).toBe('true');
+  });
+
+  it('refuses what cannot work, by name', () => {
+    expect(() => args('--modules', 'mod-18-ai-agents', '--local-model', 'llama3')).toThrow(/not in PS-14's catalogue/);
+    expect(() => args('--modules', 'mod-18-ai-agents', '--local-model-gpu')).toThrow(/needs --local-model/);
+    expect(() => planStack(args('--modules', 'mod-13-offers', '--local-model', 'qwen3.5-4b'))).toThrow(/needs PS-04/);
+  });
+
+  it('says what it set up, in the manifest and the README', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents', '--local-model', 'qwen3.5-4b'));
+    expect(JSON.parse(renderManifest(plan)).localModel).toEqual({ id: 'qwen3.5-4b', gpu: false, memoryMb: 5324 });
+    expect(renderReadme(plan)).toContain('**AI on this server.**');
+    expect(renderReadme(planStack(args('--modules', 'mod-18-ai-agents')))).not.toContain('AI on this server');
   });
 });
 

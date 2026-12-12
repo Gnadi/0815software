@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { AiClient, type ModelChatInput, type ModelChatResult } from '@0815software/platform-clients';
-import type { ModelChoice } from '../shared/types.js';
+import type { ModelChoice, TierChoice } from '../shared/types.js';
 import { demoInterview } from './demo-interview.js';
 
 /**
@@ -24,6 +24,8 @@ export interface ModelGateway {
   /** True when backed by PS-04; false for the demo. */
   readonly real: boolean;
   models(): Promise<ModelChoice[]>;
+  /** The classes with a model behind them; none for the demo, nor for a gateway that has no classes. */
+  tiers?(): Promise<TierChoice[]>;
   chat(input: ModelChatInput): Promise<ModelChatResult>;
 }
 
@@ -49,6 +51,9 @@ export const demoGateway: ModelGateway = {
   real: false,
   async models() {
     return [DEMO_MODEL];
+  },
+  async tiers() {
+    return [];
   },
   async chat(input) {
     if (input.model_id !== DEMO_MODEL_ID) throw new ModelError('No AI platform is configured — only the demo model is available');
@@ -90,15 +95,22 @@ export const demoGateway: ModelGateway = {
   },
 };
 
-export function ps04Gateway(baseUrl: string, serviceToken: string | undefined): ModelGateway {
+export function ps04Gateway(baseUrl: string, serviceToken: string | undefined, timeoutSeconds = 180): ModelGateway {
   // A model call takes as long as the model needs; the runner is in the
-  // background, so a generous limit costs nobody a waiting screen.
-  const client = new AiClient({ baseUrl, serviceToken, timeoutMs: 180_000 });
+  // background, so a generous limit costs nobody a waiting screen
+  // (AI_TIMEOUT_SECONDS — a local model needs more).
+  const client = new AiClient({ baseUrl, serviceToken, timeoutMs: timeoutSeconds * 1000 });
   return {
     real: true,
     async models() {
       const { models } = await client.models();
-      return models.map((m) => ({ id: m.id, label: m.label, personal_data: m.personal_data, supports_tools: m.supports_tools, demo: false }));
+      return models.map((m) => ({ id: m.id, label: m.label, personal_data: m.personal_data, supports_tools: m.supports_tools, demo: false, local: m.kind === 'local' }));
+    },
+    async tiers() {
+      const { tiers } = await client.tiers();
+      return tiers
+        .filter((t) => t.models.length > 0)
+        .map((t) => ({ tier: t.tier, models: t.models.map((m) => m.label), local: t.models[0]!.kind === 'local' }));
     },
     async chat(input) {
       if (input.model_id === DEMO_MODEL_ID) throw new ModelError('The demo model is not available while PS-04 is connected — choose an approved model');

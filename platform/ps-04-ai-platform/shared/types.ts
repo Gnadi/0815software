@@ -74,84 +74,39 @@ export interface FieldError {
   message: string;
 }
 
-// ── Document extraction ──────────────────────────────────────────────────
+// ── Reading a document into fields ───────────────────────────────────────
 
 /**
- * How sure a field is:
- *   exact    read from a structured e-invoice (XRechnung, ZUGFeRD, UBL, ebInterface)
- *   found    read from the text next to a label that names it
- *   derived  computed from other fields (gross − tax, issue date + payment term)
- *   guess    a pattern without a label (the supplier's name from its legal form)
- *   model    read by a vision/language model — check it against the document
+ * POST /api/extract: a model reads a text, or a picture, into the fields the
+ * caller's JSON Schema names. PS-04 knows no document type — PS-15 Document
+ * Reading knows invoices and asks this for what only a model can read.
  */
-export const FIELD_CONFIDENCES = ['exact', 'found', 'derived', 'guess', 'model'] as const;
-export type FieldConfidence = (typeof FIELD_CONFIDENCES)[number];
-
-export const EXTRACTION_SOURCES = ['e-invoice', 'text', 'model'] as const;
-export type ExtractionSource = (typeof EXTRACTION_SOURCES)[number];
-
-export type EInvoiceSyntax = 'cii' | 'ubl' | 'ebinterface';
-
-export interface ExtractedFields {
-  document_type: 'invoice' | 'credit_note';
-  supplier_name: string | null;
-  supplier_vat_id: string | null;
-  /** Normalized (no spaces, upper case). */
-  iban: string | null;
-  bic: string | null;
-  invoice_number: string | null;
-  issue_date: string | null;
-  due_date: string | null;
-  currency: string | null;
-  net_cents: number | null;
-  tax_cents: number | null;
-  gross_cents: number | null;
-  /** What is still to pay — below the gross when something was prepaid. */
-  payable_cents: number | null;
-  /** The buyer's purchase order (EN 16931 BT-13), not the buyer reference. */
-  po_number: string | null;
-  payment_reference: string | null;
-}
-
-export interface ExtractedLine {
-  description: string;
-  /** The supplier's article number (EN 16931 BT-155) — what a PO line's SKU is compared with. */
-  item_id: string | null;
-  quantity: number | null;
-  unit_code: string | null;
-  unit_price_cents: number | null;
-  net_cents: number | null;
-  vat_rate: number | null;
-}
-
-export interface InvoiceExtraction {
-  source: ExtractionSource;
-  /** The e-invoice syntax, when the source is one. */
-  syntax: EInvoiceSyntax | null;
-  /** True when the XML came out of a PDF (ZUGFeRD / Factur-X). */
-  embedded: boolean;
-  provider: ProviderName;
-  model: string | null;
-  fields: ExtractedFields;
-  confidence: Partial<Record<keyof ExtractedFields, FieldConfidence>>;
-  lines: ExtractedLine[];
-  /** What a person should look at before saving: inconsistent totals, a bad IBAN, a credit note … */
-  warnings: string[];
-  /** SHA-256 of the document bytes — lets the caller spot the same document twice. */
-  document_sha256: string;
-}
-
-export interface ExtractInvoiceRequest {
-  /** The document, base64 — PDF, XML, plain text, PNG or JPEG. */
+export interface ExtractRequest {
+  /** What to read and how — the caller's prompt. */
+  instructions: string;
+  /** The fields, as a JSON Schema object: forced on a class's models, written into the prompt for a vendor by name. */
+  schema: Record<string, unknown>;
+  /** The document's text … */
+  text?: string;
+  /** … or a picture of it (a scan, a photo), for a vision model only. */
   content_base64?: string;
   content_type?: string;
-  filename?: string;
-  /** Or the invoice's text, pasted. */
-  text?: string;
-  /** The caller's own identifiers, never taken as the supplier's. */
-  own?: { names?: string[]; vat_ids?: string[]; ibans?: string[] };
-  /** A model to read what has no structured data: scans, photos, odd layouts. */
+  /** A class of approved models (text only) … */
+  tier?: Tier;
+  /** … or a vendor by name. Not both. */
   provider?: ProviderName;
+  /** Whether the document holds personal data (default true): a model not approved for it is passed over. */
+  personal_data?: boolean;
+}
+
+export interface ExtractResult {
+  /** The answer as a JSON object, or null when the model gave none — the caller checks every field. */
+  data: Record<string, unknown> | null;
+  /** Who read it: a vendor by name, or — read by class — the model's connection kind (`local` for PS-14). */
+  provider: ProviderName | ConnectionKind;
+  model: string | null;
+  /** Only when read by class: which model of the class answered, and which were passed over. */
+  routing?: Routing;
 }
 
 // ── Model connections and approved models ────────────────────────────────
@@ -160,9 +115,11 @@ export interface ExtractInvoiceRequest {
  * How PS-04 talks to a model vendor. `openai-compatible` covers Mistral, Kimi,
  * Groq, OpenRouter, Azure OpenAI, IONOS/StackIT, LM Studio, vLLM, LocalAI …:
  * a base URL and, usually, a key — a new vendor needs a connection, not code.
- * `mock` is only ever used when named, for demos and tests.
+ * `mock` is only ever used when named, for demos and tests. `local` is PS-14,
+ * the open-weight models on this server: made from LOCAL_MODELS_URL only,
+ * never by hand, and its installed models are approved by themselves.
  */
-export const CONNECTION_KINDS = ['anthropic', 'openai', 'gemini', 'ollama', 'openai-compatible', 'mock'] as const;
+export const CONNECTION_KINDS = ['anthropic', 'openai', 'gemini', 'ollama', 'openai-compatible', 'local', 'mock'] as const;
 export type ConnectionKind = (typeof CONNECTION_KINDS)[number];
 
 export function isConnectionKind(v: unknown): v is ConnectionKind {
@@ -207,8 +164,33 @@ export interface ApprovedModel {
   /** Derived from the call log: this calendar month (UTC), in cents, rounded up. */
   spent_this_month_cents: number;
   withdrawn: boolean;
+  /** The class a call can ask for instead of naming a model; null = only by id. */
+  tier: Tier | null;
+  /** Order within the tier: the lowest usable one answers, the next when it cannot be reached. */
+  tier_rank: number;
+  /** Tell an Ollama model to think first (true), not to (false), or say nothing (null). */
+  think: boolean | null;
   created_at: string;
   created_by: string;
+}
+
+/**
+ * What a call may ask for instead of a model: small for the everyday work
+ * (classify, extract, draft), medium for longer analysis, large for what
+ * small models measurably get wrong.
+ */
+export const TIERS = ['small', 'medium', 'large'] as const;
+export type Tier = (typeof TIERS)[number];
+
+export function isTier(v: unknown): v is Tier {
+  return typeof v === 'string' && (TIERS as readonly string[]).includes(v);
+}
+
+/** How a call by tier was answered: which model, and which were passed over and why. */
+export interface Routing {
+  tier: Tier;
+  fallback_used: boolean;
+  skipped: { model_id: number; label: string; reason: string }[];
 }
 
 /** A tool the model may call. The loop that runs it lives in the caller, never here. */
@@ -234,9 +216,15 @@ export type WireMessage =
 
 export type StopReason = 'end' | 'tool_calls' | 'length';
 
-/** `POST /api/chat/completions` with `model_id`: an approved model, never a fallback. */
+/**
+ * `POST /api/chat/completions` with `model_id` — an approved model, never a
+ * fallback — or with `tier`: the admin's ordered models of that class.
+ */
 export interface ModelChatRequest {
-  model_id: number;
+  model_id?: number;
+  tier?: Tier;
+  /** `background` waits behind the people on a local model (default interactive). */
+  priority?: 'interactive' | 'background';
   messages: WireMessage[];
   tools?: ToolSpec[];
   tool_choice?: ToolChoice;
@@ -262,4 +250,6 @@ export interface ModelChatResponse {
   usage: Usage;
   /** What the call cost at the approved price, in millionths of a cent. */
   cost_microcents: number;
+  /** Only for a call by `tier`. */
+  routing?: Routing;
 }

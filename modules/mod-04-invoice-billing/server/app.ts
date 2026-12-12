@@ -121,7 +121,7 @@ import { fmtEur } from '../shared/money.js';
 import { checkBill, releaseMatch } from './bill-match.js';
 import { expenseClaimsOverview, importExpenseClaim, reportExpensePayments } from './expense-claims.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
-import { proposeBill, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
+import { proposeBill, readingRequest, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
 import { apply as applyReceivables, suggest } from './receivables.js';
 import { importTransfer, MODULE_ID } from './transfer-import.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
@@ -383,7 +383,7 @@ function validateBill(input: Record<string, unknown>): BillInput {
 
   // Where it was read from — kept on create only (server/bill-reading.ts).
   const readFrom = optText(input.read_from, 'read_from', errors, 40);
-  if (readFrom !== null && !/^(e-invoice:(cii|ubl|ebinterface)(:pdf)?|text|model:[a-z]+)$/.test(readFrom)) errors.push({ field: 'read_from', message: 'read_from is what /api/bills/read answered' });
+  if (readFrom !== null && !/^(e-invoice:(cii|ubl|ebinterface)(:pdf)?|text|model:[a-z-]+)$/.test(readFrom)) errors.push({ field: 'read_from', message: 'read_from is what /api/bills/read answered' });
   const documentSha256 = optText(input.document_sha256, 'document_sha256', errors, 64);
   if (documentSha256 !== null && !/^[0-9a-f]{64}$/.test(documentSha256)) errors.push({ field: 'document_sha256', message: 'document_sha256 is a SHA-256 in hex' });
 
@@ -554,6 +554,8 @@ function validateTemplate(input: Record<string, unknown>): TemplateInput {
 export interface AppOptions {
   /** Optional transport hardening; omit it (as the tests do) to run unthrottled. */
   hardening?: HardeningConfig;
+  /** READING_TIMEOUT_SECONDS: how long the person's request may wait on PS-15 reading a document (default 90). */
+  readingTimeoutSeconds?: number;
   db: Database.Database;
   auth: AuthConfig;
   seller: SellerConfig;
@@ -613,7 +615,7 @@ export interface AppOptions {
 /** The route that takes a 14 MB body — matched as Express routes match (any case, optional trailing slash). */
 const BILL_READ_PATH = /^\/api\/bills\/read\/?$/i;
 
-export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null }, mcpAllowed = true }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null }, mcpAllowed = true, readingTimeoutSeconds = 90 }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -638,6 +640,18 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // leaves that path alone and the route brings its own (`readsDocument`).
   const json = express.json({ limit: '1mb' });
   const readsDocument = express.json({ limit: '14mb' });
+  /**
+   * REQUEST_TIMEOUT_MS (hardening.ts, 30 s) closes an idle socket, and while
+   * a model reads the document the person's socket IS idle: a scan, or a
+   * model on the company's own server loading from disk, would end as a
+   * dropped connection with the answer still coming. Only this route waits
+   * longer, and only as long as READING_TIMEOUT_SECONDS allows.
+   */
+  const waitsOnReading = (req: Request, _res: Response, next: NextFunction) => {
+    const limit = hardening?.requestTimeoutMs ?? 0;
+    if (limit > 0) req.socket.setTimeout?.(Math.max(limit, readingTimeoutSeconds * 1000 + 30_000));
+    next();
+  };
   app.use((req, res, next) => (BILL_READ_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // ── Public routes ────────────────────────────────────────────────────
@@ -1672,12 +1686,12 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.status(201).json(getBill(db, billId));
   });
 
-  // Read a supplier invoice into a proposal for the bill form (PS-04 reads,
+  // Read a supplier invoice into a proposal for the bill form (PS-15 reads,
   // server/bill-reading.ts proposes). Saves nothing: the person checks and
   // saves, and the bill keeps where it was read from.
-  app.post('/api/bills/read', readsDocument, async (req, res) => {
-    if (!platform.aiConfigured || !platform.extractInvoice) {
-      throw new DomainError(501, 'No AI platform is configured — set AI_URL to read bills from their documents');
+  app.post('/api/bills/read', readsDocument, waitsOnReading, async (req, res) => {
+    if (!platform.readingConfigured || !platform.readInvoice) {
+      throw new DomainError(501, 'No document reading is configured — set READING_URL to read bills from their documents');
     }
     const b = body(req);
     const content = typeof b.content_base64 === 'string' ? b.content_base64 : '';
@@ -1686,13 +1700,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     const own = (v: string | undefined) => (v && v.trim() !== '' ? [v] : []);
     let extraction;
     try {
-      extraction = await platform.extractInvoice({
+      extraction = await platform.readInvoice({
         content_base64: content,
         content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
         filename: typeof b.filename === 'string' ? b.filename.slice(0, 200) : undefined,
         // Our own name, VAT ID and IBAN are on every invoice we receive — as the buyer's.
         own: { names: own(seller?.name), vat_ids: own(seller?.vatId), ibans: own(seller?.iban?.replace(/\s+/g, '')) },
-        provider: settings.model ?? undefined,
+        ...readingRequest(settings.model),
       });
     } catch (err) {
       if (err instanceof OfferFetchError) throw new DomainError([413, 415, 422].includes(err.status) ? err.status : 502, err.message);
@@ -1702,12 +1716,12 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   });
 
   app.get('/api/settings/bill-reading', (_req, res) => {
-    res.json({ ...readReadingSettings(db), available: Boolean(platform.aiConfigured) });
+    res.json({ ...readReadingSettings(db), available: Boolean(platform.readingConfigured) });
   });
 
   app.put('/api/settings/bill-reading', (req, res) => {
     writeReadingSettings(db, validateReadingSettings(body(req)), actorOf(res, auth));
-    res.json({ ...readReadingSettings(db), available: Boolean(platform.aiConfigured) });
+    res.json({ ...readReadingSettings(db), available: Boolean(platform.readingConfigured) });
   });
 
   app.get('/api/bills/:id', (req, res) => {

@@ -129,7 +129,9 @@ describe('alert rules mean something', () => {
     // decision with a name on it, not an omission.
     const INFORMATIONAL = new Set(['customers_parties_total', 'customers_suppliers_total']);
 
-    const everything = planStack(options({ allServices: true }));
+    // PS-14 is opt-in (--local-model): --all-services alone leaves it out.
+    const everything = planStack(options({ allServices: true, localModel: 'qwen3.5-4b' }));
+    expect(everything.services.map((s: any) => s.service.id)).toContain('ps-14-local-models');
     const watched = new Set(
       alertExprs(renderAlerts(everything)).flatMap((expr) => expr.match(/[a-z][a-z0-9_]*_[a-z0-9_]+/g) ?? []),
     );

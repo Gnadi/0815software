@@ -388,10 +388,12 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What an agent may run on: the models the admin approved in PS-04, or the
   // demo model when there is no PS-04. Read fresh, so a withdrawn model is gone.
   const knownModels = async (): Promise<Set<number>> => new Set((await gateway.models()).map((m) => m.id));
+  const tiersOf = async () => (gateway.tiers ? await gateway.tiers() : []);
+  const knownTiers = async (): Promise<Set<string>> => new Set((await tiersOf()).map((t) => t.tier));
 
   app.get('/api/models', async (_req, res) => {
     try {
-      res.json({ models: await gateway.models(), demo: !gateway.real });
+      res.json({ models: await gateway.models(), tiers: await tiersOf(), demo: !gateway.real });
     } catch (err) {
       throw new DomainError(502, `The AI platform could not list its models: ${(err as Error).message}`);
     }
@@ -448,7 +450,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.post('/api/agents', async (req, res) => {
     eventsOn(body(req).default_schedule, 'default_schedule');
-    const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)));
+    const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)), await knownTiers());
     const { agent, execution } = createAgent(db, def, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'agent.created', resource: `agent:${agent.id}`, after: agent });
     res.status(201).json({ agent, execution });
@@ -457,7 +459,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.put('/api/agents/:id', async (req, res) => {
     const id = idParam(req, 'Agent not found');
     eventsOn(body(req).default_schedule, 'default_schedule');
-    const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)));
+    const def = validateDefinition(body(req), await knownModels(), await knownActions(res, body(req)), await knownTiers());
     const agent = updateAgent(db, id, def, actorOf(res, auth), accessOf(res));
     void platform.audit({ actor: actorOf(res, auth), action: 'agent.changed', resource: `agent:${id}`, after: agent });
     res.json({ agent });

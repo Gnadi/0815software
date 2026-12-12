@@ -1,0 +1,246 @@
+---
+import SubPage from '../layouts/SubPage.astro';
+import { videos } from '../data/videos';
+
+export const prerender = true;
+
+const total = videos.reduce((sum, v) => sum + v.seconds, 0);
+const minutes = Math.round(total / 60);
+---
+
+<SubPage
+  title="Video centre — 0815software"
+  description="Every module in a short video: the real application, signed in, with demo data — what it does and how it works."
+  section="§ P6"
+  sectionName="Videos"
+  eyebrow={`DIN 0815/VID · ${videos.length} VIDEOS · ${minutes} MIN`}
+  heading="Every module,<br />shown working."
+  lead="Short screen recordings of the real modules — signed in, with their demo data, every click a real one. Pick a module and watch what it does in about a minute."
+  i18n={{
+    sectionName: 'videos.rail',
+    heading: 'videos.h',
+    lead: 'videos.lead',
+  }}
+>
+  <section class="vc-section">
+    <div class="vc__inner">
+      <div class="section-rail" aria-hidden="true">
+        <div class="section-rail__num">§ P6.01</div>
+        <div class="section-rail__name" data-i18n="videos.rail.all">All modules</div>
+      </div>
+      <div>
+        <p class="vc__note" data-i18n="videos.note">The videos are in German, the language the captions were written in. The modules themselves are shown in English.</p>
+        <ul class="vc__grid">
+          {videos.map((v) => (
+            <li id={v.mod.slug}>
+              <button
+                type="button"
+                class="vc-card"
+                data-video={v.src}
+                data-poster={v.poster}
+                data-title={`${v.mod.n} · ${v.mod.title}`}
+                aria-label={`${v.mod.n} · ${v.mod.title} — ${v.length}`}
+              >
+                <span class="vc-card__shot">
+                  <img src={v.poster} alt="" width="960" height="600" loading="lazy" decoding="async" />
+                  <span class="vc-card__play" aria-hidden="true">▶</span>
+                  <span class="vc-card__len">{v.length}</span>
+                </span>
+                <span class="vc-card__n">{v.mod.n}</span>
+                <span class="vc-card__title" data-i18n={`mod.${v.mod.slug}.title`}>{v.mod.title}</span>
+                <span class="vc-card__body" data-i18n={`mod.${v.mod.slug}.body`}>{v.mod.body}</span>
+              </button>
+              <a class="vc-card__more" href={`/modules/${v.mod.slug}`} data-i18n="videos.module">Module page →</a>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <dialog class="vc-dialog" aria-label="Video">
+    <div class="vc-dialog__bar">
+      <span class="vc-dialog__title"></span>
+      <button type="button" class="vc-dialog__close" data-i18n="videos.close">CLOSE ✕</button>
+    </div>
+    <video class="vc-dialog__player" controls playsinline preload="none" width="1280" height="800"></video>
+  </dialog>
+</SubPage>
+
+<script>
+  // One player for all cards: a page of seventeen <video> elements would ask
+  // the browser to set up seventeen decoders before anyone pressed play.
+  const dialog = document.querySelector<HTMLDialogElement>('.vc-dialog')!;
+  const player = dialog.querySelector<HTMLVideoElement>('video')!;
+  const title = dialog.querySelector<HTMLElement>('.vc-dialog__title')!;
+
+  function open(card: HTMLElement, push: boolean) {
+    player.poster = card.dataset.poster!;
+    player.src = card.dataset.video!;
+    title.textContent = card.dataset.title!;
+    dialog.showModal();
+    player.play().catch(() => { /* autoplay refused: the controls are there */ });
+    const slug = card.closest('li')?.id;
+    if (push && slug) history.replaceState(null, '', `#${slug}`);
+  }
+  function close() {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+    if (dialog.open) dialog.close();
+    history.replaceState(null, '', location.pathname);
+  }
+
+  document.querySelectorAll<HTMLElement>('.vc-card').forEach((card) => card.addEventListener('click', () => open(card, true)));
+  dialog.querySelector('.vc-dialog__close')!.addEventListener('click', close);
+  dialog.addEventListener('cancel', (e) => { e.preventDefault(); close(); });
+  // A click on the backdrop lands on the dialog itself, not on its content.
+  dialog.addEventListener('click', (e) => { if (e.target === dialog) close(); });
+
+  // /videos#crm-lite opens that video: the link a module page and a chat message can share.
+  // Also on hashchange: a link to another video from this page does not reload it.
+  function openFromHash() {
+    const linked = location.hash.length > 1 && document.querySelector<HTMLElement>(`#${CSS.escape(location.hash.slice(1))} .vc-card`);
+    if (linked) open(linked, false);
+  }
+  openFromHash();
+  window.addEventListener('hashchange', openFromHash);
+</script>
+
+<style>
+.vc-section {
+  padding: var(--sec-y-sm) var(--pad-x);
+  border-bottom: 1px solid var(--line);
+}
+.vc__inner {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 48px;
+  align-items: start;
+}
+.vc__note {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--fg-mute);
+  margin-bottom: 28px;
+}
+.vc__grid {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 40px 28px;
+}
+.vc-card {
+  all: unset;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  cursor: pointer;
+  width: 100%;
+}
+.vc-card__shot {
+  position: relative;
+  display: block;
+  aspect-ratio: 16 / 10;
+  border: 1px solid var(--line);
+  overflow: hidden;
+  background: #0a0a0a;
+  margin-bottom: 8px;
+  transition: border-color 120ms ease-out;
+}
+.vc-card__shot img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform 300ms ease-out, opacity 300ms ease-out; opacity: 0.85; }
+.vc-card:hover .vc-card__shot, .vc-card:focus-visible .vc-card__shot { border-color: var(--fg-dim); }
+.vc-card:hover img, .vc-card:focus-visible img { transform: scale(1.02); opacity: 1; }
+.vc-card:focus-visible { outline: 1px solid var(--fg-dim); outline-offset: 4px; }
+.vc-card__play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  padding-left: 4px;
+  font-size: 18px;
+  color: #0a0a0a;
+  background: rgba(232, 228, 220, 0.92);
+  box-sizing: border-box;
+}
+.vc-card__len {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  padding: 3px 7px;
+  background: rgba(10, 10, 10, 0.85);
+  color: #e8e4dc;
+}
+.vc-card__n {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  color: var(--fg-mute);
+}
+.vc-card__title {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 21px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+  color: var(--fg);
+}
+.vc-card__body { font-size: 14px; line-height: 1.5; color: var(--fg-dim); }
+.vc-card__more {
+  display: inline-block;
+  margin-top: 10px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  letter-spacing: 0.6px;
+  color: var(--fg-mute);
+  text-decoration: none;
+}
+.vc-card__more:hover { color: var(--fg); }
+
+.vc-dialog {
+  /* The site's reset zeroes every margin, which pins a modal dialog to the
+     top left; auto puts it back in the middle. The width follows the height
+     too, so a 16:10 video on a wide, short screen keeps its bar in view. */
+  margin: auto;
+  width: min(1280px, 94vw, calc((100dvh - 80px) * 1.6));
+  padding: 0;
+  border: 1px solid var(--line);
+  background: #0a0a0a;
+  color: var(--fg);
+}
+.vc-dialog::backdrop { background: rgba(0, 0, 0, 0.82); }
+.vc-dialog__bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  letter-spacing: 0.6px;
+}
+.vc-dialog__close { all: unset; cursor: pointer; color: var(--fg-dim); }
+.vc-dialog__close:hover, .vc-dialog__close:focus-visible { color: var(--fg); }
+.vc-dialog__player { display: block; width: 100%; height: auto; background: #000; }
+
+@media (max-width: 1199px) {
+  .vc__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 999px) {
+  .vc__inner { grid-template-columns: 1fr; gap: 24px; }
+}
+@media (max-width: 640px) {
+  .vc__grid { grid-template-columns: 1fr; }
+}
+</style>

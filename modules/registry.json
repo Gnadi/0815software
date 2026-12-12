@@ -66,7 +66,12 @@
         "ADMIN_PASSWORD",
         "AI_ENCRYPTION_KEY"
       ],
-      "callsModules": false
+      "callsModules": false,
+      "grants": {
+        "ps-14-local-models": [
+          "chat"
+        ]
+      }
     },
     {
       "id": "ps-05-integration-hub",
@@ -208,6 +213,43 @@
         "ADMIN_PASSWORD"
       ],
       "callsModules": false
+    },
+    {
+      "id": "ps-14-local-models",
+      "n": "PS-14",
+      "label": "Local AI",
+      "defaultPort": 4014,
+      "routePrefix": "/local-ai",
+      "urlEnv": "LOCAL_MODELS_URL",
+      "tickDriven": false,
+      "secrets": [
+        "SESSION_SECRET",
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false,
+      "optIn": true
+    },
+    {
+      "id": "ps-15-document-reading",
+      "n": "PS-15",
+      "label": "Reading",
+      "defaultPort": 4015,
+      "routePrefix": "/reading",
+      "urlEnv": "READING_URL",
+      "tickDriven": false,
+      "secrets": [
+        "SESSION_SECRET",
+        "ADMIN_PASSWORD"
+      ],
+      "callsModules": false,
+      "grants": {
+        "ps-04-ai-platform": [
+          "extract"
+        ]
+      },
+      "uses": [
+        "ps-04-ai-platform"
+      ]
     }
   ],
   "modules": [
@@ -355,13 +397,13 @@
         "optional": [
           "ps-01-identity",
           "ps-03-notification-hub",
-          "ps-04-ai-platform",
           "ps-06-file-storage",
           "ps-07-audit-log",
           "ps-08-payments",
           "ps-10-number",
           "ps-11-customers",
-          "ps-12-banking"
+          "ps-12-banking",
+          "ps-15-document-reading"
         ]
       },
       "grants": {
@@ -372,9 +414,6 @@
         "ps-03-notification-hub": [
           "events",
           "send"
-        ],
-        "ps-04-ai-platform": [
-          "extract"
         ],
         "ps-06-file-storage": [
           "objects:invoices"
@@ -397,6 +436,9 @@
         "ps-12-banking": [
           "orders",
           "statements"
+        ],
+        "ps-15-document-reading": [
+          "read"
         ]
       },
       "peers": {
@@ -448,7 +490,8 @@
           "SHELL_ORIGIN",
           "SESSION_REVALIDATE_SECONDS",
           "SESSION_REVALIDATE_GRACE_SECONDS",
-          "MCP_ALLOWED"
+          "MCP_ALLOWED",
+          "READING_TIMEOUT_SECONDS"
         ],
         "secrets": [
           "ADMIN_PASSWORD",
@@ -1479,6 +1522,7 @@
         "optional": [
           "SHELL_ORIGIN",
           "MCP_ALLOWED",
+          "AI_TIMEOUT_SECONDS",
           "AGENT_TICK_SECONDS",
           "AGENT_MAX_PARALLEL_RUNS",
           "RUN_RETENTION_DAYS",

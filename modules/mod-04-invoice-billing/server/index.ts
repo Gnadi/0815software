@@ -52,6 +52,7 @@ startSellerSourceRefresh(sellerSource, () => platform.fetchSelf(), config.seller
 
 const app = createApp({
   mcpAllowed: config.mcpAllowed,
+  readingTimeoutSeconds: config.platform.readingTimeoutSeconds,
   db,
   hardening: hardeningFromEnv(),
   auth: config.auth,

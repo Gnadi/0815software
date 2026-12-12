@@ -122,7 +122,7 @@ export interface ApprovedModel {
   id: number;
   connection_id: number;
   connection_name: string;
-  kind: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible' | 'mock';
+  kind: 'anthropic' | 'openai' | 'gemini' | 'ollama' | 'openai-compatible' | 'local' | 'mock';
   model: string;
   label: string;
   supports_tools: boolean;
@@ -134,8 +134,21 @@ export interface ApprovedModel {
   personal_data: boolean;
   spent_this_month_cents: number;
   withdrawn: boolean;
+  /** The class a call can ask for instead of this model; null = only by id. */
+  tier: ModelTier | null;
+  /** Order within the class: the lowest usable model answers. */
+  tier_rank: number;
+  think: boolean | null;
   created_at: string;
   created_by: string;
+}
+/** small: classify, extract, draft · medium: longer analysis · large: what small models get wrong. */
+export type ModelTier = 'small' | 'medium' | 'large';
+/** How a call by class was answered: the models passed over, and why. */
+export interface ModelRouting {
+  tier: ModelTier;
+  fallback_used: boolean;
+  skipped: { model_id: number; label: string; reason: string }[];
 }
 export interface ToolSpec {
   name: string;
@@ -152,11 +165,16 @@ export type WireMessage =
   | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 /**
- * A call to an approved model. It never falls back: a failing vendor is a 502
- * with the reason, a spent budget or a withdrawn model a 409.
+ * A call to an approved model (`model_id`), which never falls back — a
+ * failing vendor is a 502 with the reason, a spent budget or a withdrawn
+ * model a 409 — or to a class (`tier`): the admin's models of that class in
+ * their order, the next one only when one cannot be reached.
  */
 export interface ModelChatInput {
-  model_id: number;
+  model_id?: number;
+  tier?: ModelTier;
+  /** `background` lets people go first on a local model (default interactive). */
+  priority?: 'interactive' | 'background';
   messages: WireMessage[];
   tools?: ToolSpec[];
   tool_choice?: 'auto' | 'none' | 'required' | { name: string };
@@ -179,6 +197,8 @@ export interface ModelChatResult {
   json?: unknown;
   usage: { prompt_tokens: number; completion_tokens: number };
   cost_microcents: number;
+  /** Only for a call by `tier`. */
+  routing?: ModelRouting;
 }
 export interface RagSearchInput {
   collection: string;
@@ -198,7 +218,30 @@ export interface EmbedResult {
   usage: { prompt_tokens: number; completion_tokens: number };
 }
 
-/** How sure an extracted field is — see PS-04 `shared/types.ts`. */
+/** PS-04 `POST /api/extract`: a model reads a text or a picture into the fields a JSON Schema names. */
+export interface ExtractInput {
+  instructions: string;
+  schema: Record<string, unknown>;
+  text?: string;
+  content_base64?: string;
+  content_type?: string;
+  /** A class (text only) or a vendor by name — one of them. */
+  tier?: ModelTier;
+  provider?: string;
+  /** Default true: a model not approved for personal data is passed over. */
+  personal_data?: boolean;
+}
+export interface ExtractOutput {
+  /** The first JSON object in the answer, or null — check every field. */
+  data: Record<string, unknown> | null;
+  provider: string;
+  model: string | null;
+  routing?: ModelRouting;
+}
+
+// ── PS-15 Document Reading ─────────────────────────────────────────────
+
+/** How sure a read field is — see PS-15 `shared/types.ts`. */
 export type ExtractionConfidence = 'exact' | 'found' | 'derived' | 'guess' | 'model';
 export interface ExtractedInvoiceFields {
   document_type: 'invoice' | 'credit_note';
@@ -230,21 +273,27 @@ export interface InvoiceExtraction {
   source: 'e-invoice' | 'text' | 'model';
   syntax: 'cii' | 'ubl' | 'ebinterface' | null;
   embedded: boolean;
+  /** A vendor, or for a read by class the model's connection kind (`local`: PS-14). */
   provider: string;
   model: string | null;
+  /** Only for a read by class. */
+  routing?: ModelRouting;
   fields: ExtractedInvoiceFields;
   confidence: Partial<Record<keyof ExtractedInvoiceFields, ExtractionConfidence>>;
   lines: ExtractedInvoiceLine[];
   warnings: string[];
   document_sha256: string;
 }
-export interface ExtractInvoiceInput {
+export interface ReadInvoiceInput {
   content_base64?: string;
   content_type?: string;
   filename?: string;
   text?: string;
   own?: { names?: string[]; vat_ids?: string[]; ibans?: string[] };
+  /** A vendor by name (PS-04) for what has no structured data — a scan only with "anthropic" … */
   provider?: string;
+  /** … or a class of PS-04's approved models, text and text layers only. Neither: no model is asked. */
+  tier?: ModelTier;
 }
 
 // ── PS-05 Integration Hub ──────────────────────────────────────────────

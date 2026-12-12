@@ -37,6 +37,7 @@ import {
 import { toYaml } from './lib/yaml.mjs';
 import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
+import { ENGINE_IMAGE, engineMemoryMb, LOCAL_MODELS } from './local-models.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -132,7 +133,16 @@ Optional:
                         exactly the bytes CI tested, even if the tag is pushed
                         again. Kept on --force while the version stays.
   --all-services        Include every Platform Service, not just the ones the
-                        selection references.
+                        selection references — PS-14 excepted, which only
+                        --local-model brings.
+  --local-model <id>    Run AI on this server: PS-14 and its engine container,
+                        with this model downloaded on first start (${LOCAL_MODELS.map((m) => m.id).join(', ')}).
+                        Needs PS-04 in the stack (a module that uses AI). The
+                        engine's memory ceiling is the model's measured need
+                        plus 1 GB (docs/LOCAL-AI.md, docs/SERVER-SIZING.md).
+  --local-model-gpu     Hand the engine every NVIDIA GPU of the host (needs the
+                        NVIDIA container toolkit). Without it the model runs on
+                        the CPU: slower, but the same answers.
   --force               Overwrite a non-empty --out.
   --keep-secrets        With --force: carry every secret and every filled-in
                         value of the .env already in --out into the new one,
@@ -143,8 +153,13 @@ Optional:
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--help']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model']);
+
+/** The opt-in service that runs models on this server, its engine container and that one's volume. */
+const LOCAL_AI = 'ps-14-local-models';
+const ENGINE_NAME = 'ps14-engine';
+const ENGINE_VOLUME = 'ps14-engine-models';
 
 /** PS-13's own default for BROWSER_MAX_SESSIONS (platform/ps-13-browser/server/config.ts). */
 const DEFAULT_BROWSERS = 2;
@@ -227,6 +242,12 @@ export function parseArgs(argv) {
     }
   }
 
+  const localModel = raw['--local-model'];
+  if (localModel !== undefined && !LOCAL_MODELS.some((m) => m.id === localModel)) {
+    fail(`--local-model "${localModel}" is not in PS-14's catalogue: ${LOCAL_MODELS.map((m) => m.id).join(', ')}`);
+  }
+  if (raw['--local-model-gpu'] && localModel === undefined) fail('--local-model-gpu needs --local-model: without a model there is nothing to run on it');
+
   return {
     help: false,
     customer,
@@ -239,6 +260,8 @@ export function parseArgs(argv) {
     sourceDb: raw['--source-db'],
     browsers,
     allServices: raw['--all-services'] === true,
+    localModel,
+    localModelGpu: raw['--local-model-gpu'] === true,
     force: raw['--force'] === true,
     keepSecrets: raw['--keep-secrets'] === true,
     imageVersion,
@@ -387,8 +410,19 @@ export function carryDigests(plan, existingManifestText) {
  * randomness beyond the injected secret generator.
  */
 export function planStack(options, { secret = newSecret, now = () => new Date() } = {}) {
-  const stack = resolveSelection(options.moduleIds, { allServices: options.allServices });
+  const stack = resolveSelection(options.moduleIds, {
+    allServices: options.allServices,
+    optIn: options.localModel ? [LOCAL_AI] : [],
+  });
   const serviceById = new Map(stack.services.map((s) => [s.id, s]));
+  // PS-14 answers PS-04 only: no module calls it directly, so without PS-04
+  // the engine would hold gigabytes of memory for nobody.
+  if (options.localModel && !serviceById.has('ps-04-ai-platform')) {
+    fail('--local-model needs PS-04 in the stack: select a module that uses AI, or add --all-services');
+  }
+  const localModel = options.localModel
+    ? { id: options.localModel, gpu: options.localModelGpu === true, memoryMb: engineMemoryMb(options.localModel) }
+    : null;
 
   // A module that ACCEPTS a source database can be pointed at another module's
   // volume — optionally. Without --source-db it is provisioned standalone and
@@ -460,6 +494,14 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (mod.env.optional.includes('WORKFLOW_CALLBACK_URL') && serviceById.has('ps-02-workflow-engine')) {
       env.WORKFLOW_CALLBACK_URL = `http://${subdomain}:${mod.defaultPort}/hooks/ps-02`;
     }
+    // A module that bounds its own wait on PS-04 must outwait PS-04's wait on
+    // a local model (600 s, below): otherwise a cold model fails the call in
+    // the module while PS-04 still has the answer coming, and the reason the
+    // person reads is a timeout instead of PS-04's.
+    if (localModel && env.AI_URL && mod.env.optional.includes('AI_TIMEOUT_SECONDS')) env.AI_TIMEOUT_SECONDS = '660';
+    // …and one that reads documents through PS-15 must outwait PS-15's own
+    // wait on PS-04 (660 s, below), one hop further out.
+    if (localModel && env.READING_URL && mod.env.optional.includes('READING_TIMEOUT_SECONDS')) env.READING_TIMEOUT_SECONDS = '720';
     // The signed acceptance link must be the customer-facing URL, never an
     // internal container hostname.
     if (mod.constraints.needsPublicBaseUrl) env.PUBLIC_BASE_URL = url;
@@ -558,6 +600,28 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // The browser connector opens its sessions there (PS-05 server/browser.ts).
       env.BROWSER_URL = internalUrlOf(serviceById.get('ps-13-browser'));
     }
+    if (service.id === LOCAL_AI && localModel) {
+      env.ENGINE_URL = `http://${ENGINE_NAME}:11434`;
+      env.LOCAL_MODEL = localModel.id;
+      // The engine's ceiling, so PS-14 refuses what the kernel would kill.
+      env.LOCAL_MODELS_MEMORY_MB = String(localModel.memoryMb);
+      env.LOCAL_MODELS_GPU = String(localModel.gpu);
+      // The operator chose the model by provisioning it: download on first start.
+      env.LOCAL_MODELS_AUTO_INSTALL = 'true';
+    }
+    if (service.id === 'ps-15-document-reading' && serviceById.has('ps-04-ai-platform')) {
+      // What only a model reads — a scan, or a text by class — PS-15 asks PS-04.
+      env.AI_URL = internalUrlOf(serviceById.get('ps-04-ai-platform'));
+      // PS-04 waits up to 600 s on a local model; PS-15 must wait longer.
+      if (localModel) env.AI_TIMEOUT_SECONDS = '660';
+    }
+    if (service.id === 'ps-04-ai-platform' && localModel) {
+      env.LOCAL_MODELS_URL = internalUrlOf(serviceById.get(LOCAL_AI));
+      // A model loading from disk on a CPU takes minutes before its first
+      // word; at the default 120 s PS-04 gives up on the very answer it waits
+      // for and falls back to the next model, which then loads too.
+      env.PROVIDER_TIMEOUT_SECONDS = '600';
+    }
     return { service, name, prefix, env, volume: `${name}-data` };
   });
 
@@ -617,6 +681,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     domain: options.domain,
     generatedAt: now().toISOString(),
     allServices: options.allServices,
+    localModel,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
     needsTicker: stack.needsTicker,
@@ -767,6 +832,38 @@ export function renderCompose(plan, buildContext) {
       ...(service.id === 'ps-13-browser'
         ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
         : {}),
+      // PS-14 is the engine's only client, over a network of their own.
+      ...(service.id === LOCAL_AI ? { networks: ['platform', 'local-ai'], depends_on: [...(env.IDENTITY_URL ? ['ps01'] : []), ENGINE_NAME] } : {}),
+    };
+  }
+
+  if (plan.localModel) {
+    // The engine runs the model, PS-14 decides what it may run. A container
+    // of its own because the engine is a native program with its own release
+    // cycle (no npm package could carry it), and so its memory ceiling is a
+    // fence the kernel enforces rather than a number PS-14 hopes to respect.
+    // On `local-ai` only: no module or other service can reach its API, which
+    // has no authentication at all. Not internal — PS-14 has it download the
+    // model from the engine's registry — and no port is published.
+    services[ENGINE_NAME] = {
+      image: ENGINE_IMAGE,
+      restart: 'unless-stopped',
+      environment: {
+        // One model in memory and one answer at a time: PS-14's queue orders
+        // the callers, and a second model loaded beside the first is what
+        // overruns the ceiling.
+        OLLAMA_MAX_LOADED_MODELS: '1',
+        OLLAMA_NUM_PARALLEL: '1',
+      },
+      volumes: [`${ENGINE_VOLUME}:/root/.ollama`],
+      healthcheck: { test: ['CMD', 'ollama', 'list'], interval: '30s', timeout: '10s', retries: 3, start_period: '20s' },
+      networks: ['local-ai'],
+      mem_limit: `${plan.localModel.memoryMb}m`,
+      cap_drop: ['ALL'],
+      security_opt: ['no-new-privileges:true'],
+      ...(plan.localModel.gpu
+        ? { deploy: { resources: { reservations: { devices: [{ driver: 'nvidia', count: 'all', capabilities: ['gpu'] }] } } } }
+        : {}),
     };
   }
 
@@ -877,6 +974,9 @@ export function renderCompose(plan, buildContext) {
   const volumes = {};
   for (const { volume } of plan.services) volumes[volume] = {};
   for (const { volume } of plan.modules) volumes[volume] = {};
+  // The downloaded weights: gigabytes, and fetched again by digest after a
+  // loss, so no backup carries them (BACKUP-RESTORE.md).
+  if (plan.localModel) volumes[ENGINE_VOLUME] = {};
   volumes['caddy-data'] = {};
   volumes['caddy-config'] = {};
   volumes['prometheus-data'] = {};
@@ -886,7 +986,7 @@ export function renderCompose(plan, buildContext) {
     {
       name: `0815-${plan.customer}`,
       services,
-      networks: { platform: {} },
+      networks: plan.localModel ? { platform: {}, 'local-ai': {} } : { platform: {} },
       volumes,
     },
     {
@@ -1021,6 +1121,28 @@ const ALERT_RULES = [
     summary: 'PS-13 has had every browser busy for half an hour',
     description:
       'Agent runs that want a browser are being refused (429) until one closes. Either runs are waiting long on their people, or BROWSER_MAX_SESSIONS is too low for this stack — re-provision with a higher --browsers only if the host has the memory (about 400 MB per browser, docs/SERVER-SIZING.md).',
+  },
+  {
+    service: 'ps-14-local-models',
+    metric: 'ps14_waiting_interactive',
+    name: 'LocalModelsQueueFull',
+    expr: 'ps14_waiting_interactive + ps14_waiting_background >= ps14_max_waiting',
+    for: '10m',
+    severity: 'warning',
+    summary: 'PS-14 is refusing calls: its queue has been full for ten minutes',
+    description:
+      'Every waiting place is taken, so new AI calls get 429 and PS-04 falls back to the next model of the class, if there is one. The server computes answers more slowly than they are asked for: move background work (agent schedules) to the night, pick a smaller model, or give the engine a GPU (docs/LOCAL-AI.md).',
+  },
+  {
+    service: 'ps-14-local-models',
+    metric: 'ps14_waiting_interactive',
+    name: 'LocalModelsPeopleWaiting',
+    expr: 'ps14_waiting_interactive > 0',
+    for: '15m',
+    severity: 'warning',
+    summary: 'People have been waiting on PS-14 for a quarter of an hour',
+    description:
+      'Calls a person waits on have been queued without a break. One model answers one call at a time; at this load a person waits minutes for each answer. Check GET /local-ai/api/usage for who calls how much.',
   },
   {
     service: 'ps-05-integration-hub',
@@ -1300,6 +1422,7 @@ export function renderManifest(plan) {
       domain: plan.domain,
       identityOrg: plan.org,
       allServices: plan.allServices,
+      localModel: plan.localModel,
       images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
@@ -1386,7 +1509,20 @@ ${
         .join(', ')} — the tick-driven services in this stack.`
     : 'No **ticker** sidecar: no service in this stack is tick-driven.'
 }
-
+${
+  plan.localModel
+    ? `
+**AI on this server.** PS-14 runs \`${plan.localModel.id}\` in the \`ps14-engine\`
+container (${plan.localModel.gpu ? 'on the NVIDIA GPU' : 'on the CPU'}, memory ceiling ${plan.localModel.memoryMb} MB). On its first
+start PS-14 downloads the model — several gigabytes, minutes to an hour — and
+checks its digest; until then PS-04 has no local model to offer. Watch it with
+\`docker compose logs -f ps14\`. PS-04 approves the model by itself (price 0,
+personal data allowed: nothing leaves the server). The weights live in the
+\`ps14-engine-models\` volume and are not backed up: after a loss they are
+downloaded again. See docs/LOCAL-AI.md.
+`
+    : ''
+}
 ## Before you start
 
 ${
@@ -1786,6 +1922,7 @@ function summarize(plan, written) {
   }
   out.push(`  Services  ${plan.services.length}${plan.allServices ? ' (--all-services)' : ' (minimal set)'}`);
   out.push(`    ${plan.services.map(({ service }) => service.n).join(', ')}`);
+  if (plan.localModel) out.push(`  Local AI  ${plan.localModel.id} — engine ${plan.localModel.memoryMb} MB, ${plan.localModel.gpu ? 'GPU' : 'CPU'}`);
   out.push(`  Ticker    ${plan.needsTicker ? `yes — ${plan.tickTargets.map((s) => s.n).join(', ')}` : 'not needed'}`);
   const wired = plan.modules.flatMap(({ mod, peers }) =>
     peers.map((peer) => `${mod.n} → ${peer.id} (${peer.urlEnv})`),

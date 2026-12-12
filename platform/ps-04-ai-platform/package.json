@@ -12,7 +12,8 @@
     "start": "node dist/server/server/index.js",
     "test": "vitest run --exclude '**/live/**'",
     "backup": "node scripts/backup.mjs",
-    "test:live": "vitest run test/live"
+    "test:live": "vitest run test/live",
+    "eval": "node eval/run.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",

@@ -141,6 +141,32 @@ describe('previewOf', () => {
   });
 });
 
+describe('AI on the server in the assistant', () => {
+  const AI = { ...FORM, modules: ['mod-18-ai-agents'] };
+
+  it('is offered only where PS-04 runs, and counts the engine into the memory', () => {
+    expect(previewOf({ ...FORM, modules: ['mod-13-offers'], out: join(tmp(), 'a') }).plan!.hasAi).toBe(false);
+    const without = previewOf({ ...AI, out: join(tmp(), 'b') }).plan!;
+    expect(without.hasAi).toBe(true);
+    expect(without.localModels.map((m: { id: string }) => m.id)).toContain('qwen3.5-4b');
+    const withModel = previewOf({ ...AI, localModel: 'qwen3.5-4b', out: join(tmp(), 'c') }).plan!;
+    expect(withModel.localModel).toEqual({ id: 'qwen3.5-4b', gpu: false, memoryMb: 5324 });
+    expect(withModel.memory.mb - without.memory.mb).toBeGreaterThanOrEqual(5324);
+  });
+
+  it('says what is wrong at the field', () => {
+    expect(previewOf({ ...AI, localModel: 'llama3' }).errors).toEqual([expect.objectContaining({ field: 'localModel' })]);
+  });
+
+  it('keeps the choice when the stack is opened again', () => {
+    const out = join(tmp(), 'stack');
+    generate({ ...AI, localModel: 'gemma4-e4b', localModelGpu: true, out }, { settings: {} });
+    const { form } = loadStack(out);
+    expect(form).toMatchObject({ localModel: 'gemma4-e4b', localModelGpu: true });
+    expect(argvOf(form)).toEqual(expect.arrayContaining(['--local-model', 'gemma4-e4b', '--local-model-gpu']));
+  });
+});
+
 describe('generate', () => {
   it('writes a stack whose .env needs no editing', () => {
     const out = join(tmp(), 'stack');

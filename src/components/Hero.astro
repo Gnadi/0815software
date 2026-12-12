@@ -9,9 +9,11 @@ const specRows: [string, string, boolean?][] = [
   ['YOUR DATA',    'Your server'],
   ['OPERATION',    'You or us'],
   ['DEPENDENCY',   'None'],
-  // The sum of §08: about a day's conversation, 2–6 weeks' build, a week's
+  // The sum of §10: about a day's conversation, 2–6 weeks' build, a week's
   // handover. Quoting the build alone promised a week too little.
   ['READY IN',     '3–7 weeks'],
+  // §03: the modules' own MCP servers, for Claude, ChatGPT and Copilot.
+  ['AI ASSISTANTS', 'MCP built in', true],
 ];
 ---
 
@@ -56,6 +58,13 @@ const specRows: [string, string, boolean?][] = [
         <a href="/demo" class="btn btn--ghost" data-i18n="hero.cta3">Run the demo yourself →</a>
         <a href="#use-cases" class="btn btn--ghost" data-i18n="hero.cta2">See the use cases →</a>
       </div>
+
+      <!-- The MCP server decides many a purchase; say it above the fold. -->
+      <a href="#ai" class="hero__ai">
+        <span class="hero__ai-tag" data-i18n="hero.ai.tag">NEW</span>
+        <span data-i18n="hero.ai.text">Connect Claude, ChatGPT or Copilot to your own software, with MCP. Plus AI agents for recurring work.</span>
+        <span aria-hidden="true">→</span>
+      </a>
     </div>
 
     <!-- Right: at-a-glance card -->
@@ -134,6 +143,29 @@ const specRows: [string, string, boolean?][] = [
   gap: 12px;
   margin-top: 48px;
   flex-wrap: wrap;
+}
+
+/* Pointer to §03 (AI & MCP) */
+.hero__ai {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 28px;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+  max-width: 620px;
+}
+.hero__ai:hover { color: var(--fg); }
+.hero__ai-tag {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: #0A0A0A;
+  background: var(--accent);
+  padding: 1px 6px;
 }
 
 /* ─── Spec card ──────────────────────────────────────────────────── */

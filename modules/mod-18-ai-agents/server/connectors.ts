@@ -66,12 +66,33 @@ export interface McpTool {
 /** What a module's MCP endpoint answered, or why it did not. */
 export class ModuleError extends Error {}
 
-export async function rpc(fetchImpl: FetchLike, link: ModuleLink, token: string, method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+/**
+ * How MOD-18 names itself to a module. The module logs the User-Agent as the
+ * calling app (`mcp_calls.client`); left unset, Node's fetch sends "node", and
+ * the module's call log could not tell an agent run from any other script.
+ */
+export const AGENT_CLIENT = 'MOD-18 AI agents';
+
+/** An app connected to /mcp/stack, as the module's log should name it: the app first, MOD-18 as the way in. */
+export function stackClient(app: string): string {
+  const suffix = ' via MOD-18';
+  // The module keeps 120 characters; cutting the app's name keeps "via MOD-18" visible.
+  return `${app.slice(0, 120 - suffix.length)}${suffix}`;
+}
+
+export async function rpc(
+  fetchImpl: FetchLike,
+  link: ModuleLink,
+  token: string,
+  method: string,
+  params: Record<string, unknown>,
+  client: string = AGENT_CLIENT,
+): Promise<Record<string, unknown>> {
   let response;
   try {
     response = await fetchImpl(`${link.url.replace(/\/$/, '')}/mcp`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}` },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${token}`, 'User-Agent': client },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
       signal: AbortSignal.timeout(30_000),
     });

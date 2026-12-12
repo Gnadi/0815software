@@ -235,6 +235,31 @@ describe('runs', () => {
     expect(stopped.reason).toMatch(/budget/);
   });
 
+  it('names a class instead of a model: PS-04 picks, a scheduled run waits behind people', async () => {
+    const model = Object.assign(fakeModel(() => ({ text: 'Erledigt.' })), {
+      async tiers() {
+        return [{ tier: 'small' as const, models: ['Qwen 3.5 4B (local)'], local: true }];
+      },
+    });
+    build({ gateway: model });
+    const listed = (await request(app).get('/api/models').set('Cookie', as('view')).expect(200)).body;
+    expect(listed.tiers).toEqual([{ tier: 'small', models: ['Qwen 3.5 4B (local)'], local: true }]);
+
+    const { agent, execution } = await newAgent('ada@example', { model_id: 7, tier: 'small' });
+    // The class wins and the model is dropped: one of the two runs, and the form says which.
+    expect(agent).toMatchObject({ tier: 'small', model_id: null });
+    await runNow(execution.id);
+    expect(model.calls[0]).toMatchObject({ tier: 'small', priority: 'interactive' });
+    expect(model.calls[0]!.model_id).toBeUndefined();
+
+    // A class with no model behind it is refused, as an unknown model is.
+    const bad = await request(app).post('/api/agents').set('Cookie', as('edit')).send(definition({ tier: 'large' })).expect(422);
+    expect(bad.body.details).toEqual([expect.objectContaining({ field: 'model_id' })]);
+    // Without classes (the demo, an older PS-04) there is nothing to name.
+    build();
+    await request(app).post('/api/agents').set('Cookie', as('edit')).send(definition({ tier: 'small' })).expect(422);
+  });
+
   it('a failing model fails the run with its reason — never a demo answer instead', async () => {
     build({ gateway: fakeModel(() => new Error('budget of the month used up')) });
     const { execution } = await newAgent('ada@example', { model_id: 7 });
@@ -340,6 +365,6 @@ describe('shell', () => {
     expect(summary.tiles.find((t) => t.key === 'succeeded_runs')?.value).toBe('1');
     expect(summary.lists[0]!.items).toEqual([]);
     const res = await request(app).get('/api/models').set('Cookie', as('view')).expect(200);
-    expect(res.body).toEqual({ models: [expect.objectContaining({ id: 0, demo: true })], demo: true });
+    expect(res.body).toEqual({ models: [expect.objectContaining({ id: 0, demo: true })], tiers: [], demo: true });
   });
 });

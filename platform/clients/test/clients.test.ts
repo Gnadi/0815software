@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FetchLike } from '../src/http.js';
 import {
   AiClient,
+  DocumentReadingClient,
   AuditClient,
   BankingClient,
   CustomersClient,
@@ -103,6 +104,13 @@ describe('per-service client shapes', () => {
     const out = await client.runAgent({ goal: 'summarize' });
     expect(calls[0]!.url).toBe('http://ai/api/agents/run');
     expect(out.output).toBe('done');
+  });
+
+  it('AiClient.extract and DocumentReadingClient.readInvoice post to their own services', async () => {
+    const { fetch, calls } = recorder({ data: { n: '1' }, provider: 'local', model: 'gemma4-e4b' });
+    await new AiClient({ baseUrl: 'http://ai', serviceToken: 's', fetch }).extract({ instructions: 'Read n.', schema: { type: 'object' }, text: 'n=1', tier: 'small' });
+    await new DocumentReadingClient({ baseUrl: 'http://reading', serviceToken: 's', fetch }).readInvoice({ text: 'Rechnungsnummer R-1' });
+    expect(calls.map((c) => c.url)).toEqual(['http://ai/api/extract', 'http://reading/api/read/invoice']);
   });
 
   it('FilesClient.put base64-encodes bytes and PUTs to the object path', async () => {

@@ -8,7 +8,7 @@ import { geminiProvider } from './providers/gemini.js';
 import { ollamaProvider } from './providers/ollama.js';
 import { kimiProvider } from './providers/kimi.js';
 import { mockProvider } from './providers/mock.js';
-import { defaultFetch, type ChatProvider, type FetchLike } from './providers/index.js';
+import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type ChatProvider, type FetchLike } from './providers/index.js';
 import { withRetry } from './retry-fetch.js';
 import { activeTemplate, renderMessages } from './prompts.js';
 
@@ -24,7 +24,12 @@ export interface ChatConfig {
   kimiApiKey: string | null;
   kimiModel: string;
   kimiBaseUrl: string;
+  /** PS-14 and PS-04's token for it; unset, no local models. */
+  localModelsUrl?: string | null;
+  localModelsToken?: string | null;
   fetchImpl?: FetchLike;
+  /** One vendor call's limit (PROVIDER_TIMEOUT_SECONDS); default DEFAULT_PROVIDER_TIMEOUT_MS. */
+  providerTimeoutMs?: number;
 }
 
 /**
@@ -37,7 +42,7 @@ export function resolveChatProvider(
   requested: ProviderName | undefined,
   config: ChatConfig,
 ): { provider: ChatProvider; model: string } {
-  const fetchImpl = config.fetchImpl ?? withRetry(defaultFetch);
+  const fetchImpl = config.fetchImpl ?? withRetry(timedFetch(config.providerTimeoutMs ?? DEFAULT_PROVIDER_TIMEOUT_MS));
   switch (requested) {
     case 'anthropic':
       if (config.anthropicApiKey) return { provider: anthropicProvider(config.anthropicApiKey, fetchImpl), model: config.anthropicModel };

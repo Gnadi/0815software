@@ -102,6 +102,16 @@
         },
         "grants": {
           "$ref": "#/$defs/grants"
+        },
+        "uses": {
+          "description": "Services this one calls and therefore brings into any stack it is in, as if the module that needs it listed them too: PS-15 Document Reading asks PS-04 AI Platform for what only a model can read. Never an opt-in service.",
+          "type": "array",
+          "items": { "type": "string", "pattern": "^ps-[0-9]{2}-[a-z0-9-]+$" },
+          "uniqueItems": true
+        },
+        "optIn": {
+          "description": "True when the service joins a stack only on the operator's explicit request, never by a module's reference nor by --all-services: PS-14 runs AI models on the customer's own server and costs gigabytes of memory and disk.",
+          "type": "boolean"
         }
       }
     },

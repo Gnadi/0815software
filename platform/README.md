@@ -45,6 +45,8 @@ through the shared [`clients`](./clients) package.
 | PS-11 | Customers        | Party master data: customers and suppliers | 4011     | Available |
 | PS-12 | Banking          | EBICS 3.0 bank transport for ISO 20022 files | 4012   | Available |
 | PS-13 | Browser          | A visible, guarded browser for AI agents  | 4013     | Available |
+| PS-14 | Local Models     | Open-weight AI models on the customer's own server | 4014 | Available (opt-in) |
+| PS-15 | Document Reading | Supplier invoices read into fields        | 4015     | Available |
 
 - [PS-01 · Identity](./ps-01-identity) — authentication, users, roles,
   permissions, OAuth (real OIDC flow + offline mock IdP), API keys,
@@ -54,8 +56,11 @@ through the shared [`clients`](./clients) package.
 - [PS-03 · Notification Hub](./ps-03-notification-hub) — email, SMS, push,
   chat channels (Resend/Twilio/Slack/Teams/Discord adapters), templates, queues.
 - [PS-04 · AI Platform](./ps-04-ai-platform) — chat, embeddings, RAG,
-  prompt management, agents, image & speech; deterministic mock plus Anthropic,
-  OpenAI, Gemini, Kimi and Ollama (open-source) adapters.
+  prompt management, agents, image & speech; the admin's approved models in
+  classes (small, medium, large), local models from PS-14 first, plus
+  Anthropic, OpenAI, Gemini, Kimi and Ollama adapters and a deterministic mock.
+  Reading into fields (`/api/extract`): text or a picture into the JSON form
+  the caller gives — it knows no document of its own.
 - [PS-05 · Integration Hub](./ps-05-integration-hub) — encrypted OAuth
   connections, REST/GraphQL proxy, inbound webhooks and sync jobs for third-party SaaS,
   and IMAP mailboxes read as parsed mail (TLS only, nothing marked read until acknowledged).
@@ -95,6 +100,18 @@ through the shared [`clients`](./clients) package.
   stops at sign-ins; only the run's person takes over, on the login list.
   Sending, downloading and paying wait for their yes. Remembered sign-ins
   pass through in memory only; PS-05 keeps them, encrypted.
+- [PS-14 · Local Models](./ps-14-local-models) — AI on the customer's own
+  server, for PS-04 only: a catalogue of Apache/MIT models pinned by digest
+  and measured, a memory check before anything is loaded, one model in
+  memory, a queue where a waiting person goes before a nightly agent run, and
+  a call log without content. The engine (Ollama) runs in its own container
+  on a network only PS-14 shares. Opt-in: `deploy/provision.mjs --local-model`.
+- [PS-15 · Document Reading](./ps-15-document-reading) — a supplier invoice
+  into fields: an e-invoice (XRechnung, ZUGFeRD, UBL, ebInterface) exactly, a
+  printed PDF by its labels, a scan only through a vision model at PS-04 —
+  and without one it refuses rather than invent an invoice. Keeps that a
+  document was read and how, never what it said. Brings PS-04 into the stack
+  when deployed; reads without a model when `AI_URL` is unset.
 
 Modules consume these through the shared
 [`@0815software/platform-clients`](./clients) package — one typed client per

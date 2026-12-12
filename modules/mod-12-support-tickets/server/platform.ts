@@ -1,4 +1,4 @@
-import { AiClient, AuditClient, FilesClient, IntegrationClient, NotificationClient, type MailFetchResult, type MailboxProbeResult } from '@0815software/platform-clients';
+import { AiClient, AuditClient, ServiceError, FilesClient, IntegrationClient, NotificationClient, type MailFetchResult, type MailboxProbeResult } from '@0815software/platform-clients';
 
 /**
  * Optional integration with the Platform Services. Every hook is best-effort
@@ -38,6 +38,8 @@ export interface SuggestReplyInfo {
   ref: string;
   subject: string;
   thread: string;
+  /** The agent asking, for PS-04's call log. */
+  actor?: string;
 }
 
 export interface RequesterMail {
@@ -137,12 +139,20 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     async suggestReply(info: SuggestReplyInfo): Promise<string | null> {
       if (!ai) return null;
-      const result = await ai.chat({
-        messages: [
-          { role: 'system', content: 'You are a helpful support agent. Draft a concise, friendly reply to the customer thread.' },
-          { role: 'user', content: `Subject: ${info.subject}\n\nThread:\n${info.thread}` },
-        ],
-      });
+      const messages = [
+        { role: 'system' as const, content: 'You are a helpful support agent. Draft a concise, friendly reply to the customer thread, in the language the customer wrote in. Use only facts from the thread; never invent a fix, a date or a promise.' },
+        { role: 'user' as const, content: `Ticket ${info.ref}\nSubject: ${info.subject}\n\nThread:\n${info.thread}` },
+      ];
+      // The small class first: the admin's approved models, those on this
+      // server first, so a draft costs nothing and the thread — names, email
+      // addresses, what the customer wrote — need not leave the house. Only a
+      // PS-04 with no class set up (or too old to have classes) gets the
+      // former call, which uses its configured vendor or its demo model.
+      if (await hasSmallClass(ai)) {
+        const result = await ai.chatWithModel({ tier: 'small', messages, personal_data: true, priority: 'interactive', max_tokens: 800, actor: info.actor });
+        return result.text;
+      }
+      const result = await ai.chat({ messages });
       return result.text ?? null;
     },
 
@@ -183,4 +193,15 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         }
       : {}),
   };
+}
+
+/** Whether PS-04 has a model in the small class; a PS-04 without classes (404) has none. */
+async function hasSmallClass(ai: AiClient): Promise<boolean> {
+  try {
+    const { tiers } = await ai.tiers();
+    return tiers.some((t) => t.tier === 'small' && t.models.length > 0);
+  } catch (err) {
+    if (err instanceof ServiceError && err.status === 404) return false;
+    throw err;
+  }
 }

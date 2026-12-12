@@ -29,7 +29,7 @@ export interface AgentRunResult {
   transcript: ChatMessage[];
 }
 
-const MAX_STEPS_CAP = 8;
+export const MAX_STEPS_CAP = 8;
 
 export async function runAgent(db: Database.Database, config: ChatConfig, opts: RunAgentOptions): Promise<AgentRunResult> {
   const now = opts.now ?? Date.now();
