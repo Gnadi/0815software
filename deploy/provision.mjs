@@ -1132,7 +1132,9 @@ export function renderCompose(plan, buildContext) {
   if (plan.needsTicker) {
     const urls = plan.tickTargets.map((s) => `${internalUrlOf(s)}/api/tick`).join(' ');
     services.ticker = {
-      image: 'curlimages/curl:latest',
+      // A version, not :latest: an offline bundle and the release's image scan
+      // must mean the same bytes on every host.
+      image: 'curlimages/curl:8.24.0',
       restart: 'unless-stopped',
       environment: { SERVICE_TOKEN: '${STACK_TICKER_TOKEN}' },
       networks: ['platform'],

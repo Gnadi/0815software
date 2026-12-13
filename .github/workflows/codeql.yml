@@ -1,0 +1,42 @@
+name: CodeQL
+
+# Static analysis of the TypeScript and JavaScript of every package: injection,
+# path traversal, unsafe redirects, prototype pollution, … — the classes of bug
+# a product with sign-in, bank access and file uploads must not ship. Findings
+# appear under Security → Code scanning and on the pull request.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '41 4 * * 2'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: javascript-typescript
+          # security-extended: the default suite plus the lower-precision
+          # security queries; quality-only queries stay off.
+          queries: security-extended
+          config: |
+            paths-ignore:
+              - '**/node_modules/**'
+              - '**/dist/**'
+              - '**/test/**'
+              - '**/*.test.ts'
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: '/language:javascript-typescript'

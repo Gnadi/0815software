@@ -1,0 +1,85 @@
+name: Stack
+
+# The release test (deploy/stack-test.mjs) on every pull request that can
+# break it, not only on a v* tag: a Dockerfile, a lockfile, the generator,
+# backups or the bundle. images.yml would otherwise be the first to build the
+# images — on the release tag, with the release waiting on the fix. Nothing
+# is pushed here; the images are built, run and thrown away.
+#
+# It builds only the stack the test needs (MOD-03 and its services), so a
+# change to another module's Dockerfile path is still caught by the build in
+# images.yml — but every image is built from the same two Dockerfiles.
+
+on:
+  pull_request:
+    paths:
+      - 'deploy/Dockerfile'
+      - 'deploy/module.Dockerfile'
+      - 'deploy/setup.Dockerfile'
+      - 'deploy/provision.mjs'
+      - 'deploy/images.mjs'
+      - 'deploy/backup.mjs'
+      - 'deploy/backup.sh'
+      - 'deploy/bundle.mjs'
+      - 'deploy/stack-test.mjs'
+      - 'deploy/lib/**'
+      - 'deploy/caddy-check.mjs'
+      - '**/package-lock.json'
+      - '.github/workflows/stack.yml'
+      - '.trivyignore'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stack-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  stack-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # A pre-release version no tag will ever carry, so nothing here can be
+      # mistaken for a release.
+      VERSION: 0.0.0-pr.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fresh install, backup and restore
+        run: node deploy/stack-test.mjs --image-version "$VERSION" --build
+      - name: Install without internet, from a bundle
+        run: node deploy/stack-test.mjs --image-version "$VERSION" --offline
+      # The same gate images.yml applies before a release, here on the images
+      # this pull request built: a finding is fixed in the PR that brings it.
+      - name: Scan the images for known vulnerabilities
+        env:
+          TRIVY: aquasec/trivy:0.77.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
+          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$PWD:/work" -w /work "$TRIVY" "$@"; }
+          failed=0
+          for ref in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep ":$VERSION\$"); do
+            echo "::group::$ref"
+            trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 1 "$ref" || failed=1
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+  # Caddy itself on every Caddyfile the generator can write: validated, and
+  # in the company-network profiles served — trusted with the stack's root,
+  # refused without (deploy/caddy-check.mjs). Seconds, not minutes.
+  caddy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - working-directory: deploy
+        run: npm ci
+      - run: node deploy/caddy-check.mjs

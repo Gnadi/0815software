@@ -109,7 +109,17 @@ npx tsc -p tsconfig.json --noEmit                          # in any package
 
 After changing `platform/clients`, rebuild it and **reinstall** the modules
 (`npm ci`) — they hold a copy, not a link. CI (`.github/workflows/test.yml`)
-runs every package's suite; nothing there needs network or Docker. The one
+runs every package's suite; nothing there needs network or Docker. What does
+lives in workflows of its own: `stack.yml` (on PRs touching deploy or a
+lockfile: `stack-test.mjs` from freshly built images, offline included, an
+image scan, and `deploy/caddy-check.mjs` — Caddy itself on every TLS profile),
+`integration.yml` (`npm run test:live` against a real counterpart in a
+container: PS-03 against Mailpit), `security.yml` (`npm audit` of every
+package, weekly too), `codeql.yml`; Dependabot (`.github/dependabot.yml`)
+opens the updates. The release images carry no npm: they start, and are
+backed up, with `node` alone (`deploy/test/backup.test.ts` holds every
+package's `start` and `backup` script to it). Image findings that do not
+apply go into `.trivyignore`, with the reason. The other
 job that downloads is `.github/workflows/einvoice-validation.yml`: a Mustang
 jar pinned by SHA-256, to validate every e-invoice MOD-04 would serve against
 the EN 16931 and XRechnung schematrons (`npm run einvoice:validate`).

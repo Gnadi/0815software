@@ -11,10 +11,23 @@ import { describe, expect, it } from 'vitest';
 const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const FILES = ['deploy/Dockerfile', 'deploy/module.Dockerfile', 'deploy/demo/module.Dockerfile'];
 
+describe.each(['deploy/Dockerfile', 'deploy/module.Dockerfile', 'deploy/setup.Dockerfile'])('%s carries no npm at run time', (file) => {
+  const text = readFileSync(`${ROOT}${file}`, 'utf8');
+  // npm's own dependencies are what an image scan flags in every image; the
+  // images start and back up with node alone (deploy/test/backup.test.ts).
+  it('removes npm, corepack and yarn after the build, and starts with node', () => {
+    const strip = text.split(/\n(?=[A-Z]+ )/).find((i) => i.startsWith('RUN rm -rf /usr/local/lib/node_modules/npm'));
+    expect(strip, 'no RUN removing npm').toBeDefined();
+    for (const path of ['/usr/local/bin/npm', '/usr/local/bin/npx', '/usr/local/lib/node_modules/corepack', '/opt/yarn-*']) expect(strip).toContain(path);
+    // Nothing after the removal may need npm.
+    expect(text.slice(text.indexOf(strip!) + strip!.length)).not.toMatch(/^(RUN|CMD|ENTRYPOINT).*\bnpm\b/m);
+  });
+});
+
 describe.each(FILES)('%s', (file) => {
   const text = readFileSync(`${ROOT}${file}`, 'utf8');
   /** The RUN instruction (with its continuation lines) that installs the package's dependencies. */
-  const install = text.split(/\n(?=[A-Z]+ )/).find((i) => i.startsWith('RUN') && /npm ci/.test(i) && !/platform\/clients/.test(i));
+  const install = text.split(/\n(?=[A-Z]+ )/).find((i) => i.startsWith('RUN') && /npm ci/.test(i) && !/cd \/platform\/clients/.test(i));
 
   it('gives node-gyp Python and make while npm ci runs, and drops them in the same layer', () => {
     expect(install, 'no RUN with npm ci').toBeDefined();
