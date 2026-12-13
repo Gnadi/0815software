@@ -5,7 +5,7 @@
 # It builds the module's web UI (Vite → dist/client) and its compiled server
 # (tsc → dist/server), then runs the compiled server — which serves the built
 # SPA and the API from one origin, exactly as `demo/serve.mjs` does locally.
-FROM node:22-alpine
+FROM node:26-alpine
 
 ARG MODULE
 WORKDIR /app
