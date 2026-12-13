@@ -134,6 +134,7 @@ bundle (`deploy/bundle.mjs`, `--offline`).
 
 | Need | Look at |
 | --- | --- |
+| Contributing, pull requests, sign-off (DCO), governance | `CONTRIBUTING.md`, `GOVERNANCE.md`, `.github/pull_request_template.md` |
 | Module ↔ shell (dashboards) | `docs/SHELL-CONTRACT.md`, `shared/summary.ts` |
 | Module ↔ AI assistants (MCP) | `docs/MCP-CONTRACT.md`, `server/mcp.ts`, `server/mcp-tools.ts` |
 | Users, roles, access levels | `docs/ACCESS-LEVELS.md`, `server/access.ts`, PS-01 |

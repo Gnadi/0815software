@@ -1,0 +1,62 @@
+name: Bug report
+description: Something does not work as documented, and you can reproduce it.
+labels: [bug, triage]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Security problems go to SECURITY.md, not here.
+        **Remove personal and customer data** from logs, screenshots and files before you attach them.
+  - type: input
+    id: package
+    attributes:
+      label: Module or service
+      description: e.g. mod-04-invoice-billing, ps-03-notification-hub, deploy
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release tag, image version, or `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How it runs
+      options:
+        - Locally from a checkout (npm run dev / npm start)
+        - Customer stack, on the internet (Let's Encrypt)
+        - Customer stack, company network only (own certificate or internal CA)
+        - Customer stack, installed offline from a bundle
+        - Other (describe below)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Sign in with edit access to …
+        2. Create an invoice with …
+        3. …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected, and what happened instead
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      description: Server log lines, the API response, the browser console.
+      render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else
+      description: Browser, OS, configuration that differs from the defaults (without secrets).
