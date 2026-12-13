@@ -19,7 +19,7 @@
 # The same image runs the nightly backup: `… backup run <stack dir>`, started
 # by the backup.sh a stack on release images carries. That short-lived job
 # does get the socket and runs as root — what the host script needed too.
-FROM node:22-alpine
+FROM node:26-alpine
 
 # The version the stacks it writes run, and the version shown in the page.
 ARG VERSION
