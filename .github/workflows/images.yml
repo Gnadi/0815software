@@ -140,6 +140,22 @@ jobs:
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             --label "org.opencontainers.image.licenses=MIT" \
             -t "$ref" .
+      # Known vulnerabilities with a fix available, high or critical: the
+      # release stops here rather than ship them. A finding that does not
+      # apply goes into .trivyignore, with its reason. The SBOM (CycloneDX)
+      # lists every package in the image — what a customer's audit asks for.
+      - name: Scan, and write the SBOM
+        env:
+          TRIVY: aquasec/trivy:0.77.0
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
+          trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$PWD:/work" -w /work "$TRIVY" "$@"; }
+          trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 1 "$REF"
+          trivy image --quiet --skip-db-update --format cyclonedx --output "sbom-$ID.cdx.json" "$REF"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sbom-${{ matrix.id }}
+          path: sbom-${{ matrix.id }}.cdx.json
       - name: Push
         if: env.PUSH == 'true'
         env:

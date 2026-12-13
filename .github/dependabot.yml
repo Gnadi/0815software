@@ -1,0 +1,53 @@
+# Dependency updates as pull requests, each one through the full CI.
+#
+# Every package installs on its own (CLAUDE.md, rule 1), so every package is
+# its own npm directory. Updates are grouped per package and kind — one PR for
+# a module's dev tooling, one for its runtime — rather than one per library,
+# so 30-odd packages do not mean hundreds of PRs a week. Security updates
+# come regardless of the schedule.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directories:
+      - '/'
+      - '/deploy'
+      - '/platform/clients'
+      - '/platform/ps-*'
+      - '/modules/mod-*'
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 15
+    groups:
+      runtime:
+        dependency-type: production
+        update-types: [minor, patch]
+      tooling:
+        dependency-type: development
+        update-types: [minor, patch]
+    commit-message:
+      prefix: 'Update'
+
+  # The base images of the release (deploy/Dockerfile, module.Dockerfile,
+  # setup.Dockerfile) and of the demo.
+  - package-ecosystem: docker
+    directories:
+      - '/deploy'
+      - '/deploy/demo'
+      - '/deploy/demo/hub'
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: 'Update'
+
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ['*']
+    commit-message:
+      prefix: 'Update'

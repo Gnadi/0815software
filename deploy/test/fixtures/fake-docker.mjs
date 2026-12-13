@@ -6,7 +6,7 @@
  * cp, run, stop, create, up — against plain folders: FAKE_DOCKER_ROOT/<svc>/
  * is a container's filesystem, and a container path under /data maps into it.
  * `node -e …` runs for real, with the container's env, so the code backup.mjs
- * sends into containers is exercised, not mocked. `npm run backup` does what
+ * sends into containers is exercised, not mocked. `node scripts/backup.mjs` does what
  * every package's scripts/backup.mjs does (snapshot + files folders), which
  * deploy/test/backup.test.ts pins for the real scripts.
  *
@@ -44,15 +44,9 @@ function runIn(svc, command, extraEnv, binds = {}) {
   const env = envOf(svc, extraEnv, binds);
   const cwd = join(root, svc, 'app');
   mkdirSync(cwd, { recursive: true });
-  if (command[0] === 'node') {
-    if (!s.node) {
-      process.stderr.write('OCI runtime exec failed: "node": executable file not found\n');
-      return 126;
-    }
-    const r = spawnSync(process.execPath, command.slice(1), { cwd, env, stdio: 'inherit' });
-    return r.status ?? 1;
-  }
-  if (command.join(' ') === 'npm run --silent backup') {
+  // Before the generic node case: the module's own backup script is emulated,
+  // not run — there is no module checkout in the fake container.
+  if (command.join(' ') === 'node scripts/backup.mjs') {
     if (s.fail) {
       process.stderr.write('database is locked\n');
       return 1;
@@ -65,6 +59,14 @@ function runIn(svc, command, extraEnv, binds = {}) {
       cpSync(v, join(env.BACKUP_DIR, `${k.slice(0, -4).toLowerCase()}-${stamp}`), { recursive: true });
     }
     return 0;
+  }
+  if (command[0] === 'node') {
+    if (!s.node) {
+      process.stderr.write('OCI runtime exec failed: "node": executable file not found\n');
+      return 126;
+    }
+    const r = spawnSync(process.execPath, command.slice(1), { cwd, env, stdio: 'inherit' });
+    return r.status ?? 1;
   }
   process.stderr.write(`fake docker: unsupported command ${command.join(' ')}\n`);
   return 127;

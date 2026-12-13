@@ -1,0 +1,4 @@
+# Accepted findings of the image scan (.github/workflows/images.yml, stack.yml):
+# one CVE id per line, each with a comment saying why it does not apply and
+# until when it is accepted. Empty is the goal; an entry without a reason
+# does not belong here.

@@ -1,0 +1,59 @@
+name: Integration
+
+# Suites that need a real counterpart in a container, kept out of test.yml,
+# which runs without network or Docker. Each job is the package's own
+# `npm run test:live`, with the counterpart started first and named through
+# LIVE_* variables — the gate those suites skip on when run elsewhere.
+
+on:
+  pull_request:
+    paths:
+      - 'platform/ps-03-notification-hub/**'
+      - '.github/workflows/integration.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'platform/ps-03-notification-hub/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # PS-03's SMTP client against Mailpit, a real mail server, rather than the
+  # fake in test/smtp.test.ts — which speaks SMTP as this code's author read the
+  # RFCs, and so cannot catch a misreading (test/live/smtp.live.test.ts).
+  smtp-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      MAILPIT: axllent/mailpit:v1.35.0
+      LIVE_SMTP_STARTTLS: '1025:8025'
+      LIVE_SMTP_TLS: '1465:8026'
+      LIVE_SMTP_PLAIN: '2525:8027'
+    defaults:
+      run:
+        working-directory: platform/ps-03-notification-hub
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: platform/ps-03-notification-hub/package-lock.json
+      - run: npm ci
+      - name: Start three mail servers (STARTTLS + AUTH, implicit TLS, internal relay)
+        run: |
+          certs="$PWD/test/fixtures"
+          printf 'rechnung@firma.test:geheim-1234\n' > "$RUNNER_TEMP/smtp-auth.txt"
+          docker run -d --name starttls -p 1025:1025 -p 8025:8025 -v "$certs:/certs:ro" -v "$RUNNER_TEMP/smtp-auth.txt:/auth.txt:ro" "$MAILPIT" \
+            --smtp-tls-cert /certs/smtp-test.crt --smtp-tls-key /certs/smtp-test.key --smtp-require-starttls --smtp-auth-file /auth.txt
+          docker run -d --name tls -p 1465:1025 -p 8026:8025 -v "$certs:/certs:ro" "$MAILPIT" \
+            --smtp-tls-cert /certs/smtp-test.crt --smtp-tls-key /certs/smtp-test.key --smtp-require-tls --smtp-auth-accept-any
+          docker run -d --name relay -p 2525:1025 -p 8027:8025 "$MAILPIT" --smtp-allowed-recipients '@firma\.test$'
+          for port in 8025 8026 8027; do
+            timeout 30 sh -c "until curl -fsS http://127.0.0.1:$port/api/v1/info > /dev/null; do sleep 1; done"
+          done
+      - run: npm run test:live -- test/live/smtp.live.test.ts
+      - if: failure()
+        run: for c in starttls tls relay; do echo "── $c"; docker logs "$c" 2>&1 | tail -40; done
