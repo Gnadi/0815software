@@ -17,7 +17,7 @@
  * in .github/workflows/stack.yml; nothing of it is left behind.
  */
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -64,6 +64,17 @@ function fetchOver(host, ca) {
   });
 }
 
+
+/**
+ * Caddy runs as root and writes its CA files for root alone. On a CI runner
+ * this script is not root, so the file is read through a container, as the
+ * cleanup removes it.
+ */
+function readAsRoot(dir, file) {
+  const r = spawnSync('docker', ['run', '--rm', '-v', `${dir}:/x:ro`, '--entrypoint', 'cat', 'alpine:3.20', `/x/${file}`], { encoding: 'utf8' });
+  return r.status === 0 && r.stdout.includes('BEGIN CERTIFICATE') ? r.stdout : '';
+}
+
 async function until(what, check, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -95,7 +106,7 @@ async function checkProfile(profile, base) {
 
   try {
     run('docker', ['compose', 'up', '-d', '--no-deps', 'caddy'], { cwd: out });
-    const trusted = profile.name === 'files' ? readFileSync(join(out, CERT_FILE), 'utf8') : await until('root.crt in certs/caddy-ca', () => existsSync(join(out, CADDY_ROOT_FILE)) && readFileSync(join(out, CADDY_ROOT_FILE), 'utf8'));
+    const trusted = profile.name === 'files' ? readFileSync(join(out, CERT_FILE), 'utf8') : await until('root.crt in certs/caddy-ca', () => readAsRoot(out, CADDY_ROOT_FILE));
     for (const host of hostNamesOf(plan)) {
       // No module runs behind it: any HTTP answer (502) means the handshake and the name were right.
       const answer = await until(`HTTPS to ${host}`, async () => {
