@@ -1,0 +1,23 @@
+# One line ending in the repository, whatever the contributor's OS: shell
+# scripts, PEM certificates and the drift guards' byte-for-byte comparisons of
+# copy-in files all break on CRLF.
+* text=auto eol=lf
+
+# Published schemas, reference vectors and fixtures are kept exactly as their
+# source ships them — DATEV exports and several XSDs use CRLF on purpose, and
+# the tests compare against the bytes.
+**/test/schema/** -text
+**/test/fixtures/** -text
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.mp4 binary
+*.pdf binary
+*.ttf binary
+*.woff binary
+*.woff2 binary
+*.docx binary
+*.xlsx binary
+*.odt binary
+*.ods binary

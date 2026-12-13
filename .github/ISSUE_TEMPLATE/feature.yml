@@ -1,0 +1,33 @@
+name: Feature request
+description: A change or addition to an existing module or service.
+labels: [enhancement, triage]
+body:
+  - type: input
+    id: package
+    attributes:
+      label: Module or service
+      description: Which one should change? If none fits, use the module proposal template.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What do you or your users need to do today, and what makes it hard? Describe the work, not the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you propose
+  - type: textarea
+    id: law
+    attributes:
+      label: Legal or standard source
+      description: If this follows from law or a published standard (tax, e-invoicing, SEPA, GoBD …), link the source. We test against it.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to work on this myself.

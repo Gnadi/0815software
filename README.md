@@ -138,6 +138,18 @@ registry drift guard runs in a bare checkout:
 cd deploy && npm ci && npm test
 ```
 
+## Contributing
+
+Contributions are welcome — see [CONTRIBUTING.md](./CONTRIBUTING.md) for how
+to set up, what a pull request needs and how commits are signed off. Questions
+go to [Discussions](https://github.com/Gnadi/0815software/discussions)
+([SUPPORT.md](./SUPPORT.md)), security problems never into a public issue
+([SECURITY.md](./SECURITY.md)). How decisions are made:
+[GOVERNANCE.md](./GOVERNANCE.md). Everyone follows the
+[Code of Conduct](./CODE_OF_CONDUCT.md). What changed between releases:
+[CHANGELOG.md](./CHANGELOG.md). An index of the documentation:
+[docs/README.md](./docs/README.md).
+
 ## License
 
 MIT — see [LICENSE](./LICENSE).

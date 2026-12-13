@@ -1,0 +1,48 @@
+name: Module or service proposal
+description: A new business module or platform service.
+labels: [proposal]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **First ask whether it is a module at all.** Most ideas fit an existing module:
+        absences, flexitime and project planning all went into MOD-11 rather than modules of their own.
+        See the catalogue in [modules/README.md](../blob/main/modules/README.md) and [platform/README.md](../blob/main/platform/README.md).
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - Business module (a complete application for end users)
+        - Platform service (a shared capability modules call over HTTP)
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What work it supports
+      description: Who uses it, for what, how often.
+    validations:
+      required: true
+  - type: textarea
+    id: not-existing
+    attributes:
+      label: Why it is not part of an existing module
+      description: Name the closest existing modules and why extending them is the wrong place. This becomes the justification in the README.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: In scope, and out of scope
+  - type: textarea
+    id: services
+    attributes:
+      label: Platform services it would use
+      description: e.g. PS-01 identity, PS-03 notifications, PS-11 customers.
+  - type: checkboxes
+    id: help
+    attributes:
+      label: Contributing
+      options:
+        - label: I would like to build it myself.
