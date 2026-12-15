@@ -2,6 +2,21 @@
 // derives its "REV" stamp from the newest entry, so the two cannot disagree.
 export const releases = [
   {
+    version: 'v0.13.0',
+    date: '2026-12-10',
+    title: 'Agents that work beside you',
+    changes: [
+      { type: 'Added', text: 'AI Agents (MOD-18): agents on the models the admin approved, with schedules, cost per run and an archive of their reports; set up by conversation, with a trial run first' },
+      { type: 'Added', text: 'AI Agents: an agent works with the modules the admin switched on for it, with its person’s rights; every change it wants is a proposal that person approves' },
+      { type: 'Added', text: 'AI Agents: start when something happens in a module, and tell the person by push and badge' },
+      { type: 'Added', text: 'One MCP address for the stack: under “My AI apps” people connect their own AI assistants, which read the modules with that person’s rights' },
+      { type: 'Added', text: 'Integration Hub: connectors for agents — Microsoft 365, web research and approved MCP servers; an approval is pinned and locks when a server changes a tool' },
+      { type: 'Added', text: 'Browser (PS-13): agents use websites without an API in a visible browser; the person watches, takes over to sign in, and says yes before anything is sent, downloaded or paid' },
+      { type: 'Added', text: 'Browser: downloads are attached to the report, a person’s files are uploaded only after their yes, and a check agent tests a preview and writes a protocol with screenshots' },
+      { type: 'Added', text: 'Provisioning: --browsers sets how many browsers run at once and sizes their memory to match; docs/SERVER-SIZING.md for choosing the server' },
+    ],
+  },
+  {
     version: 'v0.12.0',
     date: '2026-12-04',
     title: 'Sessions that end, tokens of their own',

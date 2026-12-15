@@ -622,13 +622,19 @@ const presentation: Record<string, ModulePresentation> = {
   'mod-18-ai-agents': {
     body: 'AI agents do a person’s recurring tasks on the models the company approved — with schedules, cost per run and an archive of their reports.',
     overview:
-      'An agent has a goal, instructions, an approved model and a schedule. It belongs to one person and stays private until they publish it; whoever uses it then gets their own execution — with their own rights, never the author’s. Every run is recorded step by step with tokens and cost and ends in a report the person can share. Without an AI platform a labelled demo model runs. Self-contained: one package.json, MIT.',
+      'An agent has a goal, instructions, an approved model and a schedule. It belongs to one person and stays private until they publish it; whoever uses it then gets their own execution — with their own rights, never the author’s. Every run is recorded step by step with tokens and cost and ends in a report the person can share. An agent works with the 0815 modules the admin switched on for agents — reading with its person’s rights, and proposing every change for that person to approve. It can start on a schedule or when something happens in a module, reach Microsoft 365, the web and approved MCP servers through PS-05, and use websites without an API in a visible browser (PS-13) that its person can watch and take over. A check agent tests a preview of a build and writes a test protocol with screenshots. The module is also the stack’s one MCP address: under “My AI apps” people connect their own AI assistants to 0815. Without an AI platform a labelled demo model runs. Self-contained: one package.json, MIT.',
     features: [
       'Agents with goal, instructions, approved model and schedule — private or published to colleagues',
       'Each person runs an agent with their own rights, schedule and version',
       'Every run recorded step by step, with tokens and cost',
       'Report archive: search, compare with the previous report, share',
       'Schedules in local time, across summer time; budgets per run',
+      'Works with the modules the admin switched on — reads with its person’s rights, proposes changes that person approves',
+      'Starts on a schedule or when something happens in a module',
+      'Microsoft 365, web research and approved MCP servers, each approved by the admin',
+      'Websites without an API in a visible browser: watch, take over to sign in, say yes before anything is sent; downloads attached to the report',
+      'Check agent: tests a preview and writes a test protocol with screenshots',
+      '“My AI apps”: one MCP address for people’s own AI assistants',
     ],
     screen: {
       variant: 'table',
