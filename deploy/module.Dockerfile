@@ -11,7 +11,7 @@
 # than tmpfs (so it survives a restart), no demo data is staged, and
 # NODE_ENV=production is set — which arms every module's boot guard, so the
 # container refuses to start on a default secret.
-FROM node:22-alpine
+FROM node:26-alpine
 
 ARG MODULE
 WORKDIR /app

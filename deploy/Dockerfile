@@ -3,7 +3,7 @@
 #   docker build -f deploy/Dockerfile --build-arg SERVICE=ps-01-identity -t ps-01 .
 # docker-compose.yml passes SERVICE per service.
 
-FROM node:22-alpine
+FROM node:26-alpine
 
 ARG SERVICE
 WORKDIR /app
