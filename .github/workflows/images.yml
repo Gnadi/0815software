@@ -49,7 +49,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
       - id: version
         env:
           EVENT: ${{ github.event_name }}
@@ -83,7 +83,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
       - name: Fresh install, backup and restore
         run: node deploy/stack-test.mjs --image-version "$VERSION" --build
       # The images of the step above are still here: packed into a bundle,
@@ -129,7 +129,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
       - name: Build
         run: |
           ref="$(node deploy/images.mjs ref "$ID" "$VERSION")"
