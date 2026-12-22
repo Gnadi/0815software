@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea to discuss
+    url: https://github.com/Gnadi/0815software/discussions
+    about: How do I …? Is this a bug? Ideas that are not yet a concrete proposal.
+  - name: Security vulnerability
+    url: https://github.com/Gnadi/0815software/security/advisories/new
+    about: Report privately, never as an issue — see SECURITY.md.

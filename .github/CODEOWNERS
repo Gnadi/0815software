@@ -1,0 +1,21 @@
+# Who reviews what. A pull request asks the owners of every path it touches.
+# Today one person owns everything; as maintainers join (GOVERNANCE.md), they
+# take a module, a service or an area by adding a line below — later lines win.
+
+*                         @Gnadi
+
+# Contracts and the registry bind every module (GOVERNANCE.md: issue first).
+/docs/*-CONTRACT.md       @Gnadi
+/docs/ACCESS-LEVELS.md    @Gnadi
+/modules/registry*        @Gnadi
+# MOD-03 holds the copy-in files every module carries (CLAUDE.md).
+/modules/mod-03-inventory-management/server/  @Gnadi
+
+# Release, deployment and CI.
+/deploy/                  @Gnadi
+/.github/                 @Gnadi
+
+# Governance documents.
+/LICENSE                  @Gnadi
+/GOVERNANCE.md            @Gnadi
+/SECURITY.md              @Gnadi
