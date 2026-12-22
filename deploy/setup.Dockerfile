@@ -19,7 +19,13 @@
 # The same image runs the nightly backup: `… backup run <stack dir>`, started
 # by the backup.sh a stack on release images carries. That short-lived job
 # does get the socket and runs as root — what the host script needed too.
-FROM node:22-alpine
+FROM node:26-alpine
+
+# The base image is rebuilt less often than Alpine publishes fixes: without
+# this, a patched CVE in busybox or openssl stays in every image, and the scan
+# (stack.yml, images.yml) stops each pull request and release until upstream
+# rebuilds.
+RUN apk upgrade --no-cache
 
 # The version the stacks it writes run, and the version shown in the page.
 ARG VERSION

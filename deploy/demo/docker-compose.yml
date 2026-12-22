@@ -100,7 +100,7 @@ services:
 
   # ── One-shot: stage the invoice sequence + file bucket ────────────────────
   init:
-    image: node:22-alpine
+    image: node:26-alpine
     restart: "no"
     networks: [demo]
     environment:

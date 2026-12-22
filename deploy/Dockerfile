@@ -3,7 +3,13 @@
 #   docker build -f deploy/Dockerfile --build-arg SERVICE=ps-01-identity -t ps-01 .
 # docker-compose.yml passes SERVICE per service.
 
-FROM node:22-alpine
+FROM node:26-alpine
+
+# The base image is rebuilt less often than Alpine publishes fixes: without
+# this, a patched CVE in busybox or openssl stays in every image, and the scan
+# (stack.yml, images.yml) stops each pull request and release until upstream
+# rebuilds.
+RUN apk upgrade --no-cache
 
 ARG SERVICE
 WORKDIR /app
