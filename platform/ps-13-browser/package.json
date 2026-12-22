@@ -14,7 +14,7 @@
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
-    "@playwright/mcp": "0.0.86",
+    "@playwright/mcp": "0.0.88",
     "better-sqlite3": "^13.2.0",
     "express": "^5.3.0"
   },
