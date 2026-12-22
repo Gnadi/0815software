@@ -20,6 +20,15 @@ operator has to do. From 1.0, they need a major version.
 - Contribution guidelines, security policy, code of conduct, governance, and
   issue and pull request templates.
 
+### Changed
+
+- The images run on Node 26 instead of Node 22.
+
+### Security
+
+- The images take Alpine's published fixes when they are built, among them
+  busybox (CVE-2026-124747).
+
 ## [0.1.0]
 
 The state of the repository before releases were tagged: 18 business modules,
