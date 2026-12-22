@@ -46,8 +46,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       push: ${{ steps.version.outputs.push }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - id: version
@@ -78,10 +78,10 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Fresh install, backup and restore
@@ -126,8 +126,8 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       PUSH: ${{ needs.plan.outputs.push }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Build
@@ -152,7 +152,7 @@ jobs:
           trivy() { docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/trivy:/root/.cache" -v "$PWD:/work" -w /work "$TRIVY" "$@"; }
           trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH,CRITICAL --ignorefile .trivyignore --exit-code 1 "$REF"
           trivy image --quiet --skip-db-update --format cyclonedx --output "sbom-$ID.cdx.json" "$REF"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: sbom-${{ matrix.id }}
           path: sbom-${{ matrix.id }}.cdx.json
@@ -166,7 +166,7 @@ jobs:
           digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$REF")"
           printf '{"id":"%s","ref":"%s","digest":"%s"}\n' "$ID" "$REF" "$digest" > "digest-$ID.json"
       - if: env.PUSH == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: digest-${{ matrix.id }}
           path: digest-${{ matrix.id }}.json
@@ -178,7 +178,7 @@ jobs:
     if: needs.plan.outputs.push == 'true'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: digest-*
           merge-multiple: true
@@ -186,7 +186,7 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
         run: |
           jq -s --arg version "$VERSION" '{version: $version, images: .}' digest-*.json > "images-$VERSION.json"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: images-${{ needs.plan.outputs.version }}
           path: images-*.json
