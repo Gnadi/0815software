@@ -137,19 +137,13 @@ remain. Details: [`docs/PROVISIONING.md`](./docs/PROVISIONING.md).
 - Add a line to [`CHANGELOG.md`](./CHANGELOG.md) under *Unreleased* when
   operators or users of a module will notice the change.
 
-### Sign your commits off (DCO)
+### Confirm the origin of your change (DCO)
 
-Every commit carries a `Signed-off-by` line with your real name and email:
-
-```sh
-git commit -s -m "Fix the VAT rounding of credit notes"
-```
-
-With it you confirm the [Developer Certificate of Origin](https://developercertificate.org/):
-that you wrote the change, or otherwise have the right to submit it under the
-project's MIT license. You keep the copyright of your contribution. Forgot it?
-`git commit --amend -s` for the last commit, `git rebase --signoff main` for
-several.
+Tick the last box of the pull request template. With it you confirm the
+[Developer Certificate of Origin](https://developercertificate.org/) for every
+commit in the pull request: that you wrote the change, or otherwise have the
+right to submit it under the project's MIT license. You keep the copyright of
+your contribution. Commits need no `Signed-off-by` line.
 
 ## Good first contributions
 

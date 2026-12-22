@@ -42,9 +42,9 @@ year is moved to an "emeritus" list, with thanks, and can come back any time.
 
 Contributions are licensed under the project's [MIT License](./LICENSE)
 ("inbound = outbound"). Contributors keep their copyright and confirm their
-right to contribute by signing off each commit under the
+right to contribute once per pull request, under the
 [Developer Certificate of Origin](https://developercertificate.org/) — see
-[CONTRIBUTING.md](./CONTRIBUTING.md#sign-your-commits-off-dco). There is no
+[CONTRIBUTING.md](./CONTRIBUTING.md#confirm-the-origin-of-your-change-dco). There is no
 contributor license agreement.
 
 ## The name

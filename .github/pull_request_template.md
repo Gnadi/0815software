@@ -19,4 +19,4 @@ Resolves #
 - [ ] No new runtime dependency, or the reason is written down
 - [ ] Domain law (tax, e-invoicing, SEPA …) is tested against its published source
 - [ ] `CHANGELOG.md` updated under *Unreleased*, if operators or users will notice
-- [ ] Commits are signed off (`git commit -s`, see CONTRIBUTING.md)
+- [ ] I wrote this change or may submit it under the MIT license ([DCO](https://developercertificate.org/), see CONTRIBUTING.md) — to be ticked by a person
