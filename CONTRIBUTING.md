@@ -35,7 +35,7 @@ There is **no root workspace**. Every package installs and tests on its own.
 
 ## Setting up
 
-You need Node.js 22 (see [`.nvmrc`](./.nvmrc); `nvm use` picks it up) and git.
+You need Node.js 26 (see [`.nvmrc`](./.nvmrc); `nvm use` picks it up) and git.
 Docker is only needed for the stack, Caddy and SMTP checks.
 
 ```sh

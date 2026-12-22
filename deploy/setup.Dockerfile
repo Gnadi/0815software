@@ -21,6 +21,12 @@
 # does get the socket and runs as root — what the host script needed too.
 FROM node:26-alpine
 
+# The base image is rebuilt less often than Alpine publishes fixes: without
+# this, a patched CVE in busybox or openssl stays in every image, and the scan
+# (stack.yml, images.yml) stops each pull request and release until upstream
+# rebuilds.
+RUN apk upgrade --no-cache
+
 # The version the stacks it writes run, and the version shown in the page.
 ARG VERSION
 ENV SETUP_IN_CONTAINER=1 \
