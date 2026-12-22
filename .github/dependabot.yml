@@ -19,6 +19,13 @@ updates:
       day: monday
     open-pull-requests-limit: 15
     groups:
+      # First, because a dependency joins the first group it matches. Majors
+      # included: without a group each one is a PR per package, 35 for a single
+      # @types/node. Merge a major only together with the runtime (the node
+      # images, NODE_VERSION in the workflows, .nvmrc) — types ahead of it let
+      # calls compile that the server does not have.
+      node-types:
+        patterns: ['@types/node']
       runtime:
         dependency-type: production
         update-types: [minor, patch]
