@@ -113,7 +113,7 @@ export function ShopApp({ initialOrder }: { initialOrder?: { ref: string; token:
         )}
       </main>
       <footer className="shop__foot mono">
-        0815SOFTWARE · MOD-07 STOREFRONT · MIT — NO SAAS FEES, NO REVENUE CUT
+        0815SOFTWARE · MOD-07 STOREFRONT · AGPL-3.0 — NO SAAS FEES, NO REVENUE CUT
       </footer>
     </div>
   );

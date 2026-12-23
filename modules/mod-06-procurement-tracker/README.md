@@ -2,7 +2,7 @@
 
 RFQ, purchase orders, multi-tier approval workflows, goods receipts and
 the three-way match. Export to any ERP CSV format. Part of the [0815software](https://0815software.com) module
-catalogue — standard business software, MIT-licensed, always free.
+catalogue — standard business software, AGPL-licensed, always free.
 
 Three correctness properties are the point of this module, and the test
 suite proves each of them:
@@ -460,7 +460,7 @@ has money or a supplier behind it and stays in the screen.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

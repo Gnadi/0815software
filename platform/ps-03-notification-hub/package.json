@@ -2,7 +2,7 @@
   "name": "@0815software/ps-03-notification-hub",
   "version": "0.1.0",
   "description": "PS-03 Notification Hub — centralized notification delivery across email, SMS, push and chat channels, with templates and a retryable queue.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

@@ -6,7 +6,7 @@ flexitime and overtime, travel expenses (trips, mileage, receipts —
 Austrian law), and export to payroll or billing. An installable app that
 captures expenses offline, on the phone. Part of the
 [0815software](https://0815software.com) module catalogue — standard
-business software, MIT-licensed, always free.
+business software, AGPL-licensed, always free.
 
 Three correctness properties are the point of this module, and the test
 suite proves each of them:
@@ -574,7 +574,7 @@ the screen shows them (sick leave as "absent" where they may not see why).
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

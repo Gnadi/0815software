@@ -138,7 +138,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-or-later" \
             -t "$ref" .
       # Known vulnerabilities with a fix available, high or critical: the
       # release stops here rather than ship them. A finding that does not

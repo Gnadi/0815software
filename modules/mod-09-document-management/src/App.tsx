@@ -99,7 +99,7 @@ function Signed() {
           <span className="sidebar__who">
             {user.name} · {user.role.toUpperCase()}
           </span>
-          <span>0815SOFTWARE · MIT</span>
+          <span>0815SOFTWARE · AGPL-3.0</span>
           <button
             className="sidebar__logout mono"
             onClick={() => {

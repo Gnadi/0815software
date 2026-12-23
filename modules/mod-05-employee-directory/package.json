@@ -2,7 +2,7 @@
   "name": "@0815software/mod-05-employee-directory",
   "version": "0.1.0",
   "description": "MOD-05 Employee Directory — org chart, roles, contact data, and department structure. Integrates with HR onboarding.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

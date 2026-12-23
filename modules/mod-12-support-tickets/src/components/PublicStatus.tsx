@@ -212,7 +212,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
 
         <div className="public__foot mono">
           <a href="/">← SUBMIT A NEW TICKET</a>
-          <span>0815SOFTWARE · MIT</span>
+          <span>0815SOFTWARE · AGPL-3.0</span>
         </div>
       </div>
     </div>

@@ -2,7 +2,7 @@
   "name": "@0815software/ps-09-search",
   "version": "0.1.0",
   "description": "PS-09 Search — cross-entity keyword and faceted search over SQLite FTS5. Modules index their records and query with filters, ranked by BM25.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

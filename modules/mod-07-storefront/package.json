@@ -2,7 +2,7 @@
   "name": "@0815software/mod-07-storefront",
   "version": "0.1.0",
   "description": "MOD-07 Storefront — product catalogue, cart, checkout, and order management. No SaaS fees, no revenue cut.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

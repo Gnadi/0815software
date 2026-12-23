@@ -30,7 +30,7 @@ const canonical = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : As
 // Absolute — Slack, X and LinkedIn all reject a relative og:image.
 const ogImage = new URL('/og-image.png', Astro.site ?? Astro.url).href;
 const ogImageAlt =
-  '0815software — Standard software, built to a higher standard. Specification card: licence MIT, licence fee €0.00, source public on GitHub, no lock-in.';
+  '0815software — Standard software, built to a higher standard. Specification card: licence AGPL-3.0, licence fee €0.00, source public on GitHub, no lock-in.';
 
 const orgSchema = {
   '@context': 'https://schema.org',

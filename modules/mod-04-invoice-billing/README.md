@@ -4,7 +4,7 @@ Generate, send, and track invoices. PDF export, payment status, customer
 ledger — and, in the other direction, the bills you owe with a SEPA
 credit transfer file to pay them. Part of the
 [0815software](https://0815software.com) module catalogue — standard
-business software, MIT-licensed, always free.
+business software, AGPL-licensed, always free.
 
 Five correctness properties are the point of this module, and the test
 suite proves each of them:
@@ -1434,7 +1434,7 @@ effect, and a person does them here. Amounts come as cents plus display text.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Users and access levels
 
