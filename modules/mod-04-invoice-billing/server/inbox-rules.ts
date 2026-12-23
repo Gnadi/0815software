@@ -55,7 +55,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
   for (const b of bills.filter((x) => x.status === 'open' && x.payment_run_id === null && x.due_date <= soon)) {
     items.push({ id: `due-${b.id}`, kind: 'due', title: b.overdue ? 'An incoming invoice is overdue' : 'An incoming invoice is due', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)} · due ${b.due_date}`, tone: b.overdue ? 'bad' : 'warn', at: b.due_date, href: `/bills/${b.id}` });
   }
-  const overdue = listInvoices(db, {}, today).filter((i) => i.status !== 'cancelled' && i.overdue);
+  const overdue = listInvoices(db, { overdueOnly: true }, today);
   if (overdue.length > 0) {
     items.push({ id: 'overdue-invoices', kind: 'due', title: `${overdue.length} invoice${overdue.length === 1 ? ' is' : 's are'} overdue`, detail: `${euro(overdue.reduce((s, i) => s + i.open_cents, 0))} open`, tone: 'bad', at: null, href: '/invoices?status=overdue' });
   }

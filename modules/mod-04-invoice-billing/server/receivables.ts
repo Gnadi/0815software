@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { matchBookings, type AppliedBooking, type BankBooking, type MatchResult, type OpenInvoice } from '../shared/matching.js';
 import { fmtEur } from '../shared/money.js';
-import { DomainError, invoiceDetail, recordPayment } from './invoices.js';
+import { DomainError, listInvoices, recordPayment } from './invoices.js';
 
 /**
  * Incoming payments: what the bank received, against what is still owed.
@@ -30,43 +30,22 @@ import { DomainError, invoiceDetail, recordPayment } from './invoices.js';
 
 /** Every invoice with money still open, in the shape the matcher wants. */
 export function openInvoices(db: Database.Database): OpenInvoice[] {
-  const rows = db
-    .prepare(
-      `SELECT i.id, i.number, i.customer_id, i.issue_date, i.due_date, c.name AS customer_name
-         FROM invoices i JOIN customers c ON c.id = i.customer_id
-        WHERE i.status = 'sent'
-        ORDER BY i.issue_date, i.id`,
-    )
-    .all() as {
-    id: number;
-    number: string;
-    customer_id: number;
-    issue_date: string | null;
-    due_date: string | null;
-    customer_name: string;
-  }[];
-
-  const open: OpenInvoice[] = [];
-  for (const row of rows) {
-    // Through `invoiceDetail` rather than recomputing: it is where "what is
-    // still open" is defined, and a second implementation of that arithmetic
-    // is a second place for it to drift.
-    //
-    // Cancelled and draft invoices are excluded by the query above; a sent one
-    // that is fully paid is excluded here, because it can absorb nothing.
-    const detail = invoiceDetail(db, row.id);
-    if (detail.open_cents <= 0) continue;
-    open.push({
+  // From the list query, which derives "still open" as `invoiceDetail` does
+  // (test/paging.test.ts holds them together): asking for the detail of every
+  // invoice ever sent, paid ones included, stopped the module for 17 seconds
+  // at 50,000 of them. Drafts, cancelled and paid invoices are not in it.
+  return listInvoices(db, { status: 'sent' })
+    .filter((row) => row.open_cents > 0)
+    .sort((a, b) => (a.issue_date ?? '').localeCompare(b.issue_date ?? '') || a.id - b.id)
+    .map((row) => ({
       id: row.id,
-      number: row.number,
+      number: row.number!,
       customer_id: row.customer_id,
       customer_name: row.customer_name,
-      open_cents: detail.open_cents,
+      open_cents: row.open_cents,
       issue_date: row.issue_date,
       due_date: row.due_date,
-    });
-  }
-  return open;
+    }));
 }
 
 /**

@@ -301,14 +301,19 @@ export interface ListOptions {
  * their own bases. Deriving status and "overdue" here is what lets the
  * filters run before LIMIT — filtering a page afterwards would hand back
  * short pages and a `total` that counts rows the filter drops.
+ *
+ * `picked` says WHOSE money is derived: what the stored columns already settle
+ * (search, draft, cancelled, not yet due) or the ids given. Adding up every
+ * invoice ever issued to show fifty of them held the whole module up — the
+ * database answers one question at a time.
  */
-function invoiceListSql(opts: ListOptions, today: string): { sql: string; params: unknown[] } {
-  const search = opts.search?.trim();
+function invoiceListSql(opts: ListOptions, today: string, ids?: number[]): { sql: string; params: unknown[] } {
   const status = opts.status ?? null;
+  const picked = pickedSql(opts, today, ids);
   const sql = `
-    WITH inv_rate AS (
+    WITH picked AS MATERIALIZED (${picked.sql}), inv_rate AS (
       SELECT l.invoice_id, l.vat_rate, SUM(${lineNetSql('l', 'li')}) AS base
-      FROM invoice_lines l JOIN invoices li ON li.id = l.invoice_id
+      FROM picked CROSS JOIN invoice_lines l ON l.invoice_id = picked.id JOIN invoices li ON li.id = l.invoice_id
       GROUP BY l.invoice_id, l.vat_rate
     ), inv_money AS (
       SELECT invoice_id, SUM(base) AS net, SUM(CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER)) AS vat
@@ -318,12 +323,13 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
       FROM credit_note_lines l
       JOIN credit_notes cn ON cn.id = l.credit_note_id
       JOIN invoices li ON li.id = cn.invoice_id
+      WHERE cn.invoice_id IN (SELECT id FROM picked)
       GROUP BY cn.invoice_id, l.credit_note_id, l.vat_rate
     ), credited AS (
       SELECT invoice_id, SUM(base + CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER)) AS cents
       FROM cn_rate GROUP BY invoice_id
     ), paid AS (
-      SELECT invoice_id, SUM(amount_cents) AS cents FROM (${PAYMENT_MOVEMENTS_SQL}) GROUP BY invoice_id
+      SELECT invoice_id, SUM(amount_cents) AS cents FROM (${PAYMENT_MOVEMENTS_SQL}) WHERE invoice_id IN (SELECT id FROM picked) GROUP BY invoice_id
     ), money AS (
       SELECT i.id, i.number, i.customer_id, c.name AS customer_name, i.status AS stored_status,
              i.issue_date, i.due_date, i.created_at,
@@ -331,12 +337,12 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
              COALESCE(m.net, 0) + COALESCE(m.vat, 0) AS gross_cents,
              CASE WHEN i.status = 'draft' THEN 0 ELSE COALESCE(cr.cents, 0) END AS credited_cents,
              COALESCE(p.cents, 0) AS paid_cents
-      FROM invoices i
+      FROM picked
+      JOIN invoices i ON i.id = picked.id
       JOIN customers c ON c.id = i.customer_id
       LEFT JOIN inv_money m ON m.invoice_id = i.id
       LEFT JOIN credited cr ON cr.invoice_id = i.id
       LEFT JOIN paid p ON p.invoice_id = i.id
-      ${search ? "WHERE i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'" : ''}
     ), owing AS (
       SELECT *, gross_cents - credited_cents AS owed_cents FROM money
     ), derived AS (
@@ -355,7 +361,7 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
     SELECT * FROM listed
     WHERE (? IS NULL OR status = ?) AND (? = 0 OR overdue = 1)`;
   const params = [
-    ...(search ? [likeTerm(search), likeTerm(search)] : []),
+    ...picked.params,
     today,
     status,
     status,
@@ -363,6 +369,34 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
   ];
   return { sql, params };
 }
+
+/** The ids of the invoices a filter can match, by their stored columns alone. */
+function pickedSql(opts: ListOptions, today: string, ids?: number[]): { sql: string; params: unknown[] } {
+  if (ids) return { sql: `SELECT id FROM invoices WHERE id IN (${ids.map(() => '?').join(',')})`, params: ids };
+  const clauses: string[] = [];
+  const params: unknown[] = [];
+  const search = opts.search?.trim();
+  if (search) {
+    clauses.push("(i.number LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')");
+    params.push(likeTerm(search), likeTerm(search));
+  }
+  if (opts.status) {
+    clauses.push('i.status = ?');
+    // "Paid" is a sent invoice whose payments cover it — derived, never stored.
+    params.push(opts.status === 'paid' ? 'sent' : opts.status);
+  }
+  if (opts.overdueOnly) {
+    clauses.push("i.status = 'sent' AND i.due_date < ?");
+    params.push(today);
+  }
+  return {
+    sql: `SELECT i.id FROM invoices i JOIN customers c ON c.id = i.customer_id ${clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : ''}`,
+    params,
+  };
+}
+
+/** Do the stored columns decide the filter, so that no amount is needed to page and count? */
+const settledByColumns = (opts: ListOptions): boolean => !opts.overdueOnly && (opts.status === undefined || opts.status === 'draft' || opts.status === 'cancelled');
 
 interface ListedRow extends Omit<InvoiceRow, 'overdue'> {
   stored_status: StoredStatus;
@@ -393,10 +427,26 @@ export function listInvoicesPage(
   page: Page,
   today = todayIso(),
 ): PageResult<InvoiceRow> {
+  if (settledByColumns(opts)) {
+    const picked = pickedSql(opts, today);
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${picked.sql})`).get(...picked.params) as { total: number };
+    const ids = db
+      .prepare(`SELECT id FROM invoices WHERE id IN (${picked.sql}) ${LIST_ORDER} LIMIT ? OFFSET ?`)
+      .pluck()
+      .all(...picked.params, page.limit, page.offset) as number[];
+    const { sql, params } = invoiceListSql(opts, today, ids);
+    return { rows: (db.prepare(`${sql} ${LIST_ORDER}`).all(...params) as ListedRow[]).map(fromListed), total };
+  }
+  // Whether an invoice is paid is known only from its amounts, so those are
+  // derived for every candidate — once, for the page and the count together.
   const { sql, params } = invoiceListSql(opts, today);
-  const rows = db.prepare(`${sql} ${LIST_ORDER} LIMIT ? OFFSET ?`).all(...params, page.limit, page.offset) as ListedRow[];
-  const { total } = db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number };
-  return { rows: rows.map(fromListed), total };
+  const matching = `WITH matching AS MATERIALIZED (${sql})`;
+  const rows = db
+    .prepare(`${matching} SELECT *, (SELECT COUNT(*) FROM matching) AS total FROM matching ${LIST_ORDER} LIMIT ? OFFSET ?`)
+    .all(...params, page.limit, page.offset) as (ListedRow & { total: number })[];
+  // Past the last page there is no row to carry the count.
+  const total = rows[0]?.total ?? (page.offset === 0 ? 0 : (db.prepare(`SELECT COUNT(*) AS total FROM (${sql})`).get(...params) as { total: number }).total);
+  return { rows: rows.map(({ total: _t, ...row }) => fromListed(row)), total };
 }
 
 /** An invoice's payments, each with what was taken back of it. */
