@@ -123,6 +123,14 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
           STOCK {order.reservation.status.toUpperCase()}
           {order.reservation.note && <> — {order.reservation.note}</>}
           <span className="table__id"> · {order.reservation.at.slice(0, 16).replace('T', ' ')}</span>
+          {order.status === 'cancelled' && order.reservation.status !== 'released' && (
+            <Can>
+              {' '}
+              <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.reserveStock(order.id))}>
+                RELEASE AGAIN
+              </button>
+            </Can>
+          )}
           {(order.reservation.status === 'short' || order.reservation.status === 'failed') && deliverable && (
             <Can>
               {' '}

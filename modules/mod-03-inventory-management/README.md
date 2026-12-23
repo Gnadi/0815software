@@ -298,9 +298,11 @@ Stock promised to an order in MOD-17 before it is delivered
 - **Available = on hand − still reserved**, shown on the stock overview. It
   may go below zero — an order is a fact even when stock is short — and
   that is the shortage made visible.
-- **Deliveries respect other orders.** A goods issue may take what is on
-  hand minus what is still reserved for *other* orders; its own order's
-  reservation is exactly what it is meant to use.
+- **First come, first served.** A goods issue may use its own order's
+  reservation as far as the stock on hand covers it after everything reserved
+  *before* it — a later order over the same scarce article cannot block it.
+  Beyond that reservation, or without one, it takes only what nobody has
+  reserved. A reservation given back and made again queues anew.
 - **Idempotent.** Setting an order's reservation again replaces it (products
   dropped from the order are released); releasing a cancelled order twice
   changes nothing. Each change names the person.

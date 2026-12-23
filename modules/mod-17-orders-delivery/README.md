@@ -88,7 +88,11 @@ Local dev login: `admin` / `admin`.
   Settings and MOD-03 wired; `test/settings-stock.test.ts`). The ordered
   quantity per article goes to MOD-03, which derives what is still reserved
   as deliveries go out — each delivery note names its order. Changing an
-  article number reserves again; cancelling releases. A shortage never
+  article number reserves again; cancelling releases, and so does the last
+  delivery. What was delivered without being booked is no longer reserved
+  either; a delivery whose booking failed stays reserved until it is booked. A
+  release MOD-03 did not take is tried again every five minutes, and *Release
+  again* does it at once. A shortage never
   refuses the order: it is recorded as *short* with what is missing, a
   failure as *failed*, and *Reserve again* retries.
 - **The letterhead: Settings > PS-11 > environment, field by field**

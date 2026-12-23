@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { FieldError, GoodsIssue } from '../shared/types.js';
 import { DomainError, nowIso, round3, stockLevel } from './ledger.js';
-import { reservedQuantity } from './reservations.js';
+import { usableFor } from './reservations.js';
 
 /**
  * Goods issue for a delivery in another module — the stock side of a
@@ -73,18 +73,18 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
       byProduct.set(product.id, { sku: line.sku, quantity: round3((seen?.quantity ?? 0) + line.quantity), index: seen?.index ?? i });
     });
     if (warehouse) {
-      // What other orders have reserved is not this delivery's to take.
+      // What other orders reserved first is not this delivery's to take.
       const own = input.orderReference ? { source: input.source, reference: input.orderReference } : undefined;
       for (const [productId, line] of byProduct) {
         const level = stockLevel(db, productId, warehouse.id);
-        const heldForOthers = reservedQuantity(db, productId, warehouse.id, own);
-        const usable = round3(level - heldForOthers);
+        const usable = Math.min(level, usableFor(db, productId, warehouse.id, level, own));
+        const heldForOthers = round3(level - usable);
         if (usable < line.quantity) {
           errors.push({
             field: `lines[${line.index}].quantity`,
             message:
               heldForOthers > 0
-                ? `Only ${Math.max(0, usable)} of ${line.sku} in ${input.warehouseCode} are free (${level} on hand, ${heldForOthers} reserved for other orders), not ${line.quantity}`
+                ? `Only ${usable} of ${line.sku} in ${input.warehouseCode} are free (${level} on hand, ${heldForOthers} reserved for other orders), not ${line.quantity}`
                 : `Only ${level} of ${line.sku} in ${input.warehouseCode}, not ${line.quantity}`,
           });
         }

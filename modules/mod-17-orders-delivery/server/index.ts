@@ -9,6 +9,7 @@ import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { startReleaseRetry } from './stock.js';
 import { seed } from './seed.js';
 import { PlatformSeller } from './seller.js';
 import { buildPeople } from './people.js';
@@ -60,6 +61,7 @@ const people = buildPeople({
   serviceToken: config.platform.serviceToken,
 });
 startWatch(db, people, watchOrders);
+startReleaseRetry(db, platform);
 
 app.listen(config.port, () => {
   console.log(`[mod-17] orders & delivery notes API on http://localhost:${config.port}`);

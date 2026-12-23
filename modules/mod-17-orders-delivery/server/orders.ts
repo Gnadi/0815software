@@ -555,8 +555,10 @@ export function recordReservation(
   note: string | null,
   actor: string,
 ): void {
+  const before = getOrderStored(db, orderId);
   db.transaction(() => {
     db.prepare('UPDATE orders SET reservation_status = ?, reservation_note = ?, reservation_at = ? WHERE id = ?').run(status, note, nowIso(), orderId);
-    record(db, orderId, `stock_${status}`, note, actor);
+    // The same answer again (after every delivery) is no news for the history.
+    if (before.reservation_status !== status || before.reservation_note !== note) record(db, orderId, `stock_${status}`, note, actor);
   })();
 }

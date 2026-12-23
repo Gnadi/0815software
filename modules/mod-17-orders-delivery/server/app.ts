@@ -24,7 +24,7 @@ import { moduleSummary } from './summary.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import type { PlatformSeller } from './seller.js';
 import { effectiveSeller, readSettings, settingsStamp, validateSettings, writeSettings } from './settings.js';
-import { bookStock, releaseForOrder, reserveForOrder } from './stock.js';
+import { bookStock, releaseForOrder, reserveForOrder, settleReservation } from './stock.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
   cancelOrder,
@@ -492,7 +492,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const delivery = createDeliveryNote(db, id, { deliveredOn, note, lines }, actor, today());
     void platform.audit({ actor, action: 'order.delivered', resource: `order:${delivery.order_number}`, metadata: { delivery_note: delivery.number } });
     // The delivery note stands whatever MOD-03 answers; the outcome is on it.
-    res.status(201).json(await bookStock(db, platform, delivery.id, actor));
+    const booked = await bookStock(db, platform, delivery.id, actor);
+    await settleReservation(db, platform, id, actor);
+    res.status(201).json(booked);
   });
 
   // Book (again) what failed or was not booked yet — e.g. after stock arrived
@@ -501,11 +503,14 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const id = idParam(req, 'Delivery note');
     getDeliveryNote(db, id);
     if (!platform.inventoryConfigured) throw new DomainError(501, 'No inventory is configured — set INVENTORY_URL to book stock in MOD-03');
-    res.json(await bookStock(db, platform, id, actorOf(res, auth), { force: true }));
+    const booked = await bookStock(db, platform, id, actorOf(res, auth), { force: true });
+    await settleReservation(db, platform, booked.order_id, actorOf(res, auth));
+    res.json(booked);
   });
 
   // The article number of an order line, for the stock it issues.
   // Reserve (again) — after stock arrived, or with automatic reserving off.
+  // On a cancelled order: give the stock back (again), when MOD-03 was down.
   app.post('/api/orders/:id/reserve-stock', async (req, res) => {
     const id = idParam(req);
     getOrderStored(db, id);

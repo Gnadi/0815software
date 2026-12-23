@@ -12,9 +12,11 @@ import { DomainError, nowIso, round3, stockLevel } from './ledger.js';
  * - **Available = on hand − still reserved**, per product and warehouse. It
  *   may go below zero: an order is a fact even when stock is short, and a
  *   negative available is the shortage made visible, not an error.
- * - **A goods issue respects other orders.** It may take what is on hand
- *   minus what is still reserved for OTHER orders — its own reservation is
- *   exactly what it is meant to use (server/goods-issues.ts).
+ * - **First come, first served.** An order's own reservation may use what is on
+ *   hand minus what was reserved BEFORE it — never less because somebody
+ *   reserved after it, or two orders over the same scarce article would block
+ *   each other and neither could be delivered. Anything beyond the own
+ *   reservation takes only what nobody has reserved (server/goods-issues.ts).
  * - **Setting is idempotent.** PUT the order's lines; products no longer on
  *   it are released. Releasing (a cancelled order) is idempotent too.
  */
@@ -51,21 +53,36 @@ function openOf(db: Database.Database, row: Row): number {
   return round3(Math.max(0, row.quantity - issuedFor(db, row.source, row.reference, row.product_id, row.warehouse_id)));
 }
 
-/** Still reserved for a product in a warehouse — optionally leaving one order out. */
+/** Still reserved for a product in a warehouse. */
 export function reservedQuantity(
   db: Database.Database,
   productId: number,
   warehouseId: number,
-  except?: { source: string; reference: string },
 ): number {
   const rows = db
     .prepare('SELECT * FROM reservations WHERE product_id = ? AND warehouse_id = ? AND released_at IS NULL')
     .all(productId, warehouseId) as Row[];
   return round3(
     rows
-      .filter((r) => !(except && r.source === except.source && r.reference === except.reference))
       .reduce((sum, r) => sum + openOf(db, r), 0),
   );
+}
+
+/**
+ * How much of a product an order may take from a warehouse now. Its own
+ * reservation queues by when it was made; what goes beyond it — or a delivery
+ * without a reservation — leaves every other order's part alone.
+ */
+export function usableFor(db: Database.Database, productId: number, warehouseId: number, onHand: number, own?: { source: string; reference: string }): number {
+  const rows = db
+    .prepare('SELECT * FROM reservations WHERE product_id = ? AND warehouse_id = ? AND released_at IS NULL ORDER BY created_at, id')
+    .all(productId, warehouseId) as Row[];
+  const mine = rows.findIndex((r) => own && r.source === own.source && r.reference === own.reference);
+  const sum = (list: Row[]) => list.reduce((total, r) => total + openOf(db, r), 0);
+  const unreserved = round3(onHand - sum(rows.filter((_, i) => i !== mine)));
+  if (mine < 0) return Math.max(0, unreserved);
+  const fromOwn = Math.min(openOf(db, rows[mine]!), round3(onHand - sum(rows.slice(0, mine))));
+  return Math.max(0, fromOwn, unreserved);
 }
 
 /** One order's reservation with its names — per row, so only for one order's few lines. */
@@ -172,6 +189,8 @@ export function setReservations(db: Database.Database, input: ReserveInput): Res
     if (errors.length > 0) throw new DomainError(422, 'The stock cannot be reserved', errors);
 
     const at = nowIso();
+    // To the millisecond: it decides who was first.
+    const queued = new Date().toISOString();
     const existing = db
       .prepare('SELECT * FROM reservations WHERE source = ? AND reference = ?')
       .all(input.source, input.reference) as Row[];
@@ -183,13 +202,16 @@ export function setReservations(db: Database.Database, input: ReserveInput): Res
     }
     const upsert = db.prepare(
       `INSERT INTO reservations (source, reference, product_id, warehouse_id, quantity, actor, created_at, updated_at)
-       VALUES (@source, @reference, @product, @warehouse, @quantity, @actor, @at, @at)
+       VALUES (@source, @reference, @product, @warehouse, @quantity, @actor, @queued, @at)
        ON CONFLICT (source, reference, product_id) DO UPDATE SET
          warehouse_id = excluded.warehouse_id, quantity = excluded.quantity, actor = excluded.actor,
-         updated_at = excluded.updated_at, released_at = NULL, released_by = NULL`,
+         updated_at = excluded.updated_at,
+         -- Given back and taken again: it queues anew, not at its old place.
+         created_at = CASE WHEN released_at IS NULL THEN created_at ELSE excluded.created_at END,
+         released_at = NULL, released_by = NULL`,
     );
     for (const [productId, line] of wanted) {
-      upsert.run({ source: input.source, reference: input.reference, product: productId, warehouse: warehouse!.id, quantity: line.quantity, actor: input.actor, at });
+      upsert.run({ source: input.source, reference: input.reference, product: productId, warehouse: warehouse!.id, quantity: line.quantity, actor: input.actor, at, queued });
     }
 
     const reservations = (
@@ -197,8 +219,8 @@ export function setReservations(db: Database.Database, input: ReserveInput): Res
     ).map((r) => toReservation(db, r));
     const short = reservations.flatMap((r) => {
       const productId = (db.prepare('SELECT id FROM products WHERE sku = ?').get(r.sku) as { id: number }).id;
-      const free = round3(stockLevel(db, productId, warehouse!.id) - reservedQuantity(db, productId, warehouse!.id, input));
-      return r.open > free ? [{ sku: r.sku, open: r.open, available: Math.max(0, free), missing: round3(r.open - Math.max(0, free)) }] : [];
+      const free = usableFor(db, productId, warehouse!.id, stockLevel(db, productId, warehouse!.id), input);
+      return r.open > free ? [{ sku: r.sku, open: r.open, available: free, missing: round3(r.open - free) }] : [];
     });
     return { reservations, short };
   })();

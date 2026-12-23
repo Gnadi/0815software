@@ -83,6 +83,28 @@ describe('reserving', () => {
     await issue('LS-2026-0012', onHand - 1, 'AB-2026-0001').expect(201);
   });
 
+  it('two orders over scarce stock do not block each other: who reserved first is delivered', async () => {
+    const onHand = level();
+    await reserve('AB-2026-0001', onHand).expect(200);
+    // Later, uncovered — and it leaves the first one's part alone.
+    expect((await reserve('AB-2026-0002', 100).expect(200)).body.short).toHaveLength(1);
+    expect((await reserve('AB-2026-0001', onHand).expect(200)).body.short).toEqual([]);
+    await issue('LS-2026-0001', 1, 'AB-2026-0002').expect(422);
+    await issue('LS-2026-0002', onHand, 'AB-2026-0001').expect(201);
+  });
+
+  it('beyond its own reservation an order takes only what nobody reserved, and a released one queues anew', async () => {
+    const onHand = level();
+    await reserve('AB-2026-0001', 2).expect(200);
+    await reserve('AB-2026-0002', onHand - 3).expect(200); // one piece is free
+    await issue('LS-2026-0001', 4, 'AB-2026-0001').expect(422);
+    await request(app).post('/api/reservations/release').set('X-Service-Token', TOKEN).send({ source: SOURCE, reference: 'AB-2026-0001', actor: 'chef@example' }).expect(200);
+    await new Promise((r) => setTimeout(r, 5));
+    await reserve('AB-2026-0003', 3).expect(200);
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await reserve('AB-2026-0001', 2).expect(200)).body.short).toEqual([{ sku, open: 2, available: 0, missing: 2 }]);
+  });
+
   it('is accepted even when stock is short, and says by how much', async () => {
     const onHand = level();
     await reserve('AB-2026-0001', onHand).expect(200);
