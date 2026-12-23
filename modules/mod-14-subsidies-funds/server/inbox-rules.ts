@@ -8,7 +8,9 @@ import { businessDate } from './business-date.js';
 /**
  * Deadlines in subsidies and funds — who must know, and when
  * (docs/NOTIFICATIONS-PLAN.md, MOD-14). The person responsible for an
- * application is whoever opened it (its `created` event names them).
+ * application is whoever opened it (its `created` event names them). One that
+ * names nobody — opened before the person was recorded — is told to `manage`:
+ * a deadline without a reader is a grant paid back.
  *
  *  - Waits: their open obligations (reporting, proof of use, call-off) due
  *    within 14 days or overdue, and their drafts whose programme closes for
@@ -29,6 +31,9 @@ const day = (ms: number, days = 0) => {
   return days === 0 ? today : new Date(Date.parse(`${today}T00:00:00Z`) + days * DAY).toISOString().slice(0, 10);
 };
 
+/** What `created` events carried before they named the person. */
+const NOBODY = 'applicant';
+
 /**
  * Who opened each application (its first 'created' event), lower-cased —
  * one grouped query for every deadline in the window, not one per item.
@@ -42,7 +47,7 @@ function ownersOf(db: Database.Database, applicationIds: number[]): Map<number, 
         WHERE e.id IN (SELECT MIN(id) FROM application_events WHERE type = 'created' AND application_id IN (${applicationIds.map(() => '?').join(',')}) GROUP BY application_id)`,
     )
     .all(...applicationIds) as { application_id: number; actor: string }[];
-  for (const r of rows) owners.set(r.application_id, r.actor.toLowerCase());
+  for (const r of rows) if (r.actor !== NOBODY) owners.set(r.application_id, r.actor.toLowerCase());
   return owners;
 }
 
@@ -78,7 +83,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
   const due = deadlines(db, day(nowMs, 14));
   const owners = ownersOf(db, [...new Set(due.map((d) => d.application_id))]);
   const items = due
-    .filter((d) => owners.get(d.application_id) === person || (mayAct(level, 'manage') && d.due < today))
+    .filter((d) => owners.get(d.application_id) === person || (mayAct(level, 'manage') && (d.due < today || !owners.has(d.application_id))))
     .map<InboxItem>((d) => ({
       id: `${d.kind}-${d.id}`,
       kind: 'deadline',
@@ -122,6 +127,7 @@ export function watchSubsidies(db: Database.Database, people: People, nowMs: num
         category: 'deadlines',
         urgency: 'digest',
         recipients: [owner],
+        ...(owner === null ? { holders: 'manage' as const } : {}),
         title: `${what} is ${near === 3 ? 'at most 3' : 'at most 14'} days away`,
         detail,
         href,

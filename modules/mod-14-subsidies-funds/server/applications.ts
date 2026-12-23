@@ -277,9 +277,10 @@ function assertWithinCap(fundingRate: number, input: ApplicationInput): void {
  * Create a draft application. The ref (APP-<year>-<seq>) is assigned from a
  * per-year counter in the same transaction as the insert. The opening
  * `created` event starts the append-only timeline; the application sits in
- * INITIAL_STATUS.
+ * INITIAL_STATUS. That event names the person: they are who the application's
+ * deadlines are told to (server/inbox-rules.ts).
  */
-export function createApplication(db: Database.Database, input: ApplicationInput): number {
+export function createApplication(db: Database.Database, input: ApplicationInput, actor: string): number {
   const program = getProgramRow(db, input.programId);
   assertWithinCap(program.funding_rate, input);
   const createdAt = input.createdAt ?? nowIso();
@@ -314,7 +315,7 @@ export function createApplication(db: Database.Database, input: ApplicationInput
     db.prepare(
       `INSERT INTO application_events (application_id, type, from_status, to_status, actor, note, created_at)
        VALUES (?, 'created', NULL, 'draft', ?, NULL, ?)`,
-    ).run(appId, 'applicant', createdAt);
+    ).run(appId, actor, createdAt);
     return appId;
   })();
 }

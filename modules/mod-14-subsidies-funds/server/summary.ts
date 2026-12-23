@@ -8,6 +8,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { businessDate } from './business-date.js';
 import { listApplications } from './applications.js';
 import { listPrograms } from './programs.js';
 import type { ApplicationRow, ProgramRow } from '../shared/types.js';
@@ -93,10 +94,11 @@ export function moduleSummary(
   const secured = approved.reduce((acc, a) => acc + (a.approved_amount_cents ?? 0), 0);
   const outstanding = approved.reduce((acc, a) => acc + (a.remaining_cents ?? 0), 0);
 
-  // A deadline that has passed is not a deadline to chase. Programs are the
-  // module's own filter of what is still open, so this only sorts them.
+  // A deadline that has passed is not a deadline to chase — and a program left
+  // open after it would push the coming ones off the list.
+  const today = businessDate(now());
   const deadlines = listPrograms(db)
-    .filter((p) => p.status === 'open' && p.application_deadline !== null)
+    .filter((p) => p.status === 'open' && p.application_deadline !== null && p.application_deadline >= today)
     .sort((a, b) => (a.application_deadline ?? '9999').localeCompare(b.application_deadline ?? '9999'));
 
   return {

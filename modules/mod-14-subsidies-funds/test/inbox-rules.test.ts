@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
+import request from 'supertest';
+import { createApp } from '../server/app.js';
+import { COOKIE_NAME, openSessions } from '../server/auth.js';
 import { openDb } from '../server/db.js';
 import type { People, PersonEvent } from '../server/people.js';
 
@@ -42,5 +45,28 @@ describe('MOD-14', () => {
     expect(collectInbox(db, 'ada@acme.test', 'view', NOW).count).toBe(2);
     expect(collectInbox(db, 'boss@acme.test', 'manage', NOW).count).toBe(1);
     expect(collectInbox(db, 'bob@acme.test', 'edit', NOW).count).toBe(0);
+  });
+
+  it('an application opened through the API belongs to the person who opened it', async () => {
+    const auth = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+    const cookie = `${COOKIE_NAME}=${openSessions(db, auth).create('eva@acme.test', 'edit')}`;
+    db.prepare("UPDATE programs SET application_deadline = '2026-11-11'").run();
+    const created = await request(createApp({ db, auth }))
+      .post('/api/applications')
+      .set('Cookie', cookie)
+      .send({ program_id: 1, title: 'Neu', eligible_costs_cents: 1000, requested_amount_cents: 500 });
+    expect(created.status).toBe(201);
+    expect(collectInbox(db, 'eva@acme.test', 'edit', NOW).items.map((i) => i.id)).toEqual([`application-${created.body.id}`]);
+    watchSubsidies(db, people, NOW);
+    expect(sent.map((e) => e.recipients)).toEqual([['eva@acme.test']]);
+  });
+
+  it('one that names nobody is told to the managers, before the deadline too', () => {
+    db.prepare("UPDATE application_events SET actor = 'applicant'").run();
+    obligation('2026-11-11');
+    expect(collectInbox(db, 'boss@acme.test', 'manage', NOW).count).toBe(1);
+    expect(collectInbox(db, 'bob@acme.test', 'edit', NOW).count).toBe(0);
+    watchSubsidies(db, people, NOW);
+    expect(sent.map((e) => [e.kind, e.recipients, e.holders])).toEqual([['deadline-near', [null], 'manage']]);
   });
 });

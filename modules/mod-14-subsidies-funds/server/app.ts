@@ -494,7 +494,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   });
 
   app.post('/api/applications', (req, res) => {
-    const appId = createApplication(db, { ...validateApplication(body(req)), createdAt: stamp() });
+    const appId = createApplication(db, { ...validateApplication(body(req)), createdAt: stamp() }, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'application.created', resource: `application:${appId}` });
     res.status(201).json(applicationDetail(db, appId, now()));
   });
