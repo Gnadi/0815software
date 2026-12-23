@@ -19,6 +19,7 @@ import {
   requireAuth,
   sessionCookie,
   type AuthConfig,
+  usesDefaultCredentials,
 } from './auth.js';
 import {
   cartCookie,
@@ -343,6 +344,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Admin: login (public), then the session guard ────────────────────
+  // What the admin sign-in screen may print, before anyone has signed in.
+  app.get('/api/admin/auth-mode', (_req, res) => {
+    res.json({ defaultCredentials: usesDefaultCredentials(auth) });
+  });
+
   app.post('/api/admin/login', (req, res) => {
     const { username, password } = body(req);
     if (!checkCredentials(auth, username, password)) {

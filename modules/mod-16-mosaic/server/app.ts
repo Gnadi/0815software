@@ -12,6 +12,7 @@ import {
   openSessions,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
 import {
   addPane,
@@ -148,7 +149,7 @@ export function createApp({
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {

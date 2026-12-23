@@ -59,7 +59,8 @@ Requires Node 20+.
 ```sh
 cd platform/ps-04-ai-platform
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4004
 ```
 

@@ -50,8 +50,8 @@ can drift is ever stored.
 - **Server**: Express 5 + better-sqlite3. Stateless HMAC cookie session
   for agents; stateless HMAC tokens for public ticket lookup.
 - **Tests**: Vitest + Supertest.
-- **Zero runtime services.** SQLite file, created on first run and seeded
-  with example data. No new dependencies beyond the shared module stack.
+- **Zero runtime services.** SQLite file, created on first run (in
+  development with example data; production only with `DEMO_DATA=true`). No new dependencies beyond the shared module stack.
 
 Ports: **3012** (API / production server) · **5202** (Vite dev server).
 Agent session cookie: `mod12_session`.
@@ -62,7 +62,7 @@ Agent session cookie: `mod12_session`.
 
 ```bash
 npm install
-npm run seed          # optional — the server also seeds an empty DB on first boot
+npm run seed          # optional — in development the server also seeds an empty DB on first boot
 npm run dev:api       # API on http://localhost:3012
 npm run dev:web       # Vite UI on http://localhost:5202 (proxies /api → 3012)
 ```
@@ -408,7 +408,9 @@ Agent (require `mod12_session` cookie — else **401**):
 | Method | Path | Notes |
 | ------ | ---- | ----- |
 | `GET`  | `/api/config` | workflow + SLA policy (session probe) |
-| `GET`  | `/api/agents` | seeded roster |
+| `GET`  | `/api/agents` | the roster tickets are assigned to |
+| `POST` | `/api/agents` | manage — `{name, email}` adds someone |
+| `PUT`  | `/api/agents/:id` | manage — change name or email |
 | `GET`  | `/api/dashboard` | derived SLA counts |
 | `GET`  | `/api/tickets?status=&priority=&assignee=&search=&limit=&offset=` | queue, one page: `{ tickets, total, limit, offset }` |
 | `GET`  | `/api/tickets/:ref` | detail + full timeline + `allowed_transitions` |
@@ -537,7 +539,7 @@ nothing is sent.
   versions; no per-contract calendars.
 - **Per-queue permissions.** Agents get their own logins and levels from
   PS-01 (see [Users and access levels](#users-and-access-levels)); the agent
-  roster used for *assignment* is still seeded and read-only in the UI.
+  roster used for *assignment* is separate, kept by a manager under **Agents**.
 - **Customer accounts / passwords.** Requesters are identified by a signed
   per-ticket link, not a login.
 - **Attachments on outgoing mail** (the mail names them; they are on the

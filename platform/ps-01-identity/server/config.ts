@@ -1,4 +1,5 @@
 import type { SessionConfig } from './auth.js';
+import { demoDataFromEnv } from './guard.js';
 import { parseServiceCallers, type ServiceCaller } from './callers.js';
 import { throttleConfigFromEnv, type ThrottleConfig } from './throttle.js';
 import { oauthConfigFromEnv, type OAuthConfig } from './oauth.js';
@@ -89,13 +90,6 @@ function firstOwnerFromEnv(env: NodeJS.ProcessEnv): FirstOwner | null {
   if (!/^[^\s@]+@[^\s@]+$/.test(email)) throw new Error(`OWNER_EMAIL "${email}" is not an email address`);
   if (password.length < MIN_OWNER_PASSWORD) throw new Error(`OWNER_PASSWORD must be at least ${MIN_OWNER_PASSWORD} characters`);
   return { org, orgName: env.OWNER_ORG_NAME?.trim() || org, email: email.toLowerCase(), password };
-}
-
-function demoDataFromEnv(env: NodeJS.ProcessEnv): boolean {
-  const raw = (env.DEMO_DATA ?? '').trim();
-  if (raw === '') return env.NODE_ENV !== 'production';
-  if (raw === 'true' || raw === 'false') return raw === 'true';
-  throw new Error(`DEMO_DATA must be true or false — got ${JSON.stringify(raw)}`);
 }
 
 /**

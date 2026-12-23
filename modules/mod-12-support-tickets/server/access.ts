@@ -32,10 +32,12 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Filling a canned response for a ticket only reads.
   { method: 'POST', path: '/api/tickets/:ref/canned/:id/render', access: 'view' },
   // How the desk runs is a manager's: the SLA policy, the settings (ratings,
-  // replies by email, the mailbox), the team's canned responses. Agents
+  // replies by email, the mailbox), the team and its canned responses. Agents
   // (`edit`) work tickets within them.
   { method: 'PUT', path: '/api/sla-policy', access: 'manage' },
   { method: 'PUT', path: '/api/settings', access: 'manage' },
+  { method: 'POST', path: '/api/agents', access: 'manage' },
+  { method: 'PUT', path: '/api/agents/:id', access: 'manage' },
   { method: 'POST', path: '/api/canned-responses', access: 'manage' },
   { method: 'PUT', path: '/api/canned-responses/:id', access: 'manage' },
   { method: 'DELETE', path: '/api/canned-responses/:id', access: 'manage' },

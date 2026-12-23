@@ -2061,9 +2061,12 @@ ${
     : ''
 }${
     localModules.length > 0
-      ? `\n\n${localModules.map(({ mod }) => mod.n).join(', ')} keep their own identity model and do not use PS-01 (docs/PLATFORM-READINESS.md, item C1).`
+      ? `\n\n${localModules.map(({ mod }) => mod.n).join(', ')} keep their own identity model and do not use PS-01 (docs/PLATFORM-READINESS.md, item C1). Where one of them keeps accounts of its own, its password above creates the first administrator on the first start and is read only then: change it after signing in, and add everyone else in the module.`
       : ''
   }
+
+Every module starts empty: a production stack loads no example data and no demo
+accounts.
 
 Platform Service operator consoles use \`admin\` with the per-service
 \`PS**_ADMIN_PASSWORD\` from \`.env\`.

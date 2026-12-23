@@ -232,7 +232,7 @@ function MembersPanel({
   }
 
   const memberIds = new Set(members.map((m) => m.user_id));
-  const candidates = users.filter((u) => !memberIds.has(u.id));
+  const candidates = users.filter((u) => !memberIds.has(u.id) && u.disabled_at === null);
 
   return (
     <div className="table-wrap">

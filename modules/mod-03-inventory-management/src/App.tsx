@@ -8,6 +8,7 @@ import { ProductDetail } from './components/ProductDetail';
 import { ProductsView } from './components/ProductsView';
 import { PurchaseOrderView } from './components/PurchaseOrderView';
 import { PurchaseOrdersView } from './components/PurchaseOrdersView';
+import { SitesView } from './components/SitesView';
 import { StockOverview } from './components/StockOverview';
 
 export type View =
@@ -16,12 +17,14 @@ export type View =
   | { name: 'product'; id: number }
   | { name: 'pos' }
   | { name: 'po'; id: number }
+  | { name: 'sites' }
   | { name: 'ai' };
 
 const NAV: { view: View; label: string }[] = [
   { view: { name: 'stock' }, label: 'Stock' },
   { view: { name: 'products' }, label: 'Products' },
   { view: { name: 'pos' }, label: 'Purchase Orders' },
+  { view: { name: 'sites' }, label: 'Warehouses & suppliers' },
   { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
@@ -122,6 +125,7 @@ export function App() {
               onAuthLost={onAuthLost}
             />
           )}
+          {view.name === 'sites' && <SitesView warehouses={warehouses} onWarehousesChanged={() => void load()} onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>

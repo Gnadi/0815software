@@ -3,13 +3,14 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { seed } from './seed.js';
+import { lockDemoCustomers, seed } from './seed.js';
 
 const config = configFromEnv();
+const demoData = demoDataFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.session.secret },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
@@ -19,7 +20,15 @@ const db = openDb(config.databasePath);
 
 // First start on an empty database: load the demo data set so the portal
 // is usable immediately. A database with existing customers is never touched.
-await seed(db, config.documentsDir);
+// Not in production, unless DEMO_DATA=true (server/guard.ts).
+if (demoData) {
+  await seed(db, config.documentsDir);
+} else if (process.env.NODE_ENV === 'production') {
+  const locked = await lockDemoCustomers(db);
+  if (locked.length > 0) {
+    console.error(`[mod-01] locked ${locked.length} example account(s) that still had the password from the README: ${locked.join(', ')}`);
+  }
+}
 
 // When running the compiled server (dist/server/server/index.js), the built
 // client lives at dist/client. In dev (tsx) it usually doesn't exist yet —
@@ -28,7 +37,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
-const app = createApp({ db, hardening: hardeningFromEnv(), session: config.session, documentsDir: config.documentsDir, staticDir, platform: buildPlatform(config.platform), serviceToken: config.peerToken });
+const app = createApp({ db, hardening: hardeningFromEnv(), session: config.session, documentsDir: config.documentsDir, staticDir, platform: buildPlatform(config.platform), serviceToken: config.peerToken, demoAccounts: demoData });
 
 app.listen(config.port, () => {
   console.log(`[mod-01] customer portal API on http://localhost:${config.port}`);

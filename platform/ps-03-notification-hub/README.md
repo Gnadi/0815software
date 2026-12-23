@@ -88,7 +88,8 @@ Requires Node 20+.
 ```sh
 cd platform/ps-03-notification-hub
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4003
 ```
 
@@ -119,7 +120,7 @@ Every email channel goes out through the stack's one mail transport:
 
 The vendor name a channel was created with (`resend-email`, `smtp-email`)
 does not pick the transport. Every database has a seeded `resend-email`
-channel, and switching a running stack to its own server should be a
+channel (`transactional-email` — the only one production creates), and switching a running stack to its own server should be a
 setting, not a database edit.
 
 | Variable | Default | |

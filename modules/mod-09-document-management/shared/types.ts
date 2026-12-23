@@ -45,6 +45,8 @@ export interface UserRef {
   username: string;
   name: string;
   role: GlobalRole;
+  /** Set when an administrator disabled the account: it cannot sign in. */
+  disabled_at: string | null;
 }
 
 export interface MatterSummary {

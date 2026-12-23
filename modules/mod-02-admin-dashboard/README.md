@@ -50,10 +50,13 @@ npm run build
 npm start             # http://localhost:3002
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional — it exists so you can (re)create the database
 without starting the server. No binary database file is committed; delete
 `data.db` at any time to start fresh.
+
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
 ## Pointing it at your own data model
 

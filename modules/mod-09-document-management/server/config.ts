@@ -7,6 +7,12 @@ export interface ServerConfig {
   storageDir: string;
   maxUploadBytes: number;
   session: SessionConfig;
+  /**
+   * The administrator a database without one gets on start (accounts.ts);
+   * null with no ADMIN_PASSWORD. Used once: after that the account's own
+   * password counts, not the variable.
+   */
+  firstAdmin: { username: string; password: string } | null;
   platform: PlatformConfig;
   /**
    * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
@@ -63,6 +69,10 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       ttlHours: numberFromEnv('SESSION_TTL_HOURS', env.SESSION_TTL_HOURS, 12, 1, 8760),
       secureCookie: env.COOKIE_SECURE !== undefined ? env.COOKIE_SECURE === 'true' : env.NODE_ENV === 'production',
     },
+    firstAdmin:
+      env.ADMIN_PASSWORD === undefined
+        ? null
+        : { username: (env.ADMIN_USERNAME ?? 'admin').trim().toLowerCase() || 'admin', password: env.ADMIN_PASSWORD },
     peerToken: env.PEER_TOKEN || undefined,
     platform: {
       filesUrl: env.FILES_URL || undefined,

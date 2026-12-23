@@ -353,11 +353,11 @@ describe('SSO login-exchange', () => {
     await request(createApp({ db, auth, seller }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: false });
+      .expect({ sso: false, defaultCredentials: false });
     await request(createApp({ db, auth, seller, loginMode: { sso: true, org: 'acme' } }))
       .get('/api/auth-mode')
       .expect(200)
-      .expect({ sso: true, org: 'acme' });
+      .expect({ sso: true, org: 'acme', defaultCredentials: false });
   });
 
   it('reads the login mode off the same config the verifier switches on', () => {

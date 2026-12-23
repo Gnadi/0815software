@@ -45,7 +45,8 @@ function post(values?: Record<string, unknown>): RequestInit {
  * Which credentials this deployment accepts. With SSO configured the logins
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export interface Catalogue {
   /** Every module in the catalogue, with what this stack can do with it. */

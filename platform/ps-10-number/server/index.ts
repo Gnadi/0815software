@@ -12,6 +12,7 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
+// In production too: numbering formats, not example rows — no number is taken.
 seed(db);
 
 const app = createApp({ db, auth: config.auth, hardening: hardeningFromEnv(), logRequests: true });

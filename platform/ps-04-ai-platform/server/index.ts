@@ -1,5 +1,5 @@
 import { createApp } from './app.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -14,7 +14,8 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-seed(db);
+// Example data: always in development, in production only with DEMO_DATA=true.
+if (demoDataFromEnv()) seed(db);
 
 let models: ModelsContext | null = null;
 const app = createApp({

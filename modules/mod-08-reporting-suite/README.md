@@ -80,7 +80,10 @@ npm run build
 npm start             # http://localhost:3008
 ```
 
-On first start with no `SOURCE_DB_PATH` set, the server generates a
+In production with no `SOURCE_DB_PATH` it starts on an empty source and says so:
+invented revenue would be believed (`DEMO_DATA=true` brings the demo there).
+
+In development, on first start with no `SOURCE_DB_PATH` set, the server generates a
 deterministic **demo source database** (`./source.db` — a year of sales:
 regions, products, orders, order lines, a few thousand rows) and seeds
 its own metadata db with five example reports, two charts and a daily

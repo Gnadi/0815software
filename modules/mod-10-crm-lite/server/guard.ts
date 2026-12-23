@@ -57,3 +57,19 @@ export function assertProductionConfig(secrets: SecretCheck[], env: NodeJS.Proce
     );
   }
 }
+
+/**
+ * May this start load the example data?
+ *
+ * On in development, where an empty screen teaches nobody anything. In
+ * production only when DEMO_DATA=true says so by name (a public demo): example
+ * rows in a company's books are not harmless — finalized invoices cannot be
+ * deleted, and example accounts sign in with passwords printed in the README.
+ * Anything but true/false refuses to start: a typo must not decide this.
+ */
+export function demoDataFromEnv(env: NodeJS.ProcessEnv = process.env): boolean {
+  const raw = (env.DEMO_DATA ?? '').trim();
+  if (raw === '') return env.NODE_ENV !== 'production';
+  if (raw === 'true' || raw === 'false') return raw === 'true';
+  throw new Error(`DEMO_DATA must be true or false — got ${JSON.stringify(raw)}`);
+}

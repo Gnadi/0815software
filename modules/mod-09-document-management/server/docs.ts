@@ -12,7 +12,6 @@ import {
   type MatterMember,
   type MatterRole,
   type MatterSummary,
-  type UserRef,
 } from '../shared/types.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
@@ -148,36 +147,6 @@ export function requireDocumentAccess(
   return { document, role };
 }
 
-// ── Users ──────────────────────────────────────────────────────────────
-
-export function listUsers(db: Database.Database): UserRef[] {
-  return db
-    .prepare('SELECT id, username, name, role FROM users ORDER BY name')
-    .all() as UserRef[];
-}
-
-export interface CreateUserInput {
-  username: string;
-  name: string;
-  role: GlobalRole;
-  passwordHash: string;
-}
-
-export function createUser(db: Database.Database, input: CreateUserInput): number {
-  const existing = db.prepare('SELECT id FROM users WHERE username = ?').get(input.username);
-  if (existing) {
-    throw new DomainError(422, 'Validation failed', [
-      { field: 'username', message: `Username "${input.username}" is already taken` },
-    ]);
-  }
-  return db
-    .prepare(
-      'INSERT INTO users (username, name, role, password_hash, created_at) VALUES (?, ?, ?, ?, ?)',
-    )
-    .run(input.username, input.name, input.role, input.passwordHash, nowIso())
-    .lastInsertRowid as number;
-}
-
 // ── Matters ─────────────────────────────────────────────────────────────
 
 function matterSummary(db: Database.Database, matter: MatterRow, role: MatterRole): MatterSummary {
@@ -285,9 +254,9 @@ export function addMember(
   role: MatterRole,
 ): void {
   requireMatterAccess(db, user, matterId, 'owner');
-  const target = db.prepare('SELECT id FROM users WHERE id = ?').get(targetUserId);
+  const target = db.prepare('SELECT id FROM users WHERE id = ? AND disabled_at IS NULL').get(targetUserId);
   if (!target) {
-    throw new DomainError(422, 'Validation failed', [{ field: 'user_id', message: 'Unknown user' }]);
+    throw new DomainError(422, 'Validation failed', [{ field: 'user_id', message: 'Unknown or disabled user' }]);
   }
   const existing = db
     .prepare('SELECT id FROM matter_members WHERE matter_id = ? AND user_id = ?')

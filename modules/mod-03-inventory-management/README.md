@@ -52,18 +52,21 @@ npm run build
 npm start             # http://localhost:3003
 ```
 
-The server seeds an empty database automatically on first start, so
+In development the server seeds an empty database on first start, so
 `npm run seed` is optional. No binary database file is committed; delete
 `data.db` at any time to start fresh.
+
+In production it starts empty: example data loads there only with
+`DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
 ## Data model
 
 Eight tables, one invariant:
 
 ```
-warehouses            code, name                       (seeded, a few locations)
+warehouses            code, name                       (added under Warehouses & suppliers)
 products              sku, name, unit, reorder_point, barcode (GTIN, optional, unique)
-suppliers             name, email                      (seeded, simple lookup)
+suppliers             name, email                      (added under Warehouses & suppliers)
 movements             product, warehouse, type, signed qty, reference, note, timestamp
 purchase_orders       po_number, supplier, status, created_at
 purchase_order_lines  po, product, qty_ordered, qty_received
@@ -248,8 +251,10 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **A local user table, per-warehouse permissions** — standalone this
   ships a single staff admin; several people with their own levels come
   from PS-01 (see [Users and access levels](#users-and-access-levels)).
-- **Warehouse/supplier management UI** — both are simple seeded tables;
-  edit them in SQLite or extend the seed.
+- **More about a warehouse or supplier than its name** — no bin locations, no
+  addresses or terms. Both are added and renamed in the app; neither is ever
+  deleted, and a warehouse's code is fixed once stock moved there, because
+  other modules name it by that code (`test/sites.test.ts`).
 - **Pick/pack flows and backorder management** — reservations say what is
   promised and what is short; picking lists and automatic backorders are
   commissioned work. Goods leave through a delivery note in MOD-17, booked

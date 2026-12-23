@@ -3,7 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
@@ -29,7 +29,8 @@ const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the app is
 // usable immediately. A database with existing data is never touched.
-seed(db);
+// Not in production, unless DEMO_DATA=true (server/guard.ts).
+if (demoDataFromEnv()) seed(db);
 
 // When running the compiled server (dist/server/server/index.js), the built
 // client lives at dist/client. In dev (tsx) it usually doesn't exist yet —

@@ -16,6 +16,7 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -45,6 +46,7 @@ import {
   purchaseOrderDetail,
   receivePurchaseOrder,
 } from './purchase-orders.js';
+import { saveSupplier, saveWarehouse } from './sites.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
@@ -175,6 +177,11 @@ export interface AppOptions {
   mcpAllowed?: boolean;
 }
 
+/** A row id from the path; -1 (found nowhere, so 404) for anything else. */
+function rowId(raw: unknown): number {
+  return typeof raw === 'string' && /^\d{1,15}$/.test(raw) ? Number(raw) : -1;
+}
+
 export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], mcpAllowed = true }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
@@ -214,7 +221,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   app.post('/api/login', async (req, res) => {
@@ -479,8 +486,32 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json({ warehouses: db.prepare('SELECT * FROM warehouses ORDER BY id').all() });
   });
 
+  app.post('/api/warehouses', (req, res) => {
+    const warehouse = saveWarehouse(db, null, body(req));
+    void platform.audit({ actor: actorOf(res, auth), action: 'warehouse.created', resource: `warehouse:${warehouse.id}`, after: warehouse });
+    res.status(201).json(warehouse);
+  });
+
+  app.put('/api/warehouses/:id', (req, res) => {
+    const warehouse = saveWarehouse(db, rowId(req.params.id), body(req));
+    void platform.audit({ actor: actorOf(res, auth), action: 'warehouse.updated', resource: `warehouse:${warehouse.id}`, after: warehouse });
+    res.json(warehouse);
+  });
+
   app.get('/api/suppliers', (_req, res) => {
     res.json({ suppliers: db.prepare('SELECT * FROM suppliers ORDER BY name').all() });
+  });
+
+  app.post('/api/suppliers', (req, res) => {
+    const supplier = saveSupplier(db, null, body(req));
+    void platform.audit({ actor: actorOf(res, auth), action: 'supplier.created', resource: `supplier:${supplier.id}`, after: supplier });
+    res.status(201).json(supplier);
+  });
+
+  app.put('/api/suppliers/:id', (req, res) => {
+    const supplier = saveSupplier(db, rowId(req.params.id), body(req));
+    void platform.audit({ actor: actorOf(res, auth), action: 'supplier.updated', resource: `supplier:${supplier.id}`, after: supplier });
+    res.json(supplier);
   });
 
   // ── Stock overview + CSV export ──────────────────────────────────────

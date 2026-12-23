@@ -755,6 +755,7 @@
           "MAX_UPLOAD_BYTES"
         ],
         "secrets": [
+          "ADMIN_PASSWORD",
           "SESSION_SECRET"
         ]
       },

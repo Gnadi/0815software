@@ -80,6 +80,8 @@ export interface DocumentFilters {
 export const api = {
   login: (username: string, password: string) =>
     request<{ user: UserProfile }>('/api/login', jsonInit('POST', { username, password })),
+  /** Whether the example accounts exist here — readable before signing in. */
+  authMode: () => request<{ demoAccounts: boolean }>('/api/auth-mode'),
   logout: () => request<{ ok: true }>('/api/logout', jsonInit('POST')),
   me: () => request<{ user: UserProfile }>('/api/me'),
   changePassword: (currentPassword: string, newPassword: string) =>
@@ -88,6 +90,10 @@ export const api = {
   users: () => request<{ users: UserRef[] }>('/api/users'),
   createUser: (input: { username: string; name: string; role: string; password: string }) =>
     request<{ user: UserProfile }>('/api/users', jsonInit('POST', input)),
+  updateUser: (id: number, input: { role?: string; disabled?: boolean; name?: string }) =>
+    request<{ user: UserProfile }>(`/api/users/${id}`, jsonInit('PUT', input)),
+  setUserPassword: (id: number, password: string) =>
+    request<{ ok: true }>(`/api/users/${id}/password`, jsonInit('POST', { password })),
 
   matters: () => request<{ matters: MatterSummary[] }>('/api/matters'),
   createMatter: (input: { key: string; name: string; description: string }) =>

@@ -21,6 +21,7 @@ import {
   revokeCookie,
   sessionRoutes,
   type SessionCheck,
+  usesDefaultCredentials,
 } from './auth.js';
 import { checkIntakeSecret, INTAKE_HEADER, lookupToken, verifyLookupToken, type HelpdeskAuthConfig } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
@@ -44,6 +45,7 @@ import {
   DomainError,
   eventsOf,
   listAgents,
+  saveAgent,
   listTicketsPage,
   nowIso,
   openTicketByRef,
@@ -183,6 +185,12 @@ export interface AppOptions {
   publicBaseUrl?: string;
   /** MCP_ALLOWED (server/mcp.ts). Default true: the admin decides in the screen. */
   mcpAllowed?: boolean;
+}
+
+/** Name and email as sent; anything not a string is refused as empty. */
+function agentInput(req: Request): { name: string; email: string } {
+  const b = body(req);
+  return { name: typeof b.name === 'string' ? b.name : '', email: typeof b.email === 'string' ? b.email : '' };
 }
 
 export function createApp({ db, hardening, auth, now = Date.now, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], attachmentLimits = DEFAULT_ATTACHMENT_LIMITS, publicBaseUrl = 'http://localhost:3012', mcpAllowed = true }: AppOptions): express.Express {
@@ -436,7 +444,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
   // advertising them would send people at a password that cannot work. The org
   // slug is deployment configuration, not a secret.
   app.get('/api/auth-mode', (_req, res) => {
-    res.json(loginMode);
+    res.json({ ...loginMode, defaultCredentials: usesDefaultCredentials(auth) });
   });
 
   // ══ AGENT LOGIN ═══════════════════════════════════════════════════════
@@ -686,6 +694,22 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   app.get('/api/agents', (_req, res) => {
     res.json({ agents: listAgents(db) });
+  });
+
+  // The roster tickets are assigned to. Not sign-ins — those are PS-01's; the
+  // email is what ties an agent to the person who signs in with it.
+  app.post('/api/agents', (req, res) => {
+    const agent = saveAgent(db, null, agentInput(req));
+    void platform.mcpEvent?.({ actor: actorOf(res, auth), action: 'agent.created', resource: `agent:${agent.id}` });
+    res.status(201).json(agent);
+  });
+
+  app.put('/api/agents/:id', (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) throw new DomainError(404, 'Agent not found');
+    const agent = saveAgent(db, id, agentInput(req));
+    void platform.mcpEvent?.({ actor: actorOf(res, auth), action: 'agent.updated', resource: `agent:${agent.id}` });
+    res.json(agent);
   });
 
   app.get('/api/dashboard', (_req, res) => {

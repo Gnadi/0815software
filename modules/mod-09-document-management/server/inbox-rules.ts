@@ -41,7 +41,7 @@ function dueDocuments(db: Database.Database, nowMs: number): Due[] {
 /** Owners by matter, loaded once rather than once per due document. */
 function ownersByMatter(db: Database.Database): (matterId: number) => string[] {
   const rows = db
-    .prepare("SELECT mm.matter_id, lower(u.username) AS u FROM matter_members mm JOIN users u ON u.id = mm.user_id WHERE mm.role = 'owner'")
+    .prepare("SELECT mm.matter_id, lower(u.username) AS u FROM matter_members mm JOIN users u ON u.id = mm.user_id WHERE mm.role = 'owner' AND u.disabled_at IS NULL")
     .all() as { matter_id: number; u: string }[];
   const byMatter = new Map<number, string[]>();
   for (const r of rows) {

@@ -66,7 +66,8 @@ export interface PoListRow extends PurchaseOrder {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export const api = {
   login: (username: string, password: string, otp?: string) =>
@@ -78,6 +79,10 @@ export const api = {
 
   warehouses: () => request<{ warehouses: Warehouse[] }>('/api/warehouses'),
   suppliers: () => request<{ suppliers: Supplier[] }>('/api/suppliers'),
+  saveWarehouse: (id: number | null, values: { code: string; name: string }) =>
+    request<Warehouse>(id === null ? '/api/warehouses' : `/api/warehouses/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
+  saveSupplier: (id: number | null, values: { name: string; email: string }) =>
+    request<Supplier>(id === null ? '/api/suppliers' : `/api/suppliers/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
 
   stock: (params: URLSearchParams, signal?: AbortSignal) =>
     request<Paged<{ rows: StockRow[] }>>(`/api/stock?${params}`, { signal }),

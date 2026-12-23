@@ -3,10 +3,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { disableDemoAccounts, ensureFirstAdmin } from './accounts.js';
 import { seed } from './seed.js';
 import { refreshText } from './search.js';
 import { buildPeople } from './people.js';
@@ -14,8 +15,10 @@ import { startWatch } from './watch.js';
 import { watchDocuments } from './inbox-rules.js';
 
 const config = configFromEnv();
+const demoData = demoDataFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.session.secret },
+  { name: 'ADMIN_PASSWORD', value: config.firstAdmin?.password },
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
@@ -23,7 +26,18 @@ const db = openDb(config.databasePath);
 
 // First start on an empty database: load the demo data set so the app is
 // usable immediately. A database with existing users is never touched.
-await seed(db, config.storageDir);
+// Not in production, unless DEMO_DATA=true (server/guard.ts).
+if (demoData) {
+  await seed(db, config.storageDir);
+} else if (process.env.NODE_ENV === 'production') {
+  const closed = await disableDemoAccounts(db);
+  if (closed.length > 0) {
+    console.error(`[mod-09] disabled ${closed.length} example account(s) that still had the password from the README: ${closed.join(', ')}`);
+  }
+}
+if (await ensureFirstAdmin(db, config.firstAdmin, process.env.NODE_ENV === 'production')) {
+  console.log(`[mod-09] created the administrator "${config.firstAdmin!.username}" from ADMIN_PASSWORD — change the password after the first sign-in`);
+}
 
 // An installation from before full-text search, or after the readers
 // improved: read the versions that have no (current) text yet. Synchronous on
@@ -49,6 +63,7 @@ const app = createApp({
   staticDir,
   platform: buildPlatform(config.platform),
   serviceToken: config.peerToken,
+  demoAccounts: demoData,
 });
 
 

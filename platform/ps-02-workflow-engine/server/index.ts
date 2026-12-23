@@ -1,7 +1,7 @@
 import { createApp } from './app.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { seed } from './seed.js';
 import { runSchedules } from './scheduler.js';
@@ -14,7 +14,8 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-seed(db);
+// Example data: always in development, in production only with DEMO_DATA=true.
+if (demoDataFromEnv()) seed(db);
 
 const app = createApp({ db, auth: config.auth, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true });
 

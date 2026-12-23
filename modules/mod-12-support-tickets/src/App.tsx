@@ -122,7 +122,7 @@ function AgentConsole() {
             />
           )}
           {view.name === 'dashboard' && <Dashboard config={config} onAuthLost={onAuthLost} />}
-          {view.name === 'agents' && <AgentsView agents={agents} />}
+          {view.name === 'agents' && <AgentsView agents={agents} onChanged={() => void load()} onAuthLost={onAuthLost} />}
           {view.name === 'policy' && <SlaPolicyView config={config} onSaved={() => void load()} onAuthLost={onAuthLost} />}
           {view.name === 'canned' && <CannedView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}

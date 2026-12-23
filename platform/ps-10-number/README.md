@@ -41,7 +41,7 @@ Requires Node 20+.
 ```sh
 cd platform/ps-10-number
 npm install
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — the server also adds the invoice and order formats to an empty DB on boot
 npm run dev:api     # API on http://localhost:4010
 ```
 

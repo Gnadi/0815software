@@ -85,7 +85,8 @@ export interface SourceSchema {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 /** A list endpoint's page: its rows under their usual key, plus where the page sits. */
 export type Paged<T> = T & { total: number; limit: number; offset: number };

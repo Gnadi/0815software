@@ -3,12 +3,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { ensureSourceDb, seedMeta } from './seed.js';
+import { ensureEmptySourceDb, ensureSourceDb, seedMeta } from './seed.js';
 import { startScheduler } from './scheduler.js';
 import { openSourceDb } from './source-db.js';
 import { buildPeople } from './people.js';
@@ -17,6 +17,7 @@ import { watchReports } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 
 const config = configFromEnv();
+const demoData = demoDataFromEnv();
 assertProductionConfig([
   { name: 'SESSION_SECRET', value: config.auth.secret },
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
@@ -34,13 +35,16 @@ if (config.sourceDbExplicit && !existsSync(config.sourceDbPath)) {
   process.exit(1);
 }
 
-// Default (unset) source path: generate the demo database on first start.
+// Default (unset) source path: generate the demo database on first start. In
+// production there is no source to invent — reports over made-up revenue would
+// be believed — so it starts on an empty one and says what is missing.
 if (!config.sourceDbExplicit) {
-  ensureSourceDb(config.sourceDbPath);
+  if (demoData) ensureSourceDb(config.sourceDbPath);
+  else ensureEmptySourceDb(config.sourceDbPath);
 }
 
 const db = openDb(config.databasePath);
-seedMeta(db, config.exportsDir); // first start only; existing metadata untouched
+if (demoData) seedMeta(db, config.exportsDir); // first start only; existing metadata untouched
 
 const sourceDb = openSourceDb(config.sourceDbPath);
 

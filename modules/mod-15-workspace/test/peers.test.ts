@@ -235,12 +235,12 @@ describe('GET /api/auth-mode', () => {
     // the hint has a session yet. The org slug is deployment configuration,
     // not a secret.
     const res = await request(build(stubFetch({}))).get('/api/auth-mode').expect(200);
-    expect(res.body).toEqual({ sso: false });
+    expect(res.body).toEqual({ sso: false, defaultCredentials: false });
   });
 
   it('names PS-01 and the org when SSO is configured', async () => {
     const res = await request(withSso()).get('/api/auth-mode').expect(200);
-    expect(res.body).toEqual({ sso: true, org: 'acme' });
+    expect(res.body).toEqual({ sso: true, org: 'acme', defaultCredentials: false });
   });
 });
 

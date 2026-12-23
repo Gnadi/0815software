@@ -1,9 +1,9 @@
 import { createApp } from './app.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
-import { seed } from './seed.js';
+import { ensureMailChannel, seed } from './seed.js';
 import { tick } from './queue.js';
 import { notifyTick } from './notify.js';
 import { buildResolver } from './providers/registry.js';
@@ -16,7 +16,10 @@ assertProductionConfig([
 ]);
 const db = openDb(config.databasePath);
 
-seed(db, { from: config.mailFrom ?? undefined });
+// Example data: always in development, in production only with DEMO_DATA=true.
+// Otherwise just the channel the modules' mail goes through.
+if (demoDataFromEnv()) seed(db, { from: config.mailFrom ?? undefined });
+else ensureMailChannel(db, { from: config.mailFrom ?? undefined });
 
 const app = createApp({ db, auth: config.auth, resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, retentionDays: config.retentionDays, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true, vapid: config.vapid, pushAllowedHosts: config.pushAllowedHosts });
 

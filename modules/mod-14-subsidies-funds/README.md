@@ -53,7 +53,8 @@ balance, and every deadline verdict. Nothing that can drift is written down.
 - **Tests**: Vitest + Supertest.
 - **Money** is integer cents everywhere (MOD-04 discipline); euros exist only
   at the rendering edge.
-- **Zero runtime services.** SQLite file, created and seeded on first run. No
+- **Zero runtime services.** SQLite file, created on first run (in
+  development with example data; production only with `DEMO_DATA=true`). No
   new dependencies beyond the shared module stack.
 
 Ports: **3014** (API / production server) · **5204** (Vite dev server).
@@ -65,7 +66,7 @@ Session cookie: `mod14_session`.
 
 ```bash
 npm install
-npm run seed          # optional — the server also seeds an empty DB on first boot
+npm run seed          # optional — in development the server also seeds an empty DB on first boot
 npm run dev:api       # API on http://localhost:3014
 npm run dev:web       # Vite UI on http://localhost:5204 (proxies /api → 3014)
 ```

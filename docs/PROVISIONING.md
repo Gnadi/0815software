@@ -249,9 +249,14 @@ organization (`IDENTITY_ORG`) with one owner: `OWNER_EMAIL` (default
 `admin@<domain>`, or `--owner-email`) and `PS01_OWNER_PASSWORD`, both in
 `.env`. Sign in to any module with them, change the password, add everyone
 else. PS-01 reads them once — editing them later changes nothing, and a
-re-provision keeps them. Production loads **no demo accounts**: an empty
-database with no owner refuses to start, and only `DEMO_DATA=true` (the public
-demo, `deploy/demo`) brings the acme/globex tenants back. A stack provisioned
+re-provision keeps them. MOD-09 signs in its own users: its first administrator
+is `admin` with `MOD09_ADMIN_PASSWORD`, read only while it has none.
+
+**No example data.** Every module and service of a stack starts empty and
+without demo accounts; only `DEMO_DATA=true` (the public demo, `deploy/demo`)
+loads them. An empty PS-01 with no owner, or MOD-09 with no administrator,
+refuses to start. An older installation keeps the rows it has, but MOD-01 and
+MOD-09 close every example account whose password is still the published one. A stack provisioned
 before this started with them; PS-01 now names them in its log at every start
 until they are disabled.
 

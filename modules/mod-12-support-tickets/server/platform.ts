@@ -68,7 +68,7 @@ export interface MailboxApi {
 
 export interface PlatformHooks {
   ticketCreated(info: TicketCreatedInfo): Promise<void>;
-  /** A change to the MCP settings or keys (server/mcp.ts) — recorded on the audit trail (PS-07). */
+  /** A change to the MCP settings or keys (server/mcp.ts) or to the agent roster — recorded on the audit trail (PS-07). */
   mcpEvent?(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void>;
   suggestReply(info: SuggestReplyInfo): Promise<string | null>;
   /** True when PS-03 is wired — the settings screen says so. */

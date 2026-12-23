@@ -14,7 +14,19 @@ export function openDb(path: string): Database.Database {
       role          TEXT    NOT NULL CHECK (role IN ('admin', 'member')),
       password_hash TEXT    NOT NULL,
       token_version INTEGER NOT NULL DEFAULT 1,
-      created_at    TEXT    NOT NULL
+      created_at    TEXT    NOT NULL,
+      disabled_at   TEXT    -- set: cannot sign in (server/accounts.ts); never deleted
+    );
+
+    -- Append-only history of what was done to an account, and by whom
+    -- (actor NULL: the server itself, at start-up).
+    CREATE TABLE IF NOT EXISTS user_events (
+      id       INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id  INTEGER NOT NULL REFERENCES users(id),
+      kind     TEXT    NOT NULL CHECK (kind IN ('created', 'disabled', 'enabled', 'role_changed', 'password_set')),
+      detail   TEXT    NOT NULL DEFAULT '',
+      actor_id INTEGER REFERENCES users(id),
+      at       TEXT    NOT NULL
     );
 
     CREATE TABLE IF NOT EXISTS matters (
@@ -195,6 +207,7 @@ export function openDb(path: string): Database.Database {
   add('documents', documentColumns, 'legal_hold_reason', 'TEXT');
   add('documents', documentColumns, 'legal_hold_by', 'INTEGER REFERENCES users(id)');
   add('documents', documentColumns, 'legal_hold_at', 'TEXT');
+  add('users', columns('users'), 'disabled_at', 'TEXT');
   add('matters', columns('matters'), 'retention_class_id', 'INTEGER REFERENCES retention_classes(id)');
 
   return db;

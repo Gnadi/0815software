@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
@@ -6,6 +6,12 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState(false);
+
+  useEffect(() => {
+    // Only a hint: without an answer the form works the same.
+    void api.authMode().then((mode) => setDemoAccounts(mode.demoAccounts)).catch(() => undefined);
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -51,7 +57,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         <button className="btn btn--primary" type="submit" disabled={busy}>
           {busy ? 'SIGNING IN…' : 'SIGN IN →'}
         </button>
-        <div className="login__hint mono">DEMO · admin / demo-admin · mara / demo-mara</div>
+        {demoAccounts && <div className="login__hint mono">DEMO · admin / demo-admin · mara / demo-mara</div>}
       </form>
     </div>
   );

@@ -134,7 +134,7 @@ function Signed() {
         {view.name === 'documents' && (
           <DocumentsView onOpen={(id) => setView({ name: 'document', id })} onAuthLost={onAuthLost} />
         )}
-        {view.name === 'users' && <UsersView onAuthLost={onAuthLost} />}
+        {view.name === 'users' && <UsersView me={user.id} onAuthLost={onAuthLost} />}
         {view.name === 'retention' && <RetentionView onOpenDocument={(id) => setView({ name: 'document', id })} onAuthLost={onAuthLost} />}
         {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
         {view.name === 'account' && <Account user={user} onAuthLost={onAuthLost} />}

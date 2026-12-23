@@ -137,7 +137,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         <button className="btn btn--primary" type="submit" disabled={busy}>
           {busy ? 'SIGNING IN…' : 'SIGN IN →'}
         </button>
-        {authMode && (
+        {authMode && (authMode.sso || authMode.defaultCredentials) && (
           <div className="login__hint mono">
             {authMode.sso
               ? `SINGLE SIGN-ON · PS-01 IDENTITY · ORG ${authMode.org.toUpperCase()}`

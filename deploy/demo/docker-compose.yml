@@ -52,6 +52,8 @@ x-app: &app
     PEER_TOKEN: ${PEER_TOKEN}
     SESSION_SECRET: ${SESSION_SECRET}
     ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+    # Example data and MOD-09's demo accounts — production loads neither without it.
+    DEMO_DATA: "true"
     IDENTITY_URL: http://ps01:4001
     IDENTITY_ORG: acme
   depends_on: [ps01, ps03, ps06, ps07, ps08, ps09, ps10, ps11, ps04]

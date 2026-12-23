@@ -25,7 +25,6 @@ import {
   addVersion,
   createDocument,
   createMatter,
-  createUser,
   documentDetail,
   DomainError,
   getMatter,
@@ -33,7 +32,6 @@ import {
   listMatters,
   listMembers,
   listTags,
-  listUsers,
   removeMember,
   removeTag,
   requireDocumentAccess,
@@ -45,6 +43,7 @@ import {
   type BaseDetail,
   type UploadInput,
 } from './docs.js';
+import { createAccount, listAccounts, profileById, setAccountPassword, updateAccount } from './accounts.js';
 import { blobPath, writeBlob } from './storage.js';
 import { INLINE_TYPES, type FileFormat } from './extract.js';
 import { refreshText, reindexDocument, storeVersionText } from './search.js';
@@ -91,6 +90,7 @@ interface UserRow {
   password_hash: string;
   token_version: number;
   created_at: string;
+  disabled_at: string | null;
 }
 
 const MIN_PASSWORD_LENGTH = 8;
@@ -133,6 +133,8 @@ export interface AppOptions {
    * staff, so it is not embeddable.
    */
   serviceToken?: string;
+  /** The example accounts are loaded: the sign-in screen may print them. */
+  demoAccounts?: boolean;
   /** The clock retention and share links are measured against (tests inject one). */
   now?: () => number;
 }
@@ -146,6 +148,7 @@ export function createApp({
   staticDir,
   platform = noopPlatform,
   serviceToken,
+  demoAccounts = false,
   now = Date.now,
 }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
@@ -201,6 +204,11 @@ export function createApp({
     }
   });
 
+  // What the sign-in screen may print, before anyone has signed in.
+  app.get('/api/auth-mode', (_req, res) => {
+    res.json({ demoAccounts });
+  });
+
   app.post('/api/login', (req, res, next) => {
     void (async () => {
       const { username, password } = (req.body ?? {}) as Record<string, unknown>;
@@ -213,7 +221,9 @@ export function createApp({
       // reveal whether an account exists. The await keeps that work off the
       // event loop — see server/auth.ts.
       const ok = await verifyPassword(password, user ? user.password_hash : await dummyPasswordHash());
-      if (!user || !ok) {
+      // A disabled account answers exactly like a wrong password: who works
+      // here, or used to, is nothing the sign-in screen tells.
+      if (!user || !ok || user.disabled_at !== null) {
         res.status(401).json({ error: 'Invalid username or password' });
         return;
       }
@@ -331,7 +341,7 @@ export function createApp({
     const claims = token ? verifyToken(session, token) : null;
     if (claims) {
       const user = userById.get(claims.userId) as UserRow | undefined;
-      if (user && user.token_version === claims.tokenVersion && ledger.isLive(claims.sessionId)) {
+      if (user && user.disabled_at === null && user.token_version === claims.tokenVersion && ledger.isLive(claims.sessionId)) {
         // A write another site's page made with this cookie (auth.ts).
         if (crossSiteWrite(req, hardening?.corsOrigins ?? [])) {
           res.status(403).json({ error: 'Cross-site request refused' });
@@ -442,7 +452,7 @@ export function createApp({
 
   // ── Users (directory for all; management for admins) ──────────────────
   app.get('/api/users', (_req, res) => {
-    res.json({ users: listUsers(db) });
+    res.json({ users: listAccounts(db) });
   });
 
   app.post('/api/users', (req, res, next) => {
@@ -458,8 +468,53 @@ export function createApp({
     if (password.length < MIN_PASSWORD_LENGTH) {
       throw new DomainError(422, `password must be at least ${MIN_PASSWORD_LENGTH} characters`);
     }
-    const id = createUser(db, { username, name, role, passwordHash: await hashPassword(password) });
-    res.status(201).json({ user: db.prepare('SELECT id, username, name, role, created_at FROM users WHERE id = ?').get(id) });
+    const id = createAccount(db, { username, name, role, passwordHash: await hashPassword(password) }, me(res).id);
+    void platform.audit({ actor: `user:${me(res).id}`, action: 'user.created', resource: `user:${id}`, metadata: { role } });
+    res.status(201).json({ user: profileById(db, id) });
+    })().catch(next);
+  });
+
+  // Role, name, and whether the person may sign in at all (server/accounts.ts).
+  app.put('/api/users/:id', (req, res) => {
+    requireAdmin(res);
+    const id = idParam(req.params.id);
+    if (id === null) throw new DomainError(404, 'User not found');
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (b.role !== undefined && (typeof b.role !== 'string' || !isGlobalRole(b.role))) throw new DomainError(422, 'role must be "admin" or "member"');
+    if (b.disabled !== undefined && typeof b.disabled !== 'boolean') throw new DomainError(422, 'disabled must be true or false');
+    if (b.name !== undefined && !str(b.name)) throw new DomainError(422, 'name must not be empty');
+    updateAccount(
+      db,
+      id,
+      { role: b.role as GlobalRole | undefined, disabled: b.disabled as boolean | undefined, name: str(b.name) },
+      me(res).id,
+    );
+    if (b.disabled === true) ledger.revokeSubject(String(id));
+    void platform.audit({
+      actor: `user:${me(res).id}`,
+      action: b.disabled === true ? 'user.disabled' : b.disabled === false ? 'user.enabled' : 'user.updated',
+      resource: `user:${id}`,
+      metadata: b.role === undefined ? {} : { role: b.role },
+    });
+    res.json({ user: profileById(db, id) });
+  });
+
+  // An administrator sets someone's password — there is no reset by mail here.
+  app.post('/api/users/:id/password', (req, res, next) => {
+    void (async () => {
+      requireAdmin(res);
+      const id = idParam(req.params.id);
+      if (id === null || !userById.get(id)) throw new DomainError(404, 'User not found');
+      const password = ((req.body ?? {}) as Record<string, unknown>).password;
+      if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+        throw new DomainError(422, `password must be at least ${MIN_PASSWORD_LENGTH} characters`);
+      }
+      setAccountPassword(db, id, await hashPassword(password), me(res).id);
+      ledger.revokeSubject(String(id));
+      void platform.audit({ actor: `user:${me(res).id}`, action: 'user.password_set', resource: `user:${id}` });
+      // Their own: keep this browser signed in, as changing it under Account does.
+      if (id === me(res).id) issueSession(res, userById.get(id) as UserRow);
+      res.json({ ok: true });
     })().catch(next);
   });
 

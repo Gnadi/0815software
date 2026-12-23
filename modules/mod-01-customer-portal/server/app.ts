@@ -83,9 +83,11 @@ export interface AppOptions {
    * staff, so it is not embeddable.
    */
   serviceToken?: string;
+  /** The example accounts are loaded: the sign-in screen may print them. */
+  demoAccounts?: boolean;
 }
 
-export function createApp({ db, hardening, session, documentsDir, staticDir, platform = noopPlatform, serviceToken }: AppOptions): express.Express {
+export function createApp({ db, hardening, session, documentsDir, staticDir, platform = noopPlatform, serviceToken, demoAccounts = false }: AppOptions): express.Express {
   // Compute the equal-work dummy hash now, at startup and off the event loop,
   // so no request ever pays for generating it. Otherwise the first login
   // against an unknown account would be measurably slower than every later
@@ -132,6 +134,11 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
     } catch {
       res.status(503).json({ ready: false });
     }
+  });
+
+  // What the sign-in screen may print, before anyone has signed in.
+  app.get('/api/auth-mode', (_req, res) => {
+    res.json({ demoAccounts });
   });
 
   app.post('/api/login', (req, res, next) => {

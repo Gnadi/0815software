@@ -5,7 +5,7 @@ import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { refreshSellerSource, startSellerSourceRefresh } from './seller.js';
 import { SellerSource } from './seller-settings.js';
-import { assertProductionConfig } from './guard.js';
+import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
@@ -72,7 +72,8 @@ const app = createApp({
 // usable immediately. A database with existing data is never touched. After
 // the seller is resolved (Settings, PS-11, env), because the seeded invoices
 // freeze it like any issued invoice does.
-seed(db, config.seller);
+// Not in production, unless DEMO_DATA=true (server/guard.ts).
+if (demoDataFromEnv()) seed(db, config.seller);
 
 
 // Notifications to people and the clock checks behind them

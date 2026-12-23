@@ -109,6 +109,8 @@ export const shop = {
 export const admin = {
   login: (username: string, password: string) =>
     request<{ ok: true }>('/api/admin/login', post({ username, password })),
+  /** Whether the shipped admin login still works here — a development install. */
+  authMode: () => request<{ defaultCredentials: boolean }>('/api/admin/auth-mode'),
   logout: () => request<{ ok: true }>('/api/admin/logout', { method: 'POST' }),
   me: () => request<{ username: string }>('/api/admin/me'),
 

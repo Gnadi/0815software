@@ -647,6 +647,25 @@ export function listAgents(db: Database.Database): Agent[] {
   return db.prepare('SELECT * FROM agents ORDER BY name').all() as Agent[];
 }
 
+/** Add someone to the roster, or change their name or email. */
+export function saveAgent(db: Database.Database, id: number | null, input: { name: string; email: string }): Agent {
+  const name = input.name.trim();
+  const email = input.email.trim().toLowerCase();
+  const errors: { field: string; message: string }[] = [];
+  if (name === '' || name.length > 120) errors.push({ field: 'name', message: 'Name is required (max 120 characters)' });
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) errors.push({ field: 'email', message: 'A valid email address is required' });
+  if (errors.length === 0 && db.prepare('SELECT 1 FROM agents WHERE lower(email) = ? AND id IS NOT ?').get(email, id)) {
+    errors.push({ field: 'email', message: 'Another agent has this email address' });
+  }
+  if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+  if (id === null) {
+    id = Number(db.prepare('INSERT INTO agents (name, email, created_at) VALUES (?, ?, ?)').run(name, email, nowIso()).lastInsertRowid);
+  } else if (db.prepare('UPDATE agents SET name = ?, email = ? WHERE id = ?').run(name, email, id).changes === 0) {
+    throw new DomainError(404, 'Agent not found');
+  }
+  return db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Agent;
+}
+
 // ── SLA dashboard (all derived) ────────────────────────────────────────
 export function dashboard(db: Database.Database, nowMs: number): Dashboard {
   const tickets = db.prepare('SELECT * FROM tickets').all() as TicketStoredRow[];

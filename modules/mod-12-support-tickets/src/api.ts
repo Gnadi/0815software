@@ -66,7 +66,8 @@ export interface WebIntakeResult {
  * What the server says about signing in: with single sign-on the credentials
  * belong to PS-01 Identity, without it to this module's own admin account.
  */
-export type AuthMode = { sso: false } | { sso: true; org: string };
+/** `defaultCredentials`: the shipped admin login still works here — a development install. */
+export type AuthMode = ({ sso: false } | { sso: true; org: string }) & { defaultCredentials: boolean };
 
 export interface SettingsView {
   settings: HelpdeskSettings;
@@ -110,6 +111,8 @@ export const api = {
   me: () => request<{ access: AccessLevel }>('/api/me'),
   config: () => request<AppConfig>('/api/config'),
   agents: () => request<{ agents: Agent[] }>('/api/agents'),
+  saveAgent: (id: number | null, values: { name: string; email: string }) =>
+    request<Agent>(id === null ? '/api/agents' : `/api/agents/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
   dashboard: () => request<Dashboard>('/api/dashboard'),
 
   // ── Tickets (agent) ────────────────────────────────────────────────

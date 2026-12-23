@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
-import { hashPassword } from './auth.js';
+import { hashPassword, verifyPassword } from './auth.js';
 import { formatMoney, type OrderStatus } from '../shared/types.js';
 
 /**
@@ -281,6 +281,23 @@ function renderDocument(doc: SeedDocument, customer: SeedCustomer, order?: SeedO
 }
 
 // ── Seeding ────────────────────────────────────────────────────────────
+
+/**
+ * Production without DEMO_DATA: an example customer whose password is still the
+ * one the README prints is locked — the account stays (its orders name it), but
+ * no password opens it any more. An installation from before example data was
+ * opt-in has them. Returns the emails that were locked.
+ */
+export async function lockDemoCustomers(db: Database.Database): Promise<string[]> {
+  const locked: string[] = [];
+  for (const { email, password } of customers) {
+    const row = db.prepare('SELECT id, password_hash FROM customers WHERE email = ?').get(email) as { id: number; password_hash: string } | undefined;
+    if (!row || !(await verifyPassword(password, row.password_hash))) continue;
+    db.prepare("UPDATE customers SET password_hash = 'locked', token_version = token_version + 1 WHERE id = ?").run(row.id);
+    locked.push(email);
+  }
+  return locked;
+}
 
 /**
  * Insert the demo data set and generate its document files. Runs only

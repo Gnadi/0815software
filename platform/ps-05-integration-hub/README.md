@@ -212,7 +212,8 @@ cd platform/ps-05-integration-hub
 npm install
 # a real 32-byte key is required in production; the dev default is all-zero:
 export INTEGRATION_ENCRYPTION_KEY=$(openssl rand -hex 32)
-npm run seed        # optional — the server also seeds an empty DB on boot
+npm run seed        # optional — in development the server also seeds an empty DB on boot;
+                    # production loads example data only with DEMO_DATA=true
 npm run dev:api     # API on http://localhost:4005
 ```
 

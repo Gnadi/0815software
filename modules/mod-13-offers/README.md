@@ -61,7 +61,7 @@ npm run build      # type-check client + server, bundle the client
 npm start          # serve API + built UI on http://localhost:3013
 ```
 
-First start seeds an example dataset (5 customers, 12 offers across every
+In development (in production only with `DEMO_DATA=true`) the first start seeds an example dataset (5 customers, 12 offers across every
 status and two years, including an expired offer, accepted offers and one
 revision chain). Log in with the local-dev default **admin / admin**.
 

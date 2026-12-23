@@ -185,6 +185,15 @@ export function checkCredentials(config: AuthConfig, username: unknown, password
   );
 }
 
+/**
+ * Does the shipped login (admin/admin, agent/agent) still open this module?
+ * The sign-in screen prints it then, and only then: in production the guard
+ * refuses to start on it, so the hint would be a false invitation.
+ */
+export function usesDefaultCredentials(config: AuthConfig): boolean {
+  return config.username === config.password && ['admin', 'agent'].includes(config.password);
+}
+
 export function sessionCookie(config: AuthConfig, token: string): string {
   const attrs = [
     `${COOKIE_NAME}=${encodeURIComponent(token)}`,

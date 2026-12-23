@@ -67,6 +67,9 @@ const users: SeedUser[] = [
   { username: 'iris', name: 'Iris Lindqvist', role: 'member', password: 'demo-iris' },
 ];
 
+/** The logins above, which the README prints — server/accounts.ts closes them in production. */
+export const DEMO_LOGINS: readonly { username: string; password: string }[] = users.map(({ username, password }) => ({ username, password }));
+
 const matters: SeedMatter[] = [
   {
     key: 'MAT-2026-014',
