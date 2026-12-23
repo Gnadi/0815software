@@ -160,13 +160,14 @@ Option B, plus the line-item hand-off from Option A layered on top of it.
 **[PS-11 Customers](../platform/ps-11-customers)** owns the party master record
 — customers and, as a `self` party, the stack owner's own seller identity. Its
 one interesting operation is `POST /api/parties/resolve`: find-or-create with a
-fixed matching order (the caller's own reference, then VAT id, then email, then
-create) that reports which rule fired and **enriches a matched record without
+fixed matching order (the caller's own reference, then VAT id, then email —
+unless the VAT ids say it is another company — then create) that reports which rule fired and **enriches a matched record without
 overwriting what it already knows**. `party_refs` is the migration path the
 analysis called for: a module keeps its own row ids forever and registers them,
 so two modules importing the same customer converge on one party. Erasure
 anonymizes in place and keeps the id, so every module's foreign reference stays
-valid.
+valid; it covers the duplicates merged into a record, and no later import fills
+the record again.
 
 **Both modules consume it optionally.** MOD-13 registers a customer with PS-11
 when `CUSTOMERS_URL` is set; MOD-04 resolves an imported customer through it and

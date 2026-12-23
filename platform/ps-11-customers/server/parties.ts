@@ -34,7 +34,12 @@ export function likeTerm(term: string): string {
  * 2. **Enrich, never clobber.** A resolve that matches fills in fields the
  *    master record is missing and leaves everything it already knows alone. A
  *    module importing a thin copy of a customer can therefore never degrade the
- *    master record; changing a known value is an explicit update.
+ *    master record; changing a known value is an explicit update. A record that
+ *    was archived or erased is not enriched at all — the module's own reference
+ *    still finds it, but the next import must not bring the person back.
+ *
+ * An email is weaker than a VAT id: two companies share a bookkeeper's address.
+ * A match by email counts only where the VAT ids do not say otherwise.
  *
  * Matching never crosses `kind`: a supplier import cannot land on a customer
  * record even when the VAT id is identical, because a company you both buy from
@@ -162,6 +167,7 @@ interface PartyRow {
   bic: string | null;
   merged_into: number | null;
   archived_at: string | null;
+  erased_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -271,6 +277,8 @@ export function createParty(db: Database.Database, input: CleanInput, at = nowIs
 /** Overwrite the fields present in `patch`; absent fields are left alone. */
 export function updateParty(db: Database.Database, id: number, patch: Record<string, unknown>, at = nowIso()): Party {
   const existing = requireParty(db, id);
+  if (existing.merged_into !== null) fail(409, `Party ${id} was merged into ${existing.merged_into} — act on that one`);
+  if (existing.erased_at !== null) fail(409, `Party ${id} was erased and stays empty`);
   const clean = cleanInput({ name: existing.name, ...patch }, { requireName: false });
   const next = {
     name: patch.name !== undefined ? clean.name : existing.name,
@@ -312,15 +320,24 @@ export function archiveParty(db: Database.Database, id: number, at = nowIso()): 
  * GDPR erasure: anonymize the personal fields in place, keeping the row and its
  * id so every module's foreign reference stays valid (the same stance PS-01
  * takes for users). Refs survive; the identity does not.
+ *
+ * A person who was merged is in several rows — the duplicates kept as
+ * redirects, and the survivor that was filled from them. Whichever id the
+ * request names, all of them are erased; the answer is the surviving row.
  */
 export function eraseParty(db: Database.Database, id: number, at = nowIso()): Party {
-  const party = requireParty(db, id);
+  const party = resolveMerged(db, id);
   if (party.kind === 'self') fail(409, 'The self party cannot be erased');
   db.prepare(
-    `UPDATE parties SET name = ?, contact_person = NULL, email = NULL, vat_id = NULL,
-            address_lines = '', iban = NULL, bic = NULL, archived_at = ?, updated_at = ? WHERE id = ?`,
-  ).run(`[erased party ${id}]`, party.archived_at ?? at, at, id);
-  return getParty(db, id)!;
+    `WITH RECURSIVE same(id) AS (
+       SELECT ? UNION SELECT p.id FROM parties p JOIN same ON p.merged_into = same.id
+     )
+     UPDATE parties SET name = '[erased party ' || id || ']', contact_person = NULL, email = NULL, vat_id = NULL,
+            address_lines = '', iban = NULL, bic = NULL,
+            archived_at = COALESCE(archived_at, ?), erased_at = COALESCE(erased_at, ?), updated_at = ?
+     WHERE id IN (SELECT id FROM same)`,
+  ).run(party.id, at, at, at);
+  return getParty(db, party.id)!;
 }
 
 export function listRefs(db: Database.Database, partyId: number): PartyRef[] {
@@ -376,18 +393,20 @@ function findByVatId(db: Database.Database, kind: PartyKind, vatId: string): Par
   return row ? toParty(row) : null;
 }
 
-function findByEmail(db: Database.Database, kind: PartyKind, email: string): Party | null {
+/** By email — but never a company whose VAT id says it is another one. */
+function findByEmail(db: Database.Database, kind: PartyKind, email: string, vatId: string | null): Party | null {
   const row = db
     .prepare(
-      `SELECT * FROM parties WHERE kind = ? AND email = ?
+      `SELECT * FROM parties WHERE kind = ? AND email = ? AND (? IS NULL OR vat_id IS NULL OR vat_id = ?)
          AND archived_at IS NULL AND merged_into IS NULL ORDER BY id LIMIT 1`,
     )
-    .get(kind, email) as PartyRow | undefined;
+    .get(kind, email, vatId, vatId) as PartyRow | undefined;
   return row ? toParty(row) : null;
 }
 
-/** Fill in what the master record is missing; never overwrite a known value. */
+/** Fill in what the master record is missing; never overwrite a known value, never revive a retired record. */
 function enrich(db: Database.Database, party: Party, input: CleanInput, at: string): Party {
+  if (party.archived_at !== null) return party;
   const patch: Record<string, unknown> = {};
   if (!party.email && input.email) patch.email = input.email;
   if (!party.vat_id && input.vat_id) patch.vat_id = input.vat_id;
@@ -438,7 +457,7 @@ export function resolveParty(db: Database.Database, body: ResolveInput, at = now
       if (party) matched = 'vat_id';
     }
     if (!party && input.email) {
-      party = findByEmail(db, input.kind, input.email);
+      party = findByEmail(db, input.kind, input.email, input.vat_id);
       if (party) matched = 'email';
     }
 
@@ -484,6 +503,8 @@ export function mergeParties(
     fail(409, `Cannot merge a ${loser.kind} party into a ${survivor.kind} party`);
   }
   if (loser.merged_into !== null) fail(409, `Party ${loserId} was already merged into ${loser.merged_into}`);
+  // Merging an erased record would fill it again, or hide that it was erased.
+  for (const p of [loser, survivor]) if (p.erased_at !== null) fail(409, `Party ${p.id} was erased and cannot take part in a merge`);
   if (survivor.merged_into !== null) {
     fail(409, `Party ${survivorId} was itself merged into ${survivor.merged_into} — merge into that one`);
   }

@@ -207,6 +207,27 @@ describe('resolve — find or create', () => {
     expect(second.body.party.id).toBe(first.body.party.id);
   });
 
+  it('a shared email does not make two companies one when their VAT ids differ', async () => {
+    const alpha = await resolve({ name: 'Alpha GmbH', email: 'office@steuerberater.example', vat_id: 'ATU11111111' });
+    const beta = await resolve({ name: 'Beta GmbH', email: 'office@steuerberater.example', vat_id: 'ATU22222222', source: 'mod-13-offers', external_id: '7' });
+    expect(beta.body).toMatchObject({ created: true, matched_on: 'created' });
+    expect(beta.body.party.id).not.toBe(alpha.body.party.id);
+    // The older record is the wrong one here: the email looks past it.
+    const again = await resolve({ name: 'Gamma', email: 'office@steuerberater.example', vat_id: 'ATU 2222 2222' });
+    expect(again.body.party.id).toBe(beta.body.party.id);
+    // A side without a VAT id contradicts nothing.
+    const bare = await resolve({ name: 'Alpha', email: 'office@steuerberater.example' });
+    expect(bare.body).toMatchObject({ matched_on: 'email', party: { id: alpha.body.party.id } });
+  });
+
+  it('a reference to a retired customer answers with the record, and adds nothing to it', async () => {
+    const ref = { source: 'mod-10-crm-lite', external_id: '1' };
+    const { body } = await resolve({ name: 'Alt GmbH', ...ref });
+    await request(app).post(`/api/parties/${body.party.id}/archive`).set(svc()).expect(200);
+    const again = await resolve({ name: 'Alt GmbH', email: 'neu@alt.example', ...ref });
+    expect(again.body).toMatchObject({ matched_on: 'ref', party: { id: body.party.id, email: null } });
+  });
+
   it('prefers the caller reference over VAT id and email', async () => {
     const a = await resolve({ name: 'Alpha GmbH', vat_id: 'ATU1', source: 'mod-13-offers', external_id: '1' });
     // Same reference, contradictory VAT id: the reference wins.

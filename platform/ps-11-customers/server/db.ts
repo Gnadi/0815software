@@ -113,6 +113,19 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 3,
+    name: 'erased-at',
+    up: (db) => {
+      const cols = db.prepare('PRAGMA table_info(parties)').all() as { name: string }[];
+      if (cols.some((c) => c.name === 'erased_at')) return;
+      // Erased until now was only what the name said.
+      db.exec(`
+        ALTER TABLE parties ADD COLUMN erased_at TEXT;
+        UPDATE parties SET erased_at = archived_at WHERE name = '[erased party ' || id || ']';
+      `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

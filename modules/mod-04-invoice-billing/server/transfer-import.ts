@@ -90,12 +90,20 @@ export function resolveLocalCustomer(
 
   let existing: CustomerRow | undefined;
   if (partyId !== null) existing = find('party_id = ?', partyId);
-  if (!existing && party.vat_id) {
-    existing = find('vat_id IS NOT NULL AND vat_id <> \'\' AND UPPER(REPLACE(vat_id, \' \', \'\')) = ?',
-      party.vat_id.replace(/\s+/g, '').toUpperCase());
+  const vat = (value: string | null) => (value ?? '').replace(/\s+/g, '').toUpperCase();
+  const vatId = vat(party.vat_id);
+  if (!existing && vatId !== '') {
+    existing = find("vat_id IS NOT NULL AND vat_id <> '' AND UPPER(REPLACE(vat_id, ' ', '')) = ?", vatId);
   }
-  if (!existing && party.email) existing = find('LOWER(email) = ?', party.email.toLowerCase());
-  if (!existing) existing = find('name = ?', party.name);
+  // An email or a name is a hint, not an identity: two companies share a
+  // bookkeeper's address. A row that is known to be another company — another
+  // party, another VAT id — would put this document in the wrong hands.
+  const another = (row: CustomerRow) =>
+    (partyId !== null && row.party_id !== null && row.party_id !== partyId) || (vatId !== '' && vat(row.vat_id) !== '' && vat(row.vat_id) !== vatId);
+  const hint = (sql: string, value: string): CustomerRow | undefined =>
+    (db.prepare(`SELECT * FROM customers WHERE ${sql} ORDER BY id`).all(value) as CustomerRow[]).find((row) => !another(row));
+  if (!existing && party.email) existing = hint('LOWER(email) = ?', party.email.toLowerCase());
+  if (!existing) existing = hint('name = ?', party.name);
 
   const address = party.address_lines.length > 0 ? party.address_lines.join('\n') : null;
 

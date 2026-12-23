@@ -57,10 +57,15 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
   foreign key breaks.
 - **GDPR erasure** anonymizes in place and archives, keeping the row, its id and
   its references so every module's foreign reference stays valid — the same
-  stance PS-01 takes for users.
+  stance PS-01 takes for users. It covers every record of the person: the
+  duplicates merged into it as well as the survivor, whichever id is named.
+  An erased record stays empty (`erased_at`): a later `resolve` by a module's
+  own reference still answers with its id, but fills in nothing, and `PATCH`
+  or a merge is refused with 409.
 
-Archived parties are excluded from lists and are never matched by `resolve`, so
-retiring a customer cannot silently resurrect them on the next import.
+Archived parties are excluded from lists and are never matched by VAT id or
+email; a module's own reference still finds them, but adds nothing. Retiring a
+customer cannot silently resurrect them on the next import.
 
 ## Tenancy
 
