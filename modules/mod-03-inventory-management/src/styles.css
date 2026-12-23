@@ -619,11 +619,13 @@ select.field__input {
   display: grid;
   grid-template-columns: 1fr 110px 32px;
   gap: 10px;
-  align-items: end;
+  /* From the top: what a field says beneath it must not push it out of line. */
+  align-items: start;
 }
 
 .po-line__remove {
   height: 38px;
+  margin-top: 20px;
 }
 
 /* ── PO receive flow ─────────────────────────────────────────────────── */
@@ -813,4 +815,16 @@ select.field__input {
   font-size: 10px;
   letter-spacing: 0.8px;
   color: var(--fg-mute);
+}
+
+/* What a number field understood, or why it did not (components/DecimalInput.tsx). */
+.field__read {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.field__read--bad {
+  color: var(--danger);
+  opacity: 1;
 }

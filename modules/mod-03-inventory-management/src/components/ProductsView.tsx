@@ -3,6 +3,8 @@ import { UNITS, type FieldError, type StockRow } from '../../shared/types';
 import { api, ApiError, pageQuery } from '../api';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { fmtQty } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 
 interface Props {
@@ -63,7 +65,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
       sku: form.sku,
       name: form.name,
       unit: form.unit,
-      reorder_point: form.reorder_point === '' ? 0 : Number(form.reorder_point),
+      reorder_point: form.reorder_point === '' ? 0 : (parseDecimal(form.reorder_point) ?? NaN),
       barcode: form.barcode.trim() || null,
     };
     try {
@@ -168,7 +170,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                             sku: row.sku,
                             name: row.name,
                             unit: row.unit,
-                            reorder_point: String(row.reorder_point),
+                            reorder_point: decimalText(row.reorder_point),
                             barcode: row.barcode ?? '',
                           })
                         }
@@ -245,14 +247,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
               </label>
               <label className="field">
                 <span className="field__label mono">REORDER POINT</span>
-                <input
-                  className="field__input"
-                  type="number"
-                  step="any"
-                  min="0"
-                  value={form.reorder_point}
-                  onChange={(e) => setForm({ ...form, reorder_point: e.target.value })}
-                />
+                <DecimalInput value={form.reorder_point} onText={(reorder_point) => setForm({ ...form, reorder_point })} />
                 {fieldError('reorder_point') && (
                   <span className="field__error mono">{fieldError('reorder_point')}</span>
                 )}

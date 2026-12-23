@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, OrderRow, OrderStatus } from '../../shared/types';
 import { Can } from '../access';
 import { api, ApiError, fmtEur, parseEurToCents } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { Pager } from './Pager';
 
 const PAGE_SIZE = 50;
@@ -239,9 +241,9 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
         note,
         lines: lines.map((l) => ({
           description: l.description,
-          quantity: Number(l.quantity.replace(',', '.')),
+          quantity: parseDecimal(l.quantity) ?? NaN,
           unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
-          discount_percent: Number(l.discount.replace(',', '.')) || 0,
+          discount_percent: parseDecimal(l.discount) ?? 0,
           vat_rate: Number(l.vatRate),
           sku: l.sku.trim() || undefined,
         })),
@@ -310,15 +312,15 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input className="field__input" value={line.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+              <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <label className="field">
               <span className="field__label mono">UNIT €</span>
-              <input className="field__input" placeholder="0,00" value={line.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
+              <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <label className="field">
               <span className="field__label mono">DISC %</span>
-              <input className="field__input" value={line.discount} onChange={(e) => setLine(i, { discount: e.target.value })} />
+              <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
             </label>
             <label className="field">
               <span className="field__label mono">VAT</span>

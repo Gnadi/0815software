@@ -5,8 +5,10 @@ import type { ExpenseTrip } from '../../../shared/expense-types';
 import type { RatesInForce } from '../../api';
 import { ApiError } from '../../api';
 import { fmtEur, todayIso } from '../../format';
+import { parseDecimal } from '../../numbers';
 import { qrFromPhoto, shrinkPhoto } from '../../pwa/image';
 import { capture } from '../../pwa/sync';
+import { DecimalInput } from '../DecimalInput';
 import { QrScanner } from '../QrScanner';
 import { CATEGORY_LABEL, VEHICLE_LABEL, fmtMinutes, parseEuro } from './common';
 
@@ -435,7 +437,7 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
   const [passengers, setPassengers] = useState(0);
   const [tripId, setTripId] = useState('');
   const { busy, error, setError, run } = useSubmit(onSaved, onAuthLost);
-  const tenths = Math.round(Number(km.replace(',', '.')) * 10);
+  const tenths = Math.round((parseDecimal(km) ?? NaN) * 10);
   const kind = vehicle === 'car' ? 'mileage_car' : vehicle === 'motorbike' ? 'mileage_motorbike' : 'mileage_bicycle';
   const preview = Number.isFinite(tenths) && tenths > 0 ? mileageCents(tenths, vehicle, passengers, { vehicle_cents: rate(reference.rates, kind) ?? 0, passenger_cents: rate(reference.rates, 'mileage_passenger') ?? 0 }) : null;
 
@@ -479,7 +481,7 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
         </label>
         <label className="field">
           <span className="field__label mono">KILOMETRES</span>
-          <input className="field__input" inputMode="decimal" placeholder="185,4" value={km} onChange={(e) => setKm(e.target.value)} required />
+          <DecimalInput required placeholder="185,4" value={km} onText={setKm} />
         </label>
         <label className="field">
           <span className="field__label mono">WITH</span>

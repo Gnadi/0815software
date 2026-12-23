@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { PurchaseOrderDetail, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDateTime, fmtQty } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { StatusBadge } from './StatusBadge';
 import { ScanBox } from './ScanBox';
 import { Can, useCan } from '../access';
@@ -63,8 +65,8 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
       api.receivePurchaseOrder(id, {
         warehouse_id: Number(warehouse),
         lines: Object.entries(receiveQty)
-          .filter(([, qty]) => qty !== '' && Number(qty) !== 0)
-          .map(([lineId, qty]) => ({ line_id: Number(lineId), quantity: Number(qty) })),
+          .map(([lineId, qty]) => ({ line_id: Number(lineId), quantity: qty.trim() === '' ? 0 : (parseDecimal(qty) ?? NaN) }))
+          .filter((line) => line.quantity !== 0),
       }),
     );
   }
@@ -140,8 +142,8 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
               return;
             }
             setError('');
-            const current = Number((receiveQty[line.id] ?? '0').replace(',', '.')) || 0;
-            setReceiveQty({ ...receiveQty, [line.id]: String(current + 1) });
+            const current = parseDecimal(receiveQty[line.id] ?? '') ?? 0;
+            setReceiveQty({ ...receiveQty, [line.id]: decimalText(current + 1) });
           }}
         />
       )}
@@ -174,15 +176,11 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
                     {receivable && (
                       <td>
                         {open > 0 ? (
-                          <input
+                          <DecimalInput
                             className="field__input receive-input mono"
-                            type="number"
-                            step="any"
-                            min="0"
-                            max={open}
                             placeholder="0"
                             value={receiveQty[line.id] ?? ''}
-                            onChange={(e) => setReceiveQty({ ...receiveQty, [line.id]: e.target.value })}
+                            onText={(qty) => setReceiveQty({ ...receiveQty, [line.id]: qty })}
                           />
                         ) : (
                           <span className="mono table__id">COMPLETE</span>

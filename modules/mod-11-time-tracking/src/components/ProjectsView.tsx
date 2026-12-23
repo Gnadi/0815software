@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Project, ProjectProgress } from '../../shared/types';
 import { api, ApiError, planning } from '../api';
 import { fmtEur, fmtHm, parseHours } from '../format';
+import { centsToInput, parseEurToCents } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { ProjectBoard } from './ProjectBoard';
 
@@ -44,15 +46,16 @@ export function ProjectsView({ onAuthLost }: Props) {
     void load();
   }, [load]);
 
-  function rateCents(): number {
-    return Math.round(parseFloat(draft.rate_eur.replace(',', '.') || '0') * 100);
-  }
-
   async function save() {
     setError('');
     const budget = draft.budget_hours.trim() === '' ? null : parseHours(draft.budget_hours);
     if (draft.budget_hours.trim() !== '' && (budget === null || budget <= 0)) {
       setError('Budget in hours, e.g. 80 or 37:30 — or empty for none');
+      return;
+    }
+    const rate = draft.rate_eur.trim() === '' ? 0 : parseEurToCents(draft.rate_eur);
+    if (rate === null) {
+      setError('The hourly rate is an amount, e.g. 95 or 95,50');
       return;
     }
     try {
@@ -61,7 +64,7 @@ export function ProjectsView({ onAuthLost }: Props) {
         name: draft.name,
         client: draft.client || null,
         billable_default: draft.billable_default,
-        rate_cents: rateCents(),
+        rate_cents: rate,
         active: draft.active,
       };
       if (editing) await api.updateProject(editing, values);
@@ -175,12 +178,7 @@ export function ProjectsView({ onAuthLost }: Props) {
             />
             BILLABLE
           </label>
-          <input
-            className="field__input field__input--narrow"
-            placeholder="Rate €/h"
-            value={draft.rate_eur}
-            onChange={(e) => setDraft({ ...draft, rate_eur: e.target.value })}
-          />
+          <DecimalInput money className="field__input field__input--narrow" placeholder="Rate €/h" value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
           <input
             className="field__input field__input--narrow"
             placeholder="Budget h (optional)"
@@ -231,7 +229,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                         name: p.name,
                         client: p.client ?? '',
                         billable_default: p.billable_default,
-                        rate_eur: (p.rate_cents / 100).toFixed(2),
+                        rate_eur: centsToInput(p.rate_cents),
                         budget_hours: p.budget_minutes === null ? '' : fmtHm(p.budget_minutes),
                         active: p.active,
                       });

@@ -3,6 +3,8 @@ import { computeTotals } from '../../shared/money';
 import type { CreditNote, InvoiceDetail as Detail } from '../../shared/types';
 import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { UNITS, withUnit, type UnitCode } from '../../shared/units';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
@@ -65,9 +67,8 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
 
   function submitPayment(event: FormEvent) {
     event.preventDefault();
-    // Unparsable text goes to the server as -1 so its 422 is the message shown;
-    // a hand-rolled parse read "1.200" as 1,20 €.
-    const cents = parseEurToCents(payAmount) ?? -1;
+    const cents = parseEurToCents(payAmount);
+    if (cents === null) return; // the field says so and holds the form
     void run(
       () =>
         api.recordPayment(id, {
@@ -354,12 +355,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   <span className="field__label mono">
                     AMOUNT € <span className="field__req">*</span>
                   </span>
-                  <input
-                    className="field__input receive-input"
-                    placeholder="0,00"
-                    value={payAmount}
-                    onChange={(e) => setPayAmount(e.target.value)}
-                  />
+                  <DecimalInput money required className="field__input receive-input" placeholder="0,00" value={payAmount} onText={setPayAmount} />
                 </label>
                 <label className="field">
                   <span className="field__label mono">DATE</span>
@@ -610,7 +606,7 @@ function CreditNoteForm({
   const [lines, setLines] = useState<CreditLine[]>(
     invoice.lines.map((l) => ({
       description: l.description,
-      quantity: String(l.quantity),
+      quantity: decimalText(l.quantity),
       unit: l.unit,
       unitPrice: centsToInput(l.unit_price_cents),
       vatRate: l.vat_rate,
@@ -621,7 +617,7 @@ function CreditNoteForm({
   const chosen = lines.filter((l) => l.include);
   const totals = computeTotals(
     chosen.map((l) => ({
-      quantity: Number(l.quantity.replace(',', '.')) || 0,
+      quantity: parseDecimal(l.quantity) ?? 0,
       unit_price_cents: parseEurToCents(l.unitPrice) ?? 0,
       vat_rate: l.vatRate,
     })),
@@ -642,7 +638,7 @@ function CreditNoteForm({
             issue_date: date || undefined,
             lines: chosen.map((l) => ({
               description: l.description,
-              quantity: Number(l.quantity.replace(',', '.')),
+              quantity: parseDecimal(l.quantity) ?? NaN,
               unit: l.unit,
               unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
               vat_rate: l.vatRate,
@@ -668,12 +664,12 @@ function CreditNoteForm({
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input className="field__input" type="number" step="any" min="0" value={line.quantity} disabled={!line.include} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+              <DecimalInput required value={line.quantity} disabled={!line.include} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <span className="mono table__id">{UNITS[line.unit].name}</span>
             <label className="field">
               <span className="field__label mono">UNIT PRICE €</span>
-              <input className="field__input" value={line.unitPrice} disabled={!line.include} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
+              <DecimalInput money required value={line.unitPrice} disabled={!line.include} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <span className="mono table__id">{line.vatRate}%</span>
           </div>

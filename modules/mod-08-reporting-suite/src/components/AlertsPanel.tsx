@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorText, type ReportAlert } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 /**
  * "Tell me when …" — a person's thresholds on this report's figure: the named
@@ -38,7 +40,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
           e.preventDefault();
           setError('');
           api
-            .createAlert(reportId, { column, op, threshold: Number(threshold.replace(',', '.')) })
+            .createAlert(reportId, { column, op, threshold: parseDecimal(threshold) ?? NaN })
             .then(() => {
               setThreshold('');
               return load();
@@ -57,7 +59,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
           <option value="above">goes above</option>
           <option value="below">goes below</option>
         </select>
-        <input className="field__input" inputMode="decimal" value={threshold} onChange={(e) => setThreshold(e.target.value)} placeholder="value" aria-label="Threshold" />
+        <DecimalInput signed value={threshold} onText={setThreshold} placeholder="value" aria-label="Threshold" />
         <button className="btn mono" type="submit" disabled={!column || threshold.trim() === ''}>
           ADD
         </button>

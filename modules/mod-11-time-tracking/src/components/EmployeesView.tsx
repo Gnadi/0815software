@@ -3,6 +3,8 @@ import type { Employee, LeaveEntitlement } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can } from '../access';
 import { fmtHm } from '../format';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { fmtWorkDays, WorkSchedulePanel } from './WorkSchedulePanel';
 
 interface Props {
@@ -204,7 +206,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
 
   async function add() {
     try {
-      await api.addEntitlement(employee.id, { year, kind, days: Number(days.replace(',', '.')), note: note || null });
+      await api.addEntitlement(employee.id, { year, kind, days: parseDecimal(days) ?? NaN, note: note || null });
       setDays('');
       setNote('');
       await load();
@@ -234,7 +236,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
             <option value="carryover">Carried over</option>
             <option value="adjustment">Correction (±)</option>
           </select>
-          <input className="field__input field__input--narrow" placeholder="Days, e.g. 25 or 2.5" value={days} onChange={(e) => setDays(e.target.value)} />
+          <DecimalInput signed className="field__input field__input--narrow" placeholder="Days, e.g. 25 or 2,5" value={days} onText={setDays} />
           <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn btn--primary" onClick={() => void add()} disabled={days.trim() === ''}>
             ADD

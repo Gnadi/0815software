@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { OrderDetail as Detail } from '../../shared/types';
 import { Can, useCan } from '../access';
 import { api, ApiError, deliveryNotePdfUrl, fmtEur, fmtQty, orderPdfUrl } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { STATUS_BADGE, STATUS_LABEL } from './OrdersView';
 
 /**
@@ -66,8 +68,8 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
   function deliver(event: FormEvent) {
     event.preventDefault();
     const lines = Object.entries(quantities)
-      .filter(([, q]) => q.trim() !== '' && Number(q.replace(',', '.')) > 0)
-      .map(([lineId, q]) => ({ order_line_id: Number(lineId), quantity: Number(q.replace(',', '.')) }));
+      .map(([lineId, q]) => ({ order_line_id: Number(lineId), quantity: q.trim() === '' ? 0 : (parseDecimal(q) ?? NaN) }))
+      .filter((line) => line.quantity !== 0);
     void run(async () => {
       await api.deliver(id, { delivered_on: deliveredOn || undefined, note: note || undefined, lines });
       setDeliveredOn('');
@@ -192,11 +194,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                   {deliverable && (
                     <td className="table__num">
                       {l.remaining_quantity > 0 && (
-                        <input
-                          className="field__input receive-input"
-                          value={quantities[l.id] ?? ''}
-                          onChange={(e) => setQuantities({ ...quantities, [l.id]: e.target.value })}
-                        />
+                        <DecimalInput className="field__input receive-input" value={quantities[l.id] ?? ''} onText={(q) => setQuantities({ ...quantities, [l.id]: q })} />
                       )}
                     </td>
                   )}

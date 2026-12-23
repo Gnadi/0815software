@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { BillLine, BillMatchState, BillProposal, BillRow, BillStatus, CreditorRow, FieldError, PaymentConfig } from '../../shared/types';
 import { api, ApiError, type BillReadingState, type PayablesTotals } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { ExpenseClaimsPanel } from './ExpenseClaimsPanel';
 import { Pager } from './Pager';
@@ -685,12 +686,11 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 <span className="field__label mono">
                   AMOUNT (GROSS) <span className="field__req">*</span>
                 </span>
-                <input
-                  className="field__input"
-                  inputMode="decimal"
+                <DecimalInput
+                  money
                   placeholder="384,20"
                   value={form.amount}
-                  onChange={(e) => setForm({ ...form, amount: e.target.value })}
+                  onText={(amount) => setForm({ ...form, amount })}
                 />
               </label>
               <label className="field">
@@ -724,12 +724,11 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               </label>
               <label className="field">
                 <span className="field__label mono">NET AMOUNT {form.po_number.trim() !== '' && <span className="field__req">*</span>}</span>
-                <input
-                  className="field__input"
-                  inputMode="decimal"
+                <DecimalInput
+                  money
                   placeholder="POs are priced net"
                   value={form.net}
-                  onChange={(e) => setForm({ ...form, net: e.target.value })}
+                  onText={(net) => setForm({ ...form, net })}
                 />
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>

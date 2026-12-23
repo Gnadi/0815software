@@ -3,6 +3,8 @@ import type { DunningRow, DunningSettings, FieldError } from '../../shared/types
 import { Can, useCan } from '../access';
 import { api, ApiError, dunningLetterUrl } from '../api';
 import { centsToInput, fmtDate, fmtEur, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 /**
  * DUNNING — the overdue invoices and which reminder each needs next.
@@ -189,6 +191,8 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
   );
 }
 
+const rateText = (s: DunningSettings) => (s.interest_rate_percent === null ? '' : decimalText(s.interest_rate_percent));
+
 /** The dunning levels — read-only below `manage`. */
 function LevelsPanel({
   settings,
@@ -203,14 +207,15 @@ function LevelsPanel({
 }) {
   const [form, setForm] = useState(settings);
   const [saved, setSaved] = useState('');
-  // The fee as typed: re-rendering it from cents on every keystroke would eat
-  // a half-typed amount. Unparsable text is saved as -1 so the server's 422 is
-  // what the operator sees, instead of a guess ("1.200" read as 1,20 €).
+  // Fee and interest as typed, read when saving: turning them into numbers on
+  // every keystroke eats the comma — "11,27" became 1127 %.
   const [fees, setFees] = useState(() => settings.levels.map((l) => centsToInput(l.fee_cents)));
+  const [interest, setInterest] = useState(() => rateText(settings));
 
   useEffect(() => {
     setForm(settings);
     setFees(settings.levels.map((l) => centsToInput(l.fee_cents)));
+    setInterest(rateText(settings));
   }, [settings]);
 
   const setLevel = (i: number, patch: Partial<DunningSettings['levels'][number]>) =>
@@ -218,8 +223,17 @@ function LevelsPanel({
 
   async function save() {
     setSaved('');
+    const feeCents = fees.map((text) => (text.trim() === '' ? 0 : parseEurToCents(text)));
+    const rate = interest.trim() === '' ? null : parseDecimal(interest);
+    const badFee = feeCents.indexOf(null);
+    if (badFee >= 0) return onError(new Error(`The fee of ${form.levels[badFee]!.name} is not an amount, e.g. 12,50`));
+    if (interest.trim() !== '' && rate === null) return onError(new Error('The interest is not a number, e.g. 11,27'));
     try {
-      const res = await api.saveDunningSettings(form);
+      const res = await api.saveDunningSettings({
+        ...form,
+        levels: form.levels.map((l, i) => ({ ...l, fee_cents: feeCents[i]! })),
+        interest_rate_percent: rate,
+      });
       setSaved(`Saved by ${res.updated_by ?? '—'}`);
       await onSaved();
     } catch (err) {
@@ -239,17 +253,7 @@ function LevelsPanel({
           </label>
           <label className="mono">
             FEE €{' '}
-            <input
-              className="field__input"
-              style={{ width: 90 }}
-              disabled={!editable}
-              value={fees[i] ?? ''}
-              onChange={(e) => {
-                const text = e.target.value;
-                setFees(fees.map((f, j) => (j === i ? text : f)));
-                setLevel(i, { fee_cents: text.trim() === '' ? 0 : (parseEurToCents(text) ?? -1) });
-              }}
-            />
+            <DecimalInput money style={{ width: 90 }} disabled={!editable} value={fees[i] ?? ''} onText={(text) => setFees(fees.map((f, j) => (j === i ? text : f)))} />
           </label>
           <textarea className="field__input" style={{ width: '100%', minHeight: 60 }} disabled={!editable} value={level.text} onChange={(e) => setLevel(i, { text: e.target.value })} />
         </div>
@@ -261,14 +265,7 @@ function LevelsPanel({
         </label>
         <label className="mono">
           INTEREST % P.A.{' '}
-          <input
-            className="field__input"
-            style={{ width: 90 }}
-            disabled={!editable}
-            placeholder="none"
-            value={form.interest_rate_percent ?? ''}
-            onChange={(e) => setForm({ ...form, interest_rate_percent: e.target.value === '' ? null : Number(e.target.value.replace(',', '.')) })}
-          />
+          <DecimalInput style={{ width: 90 }} disabled={!editable} placeholder="none" value={interest} onText={setInterest} />
         </label>
         {editable && (
           <button className="btn btn--primary" onClick={() => void save()}>

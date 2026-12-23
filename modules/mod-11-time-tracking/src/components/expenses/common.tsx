@@ -1,14 +1,7 @@
 import type { ClaimStatus } from '../../../shared/expense-types';
 import type { ExpenseCategory, Vehicle } from '../../../shared/expenses';
 
-/** Amounts as people type them — "12,40", "12.40", "1.234,50" — in cents, or null. */
-export function parseEuro(text: string): number | null {
-  const t = text.trim().replace(/\s|€/g, '');
-  if (t === '') return null;
-  const normalized = /,\d{1,2}$/.test(t) ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
-  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return null;
-  return Math.round(Number(normalized) * 100);
-}
+export { parseEurToCents as parseEuro } from '../../numbers';
 
 export const CATEGORY_LABEL: Record<ExpenseCategory, string> = {
   travel: 'Train, flight, bus',

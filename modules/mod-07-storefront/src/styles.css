@@ -1045,3 +1045,15 @@ textarea.field__input {
   letter-spacing: 0.8px;
   color: var(--fg-mute);
 }
+
+/* What a number field understood, or why it did not (components/DecimalInput.tsx). */
+.field__read {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.field__read--bad {
+  color: var(--danger);
+  opacity: 1;
+}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DaySheet, Employee, Project } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { addDays, fmtEur, fmtHm, todayIso } from '../format';
+import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
 
@@ -24,35 +24,6 @@ interface RowDraft {
 }
 
 const EMPTY_ROW: RowDraft = { project_id: '', task_id: '', hours: '', billable: null, note: '' };
-
-/**
- * Parse a duration into whole minutes. Accepts "90" or "90m" (minutes),
- * "1:30" (h:mm), or "1.5" / "1,5" (decimal hours). Returns null if the
- * value is empty or unparseable.
- */
-function parseMinutes(raw: string): number | null {
-  const s = raw.trim().toLowerCase();
-  if (!s) return null;
-  if (s.includes(':')) {
-    const [h, m] = s.split(':');
-    const hi = Number(h);
-    const mi = Number(m);
-    if (!Number.isInteger(hi) || !Number.isInteger(mi) || mi < 0 || mi > 59) return null;
-    return hi * 60 + mi;
-  }
-  if (s.endsWith('m')) {
-    const n = Number(s.slice(0, -1));
-    return Number.isInteger(n) && n > 0 ? n : null;
-  }
-  if (s.endsWith('h')) {
-    const n = Number(s.slice(0, -1).replace(',', '.'));
-    return n > 0 ? Math.round(n * 60) : null;
-  }
-  // Bare number: integer ⇒ minutes, fractional ⇒ decimal hours.
-  const n = Number(s.replace(',', '.'));
-  if (Number.isNaN(n) || n <= 0) return null;
-  return Number.isInteger(n) ? n : Math.round(n * 60);
-}
 
 const DRAFT_KEY = 'mod11.dailyDraft';
 
@@ -133,7 +104,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     [projects, row.project_id],
   );
 
-  const parsedMinutes = parseMinutes(row.hours);
+  const parsedMinutes = parseDuration(row.hours);
   const canAdd =
     employeeId !== null && row.project_id !== '' && parsedMinutes !== null && !sheet?.locked;
 
@@ -330,6 +301,11 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                         if (e.key === 'Enter') void addRow();
                       }}
                     />
+                    {row.hours.trim() !== '' && (
+                      <span className={`field__read mono ${parsedMinutes === null ? 'field__read--bad' : ''}`}>
+                        {parsedMinutes === null ? 'e.g. 1:30, 1,5 or 90m' : `= ${fmtHm(parsedMinutes)}`}
+                      </span>
+                    )}
                   </td>
                   <td>
                     <button

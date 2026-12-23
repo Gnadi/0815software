@@ -3,6 +3,8 @@ import { computeTotals, VAT_RATES, type LineAmounts } from '../../shared/money';
 import type { FieldError } from '../../shared/types';
 import { api, ApiError, type CustomerRow } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 interface Props {
   /** null → create a new draft; number → edit an existing draft. */
@@ -23,10 +25,10 @@ const EMPTY_LINE: EditableLine = { description: '', quantity: '1', unitPrice: ''
 
 function parsedLines(lines: EditableLine[]): LineAmounts[] {
   return lines.map((l) => ({
-    quantity: Number(l.quantity.replace(',', '.')) || 0,
+    quantity: parseDecimal(l.quantity) ?? 0,
     unit_price_cents: parseEurToCents(l.unitPrice) ?? 0,
     vat_rate: Number(l.vatRate),
-    discount_percent: Number(l.discount.replace(',', '.')) || 0,
+    discount_percent: parseDecimal(l.discount) ?? 0,
   }));
 }
 
@@ -58,10 +60,10 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
         setLines(
           detail.lines.map((l) => ({
             description: l.description,
-            quantity: String(l.quantity),
+            quantity: decimalText(l.quantity),
             unitPrice: centsToInput(l.unit_price_cents),
             vatRate: String(l.vat_rate),
-            discount: String(l.discount_percent),
+            discount: decimalText(l.discount_percent),
           })),
         );
         setLoaded(true);
@@ -96,10 +98,10 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
         terms: terms.trim() || null,
         lines: lines.map((l) => ({
           description: l.description,
-          quantity: Number(l.quantity.replace(',', '.')),
+          quantity: parseDecimal(l.quantity) ?? NaN,
           unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
           vat_rate: Number(l.vatRate),
-          discount_percent: Number(l.discount.replace(',', '.')) || 0,
+          discount_percent: parseDecimal(l.discount) ?? 0,
         })),
       };
       const saved = id === null ? await api.createDraft(payload) : await api.updateDraft(id, payload);
@@ -196,35 +198,15 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input
-                className="field__input"
-                type="number"
-                step="any"
-                min="0"
-                value={line.quantity}
-                onChange={(e) => setLine(i, { quantity: e.target.value })}
-              />
+              <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <label className="field">
               <span className="field__label mono">UNIT PRICE €</span>
-              <input
-                className="field__input"
-                placeholder="0,00"
-                value={line.unitPrice}
-                onChange={(e) => setLine(i, { unitPrice: e.target.value })}
-              />
+              <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <label className="field">
               <span className="field__label mono">DISC %</span>
-              <input
-                className="field__input"
-                type="number"
-                step="any"
-                min="0"
-                max="100"
-                value={line.discount}
-                onChange={(e) => setLine(i, { discount: e.target.value })}
-              />
+              <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
             </label>
             <label className="field">
               <span className="field__label mono">VAT</span>

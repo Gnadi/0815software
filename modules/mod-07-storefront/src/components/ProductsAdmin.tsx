@@ -2,6 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react';
 import { VAT_RATES } from '../../shared/money';
 import { admin, ApiError, type AdminCategory, type AdminProduct } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { DecimalInput } from './DecimalInput';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { ProductMark } from './ProductMark';
 
@@ -252,12 +253,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
               </label>
               <label className="field">
                 <span className="field__label mono">GROSS PRICE € <span className="field__req">*</span></span>
-                <input
-                  className="field__input mono"
-                  value={editor.price}
-                  onChange={(e) => setEditor({ ...editor, price: e.target.value })}
-                  placeholder="12,90"
-                />
+                <DecimalInput money required className="field__input mono" value={editor.price} onText={(price) => setEditor({ ...editor, price })} placeholder="12,90" />
               </label>
               <label className="field">
                 <span className="field__label mono">VAT RATE</span>

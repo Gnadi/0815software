@@ -5,6 +5,8 @@ import { TAX_EXEMPTION_CATEGORIES, type FieldError, type TaxExemptionCategory } 
 import { DEFAULT_UNIT, UNIT_CODES, UNITS, type UnitCode } from '../../shared/units';
 import { api, ApiError, type CustomerRow } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 interface Props {
   /** null → create a new draft; number → edit an existing draft. */
@@ -35,7 +37,7 @@ const CATEGORY_LABEL: Record<TaxExemptionCategory, string> = {
 
 function parsedLines(lines: EditableLine[]): LineAmounts[] {
   return lines.map((l) => ({
-    quantity: Number(l.quantity.replace(',', '.')) || 0,
+    quantity: parseDecimal(l.quantity) ?? 0,
     unit_price_cents: parseEurToCents(l.unitPrice) ?? 0,
     vat_rate: Number(l.vatRate),
   }));
@@ -86,7 +88,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
         setLines(
           detail.lines.map((l) => ({
             description: l.description,
-            quantity: String(l.quantity),
+            quantity: decimalText(l.quantity),
             unit: l.unit,
             unitPrice: centsToInput(l.unit_price_cents),
             vatRate: String(l.vat_rate),
@@ -128,7 +130,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
         tax_exemption_reason: exemptionReason.trim() || null,
         lines: lines.map((l) => ({
           description: l.description,
-          quantity: Number(l.quantity.replace(',', '.')),
+          quantity: parseDecimal(l.quantity) ?? NaN,
           unit: l.unit,
           unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
           vat_rate: Number(l.vatRate),
@@ -259,14 +261,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input
-                className="field__input"
-                type="number"
-                step="any"
-                min="0"
-                value={line.quantity}
-                onChange={(e) => setLine(i, { quantity: e.target.value })}
-              />
+              <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <label className="field">
               <span className="field__label mono">UNIT</span>
@@ -280,12 +275,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             </label>
             <label className="field">
               <span className="field__label mono">UNIT PRICE €</span>
-              <input
-                className="field__input"
-                placeholder="0,00"
-                value={line.unitPrice}
-                onChange={(e) => setLine(i, { unitPrice: e.target.value })}
-              />
+              <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <label className="field">
               <span className="field__label mono">VAT</span>

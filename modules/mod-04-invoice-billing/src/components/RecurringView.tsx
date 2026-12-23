@@ -12,6 +12,8 @@ import {
 import { Can, useCan } from '../access';
 import { api, ApiError, type CustomerRow, type RecurringPayload } from '../api';
 import { centsToInput, fmtDate, fmtEur, parseEurToCents } from '../format';
+import { decimalText, parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 /**
  * RECURRING — the same invoice every month, quarter or year.
@@ -251,7 +253,7 @@ function TemplateForm({
   const [lines, setLines] = useState<EditableLine[]>(
     template?.lines.map((l) => ({
       description: l.description,
-      quantity: String(l.quantity),
+      quantity: decimalText(l.quantity),
       unit: l.unit,
       unitPrice: centsToInput(l.unit_price_cents),
       vatRate: String(l.vat_rate),
@@ -314,7 +316,7 @@ function TemplateForm({
       tax_exemption_reason: exemptionReason.trim() || null,
       lines: lines.map((l) => ({
         description: l.description,
-        quantity: Number(l.quantity.replace(',', '.')),
+        quantity: parseDecimal(l.quantity) ?? NaN,
         unit: l.unit,
         unit_price_cents: parseEurToCents(l.unitPrice) ?? -1,
         vat_rate: Number(l.vatRate),
@@ -413,7 +415,7 @@ function TemplateForm({
             </label>
             <label className="field">
               <span className="field__label mono">QTY</span>
-              <input className="field__input" type="number" step="any" min="0" value={line.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+              <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
             </label>
             <label className="field">
               <span className="field__label mono">UNIT</span>
@@ -427,7 +429,7 @@ function TemplateForm({
             </label>
             <label className="field">
               <span className="field__label mono">UNIT PRICE €</span>
-              <input className="field__input" placeholder="0,00" value={line.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
+              <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
             <label className="field">
               <span className="field__label mono">VAT</span>

@@ -97,9 +97,4 @@ export function fmtQty(quantity: number): string {
   return String(Math.round(quantity * 1000) / 1000).replace('.', ',');
 }
 
-/** "12,50" or "12.50" → 1250 cents; null when it is not an amount. */
-export function parseEurToCents(raw: string): number | null {
-  const cleaned = raw.trim().replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.');
-  if (cleaned === '' || !/^\d+(\.\d{1,2})?$/.test(cleaned)) return null;
-  return Math.round(Number(cleaned) * 100);
-}
+export { parseEurToCents } from './numbers';

@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { Agent, AgentDefinition, ModelChoice, Schedule, Tier, TierChoice } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { centsToInput, parseEurToCents } from '../numbers';
 import { Head } from './common';
 
 /**
@@ -42,7 +43,7 @@ export function AgentForm({
   const [instructions, setInstructions] = useState(start?.instructions ?? '');
   // "tier:small" or "model:3" — one select for both, a class first.
   const [choice, setChoice] = useState<string | null>(agent ? (agent.tier ? `tier:${agent.tier}` : `model:${agent.model_id}`) : null);
-  const [budget, setBudget] = useState(start?.run_budget_cents == null ? '' : String(start.run_budget_cents / 100));
+  const [budget, setBudget] = useState(start?.run_budget_cents == null ? '' : centsToInput(start.run_budget_cents));
   const initial = start?.default_schedule ?? { kind: 'manual' };
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
   const [cron, setCron] = useState(initial.kind === 'cron' ? initial.cron : 'CRON_TZ=Europe/Vienna 45 7 * * 1-5');
@@ -105,7 +106,7 @@ export function AgentForm({
       instructions,
       ...(choice?.startsWith('tier:') ? { model_id: null, tier: choice.slice(5) as Tier } : { model_id: choice ? Number(choice.slice(6)) : -1 }),
       tools,
-      run_budget_cents: budget.trim() === '' ? null : Math.round(Number(budget.replace(',', '.')) * 100),
+      run_budget_cents: budget.trim() === '' ? null : (parseEurToCents(budget) ?? -1),
       default_schedule: schedule,
       ...(checking ? { check: { preview_url: preview.trim(), steps: steps.split('\n').map((s) => s.trim()).filter(Boolean) } } : {}),
     };

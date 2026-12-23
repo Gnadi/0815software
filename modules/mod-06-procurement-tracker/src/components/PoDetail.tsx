@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AppConfig, PoDetail } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtDateTime, fmtEur, fmtQty } from '../format';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { ApprovalRules } from './ApprovalRules';
 import { PoBadge, TierProgress } from './StatusBadge';
 import { Can, useCan } from '../access';
@@ -80,8 +82,8 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
     event.preventDefault();
     if (!po) return;
     const lines = Object.entries(arriving)
-      .filter(([, q]) => q.trim() !== '' && Number(q.replace(',', '.')) !== 0)
-      .map(([lineId, q]) => ({ po_line_id: Number(lineId), quantity: Number(q.replace(',', '.')) * (correction ? -1 : 1) }));
+      .map(([lineId, q]) => ({ po_line_id: Number(lineId), quantity: q.trim() === '' ? 0 : (parseDecimal(q) ?? NaN) * (correction ? -1 : 1) }))
+      .filter((line) => line.quantity !== 0);
     void run(
       () => api.receive(po.id, { kind: correction ? 'correction' : 'receipt', received_on: receivedOn || undefined, note: receiptNote.trim() || null, lines }),
       () => {
@@ -293,11 +295,8 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
                 {receiving && canEdit && (
                   <td className="table__num">
                     {(correction ? line.received_quantity > 0 : line.received_quantity < line.quantity) && (
-                      <input
-                        className="field__input receive-input"
-                        value={arriving[line.id] ?? ''}
-                        onChange={(e) => setArriving({ ...arriving, [line.id]: e.target.value })}
-                      />
+                      // The form is below the table, so the field names it.
+                      <DecimalInput form="receive-form" className="field__input receive-input" value={arriving[line.id] ?? ''} onText={(q) => setArriving({ ...arriving, [line.id]: q })} />
                     )}
                   </td>
                 )}
@@ -309,7 +308,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
 
       {receiving && (
         <Can>
-          <form className="receive-bar" onSubmit={receive}>
+          <form id="receive-form" className="receive-bar" onSubmit={receive}>
             <label className="field">
               <span className="field__label mono">RECEIVED ON</span>
               <input className="field__input" type="date" value={receivedOn} title="Empty → today" onChange={(e) => setReceivedOn(e.target.value)} />

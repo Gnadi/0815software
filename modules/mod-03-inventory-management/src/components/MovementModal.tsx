@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, Product, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 
 export type MovementMode = 'receipt' | 'adjustment' | 'transfer';
 
@@ -55,7 +57,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
     setError('');
     setFieldErrors([]);
     try {
-      const quantity = Number(quantityStr);
+      const quantity = parseDecimal(quantityStr) ?? NaN;
       if (mode === 'transfer') {
         await api.createTransfer({
           product_id: Number(product),
@@ -155,14 +157,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
               QUANTITY <span className="field__req">*</span>
               {mode === 'adjustment' ? ' (± ALLOWED)' : ''}
             </span>
-            <input
-              className="field__input"
-              type="number"
-              step="any"
-              value={quantityStr}
-              onChange={(e) => setQuantityStr(e.target.value)}
-              required
-            />
+            <DecimalInput required signed={mode === 'adjustment'} value={quantityStr} onText={setQuantityStr} />
             {fieldError('quantity') && <span className="field__error mono">{fieldError('quantity')}</span>}
           </label>
           <label className="field">

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, Product, Supplier } from '../../shared/types';
 import { api, ApiError, type PoListRow } from '../api';
 import { fmtDate, fmtQty } from '../format';
+import { parseDecimal } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
@@ -68,7 +70,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         supplier_id: Number(supplier),
         lines: lines
           .filter((l) => l.product_id !== '' && l.quantity !== '')
-          .map((l) => ({ product_id: Number(l.product_id), quantity: Number(l.quantity) })),
+          .map((l) => ({ product_id: Number(l.product_id), quantity: parseDecimal(l.quantity) ?? NaN })),
       });
       setCreating(false);
       setLines([{ product_id: '', quantity: '' }]);
@@ -199,15 +201,11 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
                   </label>
                   <label className="field po-line__qty">
                     <span className="field__label mono">QTY</span>
-                    <input
-                      className="field__input"
-                      type="number"
-                      step="any"
-                      min="0"
+                    <DecimalInput
                       value={line.quantity}
-                      onChange={(e) => {
+                      onText={(quantity) => {
                         const next = [...lines];
-                        next[i] = { ...line, quantity: e.target.value };
+                        next[i] = { ...line, quantity };
                         setLines(next);
                       }}
                     />

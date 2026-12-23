@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useCan } from '../access';
 import { api, type AgentModule, type ConnectorAction, type ConnectorFull, type ConnectorPublic, type ConnectorStatus } from '../api';
+import { decimalText, parseDecimal } from '../numbers';
 import { Head, makeGuard, when } from './common';
 
 /**
@@ -324,7 +325,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       allowed_people: (c.settings.allowed_people ?? []).join(', '),
       daily_limit: String(c.settings.daily_limit),
       search_provider: c.settings.search_provider ?? '',
-      search_price_cents: String((c.settings.search_price_microcents ?? 500_000) / 1_000_000),
+      search_price_cents: decimalText((c.settings.search_price_microcents ?? 500_000) / 1_000_000),
       site_rule: c.settings.site_rule ?? 'public',
       allowed_sites: (c.settings.allowed_sites ?? []).join('\n'),
       blocked_sites: (c.settings.blocked_sites ?? []).join('\n'),
@@ -368,7 +369,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       if (search)
         Object.assign(change, {
           search_provider: form.search_provider || null,
-          search_price_microcents: Math.round(Number(form.search_price_cents.replace(',', '.')) * 1_000_000),
+          search_price_microcents: Math.round((parseDecimal(form.search_price_cents) ?? -1) * 1_000_000),
         });
       if (browser) Object.assign(change, { login_sites: sites(form.login_sites), self_confirm_logins: form.self_confirm_logins === 'yes', preview_sites: sites(form.preview_sites ?? '') });
       if (web)
@@ -495,7 +496,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
             </select>,
           )}
         {search && form.search_provider && field('secret', 'API-Schlüssel', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
-        {search && form.search_provider && field('search_price_cents', 'Preis je Suche (Cent)', text('search_price_cents', '0.5'), 'Zählt in die Kosten des Laufs.')}
+        {search && form.search_provider && field('search_price_cents', 'Preis je Suche (Cent)', text('search_price_cents', '0,5'), 'Zählt in die Kosten des Laufs.')}
         {(microsoft || form.auth_mode === 'person') && field('client_id', 'App-ID (Client-ID)', text('client_id'), microsoft ? 'Die App-Registrierung der Firma in Entra.' : 'Leer: der Server nimmt die Client-Adresse von PS-05.')}
         {!web && (microsoft || form.auth_mode !== 'none') &&
           field('secret', form.auth_mode === 'company' ? 'Token' : 'App-Geheimnis', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}

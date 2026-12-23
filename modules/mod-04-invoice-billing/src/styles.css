@@ -714,11 +714,13 @@ textarea.field__input {
   display: grid;
   grid-template-columns: 1fr 90px 120px 130px 90px 32px;
   gap: 10px;
-  align-items: end;
+  /* From the top: what a field says beneath it must not push it out of line. */
+  align-items: start;
 }
 
 .inv-line__remove {
   height: 38px;
+  margin-top: 20px;
 }
 
 .editor .toolbar__clear {
@@ -967,4 +969,16 @@ textarea.field__input {
   margin: 0;
   padding-left: 1.5em;
   user-select: all;
+}
+
+/* What a number field understood, or why it did not (components/DecimalInput.tsx). */
+.field__read {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.field__read--bad {
+  color: var(--danger);
+  opacity: 1;
 }
