@@ -170,7 +170,7 @@ export interface PayInvoiceInfo {
 }
 
 /** A PS-08 intent as this module needs it, or null when Payments is not configured. */
-export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number } | null;
+export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number } | null;
 
 /** A customer as PS-11 needs to see it. */
 export interface PartyInfo {
@@ -387,6 +387,8 @@ export interface PlatformHooks {
   mcpEvent?(info: { actor: string; action: string; resource: string; metadata?: Record<string, unknown> }): Promise<void>;
   /** A payment was entered by hand — recorded on the audit trail (PS-07). */
   paymentRecorded?(info: PaymentRecordedInfo): Promise<void>;
+  /** A payment was taken back — corrected or returned (PS-07). */
+  paymentReversed?(info: PaymentRecordedInfo & { kind: string; reason: string }): Promise<void>;
   /** A manager paid a held bill anyway — recorded on the audit trail (PS-07). */
   matchReleased?(info: { actor: string; billId: number; poNumber: string; reason: string }): Promise<void>;
   /**
@@ -542,7 +544,7 @@ async function postToPeer(url: string, payload: unknown, source: string, service
 }
 
 function intentResult(intent: PaymentIntent): PaymentResult {
-  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor };
+  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor, amount_refunded_minor: intent.amount_refunded_minor };
 }
 
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
@@ -864,6 +866,20 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           action: 'invoice.payment_recorded',
           resource: `invoice:${info.invoiceNumber}`,
           metadata: { date: info.date, total: info.totalFormatted },
+        });
+      } catch (err) {
+        console.warn('[mod-04] audit failed:', err);
+      }
+    },
+
+    async paymentReversed(info: PaymentRecordedInfo & { kind: string; reason: string }): Promise<void> {
+      if (!audit) return;
+      try {
+        await audit.record({
+          actor: info.actor,
+          action: 'invoice.payment_reversed',
+          resource: `invoice:${info.invoiceNumber}`,
+          metadata: { date: info.date, total: info.totalFormatted, kind: info.kind, reason: info.reason },
         });
       } catch (err) {
         console.warn('[mod-04] audit failed:', err);

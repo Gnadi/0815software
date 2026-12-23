@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { computeTotals } from '../../shared/money';
-import type { CreditNote, InvoiceDetail as Detail } from '../../shared/types';
+import type { CreditNote, InvoiceDetail as Detail, Payment, PaymentReversalKind } from '../../shared/types';
 import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
 import { decimalText, parseDecimal } from '../numbers';
@@ -26,6 +26,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
   const [cancelReason, setCancelReason] = useState('');
   const [cancelling, setCancelling] = useState(false);
   const [crediting, setCrediting] = useState(false);
+  const [reversing, setReversing] = useState<Payment | null>(null);
   const [payAmount, setPayAmount] = useState('');
   const [payDate, setPayDate] = useState('');
   const [payNote, setPayNote] = useState('');
@@ -329,19 +330,40 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                   <th className="mono">DATE</th>
                   <th className="mono" style={{ textAlign: 'right' }}>AMOUNT</th>
                   <th className="mono">NOTE</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {invoice.payments.map((p) => (
-                  <tr key={p.id}>
-                    <td className="mono table__id">{p.date}</td>
-                    <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
-                    <td className="note-cell">{p.note}</td>
-                  </tr>
+                  <Fragment key={p.id}>
+                    <tr>
+                      <td className="mono table__id">{p.date}</td>
+                      <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
+                      <td className="note-cell">{p.note}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        {leftOf(p) > 0 && (
+                          <Can level="manage">
+                            <button className="linklike" type="button" onClick={() => setReversing(p)}>
+                              Take back
+                            </button>
+                          </Can>
+                        )}
+                      </td>
+                    </tr>
+                    {p.reversals.map((r) => (
+                      <tr key={`r${r.id}`}>
+                        <td className="mono table__id">{r.date}</td>
+                        <td className="table__num mono" style={{ textAlign: 'right' }}>−{fmtEur(r.amount_cents)}</td>
+                        <td className="note-cell" colSpan={2}>
+                          {REVERSAL_LABELS[r.kind]}: {r.reason} ({r.actor})
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
                 ))}
                 {invoice.payments.length === 0 && (
                   <tr>
-                    <td className="table__empty mono" colSpan={3}>
+                    <td className="table__empty mono" colSpan={4}>
                       NO PAYMENTS RECORDED
                     </td>
                   </tr>
@@ -380,6 +402,15 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
             </Can>
           )}
         </>
+      )}
+
+      {reversing && (
+        <ReversalForm
+          payment={reversing}
+          busy={busy}
+          onClose={() => setReversing(null)}
+          onSubmit={(values) => void run(() => api.reversePayment(invoice.id, reversing.id, values), () => setReversing(null))}
+        />
       )}
 
       {crediting && (
@@ -592,6 +623,92 @@ interface CreditLine {
  * reduction its amount. Issued at once with its own number; the server
  * refuses more than is left per VAT rate.
  */
+const REVERSAL_LABELS: Record<PaymentReversalKind, string> = {
+  correction: 'Recorded wrongly',
+  returned: 'Money went back',
+};
+
+/** What of a payment is not taken back yet. */
+const leftOf = (payment: Payment) => payment.amount_cents - payment.reversals.reduce((sum, r) => sum + r.amount_cents, 0);
+
+function ReversalForm({
+  payment,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  payment: Payment;
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (values: { kind: PaymentReversalKind; amount_cents: number; date: string; reason: string }) => void;
+}) {
+  const [kind, setKind] = useState<PaymentReversalKind>('correction');
+  const [amount, setAmount] = useState(centsToInput(leftOf(payment)));
+  // A correction belongs to the day of the wrong entry; money that went back
+  // has a day of its own, which the person has to know.
+  const [date, setDate] = useState(payment.date);
+  const [reason, setReason] = useState('');
+  return (
+    <div className="modal">
+      <div className="modal__backdrop" onClick={onClose} />
+      <form
+        className="modal__card"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const cents = parseEurToCents(amount);
+          if (cents !== null) onSubmit({ kind, amount_cents: cents, date, reason: reason.trim() });
+        }}
+      >
+        <div className="modal__eyebrow mono">PAYMENT OF {payment.date}</div>
+        <h2 className="modal__title">Take payment back</h2>
+        <p className="resource__desc" style={{ marginBottom: 16 }}>
+          The payment of {fmtEur(payment.amount_cents)} stays on record; what is taken back is written beside it and is open again.
+        </p>
+        {(['correction', 'returned'] as const).map((k) => (
+          <label key={k} style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 8 }}>
+            <input
+              type="radio"
+              name="reversal-kind"
+              checked={kind === k}
+              onChange={() => {
+                setKind(k);
+                setDate(k === 'correction' ? payment.date : '');
+              }}
+            />
+            <span>{k === 'correction' ? 'Recorded wrongly — this money never arrived for this invoice' : 'The money went back — returned direct debit, refund'}</span>
+          </label>
+        ))}
+        <div className="editor__meta" style={{ marginTop: 12 }}>
+          <label className="field">
+            <span className="field__label mono">
+              AMOUNT € <span className="field__req">*</span>
+            </span>
+            <DecimalInput money required value={amount} onText={setAmount} />
+          </label>
+          <label className="field">
+            <span className="field__label mono">DATE</span>
+            <input className="field__input" type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+          </label>
+        </div>
+        <label className="field" style={{ margin: '12px 0 20px' }}>
+          <span className="field__label mono">
+            REASON <span className="field__req">*</span>
+          </span>
+          <input className="field__input" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} />
+        </label>
+        <div className="modal__actions">
+          <button className="btn btn--ghost" type="button" onClick={onClose}>
+            KEEP PAYMENT
+          </button>
+          <button className="btn btn--primary" type="submit" disabled={busy || !reason.trim() || !amount}>
+            TAKE BACK →
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 function CreditNoteForm({
   invoice,
   busy,

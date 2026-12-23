@@ -13,6 +13,7 @@ import type {
   Ledger,
   PaymentConfig,
   PaymentRunDetail,
+  PaymentReversalKind,
   PaymentRunRow,
   ReceivableOutcome,
   ReceivableSuggestions,
@@ -162,6 +163,8 @@ export const api = {
   ) => request<CreditNote>(`/api/invoices/${id}/credit-notes`, { method: 'POST', body: JSON.stringify(payload) }),
   cancel: (id: number, reason: string) =>
     request<InvoiceDetail>(`/api/invoices/${id}/cancel`, post({ reason })),
+  reversePayment: (id: number, paymentId: number, values: { kind: PaymentReversalKind; amount_cents: number; date: string; reason: string }) =>
+    request<InvoiceDetail>(`/api/invoices/${id}/payments/${paymentId}/reversals`, post(values)),
   recordPayment: (id: number, values: Record<string, unknown>) =>
     request<InvoiceDetail>(`/api/invoices/${id}/payments`, post(values)),
 

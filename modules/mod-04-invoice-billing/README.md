@@ -119,7 +119,10 @@ invoice_lines      invoice, position, description, quantity (at most four
 payments           invoice, date, amount_cents, note, actor (who recorded it;
                    NULL on payments from before the column)
                    external_ref (a bank booking's key, or ps08:<intent>)
-                   UNIQUE (external_ref)   ← one arrival, one payment
+                   attempt (0; counts up after a correction, see below)
+                   UNIQUE (external_ref, invoice, attempt)  ← one arrival, one payment
+payment_reversals  payment, kind (correction | returned), date, amount_cents,
+                   reason, actor — append-only; paid = payments − reversals
 online_payments    invoice, PS-08 intent id / public_id, amount_cents,
                    started_by, PS-08's last status, problem
                    UNIQUE (public_id)      (only with PAYMENTS_URL set)
@@ -289,7 +292,7 @@ draft ──finalize──▶ sent ──payments cover gross──▶ paid   (d
 
 - Drafts: fully editable, deletable, no number, never on a statement.
 - Sent: immutable (edits → 409), accepts payments, appears in the ledger.
-- Paid: derived, not a stored state — recorded payments equal gross.
+- Paid: derived, not a stored state — payments minus what was taken back equal gross.
 - Cancelled: keeps its number; no edits, deletes or payments (409).
   A wrong invoice = cancel + issue a new one.
 - Credited in part: a partial credit note takes back part of a correct
@@ -423,6 +426,9 @@ POST   /api/invoices/:id/credit-notes  {reason, lines, issue_date?} — partial 
 GET    /api/invoices/:id/credit-notes/:noteId/pdf   the credit note as a PDF
 POST   /api/invoices/:id/payments      {amount_cents, date?, note?}
                                        overpayment → 422
+POST   /api/invoices/:id/payments/:paymentId/reversals
+                                       {kind: correction|returned, reason, amount_cents?, date?}
+                                       take a payment back (manage); more than is left → 422
 POST   /api/invoices/:id/pay           collect the open balance via PS-08 — 501 without
                                        PAYMENTS_URL; 409 while one is processing, or when
                                        the open amount changed before the charge
@@ -680,6 +686,16 @@ invoices is spent across them in order, and what is left over stays on the list
 until it is placed; a booking in another currency is listed, never proposed; a part payment is proposed as a part
 payment; a debit and a reversal are never proposed at all.
 
+**A payment is taken back, never edited.** A payment on the wrong invoice, a
+mistyped amount, a returned direct debit: *Take back* on the invoice (level
+`manage`) writes a reversal beside the payment, with the reason and the person.
+A `correction` says the entry was wrong — a bank booking behind it is offered
+again; `returned` says the money went back. Open amount, dunning, statement,
+reporting views and the bookkeeping export follow, since all are derived. What
+is refunded in PS-08 is taken back by itself within hours. A reversal on the
+bank account is listed under incoming payments, never booked without a person
+(`test/payment-reversals.test.ts`).
+
 **One arrival is recorded once, and never for more than it brought.**
 `payments.external_ref` holds the booking's identity, UNIQUE per invoice — one
 transfer may settle several — and the sum recorded from a booking is checked
@@ -916,7 +932,11 @@ file the tax adviser imports:
   in Soll against the revenue account at the gross amount; a cancellation as
   the reverse booking on its own date; payments optionally against the bank
   account. The suggested accounts are the SKR03 / SKR04 automatic revenue
-  accounts, so no BU key is needed.
+  accounts, so no BU key is needed. Reverse charge is split into at home
+  (§ 13b UStG), EU and third country by the countries on the invoice, and a
+  Kleinunternehmer's revenue has its own group, told by the legal ground
+  (§ 19) — they belong on different lines of the VAT return. The 0 % accounts
+  are suggestions to confirm with the adviser.
 - **BMD NTCS** — the booking import with named columns: debtor, revenue
   account, numeric document number, gross amount with the VAT opposite, the
   BMD tax code per VAT group.

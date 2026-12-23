@@ -3,6 +3,7 @@ import { deDate } from '../shared/einvoice.js';
 import { fmtEur } from '../shared/money.js';
 import type { DunningLevel, DunningNotice, DunningRow, DunningSettings } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { buyerParty, printedAddress, sellerParty } from './einvoice-data.js';
 import { addDays, DomainError, getCustomer, listInvoices, nowIso, todayIso } from './invoices.js';
 import { A4, buildPdf, Page, wrapText } from './pdf.js';
 
@@ -269,7 +270,7 @@ export function renderDunningLetter(
   let y = 150;
   page.text('F2', 10, M, y, customer.name);
   y += 14;
-  for (const line of customer.address?.split('\n') ?? []) {
+  for (const line of printedAddress(buyerParty(customer), sellerParty(seller).country)?.split('\n') ?? []) {
     page.text('F1', 9, M, y, line, 0.25);
     y += 13;
   }

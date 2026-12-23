@@ -599,7 +599,8 @@ textarea.field__input {
 }
 
 .movetype--cancellation,
-.movetype--credit_note {
+.movetype--credit_note,
+.movetype--payment_reversal {
   color: var(--danger);
   border-color: rgba(217, 138, 122, 0.4);
 }

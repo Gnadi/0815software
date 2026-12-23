@@ -5,6 +5,8 @@ import { fitsQuantityDecimals, LINE_ROUNDING, QUANTITY_DECIMALS, VAT_RATES, vatR
 import {
   EINVOICE_FORMAT_CHOICES,
   STATUSES,
+  PAYMENT_REVERSAL_KINDS,
+  type PaymentReversalKind,
   TAX_EXEMPTION_CATEGORIES,
   type EInvoiceFormatChoice,
   type FieldError,
@@ -79,6 +81,7 @@ import {
   listInvoicesPage,
   nowIso,
   recordPayment,
+  reversePayment,
   todayIso,
   updateDraft,
   type DraftInput,
@@ -1209,6 +1212,36 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.status(201).json(detail);
   });
 
+  // Take a payment back: it was recorded wrongly, or the money went back. The
+  // payment stays; the reversal beside it names the reason and the person.
+  app.post('/api/invoices/:id/payments/:paymentId/reversals', async (req, res) => {
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const date = optDate(input.date, 'date', errors) ?? todayIso();
+    if (!PAYMENT_REVERSAL_KINDS.some((k) => k === input.kind)) {
+      errors.push({ field: 'kind', message: 'Say what happened: correction (recorded wrongly) or returned (the money went back)' });
+    }
+    const amountCents = input.amount_cents === undefined || input.amount_cents === null ? null : Number(input.amount_cents);
+    if (amountCents !== null && (!Number.isInteger(amountCents) || amountCents <= 0)) {
+      errors.push({ field: 'amount_cents', message: 'Amount must be a positive integer amount in cents' });
+    }
+    const reason = optText(input.reason, 'reason', errors, 300)?.trim() ?? null;
+    if (!reason) errors.push({ field: 'reason', message: 'A reason is required' });
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    const kind = input.kind as PaymentReversalKind;
+    const reversalId = reversePayment(db, Number(req.params.id), Number(req.params.paymentId), { kind, date, amountCents, reason: reason!, actor });
+    const detail = invoiceDetail(db, Number(req.params.id));
+    const taken = detail.payments.flatMap((p) => p.reversals).find((r) => r.id === reversalId)!;
+    try {
+      await platform.paymentReversed?.({ invoiceNumber: detail.number!, date, totalFormatted: fmtEur(taken.amount_cents), kind, reason: reason!, actor });
+    } catch (err) {
+      // A platform side-effect must never fail the reversal itself.
+      console.warn('[mod-04] platform.paymentReversed failed:', err);
+    }
+    res.status(201).json(detail);
+  });
+
   // ── Incoming payments from the bank ────────────────────────────────
   //
   // A CONVENIENCE, not a requirement. Recording a payment by hand above works
@@ -1251,7 +1284,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
           u.why === 'ambiguous' ||
           u.why === 'amount_unreadable' ||
           u.why === 'foreign_currency' ||
-          u.why === 'collective',
+          u.why === 'collective' ||
+          // Money that went back: the payment it undoes has to be taken back.
+          u.why === 'reversal',
       ).length,
     });
   });

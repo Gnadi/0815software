@@ -18,6 +18,8 @@ import type {
   Ledger,
   LedgerEntry,
   Payment,
+  PaymentReversal,
+  PaymentReversalKind,
   PaymentStatus,
   StoredStatus,
   TaxExemptionCategory,
@@ -26,7 +28,7 @@ import type {
 import { DEFAULT_UNIT, type UnitCode } from '../shared/units.js';
 import { businessDate } from './business-date.js';
 import { reportReleased } from './source-reports.js';
-import { lineNetSql } from './db.js';
+import { lineNetSql, PAYMENT_MOVEMENTS_SQL } from './db.js';
 import type { Page, PageResult } from './paging.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
@@ -138,7 +140,7 @@ export function invoiceTotals(db: Database.Database, invoiceId: number): Totals 
 
 function paidCents(db: Database.Database, invoiceId: number): number {
   const row = db
-    .prepare('SELECT COALESCE(SUM(amount_cents), 0) AS paid FROM payments WHERE invoice_id = ?')
+    .prepare(`SELECT COALESCE(SUM(amount_cents), 0) AS paid FROM (${PAYMENT_MOVEMENTS_SQL}) WHERE invoice_id = ?`)
     .get(invoiceId) as { paid: number };
   return row.paid;
 }
@@ -320,7 +322,7 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
       SELECT invoice_id, SUM(base + CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS cents
       FROM cn_rate GROUP BY invoice_id
     ), paid AS (
-      SELECT invoice_id, SUM(amount_cents) AS cents FROM payments GROUP BY invoice_id
+      SELECT invoice_id, SUM(amount_cents) AS cents FROM (${PAYMENT_MOVEMENTS_SQL}) GROUP BY invoice_id
     ), money AS (
       SELECT i.id, i.number, i.customer_id, c.name AS customer_name, i.status AS stored_status,
              i.issue_date, i.due_date, i.created_at,
@@ -396,6 +398,17 @@ export function listInvoicesPage(
   return { rows: rows.map(fromListed), total };
 }
 
+/** An invoice's payments, each with what was taken back of it. */
+export function paymentsOf(db: Database.Database, invoiceId: number): Payment[] {
+  const payments = db
+    .prepare('SELECT id, invoice_id, date, amount_cents, note, created_at, external_ref, actor FROM payments WHERE invoice_id = ? ORDER BY date, id')
+    .all(invoiceId) as Omit<Payment, 'reversals'>[];
+  const reversals = db
+    .prepare('SELECT r.* FROM payment_reversals r JOIN payments p ON p.id = r.payment_id WHERE p.invoice_id = ? ORDER BY r.id')
+    .all(invoiceId) as PaymentReversal[];
+  return payments.map((p) => ({ ...p, reversals: reversals.filter((r) => r.payment_id === p.id) }));
+}
+
 export function invoiceDetail(
   db: Database.Database,
   id: number,
@@ -404,9 +417,7 @@ export function invoiceDetail(
   const invoice = getInvoice(db, id);
   const { row, lines } = toRow(db, invoice, today);
   const totals = computeTotals(lines, roundingOf(invoice));
-  const payments = db
-    .prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY date, id')
-    .all(id) as Payment[];
+  const payments = paymentsOf(db, id);
   return {
     ...row,
     payment_terms_days: invoice.payment_terms_days,
@@ -583,6 +594,22 @@ export function assertFinalizable(db: Database.Database, id: number): InvoiceSto
   );
   if (imprecise.length > 0) throw new DomainError(422, 'Validation failed', imprecise);
 
+  // Why a line carries no VAT is part of the invoice, not of its e-invoice
+  // format (§ 14 Abs. 4 Nr. 8, § 14a Abs. 5 UStG; § 11 Abs. 1 Z 3 lit. e,
+  // Abs. 1a UStG-AT) — and without it no bookkeeping export can place the
+  // amount, for good: an issued invoice does not change.
+  const untaxed = db.prepare('SELECT 1 FROM invoice_lines WHERE invoice_id = ? AND vat_rate = 0').get(id) !== undefined;
+  if (untaxed && invoice.tax_exemption_category === null) {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'tax_exemption_category', message: 'The invoice has 0 % lines — say why no VAT is charged (exempt, reverse charge, intra-EU supply, export …)' },
+    ]);
+  }
+  if (untaxed && invoice.tax_exemption_category === 'E' && (invoice.tax_exemption_reason ?? '').trim() === '') {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'tax_exemption_reason', message: 'An exempt invoice names the legal ground, e.g. "Steuerfrei nach § 4 Nr. 14 UStG" or the Kleinunternehmer note' },
+    ]);
+  }
+
   return invoice;
 }
 
@@ -717,9 +744,65 @@ export function recordPayment(db: Database.Database, id: number, input: PaymentI
     }
     const info = db
       .prepare(
-        'INSERT INTO payments (invoice_id, date, amount_cents, note, created_at, external_ref, actor) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO payments (invoice_id, date, amount_cents, note, created_at, external_ref, actor, attempt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(id, input.date, input.amountCents, input.note, input.createdAt ?? nowIso(), input.externalRef ?? null, input.actor ?? null);
+      .run(
+        id,
+        input.date,
+        input.amountCents,
+        input.note,
+        input.createdAt ?? nowIso(),
+        input.externalRef ?? null,
+        input.actor ?? null,
+        input.externalRef ? correctedAway(db, id, input.externalRef) : 0,
+      );
+    return Number(info.lastInsertRowid);
+  })();
+}
+
+/** How many payments of this invoice from one booking were corrected away in full. */
+function correctedAway(db: Database.Database, invoiceId: number, externalRef: string): number {
+  const row = db
+    .prepare(
+      `SELECT COUNT(*) AS n FROM payments p
+       WHERE p.invoice_id = ? AND p.external_ref = ?
+         AND p.amount_cents = (SELECT SUM(r.amount_cents) FROM payment_reversals r WHERE r.payment_id = p.id AND r.kind = 'correction')`,
+    )
+    .get(invoiceId, externalRef) as { n: number };
+  return row.n;
+}
+
+export interface ReversalInput {
+  kind: PaymentReversalKind;
+  date: string;
+  /** Everything not yet taken back when left out. */
+  amountCents: number | null;
+  reason: string;
+  /** The person taking it back (rule 4). */
+  actor: string;
+}
+
+/**
+ * Take a payment back, in part or in full: a row beside it, never a change to
+ * it. Allowed on a cancelled invoice too — that is where a payment most often
+ * goes back — and the open amount, the dunning and the ledger follow by
+ * themselves, because all of them are derived.
+ */
+export function reversePayment(db: Database.Database, invoiceId: number, paymentId: number, input: ReversalInput): number {
+  getInvoice(db, invoiceId);
+  return db.transaction(() => {
+    const payment = paymentsOf(db, invoiceId).find((p) => p.id === paymentId);
+    if (!payment) throw new DomainError(404, 'Payment not found');
+    const left = payment.amount_cents - payment.reversals.reduce((sum, r) => sum + r.amount_cents, 0);
+    if (left === 0) throw new DomainError(409, 'This payment is already taken back in full');
+    const amount = input.amountCents ?? left;
+    const errors: { field: string; message: string }[] = [];
+    if (amount > left) errors.push({ field: 'amount_cents', message: `Only ${left} cents of this payment are left to take back` });
+    if (input.date < payment.date) errors.push({ field: 'date', message: `Not before the payment itself (${payment.date})` });
+    if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+    const info = db
+      .prepare('INSERT INTO payment_reversals (payment_id, kind, date, amount_cents, reason, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(paymentId, input.kind, input.date, amount, input.reason, input.actor, nowIso());
     return Number(info.lastInsertRowid);
   })();
 }
@@ -775,10 +858,7 @@ export function customerLedger(db: Database.Database, customerId: number): Ledge
       });
       credited += note.gross_cents;
     }
-    const payments = db
-      .prepare('SELECT * FROM payments WHERE invoice_id = ? ORDER BY date, id')
-      .all(invoice.id) as Payment[];
-    for (const payment of payments) {
+    for (const payment of paymentsOf(db, invoice.id)) {
       entries.push({
         date: payment.date,
         type: 'payment',
@@ -788,6 +868,17 @@ export function customerLedger(db: Database.Database, customerId: number): Ledge
         seq: seq++,
       });
       paid += payment.amount_cents;
+      for (const reversal of payment.reversals) {
+        entries.push({
+          date: reversal.date,
+          type: 'payment_reversal',
+          invoice_id: invoice.id,
+          number: invoice.number!,
+          amount_cents: reversal.amount_cents,
+          seq: seq++,
+        });
+        paid -= reversal.amount_cents;
+      }
     }
   }
 

@@ -120,7 +120,27 @@ export interface Payment {
   created_at: string;
   /** Who recorded it; null on payments from before the column existed. */
   actor: string | null;
+  /** What was taken back of it, oldest first. The payment itself never changes. */
+  reversals: PaymentReversal[];
 }
+
+/**
+ * Part or all of a payment taken back: `correction` — it was recorded wrongly
+ * and never was; `returned` — it was real and the money went back (a returned
+ * direct debit, a refund).
+ */
+export interface PaymentReversal {
+  id: number;
+  payment_id: number;
+  kind: PaymentReversalKind;
+  date: string;
+  amount_cents: number;
+  reason: string;
+  actor: string;
+  created_at: string;
+}
+export const PAYMENT_REVERSAL_KINDS = ['correction', 'returned'] as const;
+export type PaymentReversalKind = (typeof PAYMENT_REVERSAL_KINDS)[number];
 
 /** One row of the invoice list — everything money/status is derived. */
 export interface InvoiceRow {
@@ -220,11 +240,11 @@ export interface CreditNote {
 /** One row of a customer statement, in chronological order. */
 export interface LedgerEntry {
   date: string;
-  type: 'invoice' | 'cancellation' | 'credit_note' | 'payment';
+  type: 'invoice' | 'cancellation' | 'credit_note' | 'payment' | 'payment_reversal';
   invoice_id: number;
   /** The invoice's number — the credit note's own for a credit note. */
   number: string;
-  /** Signed cents: +gross for invoices, −gross for cancellations and credit notes, −amount for payments. */
+  /** Signed cents: +gross for invoices, −gross for cancellations and credit notes, −amount for payments, +amount for reversals of one. */
   amount_cents: number;
   /** Running balance after this entry. */
   balance_cents: number;

@@ -104,11 +104,11 @@ describe('platform integration on invoice finalize', () => {
  * charge), and a status that can change later — which is the whole point.
  */
 function stubPayments(confirmStatus = 'processing') {
-  type Intent = { id: number; public_id: string; status: string; amount_minor: number; key: string };
+  type Intent = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number; key: string };
   const intents = new Map<number, Intent>();
   const calls = { create: [] as PayInvoiceInfo[], confirm: 0, status: 0, recorded: [] as { actor: string; invoiceNumber: string }[] };
   const state = { confirmStatus, down: false, beforeCreateReturns: null as null | (() => void) };
-  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor });
+  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor, amount_refunded_minor: i.amount_refunded_minor ?? 0 });
   const hooks: PlatformHooks = {
     ...noopPlatform,
     async createPaymentIntent(info) {
@@ -241,6 +241,37 @@ describe('pay-an-invoice via PS-08', () => {
     expect(pay.status).toBe(200);
     expect(ps08.calls.create.at(-1)!.amountMinor).toBe(10_000);
     expect(ps08.calls.create.at(-1)!.idempotencyKey).not.toBe(ps08.calls.create[0]!.idempotencyKey);
+  });
+
+  it('takes back what PS-08 refunded, once per refund, and what was already taken back by hand is not taken twice', async () => {
+    const ps08 = stubPayments('succeeded');
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    await request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie).expect(200);
+    const intent = ps08.intents.get(1)!;
+    const paid = async () => (await request(app).get(`/api/invoices/${id}`).set('Cookie', cookie).expect(200)).body;
+    const later = (hours: number) => reconcileOnlinePayments(db, ps08.hooks, { now: new Date(Date.now() + hours * 3_600_000) });
+
+    // Asked a moment ago: not again on every tick.
+    const asked = ps08.calls.status;
+    await reconcileOnlinePayments(db, ps08.hooks);
+    expect(ps08.calls.status).toBe(asked);
+
+    Object.assign(intent, { status: 'partially_refunded', amount_refunded_minor: 2_000 });
+    await later(7);
+    await later(7);
+    expect(await paid()).toMatchObject({ paid_cents: 10_000, open_cents: 2_000, payment_status: 'partially_paid' });
+
+    const payment = (await paid()).payments[0];
+    await request(app).post(`/api/invoices/${id}/payments/${payment.id}/reversals`).set('Cookie', cookie)
+      .send({ kind: 'returned', amount_cents: 3_000, reason: 'Gutschrift an Kunde' }).expect(201);
+    Object.assign(intent, { status: 'refunded', amount_refunded_minor: 12_000 });
+    await later(7);
+    const after = await paid();
+    expect(after).toMatchObject({ paid_cents: 0, open_cents: 12_000, payment_status: 'unpaid' });
+    expect(after.payments[0].reversals.map((r: { amount_cents: number; actor: string }) => [r.amount_cents, r.actor])).toEqual([
+      [2_000, 'refund in PS-08'], [3_000, 'admin'], [7_000, 'refund in PS-08'],
+    ]);
   });
 
   it('refuses before charging when the open amount changes while PS-08 answers', async () => {

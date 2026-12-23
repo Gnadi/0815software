@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { DomainError, invoiceDetail, nowIso, recordPayment, todayIso } from './invoices.js';
+import { DomainError, invoiceDetail, nowIso, recordPayment, reversePayment, todayIso } from './invoices.js';
 import type { PaymentResult, PlatformHooks } from './platform.js';
 import type { InvoiceDetail } from '../shared/types.js';
 import { fmtEur } from '../shared/money.js';
@@ -65,6 +65,27 @@ function unsettled(db: Database.Database, invoiceId?: number): OnlinePayment[] {
     .all({ invoice: invoiceId ?? null }) as OnlinePayment[];
 }
 
+/** How long after it was collected a payment is still watched for a refund. */
+const REFUND_WATCH_DAYS = 400;
+/** How long an answer about refunds is good for — on the clock, and when somebody opens the invoice. */
+const REFUND_CHECK_MS = 6 * 3_600_000;
+const REFUND_VIEW_MS = 5 * 60_000;
+
+/** Booked payments whose money may have gone back since PS-08 was last asked. */
+function refundable(db: Database.Database, now: Date, invoiceId?: number): OnlinePayment[] {
+  const at = (ms: number) => new Date(now.getTime() - ms).toISOString();
+  return db
+    .prepare(
+      `SELECT o.* FROM online_payments o
+       WHERE (@invoice IS NULL OR o.invoice_id = @invoice)
+         AND o.status IN ('succeeded', 'partially_refunded')
+         AND o.started_at >= @since AND o.checked_at < @stale
+         AND EXISTS (SELECT 1 FROM payments p WHERE p.external_ref = 'ps08:' || o.public_id)
+       ORDER BY o.checked_at LIMIT 200`,
+    )
+    .all({ invoice: invoiceId ?? null, since: at(REFUND_WATCH_DAYS * 86_400_000), stale: at(invoiceId === undefined ? REFUND_CHECK_MS : REFUND_VIEW_MS) }) as OnlinePayment[];
+}
+
 function noteStatus(db: Database.Database, id: number, status: string): void {
   db.prepare('UPDATE online_payments SET status = ?, checked_at = ? WHERE id = ?').run(status, nowIso(), id);
 }
@@ -104,11 +125,42 @@ function book(db: Database.Database, row: OnlinePayment): boolean {
   }
 }
 
+/** Recorded as who gave the money back: PS-08 does not say which person did it. */
+const REFUND_ACTOR = 'refund in PS-08';
+
+/**
+ * Take back on the invoice what PS-08 has refunded beyond what is already
+ * taken back there — by an earlier poll, or by a person who entered it by hand.
+ */
+async function applyRefund(db: Database.Database, platform: PlatformHooks, row: OnlinePayment, refundedCents: number): Promise<void> {
+  const payment = db.prepare('SELECT id, amount_cents FROM payments WHERE external_ref = ? AND invoice_id = ?').get(refOf(row.public_id), row.invoice_id) as
+    | { id: number; amount_cents: number }
+    | undefined;
+  if (!payment) return;
+  const { taken } = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS taken FROM payment_reversals WHERE payment_id = ?').get(payment.id) as { taken: number };
+  const amountCents = Math.min(refundedCents, payment.amount_cents) - taken;
+  if (amountCents <= 0) return;
+  const reason = `Refunded in PS-08 (${row.public_id})`;
+  // Not before the payment, whose date is the day it was booked here.
+  reversePayment(db, row.invoice_id, payment.id, { kind: 'returned', date: todayIso(), amountCents, reason, actor: REFUND_ACTOR });
+  try {
+    const number = (db.prepare('SELECT number FROM invoices WHERE id = ?').get(row.invoice_id) as { number: string }).number;
+    await platform.paymentReversed?.({ invoiceNumber: number, date: todayIso(), totalFormatted: fmtEur(amountCents), kind: 'returned', reason, actor: REFUND_ACTOR });
+  } catch (err) {
+    console.warn('[mod-04] platform.paymentReversed failed:', err);
+  }
+}
+
 /** Fold PS-08's answer in; true when THIS call booked the payment. */
 async function apply(db: Database.Database, platform: PlatformHooks, row: OnlinePayment, intent: PaymentResult): Promise<boolean> {
   if (intent === null) return false;
-  if (intent.status !== row.status) noteStatus(db, row.id, intent.status);
-  if (!CAPTURED.has(intent.status) || !book(db, { ...row, status: intent.status })) return false;
+  noteStatus(db, row.id, intent.status);
+  if (!CAPTURED.has(intent.status)) return false;
+  const booked = book(db, { ...row, status: intent.status });
+  if (!booked) {
+    await applyRefund(db, platform, row, intent.amount_refunded_minor ?? 0);
+    return false;
+  }
   // On the audit trail like a payment typed in by hand, under the same name.
   // Best-effort: the payment is booked whatever PS-07 says.
   try {
@@ -117,6 +169,7 @@ async function apply(db: Database.Database, platform: PlatformHooks, row: Online
   } catch (err) {
     console.warn('[mod-04] platform.paymentRecorded failed:', err);
   }
+  await applyRefund(db, platform, row, intent.amount_refunded_minor ?? 0);
   return true;
 }
 
@@ -128,7 +181,7 @@ async function apply(db: Database.Database, platform: PlatformHooks, row: Online
 export async function reconcileOnlinePayments(
   db: Database.Database,
   platform: PlatformHooks,
-  opts: { invoiceId?: number } = {},
+  opts: { invoiceId?: number; now?: Date } = {},
 ): Promise<number> {
   let booked = 0;
   for (const row of unsettled(db, opts.invoiceId)) {
@@ -136,7 +189,13 @@ export async function reconcileOnlinePayments(
     if (CAPTURED.has(row.status)) {
       // Already known to be captured (a crash between the answer and the
       // booking): there is nothing to ask.
-      intent = { id: row.intent_id, public_id: row.public_id, status: row.status, amount_minor: row.amount_cents };
+      intent = {
+        id: row.intent_id,
+        public_id: row.public_id,
+        status: row.status,
+        amount_minor: row.amount_cents,
+        ...(row.status === 'refunded' ? { amount_refunded_minor: row.amount_cents } : {}),
+      };
     } else {
       try {
         intent = await platform.paymentIntentStatus(row.intent_id);
@@ -147,6 +206,15 @@ export async function reconcileOnlinePayments(
     }
     if (await apply(db, platform, row, intent)) booked += 1;
   }
+  // Money captured can go back for months, and only PS-08 knows: until it is
+  // refunded in full, or too old to be, a booked payment is asked about again.
+  for (const row of refundable(db, opts.now ?? new Date(), opts.invoiceId)) {
+    try {
+      await apply(db, platform, row, await platform.paymentIntentStatus(row.intent_id));
+    } catch (err) {
+      console.warn(`[mod-04] PS-08 intent ${row.public_id} could not be read for refunds:`, err);
+    }
+  }
   return booked;
 }
 
@@ -156,7 +224,7 @@ export async function reconcileOnlinePayments(
  * standalone deployment and an invoice paid by hand cost no call.
  */
 export async function reconcileInvoice(db: Database.Database, platform: PlatformHooks, invoiceId: number): Promise<void> {
-  if (unsettled(db, invoiceId).length === 0) return;
+  if (unsettled(db, invoiceId).length === 0 && refundable(db, new Date(), invoiceId).length === 0) return;
   await reconcileOnlinePayments(db, platform, { invoiceId });
 }
 

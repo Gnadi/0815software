@@ -69,10 +69,20 @@ export function openInvoices(db: Database.Database): OpenInvoice[] {
   return open;
 }
 
+/**
+ * Each payment from a booking with what it still uses of it. A payment
+ * corrected away never was, so its money is free to be placed again; one that
+ * was RETURNED did arrive, and the booking stays used.
+ */
+const USED_SQL = `
+  SELECT p.external_ref, p.invoice_id,
+         p.amount_cents - COALESCE((SELECT SUM(r.amount_cents) FROM payment_reversals r WHERE r.payment_id = p.id AND r.kind = 'correction'), 0) AS cents
+  FROM payments p WHERE p.external_ref IS NOT NULL`;
+
 /** What was already recorded, per booking — the replay guard's memory. */
 export function appliedBookings(db: Database.Database): Map<string, AppliedBooking> {
   const rows = db
-    .prepare('SELECT external_ref, invoice_id, amount_cents FROM payments WHERE external_ref IS NOT NULL')
+    .prepare(`SELECT external_ref, invoice_id, cents AS amount_cents FROM (${USED_SQL}) WHERE cents > 0`)
     .all() as { external_ref: string; invoice_id: number; amount_cents: number }[];
   const applied = new Map<string, { cents: number; invoice_ids: Set<number> }>();
   for (const row of rows) {
@@ -130,8 +140,8 @@ export function apply(
   now?: () => string,
 ): ApplicationOutcome[] {
   const outcomes: ApplicationOutcome[] = [];
-  const usedOf = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM payments WHERE external_ref = ?');
-  const recorded = db.prepare('SELECT 1 FROM payments WHERE external_ref = ? AND invoice_id = ?');
+  const usedOf = db.prepare(`SELECT COALESCE(SUM(cents), 0) AS cents FROM (${USED_SQL}) WHERE external_ref = ?`);
+  const recorded = db.prepare(`SELECT 1 FROM (${USED_SQL}) WHERE external_ref = ? AND invoice_id = ? AND cents > 0`);
   for (const application of applications) {
     // For the label only, the index is the guarantee: without this a second
     // confirmation would run into the overpayment check and read as "refused".

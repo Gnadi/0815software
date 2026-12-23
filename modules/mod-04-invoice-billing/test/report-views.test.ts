@@ -64,7 +64,8 @@ function sendInvoice(
   issueDate = todayIso(),
   paymentTermsDays = 14,
 ): { id: number; number: string } {
-  const id = createDraft(db, { customerId, paymentTermsDays, note: null, lines });
+  const taxExemptionCategory = lines.some((l) => l.vatRate === 0) ? ('AE' as const) : null;
+  const id = createDraft(db, { customerId, paymentTermsDays, note: null, lines, taxExemptionCategory });
   const { number } = finalizeInvoice(db, id, issueDate);
   return { id, number };
 }
@@ -194,6 +195,7 @@ describe('the views exist and the migration is idempotent', () => {
       'note',
       'invoice_status',
       'invoice_is_cancelled',
+      'reversed_cents',
     ]);
     expect(columns('report_credit_notes')).toEqual([
       'credit_note_number',
@@ -313,6 +315,7 @@ describe('the views exist and the migration is idempotent', () => {
       'invoices',
       'issued_documents',
       'online_payments',
+      'payment_reversals',
       'payment_run_items',
       'payment_runs',
       'payments',

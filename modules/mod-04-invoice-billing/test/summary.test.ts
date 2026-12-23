@@ -43,7 +43,7 @@ let cookie: string;
 
 function customer(name: string, partyId: number | null = null): number {
   const info = db
-    .prepare('INSERT INTO customers (name, email, created_at) VALUES (?, ?, ?)')
+    .prepare("INSERT INTO customers (name, email, address, created_at) VALUES (?, ?, 'Weg 1\n1010 Wien', ?)")
     .run(name, `${name.toLowerCase().replace(/\W+/g, '')}@example`, '2026-01-01T00:00:00Z');
   const id = Number(info.lastInsertRowid);
   if (partyId !== null) db.prepare('UPDATE customers SET party_id = ? WHERE id = ?').run(partyId, id);

@@ -18,6 +18,12 @@ import { businessDaySql } from './business-date.js';
  *    cancelled invoice keeps its number forever (cancellation is a
  *    status, not a deletion).
  */
+/** Money in per invoice, signed: payments, and what was corrected or went back. */
+export const PAYMENT_MOVEMENTS_SQL = `
+  SELECT invoice_id, amount_cents FROM payments
+  UNION ALL
+  SELECT p.invoice_id, -r.amount_cents FROM payment_reversals r JOIN payments p ON p.id = r.payment_id`;
+
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
@@ -374,6 +380,31 @@ export function openDb(path: string): Database.Database {
     // collective transfer could not be recorded at all.
     db.exec(`DROP INDEX idx_payments_external;
              CREATE UNIQUE INDEX idx_payments_external ON payments (external_ref, invoice_id) WHERE external_ref IS NOT NULL;`);
+  }
+
+  // A payment is never edited or deleted. One that was a mistake, or whose
+  // money went back (a returned direct debit, a refund), gets a reversal beside
+  // it, with the reason and the person; what is paid is payments minus these.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS payment_reversals (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      payment_id   INTEGER NOT NULL REFERENCES payments(id),
+      kind         TEXT    NOT NULL CHECK (kind IN ('correction', 'returned')),
+      date         TEXT    NOT NULL,
+      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+      reason       TEXT    NOT NULL,
+      actor        TEXT    NOT NULL,
+      created_at   TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_payment_reversals_payment ON payment_reversals (payment_id);
+  `);
+  // A bank booking recorded wrongly and corrected can be recorded again on the
+  // same invoice: 'attempt' counts those, so the index still refuses the
+  // second confirmation of one arrival.
+  if (!columns('payments').includes('attempt')) {
+    db.exec(`ALTER TABLE payments ADD COLUMN attempt INTEGER NOT NULL DEFAULT 0;
+             DROP INDEX IF EXISTS idx_payments_external;
+             CREATE UNIQUE INDEX idx_payments_external ON payments (external_ref, invoice_id, attempt) WHERE external_ref IS NOT NULL;`);
   }
 
   // ── Payments collected through PS-08 (server/online-payments.ts) ──────
@@ -866,7 +897,7 @@ function ensureReportViews(db: Database.Database): void {
       GROUP BY invoice_id
     ) t ON t.invoice_id = i.id
     LEFT JOIN (
-      SELECT invoice_id, SUM(amount_cents) AS paid_cents FROM payments GROUP BY invoice_id
+      SELECT invoice_id, SUM(amount_cents) AS paid_cents FROM (${PAYMENT_MOVEMENTS_SQL}) GROUP BY invoice_id
     ) p ON p.invoice_id = i.id
     LEFT JOIN (
       SELECT i2.id AS invoice_id, SUM(r.gross_cents) AS credited_cents
@@ -900,6 +931,8 @@ function ensureReportViews(db: Database.Database): void {
     -- The invoice's cancellation state is named invoice_* here: this view
     -- already carries payment-level fields, so an unqualified "status" would
     -- read as the payment's own.
+    -- reversed_cents is what of the payment was taken back (recorded wrongly,
+    -- or the money returned); received and kept is amount_cents - reversed_cents.
     CREATE VIEW report_payments AS
     SELECT
       pay.id                                            AS payment_id,
@@ -910,7 +943,8 @@ function ensureReportViews(db: Database.Database): void {
       pay.amount_cents                                  AS amount_cents,
       pay.note                                          AS note,
       i.status                                          AS invoice_status,
-      CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END AS invoice_is_cancelled
+      CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END AS invoice_is_cancelled,
+      COALESCE((SELECT SUM(r.amount_cents) FROM payment_reversals r WHERE r.payment_id = pay.id), 0) AS reversed_cents
     FROM payments pay
     JOIN invoices i ON i.id = pay.invoice_id
     JOIN customers c ON c.id = i.customer_id

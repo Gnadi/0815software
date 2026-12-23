@@ -145,6 +145,30 @@ export function invoiceParties(
   return { seller: sellerParty(liveSeller), buyer: buyerParty(getCustomer(db, invoice.customer_id)), frozen: false };
 }
 
+/**
+ * The address as a document prints it: the lines as typed, or — when only the
+ * structured fields are filled in — the same address made of them. The country
+ * is left out when it is the seller's own.
+ */
+export function printedAddress(
+  buyer: Pick<BuyerParty, 'address' | 'street' | 'postcode' | 'city' | 'country'>,
+  sellerCountry: string | null,
+): string | null {
+  if (buyer.address?.trim()) return buyer.address;
+  const place = [buyer.postcode, buyer.city].filter(Boolean).join(' ');
+  if (!buyer.street && !place) return null;
+  const abroad = buyer.country && buyer.country !== sellerCountry ? countryName(buyer.country) : null;
+  return [buyer.street, place, abroad].filter(Boolean).join('\n');
+}
+
+function countryName(code: string): string {
+  try {
+    return (new Intl.DisplayNames(['de'], { type: 'region' }).of(code) ?? code).toUpperCase();
+  } catch {
+    return code; // `1A`, which the e-invoice code list knows and ISO does not
+  }
+}
+
 /** The shapes the PDF renderer has always taken, from the parties above. */
 export function pdfParties(parties: { seller: SellerParty; buyer: BuyerParty }): {
   seller: SellerConfig;
@@ -164,7 +188,7 @@ export function pdfParties(parties: { seller: SellerParty; buyer: BuyerParty }):
     },
     customer: {
       name: parties.buyer.name,
-      address: parties.buyer.address,
+      address: printedAddress(parties.buyer, parties.seller.country),
       vat_id: parties.buyer.vat_id,
       supplier_number: parties.buyer.supplier_number ?? null,
       registration: parties.buyer.registration ?? null,
@@ -385,14 +409,37 @@ function frozenParties(db: Database.Database, invoiceId: number): boolean {
 }
 
 /**
+ * Up to which gross amount an invoice may leave the recipient out — the
+ * Kleinbetragsrechnung of § 33 UStDV (250 €) and § 11 Abs. 6 UStG-AT (400 €).
+ */
+const SMALL_INVOICE_CENTS: Record<string, number> = { DE: 25_000, AT: 40_000 };
+
+/**
+ * An invoice names its recipient with name AND address (§ 14 Abs. 4 Nr. 1
+ * UStG, § 11 Abs. 1 Z 3 lit. b UStG-AT). Without one the customer loses the
+ * input VAT, and the issued document can only be cancelled. The exception for
+ * small amounts does not cover reverse charge and intra-EU supplies.
+ */
+function assertAddressed(db: Database.Database, invoiceId: number, customer: Customer, liveSeller: SellerConfig): void {
+  const seller = sellerParty(liveSeller);
+  if (printedAddress(buyerParty(customer), seller.country) !== null) return;
+  const detail = invoiceDetail(db, invoiceId);
+  const small = detail.gross_cents <= (SMALL_INVOICE_CENTS[seller.country ?? ''] ?? 25_000);
+  if (small && detail.tax_exemption_category !== 'AE' && detail.tax_exemption_category !== 'K') return;
+  throw new DomainError(422, `${customer.name} has no address — an invoice must name one. Complete the customer before sending: once sent, the invoice keeps its data as issued.`, [
+    { field: 'customer.address', message: 'The address of the recipient is required (street, postcode, city)' },
+  ]);
+}
+
+/**
  * The check before a draft is sent. A customer set to receive an e-invoice
  * format gets the draft refused while it would not render in that format —
  * BEFORE a number is drawn (from PS-10 too, which would otherwise leave a gap),
  * because after sending, the parties and lines are frozen and the missing
  * fields could only be supplied by cancelling and issuing again.
  *
- * A customer without a format (NULL) or set to `none` is not checked: a
- * consumer or a foreign customer gets no e-invoice, and the screen shows the
+ * A customer without a format (NULL) or set to `none` is only held to the
+ * address: a consumer or a foreign customer gets no e-invoice, and the screen shows the
  * readiness either way.
  */
 export function assertIssuable(
@@ -404,6 +451,7 @@ export function assertIssuable(
   const invoice = getInvoice(db, invoiceId);
   if (invoice.status !== 'draft') return; // finalizeInvoice answers that with its own 409
   const customer = getCustomer(db, invoice.customer_id);
+  assertAddressed(db, invoiceId, customer, liveSeller);
   const format = customer.einvoice_format;
   if (!format || format === 'none') return;
   const problems = problemsOf(pendingEInvoiceModel(db, invoiceId, liveSeller, issueDate), format);

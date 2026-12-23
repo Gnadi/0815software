@@ -39,6 +39,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/payment-runs/:id/discard', access: 'manage' },
   // Says the bank never got a sent file, which frees its bills to be paid again.
   { method: 'POST', path: '/api/payment-runs/:id/release', access: 'manage' },
+  // Taking a recorded payment back makes a paid invoice open again — or hides
+  // that money arrived. Whoever records payments does not also undo them.
+  { method: 'POST', path: '/api/invoices/:id/payments/:paymentId/reversals', access: 'manage' },
   // The company itself: the name, VAT id and IBAN every future invoice and
   // e-invoice prints, and the debtor account of every payment file. Changing
   // it is administration, not day-to-day invoicing.

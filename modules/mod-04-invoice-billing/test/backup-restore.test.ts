@@ -71,7 +71,7 @@ describe('backup and restore', () => {
     const customer = await request(app)
       .post('/api/customers')
       .set('Cookie', cookie)
-      .send({ name: 'Blaustern GmbH', email: 'buchhaltung@blaustern.test' });
+      .send({ name: 'Blaustern GmbH', email: 'buchhaltung@blaustern.test', address: 'Sterngasse 3\n1010 Wien' });
     const draft = await request(app)
       .post('/api/invoices')
       .set('Cookie', cookie)

@@ -40,6 +40,7 @@ function invoice(customerId: number, lines: { q: number; p: number; r: number }[
     customerId,
     paymentTermsDays: 14,
     note: null,
+    taxExemptionCategory: lines.some((l) => l.r === 0) ? 'AE' : null,
     lines: lines.map((l) => ({ description: 'Work', quantity: l.q, unitPriceCents: l.p, vatRate: l.r })),
   });
   if (issue) finalizeInvoice(db, id, issue);
