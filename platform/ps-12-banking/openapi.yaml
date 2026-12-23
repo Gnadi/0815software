@@ -605,7 +605,9 @@ paths:
         return codes. A status of `contested` means the bank has said both
         `settled` and `rejected` about this order: PS-12 refuses to pick, and a
         consumer must release nothing and re-pay nothing on it. Resolve it from
-        the event stream, which holds both answers.
+        the event stream, which holds both answers. A status of `partial` means
+        the bank refused some of the file's transfers: `transfers` names them by
+        `end_to_end_id`, `other_transfers` says whether the rest is settled.
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:

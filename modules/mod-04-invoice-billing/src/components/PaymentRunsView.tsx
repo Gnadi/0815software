@@ -146,7 +146,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
    * operator from looking at their own payment run.
    */
   useEffect(() => {
-    if (run === null || run.status !== 'submitted' || run.banking_order_id === null) return;
+    if (run === null || run.status !== 'submitted' || run.bank_status === null) return;
     let cancelled = false;
     void api
       .refreshRun(run.id)
@@ -186,6 +186,9 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
       </div>
     );
   }
+
+  const outcomeUnknown = run.status === 'submitted' && (run.bank_status === 'failed' || run.bank_status === 'unknown');
+  const answered = run.items.some((item) => item.bank_status !== null);
 
   return (
     <div>
@@ -238,6 +241,27 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
                 onClick={() => void act(() => api.refreshRun(run.id), 'Could not refresh the bank status')}
               >
                 REFRESH STATUS
+              </button>
+            </Can>
+          )}
+          {outcomeUnknown && (
+            <Can level="manage">
+              <button
+                className="btn btn--ghost"
+                disabled={busy}
+                title="Only after your bank confirmed that it never received this file"
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      `Has your bank confirmed that ${run.message_id} never arrived? Its bills go back to open. ` +
+                        'If the bank does have the file, they will be paid twice.',
+                    )
+                  ) {
+                    void act(() => api.releaseRun(run.id), 'Could not release the run');
+                  }
+                }}
+              >
+                BANK NEVER GOT IT
               </button>
             </Can>
           )}
@@ -312,10 +336,22 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
           treatment because it is the case that needs a person: the file may
           or may not have reached the bank, and neither resending nor
           forgetting it is safe. */}
-      {run.bank_status === 'failed' && (
+      {outcomeUnknown && (
         <div className="resource__error mono">
           THE CONVERSATION WITH THE BANK BROKE — WHETHER THE FILE ARRIVED IS UNKNOWN. CHECK IN YOUR ONLINE
           BANKING BEFORE SENDING ANYTHING ELSE. {run.bank_message?.toUpperCase()}
+        </div>
+      )}
+      {run.bank_status === 'partial' && (
+        <div className="resource__error mono">
+          THE BANK REFUSED PART OF THIS FILE. ONLY THE BILLS MARKED REFUSED BELOW ARE BACK TO OPEN; THE OTHERS STAY
+          WITH THIS RUN AND MUST NOT BE PAID AGAIN.
+        </div>
+      )}
+      {run.bank_status === 'contested' && (
+        <div className="resource__error mono">
+          THE BANK HAS REPORTED THIS FILE BOTH AS PAID AND AS REFUSED. NOTHING WAS CHANGED HERE — CHECK THE ACCOUNT
+          STATEMENT BEFORE PAYING ANY OF THESE BILLS AGAIN.
         </div>
       )}
       {run.status === 'rejected' && (
@@ -341,6 +377,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
               <th className="mono">IBAN</th>
               <th className="mono">END-TO-END ID</th>
               <th className="mono">PURPOSE</th>
+              {answered && <th className="mono">BANK</th>}
               <th className="mono table__num">AMOUNT</th>
             </tr>
           </thead>
@@ -352,6 +389,17 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
                 <td className="mono table__id">{item.creditor_iban}</td>
                 <td className="mono table__id">{item.end_to_end_id}</td>
                 <td className="mono table__id">{item.remittance}</td>
+                {answered && (
+                  <td className="mono table__id" title={item.bank_message ?? undefined}>
+                    {item.bank_status === null
+                      ? '—'
+                      : item.bank_status === 'rejected'
+                        ? `REFUSED${item.bank_message ? ` — ${item.bank_message}` : ''}`
+                        : item.bank_status === 'settled'
+                          ? 'PAID'
+                          : 'UNCLEAR'}
+                  </td>
+                )}
                 <td className="table__num">{fmtEur(item.amount_cents)}</td>
               </tr>
             ))}

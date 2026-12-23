@@ -107,7 +107,9 @@ import {
   paymentRunDetail,
   paymentRunFilename,
   paymentRunXml,
-  assertRunSubmittable,
+  beginSubmission,
+  cancelSubmission,
+  releaseUnsentRun,
   recordBankSubmission,
   updateBill,
   updateCreditor,
@@ -115,13 +117,13 @@ import {
   type CreditorInput,
 } from './bills.js';
 import { MAX_AMOUNT_CENTS, MAX_REMITTANCE, sepaAmount } from '../shared/sepa.js';
-import { BILL_STATUSES, type BillStatus } from '../shared/types.js';
+import { BILL_STATUSES, type BillStatus, type PaymentRunDetail } from '../shared/types.js';
 import { renderCreditNotePdf, renderInvoicePdf } from './pdf.js';
 import { issueCreditNote } from './credit-notes.js';
 import { fmtEur } from '../shared/money.js';
 import { checkBill, releaseMatch } from './bill-match.js';
 import { expenseClaimsOverview, importExpenseClaim, reportExpensePayments } from './expense-claims.js';
-import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
+import { noopPlatform, OfferFetchError, PaymentNotSentError, type PaymentRunEventInfo, type PlatformHooks } from './platform.js';
 import { proposeBill, readingRequest, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
 import { apply as applyReceivables, suggest } from './receivables.js';
 import { importTransfer, MODULE_ID } from './transfer-import.js';
@@ -1881,36 +1883,70 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
    * "what can I download?" cannot diverge, and an operator can hand the bank
    * the identical file by hand if something goes wrong at the transport.
    */
+  // Runs whose submission this process is waiting on right now.
+  const sending = new Set<number>();
+  const noBankConnection = () =>
+    new DomainError(409, 'No bank connection is configured (BANKING_URL is unset) — download the file and upload it in online banking');
+  const runEventOf = (run: PaymentRunDetail): PaymentRunEventInfo['event'] =>
+    run.status === 'rejected'
+      ? 'rejected'
+      : run.bank_status === 'partial'
+        ? 'partly_rejected'
+        : run.bank_status === 'unknown'
+          ? 'outcome_unknown'
+          : 'submitted';
+  const auditRun = (event: PaymentRunEventInfo['event'], runId: number, res: Response) => {
+    const run = paymentRunDetail(db, runId);
+    return platform.paymentRunEvent({
+      event,
+      runId,
+      messageId: run.message_id,
+      count: run.item_count,
+      totalFormatted: fmtEur(run.total_cents),
+      executionDate: run.execution_date,
+      actor: actorOf(res, auth),
+    });
+  };
   app.post('/api/payment-runs/:id/submit', async (req, res) => {
     const runId = Number(req.params.id);
+    // Without a connection there is nothing to begin.
+    if (!bankingConfigured) throw noBankConnection();
     // Refuse locally first: a run that must not be sent should not reach the
-    // service that would sign it.
-    assertRunSubmittable(db, runId);
+    // service that would sign it. This also marks the run as handed over
+    // BEFORE anything leaves, so it can be neither discarded nor sent twice
+    // while the bank is still answering.
+    beginSubmission(db, runId);
+    sending.add(runId);
 
     const detail = paymentRunDetail(db, runId);
-    const result = await platform.submitPaymentRun({
-      messageId: detail.message_id,
-      xml: paymentRunXml(db, runId),
-      actor: actorOf(res, auth),
-    });
-    if (result === null) {
-      throw new DomainError(
-        409,
-        'No bank connection is configured (BANKING_URL is unset) — download the file and upload it in online banking',
-      );
+    try {
+      const result = await platform.submitPaymentRun({
+        messageId: detail.message_id,
+        xml: paymentRunXml(db, runId),
+        actor: actorOf(res, auth),
+      });
+      if (result === null) {
+        cancelSubmission(db, runId);
+        throw noBankConnection();
+      }
+      recordBankSubmission(db, runId, result);
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      if (err instanceof PaymentNotSentError) {
+        cancelSubmission(db, runId);
+        throw new DomainError(502, `The file was not sent: ${err.message}`);
+      }
+      // Nobody knows whether the bank has the file. The run stays handed over,
+      // its bills stay scheduled, and the screen says so and offers to ask
+      // again — an error alone read as "not sent", and the next click paid
+      // everything twice.
+      console.error(`[mod-04] payment run ${detail.message_id}: no answer from the bank service, outcome unknown:`, err);
+    } finally {
+      sending.delete(runId);
     }
 
-    recordBankSubmission(db, runId, { orderId: result.orderId, status: result.status, message: result.message });
     const updated = paymentRunDetail(db, runId);
-    await platform.paymentRunEvent({
-      event: updated.status === 'rejected' ? 'rejected' : 'submitted',
-      runId,
-      messageId: updated.message_id,
-      count: updated.item_count,
-      totalFormatted: fmtEur(updated.total_cents),
-      executionDate: updated.execution_date,
-      actor: actorOf(res, auth),
-    });
+    await auditRun(runEventOf(updated), runId, res);
     res.json(updated);
   });
 
@@ -1922,16 +1958,39 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
    */
   app.post('/api/payment-runs/:id/refresh', async (req, res) => {
     const runId = Number(req.params.id);
-    const detail = paymentRunDetail(db, runId);
-    if (detail.banking_order_id === null) {
+    const before = paymentRunDetail(db, runId);
+    if (sending.has(runId)) {
+      res.json(before);
+      return;
+    }
+    if (before.banking_order_id === null && before.bank_status === null) {
       throw new DomainError(409, 'This payment run was never sent to a bank');
     }
+    if (!bankingConfigured) throw noBankConnection();
 
-    const result = await platform.bankOrderStatus(detail.banking_order_id);
-    if (result === null) {
-      throw new DomainError(409, 'No bank connection is configured (BANKING_URL is unset)');
+    // No order id: the answer to the submission was lost. PS-12 knows by the
+    // file's own MsgId whether it ever got it.
+    const result =
+      before.banking_order_id === null
+        ? await platform.findBankOrder(before.message_id)
+        : await platform.bankOrderStatus(before.banking_order_id);
+    if (result === null) throw noBankConnection();
+    if (result === undefined) cancelSubmission(db, runId);
+    else recordBankSubmission(db, runId, result);
+
+    const updated = paymentRunDetail(db, runId);
+    if (updated.bank_status !== before.bank_status && ['partial', 'rejected'].includes(updated.bank_status ?? '')) {
+      await auditRun(runEventOf(updated), runId, res);
     }
-    recordBankSubmission(db, runId, { orderId: result.orderId, status: result.status, message: result.message });
+    res.json(updated);
+  });
+
+  /** A person checked with the bank: a file with an unknown outcome never arrived there. */
+  app.post('/api/payment-runs/:id/release', async (req, res) => {
+    const runId = Number(req.params.id);
+    if (sending.has(runId)) throw new DomainError(409, 'This payment run is being sent to the bank right now');
+    releaseUnsentRun(db, runId);
+    await auditRun('released', runId, res);
     res.json(paymentRunDetail(db, runId));
   });
 

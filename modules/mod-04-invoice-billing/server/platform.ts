@@ -19,6 +19,7 @@ import {
   NotificationClient,
   NumberClient,
   PaymentsClient,
+  type BankOrder,
   type PaymentIntent,
 } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
@@ -199,7 +200,7 @@ export interface OfferBilledInfo {
  * to be here.
  */
 export interface PaymentRunEventInfo {
-  event: 'created' | 'submitted' | 'rejected' | 'executed' | 'discarded';
+  event: 'created' | 'submitted' | 'outcome_unknown' | 'partly_rejected' | 'rejected' | 'executed' | 'discarded' | 'released';
   runId: number;
   /** The pain.001 MsgId — how the bank identifies the same file. */
   messageId: string;
@@ -220,7 +221,43 @@ export interface PaymentRunSubmission {
 }
 
 /** What PS-12 said, or null when it is not configured. */
-export type BankOrderResult = { orderId: string; status: string; message: string | null } | null;
+export type BankOrderResult = {
+  orderId: string;
+  status: string;
+  message: string | null;
+  transfers?: { end_to_end_id: string; status: 'settled' | 'rejected' | 'contested'; reason: string | null }[];
+  otherTransfers?: 'settled' | 'open';
+} | null;
+
+/**
+ * The payment file certainly did not reach the bank service. Any OTHER error
+ * from `submitPaymentRun` means nobody knows — a timeout says how long we
+ * waited, not what happened — and the run must stay as it is.
+ */
+export class PaymentNotSentError extends Error {}
+
+/** Failures that happen before a single byte of the request is accepted. */
+const NEVER_CONNECTED = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH']);
+
+function neverConnected(err: unknown): boolean {
+  const code = (e: unknown) => (e as { code?: unknown } | null)?.code;
+  return [code(err), code((err as Error | null)?.cause)].some((c) => typeof c === 'string' && NEVER_CONNECTED.has(c));
+}
+
+/**
+ * PS-12 talks to the bank inside the request: one round to open the upload and
+ * one per segment, each allowed 30 seconds. The client's ordinary ten seconds
+ * gave up while the bank was still answering.
+ */
+const SUBMIT_TIMEOUT_MS = 180_000;
+
+const bankOrder = (order: BankOrder): NonNullable<BankOrderResult> => ({
+  orderId: order.public_id,
+  status: order.status,
+  message: order.message,
+  ...(order.transfers === undefined ? {} : { transfers: order.transfers }),
+  ...(order.other_transfers === undefined ? {} : { otherTransfers: order.other_transfers }),
+});
 
 /** What `creditorChanged` records: the change, never the account number. */
 export interface CreditorChangedInfo {
@@ -379,6 +416,11 @@ export interface PlatformHooks {
   submitPaymentRun(run: PaymentRunSubmission): Promise<BankOrderResult>;
   /** Re-read a bank order's status. Null when PS-12 is not configured. */
   bankOrderStatus(orderId: string): Promise<BankOrderResult>;
+  /**
+   * The order PS-12 holds for a run whose answer was lost. `undefined` when it
+   * never got the file, null when PS-12 is not configured.
+   */
+  findBankOrder(messageId: string): Promise<BankOrderResult | undefined>;
 }
 
 /** The no-op hooks used when nothing is configured. */
@@ -424,6 +466,9 @@ export const noopPlatform: PlatformHooks = {
     return null;
   },
   async bankOrderStatus() {
+    return null;
+  },
+  async findBankOrder() {
     return null;
   },
 };
@@ -503,6 +548,9 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     ? new CustomersClient({ baseUrl: cfg.customersUrl, serviceToken: cfg.serviceToken })
     : null;
   const banking = cfg.bankingUrl ? new BankingClient({ baseUrl: cfg.bankingUrl, serviceToken: cfg.serviceToken }) : null;
+  const bankingSubmit = cfg.bankingUrl
+    ? new BankingClient({ baseUrl: cfg.bankingUrl, serviceToken: cfg.serviceToken, timeoutMs: SUBMIT_TIMEOUT_MS })
+    : null;
   const bankConnection = cfg.bankConnection ?? 'main';
   const offersUrl = cfg.offersUrl ? cfg.offersUrl.replace(/\/+$/, '') : null;
   const ordersUrl = cfg.ordersUrl ? cfg.ordersUrl.replace(/\/+$/, '') : null;
@@ -868,7 +916,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       // business, decided once when they set the connection up with the bank's
       // documentation in front of them — not a constant compiled into a module
       // that only knows it has produced a pain.001.
-      const order = await banking.submitOrder({
+      const submission = {
         connection: bankConnection,
         payload: Buffer.from(run.xml, 'utf8'),
         // The run's MsgId end to end: a double-click, a retry and a
@@ -876,14 +924,32 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         // file's own MsgId as well, so even a lost key cannot pay twice.
         idempotencyKey: `payment-run:${run.messageId}`,
         actor: run.actor,
-      });
-      return { orderId: order.public_id, status: order.status, message: order.message };
+      };
+      try {
+        return bankOrder(await bankingSubmit!.submitOrder(submission));
+      } catch (err) {
+        const why = err instanceof Error ? err.message : String(err);
+        if (neverConnected(err)) throw new PaymentNotSentError(`the bank service cannot be reached (${why})`);
+        // PS-12 records an order before it talks to the bank, so it can say
+        // whether it got the file. If it cannot be asked either, the original
+        // error stands, and the outcome is unknown.
+        const known = await banking.findOrder(bankConnection, run.messageId).catch(() => {
+          throw err;
+        });
+        if (known === null) throw new PaymentNotSentError(why);
+        return bankOrder(known);
+      }
     },
 
     async bankOrderStatus(orderId: string): Promise<BankOrderResult> {
       if (!banking) return null;
-      const order = await banking.getOrder(orderId);
-      return { orderId: order.public_id, status: order.status, message: order.message };
+      return bankOrder(await banking.getOrder(orderId));
+    },
+
+    async findBankOrder(messageId: string): Promise<BankOrderResult | undefined> {
+      if (!banking) return null;
+      const order = await banking.findOrder(bankConnection, messageId);
+      return order === null ? undefined : bankOrder(order);
     },
 
     async fetchBankBookings(range: BookingRange): Promise<BankBooking[] | null> {

@@ -629,10 +629,15 @@ instead of an unrecoverable loss — the file is offered once.
 | **CIM** customer information | **Read** far enough to show its text — a notice meant for a person. |
 
 Status codes are passed through, not translated — the same reasoning as the
-three EBICS codes in `codes.ts`. The one judgement made is conservative: **any**
-rejection makes the whole order rejected, even alongside acceptances. A file
-where three transfers went through and one bounced is not "accepted" to the
-person who has to go and pay that fourth supplier.
+three EBICS codes in `codes.ts`. The one judgement made is how far a rejection
+reaches: an order is `rejected` only when the bank refused **all** of it. When
+it refused some transfers, the order is `partial`, and `GET /api/orders/:id`
+names each transfer the bank answered for (`transfers`, by `EndToEndId`) and
+says whether the rest is settled (`other_transfers`). Banks may answer transfer
+by transfer, over days, so every report about a file counts, not only the last
+(`outcomeOf` in `server/reports.ts`, pinned by `test/downloads.test.ts`).
+Calling a file with one bounced transfer `rejected` made the module release,
+and pay again, every other one.
 
 ### `accepted` is not final
 
@@ -648,7 +653,7 @@ on the bank's own word, with nobody coming back to press "mark executed".
 ## When the bank says both yes and no
 
 `settled` says the money moved; `rejected` says it did not. Both can arrive
-for one order, in either sequence, and both sequences are ordinary bank
+for one order — or for one transfer in it — in either sequence, and both sequences are ordinary bank
 behaviour — a SEPA return lands days after a settlement, and a bank that
 refused an order in its customer protocol can still send a status report for
 the same MsgId.
@@ -665,6 +670,11 @@ money, in opposite directions.
 stream, which holds both answers and names the download each was read out of.
 A consumer must release nothing and re-pay nothing on it; MOD-04 stores the
 status and touches neither the run nor its bills.
+
+An upload cut off by a crash or a restart is closed as `failed` when the
+service starts (`closeInterruptedOrders`), and a caller retrying with its key
+gets that word, not `queued`. A caller whose own request timed out finds its
+order with `GET /api/orders?msg_id=…`.
 
 `accepted` is deliberately not part of this — it means the bank took the
 *file*, not that the payment succeeded, so `accepted` → `rejected` is the

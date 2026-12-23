@@ -8,7 +8,7 @@ import { decryptTransactionKey, unpackOrderData, type EsVersion } from './ebics/
 import { parseResponse } from './ebics/parse.js';
 import { EBICS_NO_DOWNLOAD_DATA } from './ebics/codes.js';
 import { sha256Hex } from './payload.js';
-import { isStatusReport, readStatusReports, verdictOfReports } from './reports.js';
+import { isStatusReport, outcomeOf, readStatusReports, type StatusReport } from './reports.js';
 import { isAccountMessage } from './camt.js';
 import { documentsIn, ZipError } from './zip.js';
 import { isCustomerInfo, readCustomerInfo } from './cim.js';
@@ -173,7 +173,7 @@ export function downloadDetail(db: Database.Database, publicIdValue: string): Do
   if (row === undefined) throw new DomainError(404, `no download ${publicIdValue}`);
   const reports = db
     .prepare(
-      'SELECT msg_id, status_code, reason_code, reason, created_at FROM download_reports WHERE download_id = ? ORDER BY id',
+      'SELECT msg_id, level, end_to_end_id, status_code, reason_code, reason, created_at FROM download_reports WHERE download_id = ? ORDER BY id',
     )
     .all(row.id) as DownloadDetail['reports'];
 
@@ -439,9 +439,10 @@ export async function fetchOne(
       for (const report of kind === 'protocol' ? [] : documents.flatMap(readStatusReports)) {
         ctx.db
           .prepare(
-            'INSERT INTO download_reports (download_id, msg_id, status_code, reason_code, reason, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+            `INSERT INTO download_reports (download_id, msg_id, level, end_to_end_id, status_code, reason_code, reason, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .run(downloadId, report.msgId, report.statusCode, report.reasonCode, report.reason, at);
+          .run(downloadId, report.msgId, report.level, report.endToEndId, report.statusCode, report.reasonCode, report.reason, at);
       }
     })();
   }
@@ -490,60 +491,67 @@ export function applyReports(db: Database.Database, now: () => string, actor?: s
 
   let updated = 0;
   for (const row of pending) {
-    const reports = db
-      .prepare('SELECT msg_id, status_code, reason_code, reason FROM download_reports WHERE download_id = ?')
-      .all(row.download_id) as { msg_id: string | null; status_code: string; reason_code: string | null; reason: string | null }[];
+    const msgIds = db
+      .prepare('SELECT DISTINCT msg_id FROM download_reports WHERE download_id = ? AND msg_id IS NOT NULL')
+      .all(row.download_id) as { msg_id: string }[];
 
-    const byMsgId = new Map<string, typeof reports>();
-    for (const report of reports) {
-      if (report.msg_id === null) continue;
-      byMsgId.set(report.msg_id, [...(byMsgId.get(report.msg_id) ?? []), report]);
-    }
-
-    for (const [msgId, group] of byMsgId) {
+    for (const { msg_id: msgId } of msgIds) {
       const order = db
-        .prepare('SELECT id, public_id FROM orders WHERE connection_id = ? AND msg_id = ?')
-        .get(row.connection_id, msgId) as { id: number; public_id: string } | undefined;
+        .prepare('SELECT id, public_id, tx_count FROM orders WHERE connection_id = ? AND msg_id = ?')
+        .get(row.connection_id, msgId) as { id: number; public_id: string; tx_count: number | null } | undefined;
       // A report about a file this service never sent. Kept on the download,
       // not invented onto an order.
       if (order === undefined) continue;
 
-      const verdict = verdictOfReports(
-        group.map((r) => ({ msgId: r.msg_id, statusCode: r.status_code, reasonCode: r.reason_code, reason: r.reason })),
-      );
-      const type = verdict === 'rejected' ? 'rejected' : verdict === 'settled' ? 'settled' : null;
-      if (type === null) continue;
-
       const events = db
         .prepare('SELECT type, ebics_code, meta, created_at FROM order_events WHERE order_id = ? ORDER BY id')
         .all(order.id) as { type: string; ebics_code: string | null; meta: string; created_at: string }[];
-      const current = foldStatus(
-        events.map((e) => ({
-          type: e.type,
-          ebics_code: e.ebics_code,
-          meta: {},
-          actor: null,
-          created_at: e.created_at,
-        })),
-      );
+      const queued = JSON.parse(events[0]?.meta ?? '{}') as { blocks?: number };
+
+      // Everything the bank has said about this file so far, not only today's
+      // report: transfers may be answered for one at a time.
+      const batches = batchesUpTo(db, row.connection_id, msgId, row.download_id);
+      const group = batches.at(-1) ?? [];
+      const outcome = outcomeOf(batches, { txCount: order.tx_count, blocks: queued.blocks ?? 1 });
+      const current = foldStatus(events.map((e) => ({ type: e.type, ebics_code: e.ebics_code, meta: {}, actor: null, created_at: e.created_at })));
+
+      let type: 'settled' | 'partial' | 'rejected' | 'contested';
+      if (outcome.verdict === 'contested') {
+        // Record what THIS report says; beside the earlier answer the fold
+        // makes it contested, and the stream shows who said what.
+        const own = outcomeOf([group], { txCount: order.tx_count, blocks: queued.blocks ?? 1 }).verdict;
+        type = own === 'settled' || own === 'rejected' || own === 'partial' ? own : 'contested';
+      } else if (outcome.verdict === 'settled' || outcome.verdict === 'partial' || outcome.verdict === 'rejected') {
+        type = outcome.verdict;
+      } else continue;
+
+      const detail = { transfers: outcome.transfers, others: outcome.others };
       // Nothing to say: the order already knows. Skipping keeps a
       // re-processed download from filling the stream with duplicates.
-      if (current === 'rejected' && type === 'rejected') continue;
-      if (current === 'settled' && type === 'settled') continue;
+      if (current === type) {
+        if (type !== 'partial') continue;
+        const last = JSON.parse([...events].reverse().find((e) => e.type === 'partial')!.meta) as typeof detail;
+        if (JSON.stringify({ transfers: last.transfers, others: last.others }) === JSON.stringify(detail)) continue;
+      }
 
-      const reason = group.find((r) => r.reason !== null || r.reason_code !== null);
+      const reason = group.find((r) => r.reason !== null || r.reasonCode !== null);
+      const refused = outcome.transfers.filter((t) => t.status === 'rejected').length;
       recordOrderEvent(db, {
         orderId: order.id,
         type,
         at: now(),
         actor: actor ?? null,
-        code: reason?.reason_code ?? null,
+        code: reason?.reasonCode ?? null,
         meta: {
           message:
-            reason?.reason ??
-            (type === 'rejected' ? 'the bank reported this payment as rejected' : 'the bank settled this payment'),
+            type === 'partial'
+              ? `the bank refused ${refused === 0 ? 'some' : refused} of ${order.tx_count ?? 'the'} transfers` +
+                (reason?.reason ? ` (${reason.reason})` : '')
+              : (reason?.reason ??
+                (type === 'settled' ? 'the bank settled this payment' : 'the bank reported this payment as rejected')),
           source: row.public_id,
-          statuses: group.map((r) => r.status_code),
+          statuses: group.map((r) => r.statusCode),
+          ...(type === 'partial' ? detail : {}),
         },
       });
       updated += 1;
@@ -553,6 +561,33 @@ export function applyReports(db: Database.Database, now: () => string, actor?: s
   }
 
   return updated;
+}
+
+/** Every report about one file up to a given download, oldest first, one array per download. */
+function batchesUpTo(db: Database.Database, connectionId: number, msgId: string, downloadId: number): StatusReport[][] {
+  const rows = db
+    .prepare(
+      `SELECT r.download_id, r.msg_id, r.level, r.end_to_end_id, r.status_code, r.reason_code, r.reason
+         FROM download_reports r JOIN downloads d ON d.id = r.download_id
+        WHERE d.connection_id = ? AND r.msg_id = ? AND r.download_id <= ?
+        ORDER BY r.id`,
+    )
+    .all(connectionId, msgId, downloadId) as {
+    download_id: number;
+    msg_id: string;
+    level: StatusReport['level'];
+    end_to_end_id: string | null;
+    status_code: string;
+    reason_code: string | null;
+    reason: string | null;
+  }[];
+  const batches = new Map<number, StatusReport[]>();
+  for (const r of rows) {
+    const batch = batches.get(r.download_id) ?? [];
+    batch.push({ msgId: r.msg_id, level: r.level, endToEndId: r.end_to_end_id, statusCode: r.status_code, reasonCode: r.reason_code, reason: r.reason });
+    batches.set(r.download_id, batch);
+  }
+  return [...batches.values()];
 }
 
 /**

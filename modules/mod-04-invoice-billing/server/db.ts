@@ -169,7 +169,8 @@ export function openDb(path: string): Database.Database {
       creditor_iban TEXT NOT NULL,
       creditor_bic  TEXT,
       remittance    TEXT NOT NULL,
-      -- Cleared only when the run is discarded — see the index below.
+      -- Cleared when the run is discarded or the bank refused this transfer —
+      -- see the index below.
       active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
       UNIQUE (run_id, bill_id)
     );
@@ -308,6 +309,19 @@ export function openDb(path: string): Database.Database {
     db.exec(
       'CREATE UNIQUE INDEX IF NOT EXISTS idx_runs_banking_order ON payment_runs (banking_order_id)',
     );
+  }
+
+  // Set BEFORE the run is handed to PS-12 and cleared only when it is certain
+  // the file never left. A crash or a timeout in between leaves it set with no
+  // order beside it: the bank may have the file, so the run may not go back to
+  // being discardable.
+  if (!columns('payment_runs').includes('submission_started_at')) {
+    db.exec('ALTER TABLE payment_runs ADD COLUMN submission_started_at TEXT');
+  }
+  // The bank's word on one transfer of a partly executed run.
+  if (!columns('payment_run_items').includes('bank_status')) {
+    db.exec('ALTER TABLE payment_run_items ADD COLUMN bank_status TEXT');
+    db.exec('ALTER TABLE payment_run_items ADD COLUMN bank_message TEXT');
   }
 
   // Where a payment came from, when it was not typed in by hand.

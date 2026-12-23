@@ -20,6 +20,9 @@ import type { PageInfo, PageQuery } from './types.js';
  *   the first order instead of paying twice. The service deduplicates on the
  *   file's own MsgId as well, so a caller that forgets the key is still
  *   covered.
+ * - **A submission can take minutes.** The service talks to the bank inside the
+ *   request, up to 30 seconds per round. Give this client a `timeoutMs` well
+ *   above the default, and look a timed-out file up with `findOrder`.
  */
 export class BankingClient extends BaseClient {
   /** Submit a file to the bank. Idempotent on `idempotencyKey`. */
@@ -55,8 +58,20 @@ export class BankingClient extends BaseClient {
   }
 
   /** One page of orders, newest first; `total` counts every match. */
-  listOrders(opts: { connection?: string } & PageQuery = {}): Promise<{ orders: BankOrder[] } & PageInfo> {
-    return this.apiGet(`/api/orders${queryString(opts as Record<string, unknown>)}`);
+  listOrders(opts: { connection?: string; msgId?: string } & PageQuery = {}): Promise<{ orders: BankOrder[] } & PageInfo> {
+    const { msgId, ...rest } = opts;
+    return this.apiGet(`/api/orders${queryString({ ...rest, msg_id: msgId })}`);
+  }
+
+  /**
+   * The order a file was submitted as, or null when the service never got it.
+   *
+   * For the caller whose `submitOrder` timed out: the answer is lost, the file
+   * may not be. Ask here before treating the submission as not made.
+   */
+  async findOrder(connection: string, msgId: string): Promise<BankOrder | null> {
+    const { orders } = await this.listOrders({ connection, msgId, limit: 1 });
+    return orders[0] ? this.getOrder(orders[0].public_id) : null;
   }
 
   /** The bank profiles the service knows — BTF conventions, no URLs. */
@@ -186,6 +201,9 @@ export interface BankDownload {
 export interface BankDownloadDetail extends BankDownload {
   reports: {
     msg_id: string | null;
+    /** What the status is about: the file, a payment block, one transfer. */
+    level: 'group' | 'block' | 'tx';
+    end_to_end_id: string | null;
     /** The ISO 20022 status, passed through: ACSC, RJCT, PDNG, … */
     status_code: string;
     reason_code: string | null;
@@ -249,6 +267,11 @@ export type BankOrderStatus =
   | 'accepted'
   /** A payment status report said the money moved (ISO 20022 `ACSC`). */
   | 'settled'
+  /**
+   * The bank refused some of the file's transfers. `transfers` names them;
+   * only those may be released or paid again.
+   */
+  | 'partial'
   | 'rejected'
   /** The conversation broke; whether the bank holds the file is unknown. */
   | 'failed'
@@ -280,7 +303,22 @@ export interface BankOrder {
   /** The bank's last word, when it said one. */
   ebics_code: string | null;
   message: string | null;
+  /** On a single order only, not in a listing. */
   events?: { type: string; ebics_code: string | null; meta: Record<string, unknown>; created_at: string }[];
+  /** The transfers the bank named, on a `partial` order; on a single order only. */
+  transfers?: BankTransferOutcome[];
+  /** On a `partial` order, the fate of every transfer not listed. */
+  other_transfers?: 'settled' | 'open';
+}
+
+/** One transfer the bank answered for by name. */
+export interface BankTransferOutcome {
+  /** The `EndToEndId` the file gave it. Not necessarily unique within a file. */
+  end_to_end_id: string;
+  /** `contested`: the bank has said both. Release and re-pay nothing on it. */
+  status: 'settled' | 'rejected' | 'contested';
+  reason_code: string | null;
+  reason: string | null;
 }
 
 export interface OrderPreview {

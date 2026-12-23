@@ -37,6 +37,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/payment-runs/:id/mark-executed', access: 'manage' },
   // Throws a frozen run away.
   { method: 'POST', path: '/api/payment-runs/:id/discard', access: 'manage' },
+  // Says the bank never got a sent file, which frees its bills to be paid again.
+  { method: 'POST', path: '/api/payment-runs/:id/release', access: 'manage' },
   // The company itself: the name, VAT id and IBAN every future invoice and
   // e-invoice prints, and the debtor account of every payment file. Changing
   // it is administration, not day-to-day invoicing.

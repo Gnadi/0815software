@@ -18,16 +18,9 @@ import { runMigrations, type Migration } from './migrations.js';
  *    appended record so an edit to any of it is detectable. See
  *    `server/exchanges.ts` and `server/chain.ts`.
  *
- * **One migration, on purpose.** PS-12 has never been deployed: no database
- * anywhere has applied a schema older than this one. Migrations exist to move
- * a database somebody already has, and there is none — so the whole schema is
- * one baseline in its final shape, rather than a replay of how it was built.
- *
- * From the first real installation onwards the usual rule takes over:
- * migrations are append-only and never edited once shipped, so a deployed
- * database can always roll forward. The machinery in `migrations.ts` is
- * unchanged and ready for migration 2 — there is simply nothing yet for it to
- * carry.
+ * Migrations are append-only and never edited once shipped, so a deployed
+ * database can always roll forward. Migration 1 is the whole schema up to the
+ * first release; everything after it is a step of its own.
  */
 export const MIGRATIONS: Migration[] = [
   {
@@ -476,6 +469,18 @@ export const MIGRATIONS: Migration[] = [
         value TEXT NOT NULL
       );
       `);
+    },
+  },
+  {
+    id: 2,
+    name: 'reports-per-transfer',
+    up(db) {
+      // Which transfer a status is about, and at which level it was said.
+      // Rows from before carry neither, and are read as a status about an
+      // unnamed transfer: too little to release anything on.
+      const has = (db.prepare("SELECT name FROM pragma_table_info('download_reports')").all() as { name: string }[]).map((c) => c.name);
+      if (!has.includes('level')) db.exec("ALTER TABLE download_reports ADD COLUMN level TEXT NOT NULL DEFAULT 'tx'");
+      if (!has.includes('end_to_end_id')) db.exec('ALTER TABLE download_reports ADD COLUMN end_to_end_id TEXT');
     },
   },
 ];

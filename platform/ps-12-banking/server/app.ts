@@ -810,7 +810,7 @@ export function createApp(opts: AppOptions): express.Express {
   app.get('/api/orders', requireCaller('orders'), (req, res) => {
     const query = req.query as Record<string, unknown>;
     const page = pageParams(query);
-    const filter = { connection: optionalText(query, 'connection') };
+    const filter = { connection: optionalText(query, 'connection'), msgId: optionalText(query, 'msg_id') };
     res.json({ orders: listOrders(db, { ...filter, ...page }), total: countOrders(db, filter), ...page });
   });
 

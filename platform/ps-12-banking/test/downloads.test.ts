@@ -24,7 +24,7 @@ import {
   tick,
   type DownloadContext,
 } from '../server/downloads.js';
-import { readStatusReports, verdictOfReports } from '../server/reports.js';
+import { readStatusReports, outcomeOf, type StatusReport } from '../server/reports.js';
 import { MockBank } from './mock-bank.js';
 import { deflateRawSync } from 'node:zlib';
 import type { BtfInput } from '../shared/types.js';
@@ -334,16 +334,44 @@ describe('reading a payment status report', () => {
     expect(readStatusReports(Buffer.from('<Document xmlns="urn:something:else"/>', 'utf8'))).toEqual([]);
   });
 
-  it('lets ANY rejection decide the verdict', () => {
-    const r = (statusCode: string) => ({ msgId: 'M1', statusCode, reasonCode: null, reason: null });
-    // Three transfers through and one bounced is not "accepted" to the person
-    // who has to go and pay that fourth supplier.
-    expect(verdictOfReports([r('ACSC'), r('ACSC'), r('RJCT')])).toBe('rejected');
-    expect(verdictOfReports([r('ACSC')])).toBe('settled');
-    expect(verdictOfReports([r('ACCP')])).toBe('accepted');
-    expect(verdictOfReports([r('PDNG')])).toBe('pending');
-    expect(verdictOfReports([])).toBe('unknown');
-    expect(verdictOfReports([r('WEIRD')])).toBe('unknown');
+  const tx = (id: string | null, statusCode: string): StatusReport => ({ level: 'tx', endToEndId: id, msgId: 'M1', statusCode, reasonCode: null, reason: null });
+  const whole = (statusCode: string, level: 'group' | 'block' = 'group'): StatusReport => ({ level, endToEndId: null, msgId: 'M1', statusCode, reasonCode: null, reason: null });
+  const of = (batches: StatusReport[][], txCount: number | null = 3, blocks = 1) => outcomeOf(batches, { txCount, blocks });
+
+  it('reads which transfer a status is about', () => {
+    const reports = readStatusReports(Buffer.from(pain002('M1', 'PART', { txStatus: 'RJCT' }), 'utf8'));
+    expect(reports.map((r) => [r.level, r.endToEndId])).toEqual([['group', null], ['tx', 'E1']]);
+  });
+
+  it('calls a file rejected only when ALL of it was', () => {
+    // One bounced transfer released, and paid again, the other two.
+    expect(of([[tx('A', 'ACSC'), tx('B', 'ACSC'), tx('C', 'RJCT')]]).verdict).toBe('partial');
+    expect(of([[whole('PART'), tx('C', 'RJCT')]])).toMatchObject({ verdict: 'partial', others: 'open', transfers: [{ end_to_end_id: 'C', status: 'rejected' }] });
+    expect(of([[tx('A', 'RJCT'), tx('B', 'RJCT'), tx('C', 'RJCT')]]).verdict).toBe('rejected');
+    expect(of([[whole('RJCT')]]).verdict).toBe('rejected');
+    expect(of([[whole('RJCT', 'block')]]).verdict).toBe('rejected');
+    // One of two blocks refused, and no transfer named: too little to act on.
+    expect(of([[whole('RJCT', 'block')]], 3, 2)).toMatchObject({ verdict: 'partial', transfers: [] });
+    // A rejection that names nobody is still not the whole file's.
+    expect(of([[tx(null, 'RJCT')]])).toMatchObject({ verdict: 'partial', transfers: [] });
+    expect(of([[tx(null, 'RJCT')]], 1).verdict).toBe('rejected');
+  });
+
+  it('calls a file settled only when ALL of it is', () => {
+    expect(of([[tx('A', 'ACSC')]]).verdict).toBe('unknown');
+    expect(of([[tx('A', 'ACSC')], [tx('B', 'ACSC'), tx('C', 'ACSC')]]).verdict).toBe('settled');
+    expect(of([[whole('ACSC')]]).verdict).toBe('settled');
+    expect(of([[whole('ACCP')]]).verdict).toBe('accepted');
+    expect(of([[whole('PDNG')]]).verdict).toBe('pending');
+    expect(of([]).verdict).toBe('unknown');
+    expect(of([[whole('WEIRD')]]).verdict).toBe('unknown');
+  });
+
+  it('adds up what the bank says over several days', () => {
+    expect(of([[whole('PART'), tx('C', 'RJCT')], [whole('ACSC')]])).toMatchObject({ verdict: 'partial', others: 'settled', transfers: [{ status: 'rejected' }] });
+    // The same transfer settled and refused: neither may be acted on.
+    expect(of([[tx('A', 'ACSC')], [tx('A', 'RJCT')]])).toMatchObject({ verdict: 'partial', transfers: [{ status: 'contested' }] });
+    expect(of([[whole('ACSC')], [whole('RJCT')]]).verdict).toBe('contested');
   });
 });
 
@@ -387,6 +415,45 @@ describe('folding a report back into its order', () => {
     expect(order.status).toBe('rejected');
     expect(order.ebics_code).toBe('AC04');
     expect(order.message).toBe('creditor account closed');
+  });
+
+  /** Three transfers, A to C. */
+  function threeTransfers(msgId: string): Buffer {
+    const tx = (id: string) => `<CdtTrfTxInf><PmtId><EndToEndId>${id}</EndToEndId></PmtId><Amt><InstdAmt Ccy="EUR">10.00</InstdAmt></Amt></CdtTrfTxInf>`;
+    return Buffer.from(
+      `<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03"><CstmrCdtTrfInitn><GrpHdr><MsgId>${msgId}</MsgId></GrpHdr>` +
+        `<PmtInf>${tx('A')}${tx('B')}${tx('E1')}</PmtInf></CstmrCdtTrfInitn></Document>`,
+      'utf8',
+    );
+  }
+
+  it('names the refused transfer of a partly executed file, then learns the rest settled', async () => {
+    await bringUp();
+    const { order } = await submitOrder(ctx, { connection: 'main', btf: SCT, payload: threeTransfers('MOD04-P') });
+    bank.enqueue(
+      { serviceName: 'REP', msgName: 'pain.002' },
+      pain002('MOD04-P', 'PART', { txStatus: 'RJCT', reasonCode: 'AC04', reason: 'account closed' }),
+    );
+    await fetchOne(ctx, 'main', PSR);
+    expect(applyReports(db, ctx.now!)).toBe(1);
+    const refused = { end_to_end_id: 'E1', status: 'rejected', reason_code: 'AC04', reason: 'account closed' };
+    expect(orderDetail(db, order.public_id)).toMatchObject({
+      status: 'partial',
+      message: 'the bank refused 1 of 3 transfers (account closed)',
+      transfers: [refused],
+      other_transfers: 'open',
+    });
+
+    bank.enqueue({ serviceName: 'REP', msgName: 'pain.002' }, pain002('MOD04-P', 'ACSC'));
+    await fetchOne(ctx, 'main', PSR);
+    expect(applyReports(db, ctx.now!)).toBe(1);
+    expect(orderDetail(db, order.public_id)).toMatchObject({ status: 'partial', transfers: [refused], other_transfers: 'settled' });
+
+    // Reading the same reports again says nothing new.
+    const before = orderDetail(db, order.public_id).events.length;
+    db.prepare('UPDATE downloads SET processed_at = NULL WHERE id = 2').run();
+    applyReports(db, ctx.now!);
+    expect(orderDetail(db, order.public_id).events).toHaveLength(before);
   });
 
   it('ignores a report about a file this service never sent', async () => {

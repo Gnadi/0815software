@@ -26,6 +26,10 @@ const PAIN_NS_PREFIX = 'urn:iso:std:iso:20022:tech:xsd:';
 
 /** One payment's fate, as a pain.002 states it. */
 export interface StatusReport {
+  /** What the status is about: the whole file, one payment block, one transfer. */
+  level: 'group' | 'block' | 'tx';
+  /** Which transfer, at `tx` level — the caller's own EndToEndId. */
+  endToEndId: string | null;
   /** The original pain.001 `MsgId` this is about, when the file names one. */
   msgId: string | null;
   /**
@@ -54,9 +58,9 @@ export function isStatusReport(msgName: string): boolean {
  * Pull the payment statuses out of a pain.002.
  *
  * A report can carry a status for the whole group, for a payment-information
- * block, and for individual transactions. All three are collected, most
- * specific last, so a caller folding them in order ends on the finest-grained
- * answer the bank gave.
+ * block, and for individual transactions. All three are collected, each with
+ * the level it was said at: `outcomeOf` must not take one transfer's status
+ * for the file's.
  */
 export function readStatusReports(content: Buffer): StatusReport[] {
   let root: XmlElement;
@@ -83,11 +87,15 @@ export function readStatusReports(content: Buffer): StatusReport[] {
   const originalMsgId = nullIfEmpty(textOf(at(body, ns, 'OrgnlGrpInfAndSts', 'OrgnlMsgId')).trim());
 
   const reports: StatusReport[] = [];
-  const push = (node: XmlElement, statusTag: string): void => {
+  const push = (node: XmlElement, statusTag: string, level: StatusReport['level']): void => {
     const status = nullIfEmpty(textOf(at(node, ns, statusTag)).trim());
     if (status === null) return;
     const info = at(node, ns, 'StsRsnInf');
+    const endToEndId = level === 'tx' ? nullIfEmpty(textOf(at(node, ns, 'OrgnlEndToEndId')).trim()) : null;
     reports.push({
+      level,
+      // ISO 20022's own word for "there was none"; it names no transfer.
+      endToEndId: endToEndId === 'NOTPROVIDED' ? null : endToEndId,
       msgId: originalMsgId,
       statusCode: status,
       reasonCode: info === null ? null : nullIfEmpty(textOf(at(info, ns, 'Rsn', 'Cd')).trim()),
@@ -96,35 +104,105 @@ export function readStatusReports(content: Buffer): StatusReport[] {
   };
 
   const group = at(body, ns, 'OrgnlGrpInfAndSts');
-  if (group !== null) push(group, 'GrpSts');
+  if (group !== null) push(group, 'GrpSts', 'group');
   for (const block of findAll(body, (n) => n.uri === ns && n.local === 'OrgnlPmtInfAndSts')) {
-    push(block, 'PmtInfSts');
+    push(block, 'PmtInfSts', 'block');
     for (const tx of findAll(block, (n) => n.uri === ns && n.local === 'TxInfAndSts')) {
-      push(tx, 'TxSts');
+      push(tx, 'TxSts', 'tx');
     }
   }
 
   return reports;
 }
 
-/**
- * What a set of status codes means for the order they are about.
- *
- * Deliberately conservative in one direction: **any** rejection makes the
- * whole thing rejected, even alongside acceptances. A file where three
- * transfers went through and one bounced is not "accepted" from the point of
- * view of somebody who has to go and pay that fourth supplier.
- */
-export type ReportVerdict = 'settled' | 'accepted' | 'rejected' | 'pending' | 'unknown';
+/** One transfer the bank answered for by name. */
+export interface TransferOutcome {
+  end_to_end_id: string;
+  /** `contested`: the bank has said both settled and rejected about it. */
+  status: 'settled' | 'rejected' | 'contested';
+  reason_code: string | null;
+  reason: string | null;
+}
 
-export function verdictOfReports(reports: StatusReport[]): ReportVerdict {
-  if (reports.length === 0) return 'unknown';
-  const codes = reports.map((r) => r.statusCode.toUpperCase());
-  if (codes.includes('RJCT')) return 'rejected';
-  if (codes.includes('ACSC')) return 'settled';
-  if (codes.some((c) => ['ACCP', 'ACTC', 'ACSP', 'ACWC'].includes(c))) return 'accepted';
-  if (codes.includes('PDNG')) return 'pending';
-  return 'unknown';
+export type ReportVerdict = 'settled' | 'partial' | 'accepted' | 'rejected' | 'contested' | 'pending' | 'unknown';
+
+/** What every report about one order, taken together, says. */
+export interface ReportOutcome {
+  verdict: ReportVerdict;
+  transfers: TransferOutcome[];
+  /** The transfers not listed: `settled` once the bank said so for the file, else `open`. */
+  others: 'settled' | 'open';
+}
+
+/**
+ * What the bank's reports mean for the order they are about.
+ *
+ * A rejection is worth exactly as much as it covers. One bounced transfer in a
+ * file of forty used to make the whole order `rejected`, and the module that
+ * sent it released all forty bills to be paid again — thirty-nine of them a
+ * second time. So a file is `rejected` only when the bank refused all of it;
+ * anything in between is `partial`, and the transfers are named one by one.
+ *
+ * @param batches every report about this order, oldest first, one array per
+ *                file the bank sent. Banks may answer transfer by transfer,
+ *                over days, so a single file does not tell the whole story.
+ */
+export function outcomeOf(batches: StatusReport[][], order: { txCount: number | null; blocks: number }): ReportOutcome {
+  const transfers = new Map<string, TransferOutcome>();
+  let unnamedRejections = 0;
+  let others: ReportOutcome['others'] = 'open';
+  let wholeRejected = false;
+  let partly = false;
+  let progress: ReportVerdict = 'unknown';
+
+  for (const batch of batches) {
+    // What this file says about the order as a whole. A payment block speaks
+    // for it only when there is no other block it could be leaving out.
+    const code = (r: StatusReport) => r.statusCode.toUpperCase();
+    const group = batch.filter((r) => r.level === 'group').map(code).at(-1);
+    const blocks = batch.filter((r) => r.level === 'block').map(code);
+    const whole = group ?? (blocks.length >= order.blocks && new Set(blocks).size === 1 ? blocks[0] : undefined);
+    if (whole === 'PART' || (whole !== 'RJCT' && blocks.includes('RJCT')) || (group === undefined && blocks.includes('PART'))) partly = true;
+
+    for (const report of batch) {
+      if (report.level !== 'tx') continue;
+      const status = code(report) === 'RJCT' ? 'rejected' : code(report) === 'ACSC' ? 'settled' : null;
+      if (status === null) continue;
+      if (report.endToEndId === null) {
+        if (status === 'rejected') unnamedRejections += 1;
+        continue;
+      }
+      const before = transfers.get(report.endToEndId)?.status ?? (others === 'settled' ? 'settled' : status);
+      transfers.set(report.endToEndId, {
+        end_to_end_id: report.endToEndId,
+        status: before === status ? status : 'contested',
+        reason_code: report.reasonCode,
+        reason: report.reason,
+      });
+    }
+
+    if (whole === 'RJCT') wholeRejected = true;
+    if (whole === 'ACSC') others = 'settled';
+    const codes = batch.map(code);
+    if (codes.some((c) => ['ACCP', 'ACTC', 'ACSP', 'ACWC'].includes(c))) progress = 'accepted';
+    else if (codes.includes('PDNG') && progress === 'unknown') progress = 'pending';
+  }
+
+  const listed = [...transfers.values()];
+  const count = (status: TransferOutcome['status']) => listed.filter((t) => t.status === status).length;
+  const rejected = count('rejected') + unnamedRejections;
+
+  let verdict: ReportVerdict = progress;
+  if (wholeRejected) {
+    verdict = others === 'settled' || count('settled') + count('contested') > 0 ? 'contested' : 'rejected';
+  } else if (rejected > 0 && rejected === order.txCount) {
+    verdict = 'rejected';
+  } else if (partly || rejected + count('contested') > 0) {
+    verdict = 'partial';
+  } else if (others === 'settled' || (listed.length > 0 && count('settled') === order.txCount)) {
+    verdict = 'settled';
+  }
+  return { verdict, transfers: listed, others };
 }
 
 function nullIfEmpty(value: string): string | null {

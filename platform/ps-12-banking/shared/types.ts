@@ -163,6 +163,11 @@ export const ORDER_STATUSES = [
   'transferred',
   'accepted',
   'settled',
+  /**
+   * The bank carried out some of the file's transfers and refused others.
+   * `OrderDetail.transfers` says which. A consumer releases only those.
+   */
+  'partial',
   'rejected',
   'failed',
   /**
@@ -228,8 +233,20 @@ export interface Order {
   message: string | null;
 }
 
+/** One transfer the bank answered for by name. */
+export interface TransferOutcome {
+  end_to_end_id: string;
+  status: 'settled' | 'rejected' | 'contested';
+  reason_code: string | null;
+  reason: string | null;
+}
+
 export interface OrderDetail extends Order {
   events: OrderEvent[];
+  /** The transfers the bank named, on a `partial` order; empty otherwise. */
+  transfers: TransferOutcome[];
+  /** On a `partial` order, the fate of the transfers not listed. */
+  other_transfers: 'settled' | 'open';
 }
 
 /** What `POST /api/orders` takes. */
@@ -297,6 +314,8 @@ export interface DownloadRow {
 export interface DownloadDetail extends DownloadRow {
   reports: {
     msg_id: string | null;
+    level: 'group' | 'block' | 'tx';
+    end_to_end_id: string | null;
     status_code: string;
     reason_code: string | null;
     reason: string | null;

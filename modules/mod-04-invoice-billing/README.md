@@ -213,7 +213,9 @@ One value beside them is **stored** rather than derived, and deliberately:
 recompute "the bank refused it" — that is the bank's fact, not ours. It also
 carries the distinction that matters most: `failed` means the conversation with
 the bank broke and whether the file arrived is **unknown**, so the run stays
-`submitted` and its bills stay scheduled. Releasing bills whose file may be
+`submitted` and its bills stay scheduled. `partial` means the bank refused some
+of the transfers; which ones is stored on the items (`bank_status`), for the
+same reason. Releasing bills whose file may be
 sitting in a bank's queue is how the same invoice gets paid twice.
 
 ### Published reporting views (`report_*`)
@@ -499,6 +501,7 @@ POST   /api/payment-runs/:id/submit    send it to the bank via PS-12 (BANKING_UR
 POST   /api/payment-runs/:id/refresh   re-read the bank's word on a sent run
 POST   /api/payment-runs/:id/mark-executed  the bank executed it → bills settled
 POST   /api/payment-runs/:id/discard   not uploaded → bills back to open
+POST   /api/payment-runs/:id/release   outcome unknown, bank says it never got it → bills back to open
 
 GET    /api/receivables/suggestions    what arrived, matched to open invoices
 POST   /api/receivables/apply          record what a human confirmed
@@ -682,8 +685,9 @@ the *bank* said — not from the row that delivered it, because a statement can
 be re-read from its stored bytes and row ids change underneath.
 
 With `AUDIT_URL` set, every payment-run event — `payment_run.created`,
-`payment_run.submitted`, `payment_run.rejected`, `payment_run.executed`,
-`payment_run.discarded`, with the message id, the transfer count and the
+`payment_run.submitted`, `payment_run.outcome_unknown`,
+`payment_run.partly_rejected`, `payment_run.rejected`, `payment_run.executed`,
+`payment_run.discarded`, `payment_run.released`, with the message id, the transfer count and the
 total — is recorded on **PS-07 Audit Log**. Money leaving the company is what
 an audit log is for, and without a bank connection the file itself lives only
 in whoever downloaded it, so the trail has to be in the stack. Unset, nothing
@@ -1092,7 +1096,7 @@ And in the other direction: PS-12 collects the bank's **payment status
 reports** (`pain.002`) and folds them back, so a run settles itself. A report
 saying the money moved (`ACSC`) marks the run executed and its bills paid; one
 saying the bank refused it releases the bills back to `open` for a corrected
-run. Nobody has to come back and press "mark executed" — though the button
+run; one refusing some of the transfers releases exactly those. Nobody has to come back and press "mark executed" — though the button
 stays, because a bank that sends no status reports is still a bank.
 
 The file stays the standardised part either way. Every bank takes it, nothing
@@ -1149,7 +1153,14 @@ export profiles are examples rather than certifications.
    holds across the boundary: PS-12 deduplicates on the run's own `MsgId`, so
    even a lost idempotency key cannot pay twice. And what the bank later says
    about it wins: a run accepted at upload and refused by a `pain.002` two days
-   later ends up `rejected`, with its bills released, not quietly "sent".
+   later ends up `rejected`, with its bills released, not quietly "sent" — even
+   when somebody had marked it executed in between.
+   The run is marked as handed over **before** the call, so nothing can discard
+   or resend it while the bank answers. When no answer comes back, that is not
+   "not sent": the run stays with the bank as `unknown`, and a refresh asks
+   PS-12 by `MsgId` whether it got the file. Only a person who checked with the
+   bank can release such a run (`POST …/release`, `manage`). Pinned by
+   `test/banking.test.ts` and `test/bank-submission.test.ts`.
 6. **A repointed account is not paid on one person's word.** "We have new
    bank details" is the classic payment redirection, from outside or from
    inside. Only `manage` may change a creditor's IBAN or BIC, on a route of

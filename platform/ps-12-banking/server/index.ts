@@ -7,6 +7,7 @@ import { seed } from './seed.js';
 import { assertKeyStoreReadable, loadKeySecret } from './keystore.js';
 import { Transport } from './transport.js';
 import { tick } from './downloads.js';
+import { closeInterruptedOrders } from './orders.js';
 import { nowIso } from './connections.js';
 import { pruneExchanges, sqliteRecorder } from './exchanges.js';
 import { chainHead, verifyChain } from './chain.js';
@@ -33,6 +34,12 @@ const db = openDb(config.databasePath);
 assertKeyStoreReadable(db, loadKeySecret(config.keySecret));
 
 await seed(db);
+
+// Before the first request can ask about one of them.
+const interrupted = closeInterruptedOrders(db);
+if (interrupted > 0) {
+  console.warn(`[ps-12] ${interrupted} order(s) were cut off by the last stop — marked failed, outcome at the bank unknown`);
+}
 
 /**
  * Every conversation with a bank is written down, whole.

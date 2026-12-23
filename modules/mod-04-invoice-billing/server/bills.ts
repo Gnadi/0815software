@@ -739,6 +739,7 @@ interface RunStoredRow {
   banking_order_id: string | null;
   bank_status: string | null;
   bank_message: string | null;
+  submission_started_at: string | null;
   category_purpose: string | null;
   remittance_checked: number | null;
 }
@@ -752,11 +753,15 @@ function runStatus(row: {
   discarded_at: string | null;
   submitted_at?: string | null;
   rejected_at?: string | null;
+  submission_started_at?: string | null;
 }): RunStatus {
   if (row.discarded_at !== null) return 'discarded';
-  if (row.executed_at !== null) return 'executed';
+  // Before `executed`: a person may have marked the run paid, and then the
+  // bank refused it. The bank knows whether its money moved.
   if ((row.rejected_at ?? null) !== null) return 'rejected';
-  if ((row.submitted_at ?? null) !== null) return 'submitted';
+  if (row.executed_at !== null) return 'executed';
+  // Handed over counts from the moment it starts, not from the answer.
+  if ((row.submitted_at ?? row.submission_started_at ?? null) !== null) return 'submitted';
   return 'created';
 }
 
@@ -995,7 +1000,7 @@ function runRow(db: Database.Database, row: RunStoredRow, known?: { count: numbe
     submitted_at: row.submitted_at ?? null,
     rejected_at: row.rejected_at ?? null,
     banking_order_id: row.banking_order_id ?? null,
-    bank_status: row.bank_status ?? null,
+    bank_status: row.bank_status ?? (row.submission_started_at ? 'unknown' : null),
     bank_message: row.bank_message ?? null,
     category_purpose: (row.category_purpose ?? null) as 'TAXS' | null,
     remittance_format_checked:
@@ -1033,6 +1038,7 @@ export function paymentRunDetail(db: Database.Database, id: number): PaymentRunD
     .prepare(
       `SELECT i.bill_id, i.position, i.end_to_end_id, i.amount_cents,
               i.creditor_name, i.creditor_iban, i.creditor_bic, i.remittance,
+              i.bank_status, i.bank_message,
               b.reference AS reference
        FROM payment_run_items i
        JOIN bills b ON b.id = i.bill_id
@@ -1099,12 +1105,41 @@ export interface BankSubmission {
   /** `accepted`, `rejected`, `failed`, or a mid-flight status. */
   status: string;
   message: string | null;
+  /** On `partial`: the transfers the bank named, by EndToEndId. */
+  transfers?: { end_to_end_id: string; status: 'settled' | 'rejected' | 'contested'; reason: string | null }[];
+  /** On `partial`: what became of the transfers it did not name. */
+  otherTransfers?: 'settled' | 'open';
+}
+
+/**
+ * Claim a run for sending, before anything leaves the house.
+ *
+ * One conditional UPDATE, so of two requests at the same moment one wins; and
+ * from here on the run is `submitted`, so nobody can discard it while its file
+ * is on the way to the bank — that would release its bills into a second run.
+ */
+export function beginSubmission(db: Database.Database, id: number, at = nowIso()): PaymentRunRow {
+  const run = assertRunSubmittable(db, id);
+  const claimed = db
+    .prepare(
+      `UPDATE payment_runs SET submission_started_at = ?
+        WHERE id = ? AND submission_started_at IS NULL AND submitted_at IS NULL
+          AND executed_at IS NULL AND discarded_at IS NULL AND rejected_at IS NULL`,
+    )
+    .run(at, id);
+  if (claimed.changes !== 1) throw new DomainError(409, 'This payment run is already being sent to the bank');
+  return run;
+}
+
+/** The file certainly never left: the run is as sendable as it was before. */
+export function cancelSubmission(db: Database.Database, id: number): void {
+  db.prepare('UPDATE payment_runs SET submission_started_at = NULL WHERE id = ? AND submitted_at IS NULL').run(id);
 }
 
 /**
  * Record what the bank did with a run.
  *
- * The three outcomes are deliberately not collapsed, because the operator's
+ * The outcomes are deliberately not collapsed, because the operator's
  * next move differs completely:
  *
  * - **accepted** — the run is `submitted`. Its bills stay `scheduled`: the
@@ -1113,7 +1148,11 @@ export interface BankSubmission {
  *   `ACSC`). THIS is what settles the bills, and it is the whole point of the
  *   download half: a run that used to need a human to come back and press
  *   "mark executed" now closes itself on the bank's own word.
- * - **rejected** — the bank refused it, so nobody acted on it: the run is
+ * - **partial** — the bank refused some of the transfers. Exactly those items
+ *   go inactive; the others stay where they are, or are settled once the bank
+ *   says so. Releasing them all is how thirty-nine good transfers get paid a
+ *   second time because the fortieth bounced.
+ * - **rejected** — the bank refused all of it, so nobody acted on it: the run is
  *   `rejected` and its items go inactive, releasing the bills back to `open`
  *   so a corrected run can be built. That run gets a fresh `MsgId`, which is
  *   what the bank's own duplicate check requires.
@@ -1153,23 +1192,86 @@ export function recordBankSubmission(
         WHERE id = ?`,
     ).run(submission.orderId, submission.status, submission.message, when, rejected ? when : null, id);
 
+    // Thrown away here, but the bank answers all the same: keep its word on
+    // the run, for the person who has to find out why. Its bills may be in
+    // another run by now, so nothing else is touched.
+    if (row.discarded_at !== null) return;
+
     if (rejected) {
+      withdrawPayment(db, row, null);
       db.prepare('UPDATE payment_run_items SET active = 0 WHERE run_id = ?').run(row.id);
     }
 
-    if (settled && row.executed_at === null && row.discarded_at === null) {
-      // The same two writes `markRunExecuted` does, and for the same reason —
-      // only the trigger differs: the bank said so instead of a person. The
-      // run's items stay ACTIVE, so its bills can never be pulled into a
-      // second run.
-      db.prepare('UPDATE payment_runs SET executed_at = ? WHERE id = ?').run(when, id);
-      db.prepare(
-        `UPDATE bills SET paid_at = ?
-         WHERE paid_at IS NULL AND cancelled_at IS NULL
-           AND id IN (SELECT bill_id FROM payment_run_items WHERE run_id = ?)`,
-      ).run(when, id);
-    }
+    if (submission.status === 'partial') recordTransfers(db, row, submission, when);
+
+    if (settled) settleRun(db, row, when);
   })();
+}
+
+/** What `markRunExecuted` does too; only who says so differs: the bank, or a person. */
+function settleRun(db: Database.Database, row: RunStoredRow, when: string): void {
+  if (row.executed_at !== null) return;
+  // The run's items stay ACTIVE, so its bills can never be pulled into a
+  // second run. An inactive one was refused by the bank and is not paid.
+  db.prepare('UPDATE payment_runs SET executed_at = ? WHERE id = ?').run(when, row.id);
+  db.prepare(
+    `UPDATE bills SET paid_at = ?
+     WHERE paid_at IS NULL AND cancelled_at IS NULL
+       AND id IN (SELECT bill_id FROM payment_run_items WHERE run_id = ? AND active = 1)`,
+  ).run(when, row.id);
+}
+
+/**
+ * The bank refused what somebody had already marked as paid: the bill is owed
+ * after all. Only a `paid_at` this run itself set is taken back — a bill paid
+ * by other means keeps it.
+ */
+function withdrawPayment(db: Database.Database, row: RunStoredRow, billId: number | null): void {
+  if (row.executed_at === null) return;
+  db.prepare(
+    `UPDATE bills SET paid_at = NULL
+      WHERE paid_at = @executed
+        AND id IN (SELECT bill_id FROM payment_run_items WHERE run_id = @run AND active = 1 AND (@bill IS NULL OR bill_id = @bill))`,
+  ).run({ executed: row.executed_at, run: row.id, bill: billId });
+}
+
+/** A partly executed file: each transfer gets its own ending. */
+function recordTransfers(db: Database.Database, row: RunStoredRow, submission: BankSubmission, when: string): void {
+  const items = db
+    .prepare('SELECT id, bill_id, end_to_end_id, active FROM payment_run_items WHERE run_id = ?')
+    .all(row.id) as { id: number; bill_id: number; end_to_end_id: string; active: number }[];
+  const named = new Map((submission.transfers ?? []).map((t) => [t.end_to_end_id, t]));
+  // Tax payments of one office share their EndToEndId, which is the tax
+  // account. The bank's word on such an id does not say which of them it
+  // means, so neither is released: a person looks.
+  const ambiguous = (id: string) => items.filter((i) => i.end_to_end_id === id).length > 1;
+
+  for (const item of items) {
+    const transfer = named.get(item.end_to_end_id);
+    if (transfer && ambiguous(item.end_to_end_id)) {
+      db.prepare('UPDATE payment_run_items SET bank_status = ?, bank_message = ? WHERE id = ?').run(
+        'contested',
+        `the bank answered "${transfer.status}" for one of several transfers with this end-to-end id`,
+        item.id,
+      );
+      continue;
+    }
+    const status = transfer?.status ?? (submission.otherTransfers === 'settled' ? 'settled' : null);
+    if (status === null || item.active === 0) continue;
+    db.prepare('UPDATE payment_run_items SET bank_status = ?, bank_message = ? WHERE id = ?').run(status, transfer?.reason ?? null, item.id);
+    if (status === 'rejected') {
+      withdrawPayment(db, row, item.bill_id);
+      db.prepare('UPDATE payment_run_items SET active = 0 WHERE id = ?').run(item.id);
+    } else if (status === 'settled') {
+      db.prepare('UPDATE bills SET paid_at = ? WHERE id = ? AND paid_at IS NULL AND cancelled_at IS NULL').run(when, item.bill_id);
+    }
+  }
+
+  // Nothing left to wait for: the run is done, whatever was refused in it.
+  const open = db
+    .prepare("SELECT COUNT(*) AS n FROM payment_run_items WHERE run_id = ? AND active = 1 AND bank_status IS NOT 'settled'")
+    .get(row.id) as { n: number };
+  if (open.n === 0 && row.executed_at === null) db.prepare('UPDATE payment_runs SET executed_at = ? WHERE id = ?').run(when, row.id);
 }
 
 /**
@@ -1184,7 +1286,9 @@ export function assertRunSubmittable(db: Database.Database, id: number): Payment
     throw new DomainError(
       409,
       run.status === 'submitted'
-        ? `This payment run was already sent to the bank as ${run.banking_order_id ?? 'an order'}`
+        ? run.banking_order_id === null
+          ? 'This payment run is being sent to the bank, or was and no answer came back — refresh its status'
+          : `This payment run was already sent to the bank as ${run.banking_order_id}`
         : `This payment run is ${run.status} — only a run that has not been sent can be submitted`,
     );
   }
@@ -1206,15 +1310,7 @@ export function markRunExecuted(db: Database.Database, id: number, at?: string):
   if (status !== 'created' && status !== 'submitted') {
     throw new DomainError(409, `This payment run is already ${status}`);
   }
-  const when = at ?? nowIso();
-  db.transaction(() => {
-    db.prepare('UPDATE payment_runs SET executed_at = ? WHERE id = ?').run(when, id);
-    db.prepare(
-      `UPDATE bills SET paid_at = ?
-       WHERE paid_at IS NULL AND cancelled_at IS NULL
-         AND id IN (SELECT bill_id FROM payment_run_items WHERE run_id = ?)`,
-    ).run(when, id);
-  })();
+  db.transaction(() => settleRun(db, row, at ?? nowIso()))();
 }
 
 /**
@@ -1236,6 +1332,25 @@ export function discardRun(db: Database.Database, id: number, at?: string): void
   if (status !== 'created') {
     throw new DomainError(409, `This payment run is ${status} — it cannot be discarded`);
   }
+  releaseRun(db, id, at);
+}
+
+/**
+ * A person checked with the bank: the file never arrived there.
+ *
+ * The way out of an unknown outcome, which nothing in this stack can resolve
+ * by itself. Offered only for one: a file the bank confirmed is not a matter
+ * of opinion.
+ */
+export function releaseUnsentRun(db: Database.Database, id: number, at?: string): void {
+  const run = runRow(db, getRun(db, id));
+  if (run.status !== 'submitted' || (run.bank_status !== 'failed' && run.bank_status !== 'unknown')) {
+    throw new DomainError(409, 'Only a run whose arrival at the bank is unknown can be released');
+  }
+  releaseRun(db, id, at);
+}
+
+function releaseRun(db: Database.Database, id: number, at?: string): void {
   const when = at ?? nowIso();
   db.transaction(() => {
     db.prepare('UPDATE payment_runs SET discarded_at = ? WHERE id = ?').run(when, id);

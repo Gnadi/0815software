@@ -15,6 +15,8 @@ import {
   type ExchangeContext,
 } from '../server/connections.js';
 import {
+  closeInterruptedOrders,
+  countOrders,
   foldStatus,
   listOrders,
   applyVop,
@@ -175,6 +177,10 @@ describe('an order the bank has answered twice, in opposite directions', () => {
 
   it('is terminal — a third answer is more to read, not a resolution', () => {
     expect(foldStatus(stream('accepted', 'settled', 'rejected', 'settled'))).toBe('contested');
+    // A partial refusal is an ending too: whole answers contradict it.
+    expect(foldStatus(stream('accepted', 'partial', 'partial'))).toBe('partial');
+    expect(foldStatus(stream('accepted', 'partial', 'rejected'))).toBe('contested');
+    expect(foldStatus(stream('accepted', 'settled', 'partial'))).toBe('contested');
     expect(foldStatus(stream('accepted', 'settled', 'rejected', 'failed'))).toBe('contested');
   });
 
@@ -388,6 +394,44 @@ describe('a payment file is submitted at most once', () => {
     expect(orderDetail(db, listOrders(db)[0]!.public_id).status).toBe('queued');
 
     await expect(submitOrder(ctx, { connection: 'main', btf: BTF, payload })).rejects.toThrow(/is queued/);
+  });
+
+  it('says that an upload cut off by a crash has an unknown outcome — to a retry, and at start-up', async () => {
+    await bringUp();
+    const cutOff = async (msgId: string) => {
+      const input = { connection: 'main', btf: BTF, payload: pain001({ msgId, total: '10.00', count: 1 }), idempotencyKey: `payment-run:${msgId}` };
+      const { order } = await submitOrder(ctx, input);
+      db.prepare("DELETE FROM order_events WHERE type NOT IN ('queued', 'initialised')").run();
+      return { input, id: order.public_id };
+    };
+    // The key used to replay the order in any state, so MOD-04 heard a
+    // cheerful answer about a file the bank never got.
+    const first = await cutOff('M1');
+    const again = await submitOrder(ctx, first.input);
+    expect(again).toMatchObject({ replayed: true, order: { status: 'failed' } });
+    expect(again.order.message).toMatch(/unknown/);
+
+    const second = await cutOff('M2');
+    expect(closeInterruptedOrders(db)).toBe(2); // M1's `failed` went with the DELETE above
+    expect(orderDetail(db, second.id).status).toBe('failed');
+    expect(closeInterruptedOrders(db)).toBe(0);
+  });
+
+  it('a second request while the first is still at the bank hears that, not a failure', async () => {
+    await bringUp();
+    const input = { connection: 'main', btf: BTF, payload: pain001({ msgId: 'M1', total: '10.00', count: 1 }), idempotencyKey: 'k' };
+    const first = submitOrder(ctx, input);
+    const meanwhile = await submitOrder(ctx, input);
+    expect(meanwhile).toMatchObject({ replayed: true, order: { status: 'queued' } });
+    expect((await first).order.status).toBe('accepted');
+  });
+
+  it('finds an order by the MsgId of its file', async () => {
+    await bringUp();
+    await submitOrder(ctx, { connection: 'main', btf: BTF, payload: pain001({ msgId: 'M1', total: '10.00', count: 1 }) });
+    await submitOrder(ctx, { connection: 'main', btf: BTF, payload: pain001({ msgId: 'M2', total: '10.00', count: 1 }) });
+    expect(listOrders(db, { connection: 'main', msgId: 'M1' }).map((o) => o.msg_id)).toEqual(['M1']);
+    expect(countOrders(db, { msgId: 'NOPE' })).toBe(0);
   });
 
   it('records a failure instead of a 500 when the key store cannot be opened', async () => {

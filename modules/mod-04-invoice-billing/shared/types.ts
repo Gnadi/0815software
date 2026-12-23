@@ -270,7 +270,7 @@ export type BillStatus = (typeof BILL_STATUSES)[number];
  *              PAID it, and pretending otherwise would mark bills settled that
  *              may still bounce.
  *   executed   the money moved — the bank confirmed it, or an operator did
- *   rejected   the bank refused the file. Its bills are released back to
+ *   rejected   the bank refused the whole file. Its bills are released back to
  *              `open`, because a refused file is one nobody acted on.
  *   discarded  we threw it away without sending it. Also releases the bills.
  *
@@ -494,6 +494,9 @@ export interface PaymentRunItem {
   remittance: string;
   /** The bill's reference, for the screen — never part of the file itself. */
   reference: string;
+  /** The bank's word on this one transfer, when it answered for it by name. */
+  bank_status: 'settled' | 'rejected' | 'contested' | null;
+  bank_message: string | null;
 }
 
 export interface PaymentRunRow {
@@ -522,6 +525,12 @@ export interface PaymentRunRow {
    * bank broke and whether the file arrived is UNKNOWN. The run shows as
    * `submitted` and its bills stay scheduled, which is the safe direction: the
    * money may have moved. It needs a human and a phone call, not a retry.
+   *
+   * `unknown` is this module's own word for the same thing one step earlier:
+   * the file was handed to PS-12 and no answer came back.
+   *
+   * `partial`: the bank refused some of the transfers. The items say which;
+   * only their bills went back to `open`.
    */
   bank_status: string | null;
   bank_message: string | null;
