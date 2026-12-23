@@ -297,7 +297,16 @@ afterwards.
 `provision.mjs` with `--force --keep-secrets` (or open the stack in the setup
 assistant, which does the same). It regenerates `docker-compose.yml` and
 `Caddyfile` from the new selection and carries every secret and filled-in value
-of the existing `.env` over, minting only the new module's entries. Without
+of the existing `.env` over, minting only the new module's entries. That
+includes the keys of a service you leave out this time, and lines you added:
+they move into a section of their own at the end of the file, because the
+service's volume still holds data only that key opens. Options you do not
+repeat (`--mail`, `--tls`, `--org`, `--image-version` …) are taken from
+`manifest.json`, and the run says which; `--reset-options` starts from the
+defaults. `monitoring/alertmanager.yml` is left alone once a receiver is in it,
+and the `.env` that was replaced stays as `.env.<time>` (0600) until you delete
+it. Settings of your own belong in `docker-compose.override.yml`, which the
+generator never writes. Without
 `--keep-secrets`, `--force` writes a `.env` of fresh secrets, and reconciling it
 by hand is on you. `manifest.json`
 records what the previous run resolved, which is what makes that diff readable.

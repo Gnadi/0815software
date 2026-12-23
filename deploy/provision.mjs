@@ -20,7 +20,7 @@
  * rendered artifacts offline, with no Docker.
  */
 import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -278,12 +278,18 @@ Optional:
                         value of the .env already in --out into the new one,
                         so re-provisioning a running stack (a module added)
                         rotates nothing — above all not PS-12's EBICS_KEY_SECRET.
+                        Without it every secret is new; the old .env stays
+                        beside it as .env.<time> either way.
+  --reset-options       With --force: do not take the options you left out
+                        from the manifest.json already in --out. Otherwise a
+                        re-run keeps the stack's --mail, --tls, --org and so
+                        on, and says which.
   --help                Show this message.
 
 Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
-const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--local-model-gpu', '--offline', '--help']);
+const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--reset-options', '--local-model-gpu', '--offline', '--help']);
 const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
@@ -303,6 +309,64 @@ const DEFAULT_BROWSERS = 2;
  */
 export function browserMemoryMb(browsers) {
   return Math.max(2048, 512 + 400 * browsers);
+}
+
+/**
+ * What a stack was provisioned with, as the flags that say it again. Every
+ * release update runs this generator over a running stack; an option left out
+ * then must not mean "back to the default" — a forgotten `--mail smtp` would
+ * end the company's mail, a forgotten `--org` its sign-in.
+ */
+export function flagsOf(manifest) {
+  /** @type {[string, string | true][]} */
+  const flags = [];
+  const add = (flag, value) => {
+    if (value !== undefined && value !== null && value !== '' && value !== false) flags.push([flag, value === true ? true : String(value)]);
+  };
+  add('--org', manifest.identityOrg);
+  add('--network', manifest.network);
+  add('--tls', manifest.tls);
+  add('--bind', manifest.bind);
+  add('--mail', manifest.mail);
+  add('--browsers', manifest.browsers);
+  add('--source-db', manifest.modules?.find((m) => m.sourceDb)?.sourceDb);
+  add('--local-model', manifest.localModel?.id);
+  add('--local-model-gpu', manifest.localModel?.gpu === true);
+  add('--image-version', manifest.images?.version);
+  add('--image-registry', manifest.images?.registry);
+  add('--all-services', manifest.allServices === true);
+  add('--offline', manifest.offline === true);
+  return flags;
+}
+
+/**
+ * argv completed from the manifest.json of the stack it re-provisions, and
+ * what was taken from there that is not the default anyway. Said on the
+ * command line always wins.
+ */
+export function withKnownOptions(argv, manifest) {
+  const given = new Set(argv.filter((a) => a.startsWith('--')));
+  const added = [];
+  for (const [flag, value] of flagsOf(manifest)) {
+    if (given.has(flag)) continue;
+    // Which card runs which model is one decision: another model decides it anew.
+    if (flag === '--local-model-gpu' && given.has('--local-model')) continue;
+    // A source database belongs to a module that may no longer be chosen.
+    if (flag === '--source-db' && !(argv[argv.indexOf('--modules') + 1] ?? '').split(',').includes(value)) continue;
+    added.push([flag, value]);
+  }
+  const defaults = { '--network': 'public', '--tls': 'acme', '--mail': 'none', '--browsers': String(DEFAULT_BROWSERS), '--org': manifest.customer, '--image-registry': DEFAULT_IMAGE_REGISTRY };
+  return {
+    argv: [...argv, ...added.flatMap(([flag, value]) => (value === true ? [flag] : [flag, value]))],
+    taken: added.filter(([flag, value]) => defaults[flag] !== value).map(([flag, value]) => (value === true ? flag : `${flag} ${value}`)),
+  };
+}
+
+/** What a re-provision adds to and takes out of the stack. */
+export function selectionChange(plan, manifest) {
+  const before = new Set([...(manifest.modules ?? []), ...(manifest.services ?? [])].map((x) => x.id));
+  const after = new Set([...plan.modules.map((m) => m.mod.id), ...plan.services.map((s) => s.service.id)]);
+  return { added: [...after].filter((id) => !before.has(id)), removed: [...before].filter((id) => !after.has(id)) };
 }
 
 /** Parse argv into options. Throws a usage error on anything unrecognised. */
@@ -427,6 +491,7 @@ export function parseArgs(argv) {
     localModelGpu: raw['--local-model-gpu'] === true,
     force: raw['--force'] === true,
     keepSecrets: raw['--keep-secrets'] === true,
+    resetOptions: raw['--reset-options'] === true,
     imageVersion,
     imageRegistry,
     imageDigests,
@@ -950,6 +1015,11 @@ export function fillSettings(plan, values = {}) {
  * undecryptable (docs/PROVISIONING.md, section 5). A setting still blank in
  * the new plan takes the value the operator filled in last time. Secrets the
  * old stack did not have (a module was added) stay freshly generated.
+ *
+ * What the new plan has no use for is kept too, in a section of its own: the
+ * volume of a service left out this time still holds data under its key (the
+ * bank keys under EBICS_KEY_SECRET, a connector's tokens), and a line the
+ * operator added is theirs. `leftOver` names those lines.
  */
 export function carryOver(plan, existingEnvText) {
   const old = parseDotEnv(existingEnvText);
@@ -974,7 +1044,14 @@ export function carryOver(plan, existingEnvText) {
     if (name === 'OWNER_EMAIL' && old[name]) settings[name] = old[name];
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);
-  return { plan: { ...plan, secrets, settings, placeholders }, kept };
+  /** Line by line as it stands: these values are not ours to read or quote anew. */
+  const extras = {};
+  for (const line of existingEnvText.split(/\r?\n/)) {
+    const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (!match || match[1] in secrets || match[1] in settings || match[2] === PLACEHOLDER) continue;
+    extras[match[1]] = match[2];
+  }
+  return { plan: { ...plan, secrets, settings, placeholders, extras }, kept, leftOver: Object.keys(extras) };
 }
 
 // ── Renderers ────────────────────────────────────────────────────────────────
@@ -1610,6 +1687,18 @@ export function renderEnv(plan) {
     for (const name of mod.env.secrets) lines.push(`${prefix}${name}=${plan.secrets[`${prefix}${name}`]}`);
   }
 
+  const extras = Object.entries(plan.extras ?? {});
+  if (extras.length > 0) {
+    lines.push(
+      '',
+      '# ── Not used by this selection, kept ─────────────────────────────────',
+      '# Keys of services and modules that are not in the stack now — their volumes',
+      '# still hold data only these keys open — and lines you added yourself.',
+      '# Remove one only together with the data it belongs to.',
+      ...extras.map(([name, value]) => `${name}=${value}`),
+    );
+  }
+
   if (plan.placeholders.length > 0) {
     lines.push(
       '',
@@ -1689,6 +1778,7 @@ export function renderManifest(plan) {
       tls: plan.tls ?? 'acme',
       bind: plan.bind ?? null,
       mail: plan.mail ?? 'none',
+      browsers: Number(plan.services.find(({ service }) => service.id === 'ps-13-browser')?.env.BROWSER_MAX_SESSIONS ?? 0) || null,
       images: plan.images,
       ticker: plan.needsTicker,
       modules: plan.modules.map(({ mod, subdomain, url, sourceOf, sourceViewsOnly, peers }) => ({
@@ -2089,10 +2179,13 @@ Platform Service operator consoles use \`admin\` with the per-service
 
 Every service and module ships security headers, a default-deny CORS policy and
 per-IP rate limits (\`server/hardening.ts\`). HSTS is on automatically because
-these containers run \`NODE_ENV=production\`. To tune them, add to \`.env\` and
-reference from \`docker-compose.yml\`:
+these containers run \`NODE_ENV=production\`. To tune them, set them in a
+\`docker-compose.override.yml\` beside this file, which Compose reads by itself
+and the generator never writes (\`docker-compose.yml\` it does):
 \`RATE_LIMIT_RPM\` (default 600), \`LOGIN_RATE_LIMIT_RPM\` (20),
 \`CORS_ORIGINS\` (empty = same-origin only), \`REQUEST_TIMEOUT_MS\` (30000).
+A value you do not want in that file goes into \`.env\` and is named there as
+\`\${NAME}\`: lines you add to \`.env\` are kept by \`--keep-secrets\`.
 
 Optional per-module settings with working defaults are listed in each module's
 \`.env.example\`; a value absent from this stack's \`.env\` simply keeps its
@@ -2123,7 +2216,8 @@ letters, payments stuck in processing, and an audit chain that no longer
 verifies.
 
 \`monitoring/alertmanager.yml\` is the one file here you are meant to edit: it
-ships with a placeholder receiver. Point it at your mail provider or a webhook
+ships with a placeholder receiver, and once that is replaced a re-provision
+leaves the file alone. Point it at your mail provider or a webhook
 you actually carry a pager on — deliberately **not** at PS-03 in this stack,
 because an alerting path that runs through the system it watches goes quiet
 exactly when you need it.
@@ -2257,7 +2351,9 @@ customer forward is pull + rebuild + restart.`
 } If the module selection changed,
 re-run \`deploy/provision.mjs\` with \`--force --keep-secrets\` — it regenerates
 \`docker-compose.yml\` and \`Caddyfile\` and keeps every secret of the
-existing \`.env\`.${
+existing \`.env\`, also of a service you leave out. Options you do not repeat
+(\`--mail\`, \`--tls\`, \`--org\` …) stay as they are, and the \`.env\` it replaces
+remains as \`.env.<time>\`.${
   plan.services.some(({ service }) => service.secrets.includes('EBICS_KEY_SECRET'))
     ? ` **\`--force\` without \`--keep-secrets\` generates a fresh
 value for every secret, \`PS12_EBICS_KEY_SECRET\` included — copy the running
@@ -2398,6 +2494,8 @@ exec docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --ho
 `;
 }
 
+const ALERTMANAGER_FILE = 'monitoring/alertmanager.yml';
+
 export function renderAll(plan, buildContext) {
   return {
     ...(plan.images ? { 'backup.sh': renderBackupScript(plan) } : {}),
@@ -2408,7 +2506,7 @@ export function renderAll(plan, buildContext) {
     'manifest.json': renderManifest(plan),
     'monitoring/prometheus.yml': renderPrometheus(plan),
     'monitoring/alerts.yml': renderAlerts(plan),
-    'monitoring/alertmanager.yml': renderAlertmanager(plan),
+    [ALERTMANAGER_FILE]: renderAlertmanager(plan),
     'monitoring/blackbox.yml': renderBlackbox(plan),
   };
 }
@@ -2430,12 +2528,38 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   if (cert.state === 'invalid') fail(`the certificate in ${join(abs, CERT_DIR)} cannot serve this stack:\n  - ${cert.problems.join('\n  - ')}`);
   mkdirSync(abs, { recursive: true, mode: 0o700 });
   const files = renderAll(plan, buildContextFor(abs));
+  const envFile = join(abs, '.env');
+  // Whatever happens to the new one: the keys the stack runs with now stay
+  // beside it until the operator removes them. Not `cp` afterwards — a write
+  // that breaks off must find the old file still there.
+  let previousEnv = null;
+  if (existsSync(envFile)) {
+    const old = readFileSync(envFile);
+    const withoutDate = (text) => text.replace(/^# GENERATED .*$/m, '');
+    if (withoutDate(old.toString('utf8')) !== withoutDate(files['.env'])) {
+      previousEnv = `.env.${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`;
+      for (let n = 2; existsSync(join(abs, previousEnv)); n += 1) previousEnv = previousEnv.replace(/(-\d+)?$/, `-${n}`);
+      writeFileSync(join(abs, previousEnv), old, { mode: 0o600, flag: 'wx' });
+    }
+  }
+  const alertmanager = join(abs, ALERTMANAGER_FILE);
+  // The one generated file the operator is asked to edit: once a receiver is
+  // in it, it is theirs, and overwriting it would silence every alert.
+  const keptAlertmanager = existsSync(alertmanager) && !readFileSync(alertmanager, 'utf8').includes(`http://${PLACEHOLDER}`);
+  if (keptAlertmanager) delete files[ALERTMANAGER_FILE];
   for (const [name, contents] of Object.entries(files)) {
     const target = join(abs, name);
     if (name.includes('/')) mkdirSync(dirname(target), { recursive: true });
+    if (name !== '.env') {
+      writeFileSync(target, contents);
+      continue;
+    }
     // .env is created 0600 rather than narrowed after the fact: a umask-022
-    // write leaves it world-readable until the chmod below runs.
-    writeFileSync(target, contents, name === '.env' ? { mode: 0o600 } : undefined);
+    // write leaves it world-readable until the chmod below runs. Written
+    // aside and renamed, so there is no moment with half a file of keys.
+    rmSync(`${target}.new`, { force: true });
+    writeFileSync(`${target}.new`, contents, { mode: 0o600, flag: 'wx' });
+    renameSync(`${target}.new`, target);
   }
   // The certificate folder: the company's key goes in here (`files`), or
   // Caddy's authority with its root key (`internal`). Private like .env, and
@@ -2463,7 +2587,7 @@ export function writeStack(plan, outDir, { force = false } = {}) {
     chmodSync(backupConfig, 0o600);
     written.push(BACKUP_CONFIG);
   }
-  return { dir: abs, files: written };
+  return { dir: abs, files: written, previousEnv, keptAlertmanager };
 }
 
 // ── CLI entry point ──────────────────────────────────────────────────────────
@@ -2501,6 +2625,14 @@ function summarize(plan, written) {
   );
   if (wired.length > 0) out.push(`  Bridges   ${wired.join(', ')}`);
   out.push(`  Files     ${written.files.join(', ')}`);
+  if (written.previousEnv) out.push(`  Before    ${written.previousEnv} — the .env this one replaces; delete it once the stack runs`);
+  if (written.keptAlertmanager) {
+    out.push(`  Kept      ${ALERTMANAGER_FILE} — it has your receiver in it`);
+    const phones = plan.services.some(({ service }) => service.id === 'ps-03-notification-hub');
+    if (phones && !/api\/alerts\/alertmanager/.test(readFileSync(join(written.dir, ALERTMANAGER_FILE), 'utf8'))) {
+      out.push('            It sends nothing to the administrators\u2019 phones; the receiver "phones" of a fresh stack does.');
+    }
+  }
   out.push('');
   if (plan.placeholders.length > 0) {
     out.push(`  ${plan.placeholders.length} value(s) still need filling in .env:`);
@@ -2516,11 +2648,11 @@ function summarize(plan, written) {
   out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/smoke-stack.mjs'))} --manifest ${join(rel, 'manifest.json')}`);
   if (plan.offline) {
     out.push(`    node ${relative(process.cwd(), join(REPO_ROOT, 'deploy/bundle.mjs'))} create --stack ${rel} --out ${join(rel, 'bundle')}    # here, with internet`);
-    out.push(`    ${join(rel, 'bundle', 'load.sh')} ${rel} && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # on the offline host`);
+    out.push(`    ${join(rel, 'bundle', 'load.sh')} ${rel} && cd ${rel} && docker compose up -d    # on the offline host`);
   } else out.push(
     plan.images
-      ? `    docker compose -f ${join(rel, 'docker-compose.yml')} pull && docker compose -f ${join(rel, 'docker-compose.yml')} up -d    # images ${plan.images.version}`
-      : `    docker compose -f ${join(rel, 'docker-compose.yml')} up -d --build`,
+      ? `    (cd ${rel} && docker compose pull && docker compose up -d)    # images ${plan.images.version}`
+      : `    (cd ${rel} && docker compose up -d --build)`,
   );
   out.push(
     plan.images
@@ -2532,13 +2664,36 @@ function summarize(plan, written) {
   return out.join('\n');
 }
 
+/** The manifest.json of the stack `--force` is about to write over, or null. */
+function knownManifest(argv) {
+  const out = argv[argv.indexOf('--out') + 1];
+  if (!argv.includes('--force') || !argv.includes('--out') || !out) return null;
+  const file = join(resolve(out), 'manifest.json');
+  if (!existsSync(file)) return null;
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    if (argv.includes('--reset-options')) return null;
+    return fail(`${file} is not readable JSON — what this stack was provisioned with is unknown. Repair it, or pass every option and --reset-options`);
+  }
+}
+
 function main(argv) {
-  const options = parseArgs(argv);
+  const manifest = knownManifest(argv);
+  const known = manifest && !argv.includes('--reset-options') ? withKnownOptions(argv, manifest) : { argv, taken: [] };
+  const options = parseArgs(known.argv);
   if (options.help) {
     console.log(USAGE);
     return;
   }
+  if (manifest && manifest.customer !== options.customer) fail(`${options.out} is the stack of "${manifest.customer}", not of "${options.customer}"`);
+  if (known.taken.length > 0) console.log(`  As before (manifest.json): ${known.taken.join(', ')}`);
   let plan = planStack(options);
+  if (manifest) {
+    const change = selectionChange(plan, manifest);
+    if (change.added.length > 0) console.log(`  New in the stack: ${change.added.join(', ')}`);
+    if (change.removed.length > 0) console.log(`  No longer in the stack: ${change.removed.join(', ')} — volumes${options.keepSecrets ? ' and keys' : ''} stay`);
+  }
   const existingEnv = join(resolve(options.out), '.env');
   if (options.keepSecrets) {
     if (!options.force) fail('--keep-secrets only makes sense with --force (re-provisioning an existing stack)');
@@ -2546,6 +2701,7 @@ function main(argv) {
     const carried = carryOver(plan, readFileSync(existingEnv, 'utf8'));
     plan = carried.plan;
     console.log(`  Kept ${carried.kept.length} secret(s) from the existing .env; ${Object.keys(plan.secrets).length - carried.kept.length} new.`);
+    if (carried.leftOver.length > 0) console.log(`  Kept, though nothing in this selection uses them: ${carried.leftOver.join(', ')}`);
   }
   const existingManifest = join(resolve(options.out), 'manifest.json');
   if (options.force && existsSync(existingManifest)) {
