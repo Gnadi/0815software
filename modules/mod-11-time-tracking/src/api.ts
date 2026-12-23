@@ -159,6 +159,10 @@ export const api = {
   approveLeave: (id: number, note: string | null) => request<LeaveRequest>(`/api/leave/requests/${id}/approve`, post({ note })),
   rejectLeave: (id: number, note: string) => request<LeaveRequest>(`/api/leave/requests/${id}/reject`, post({ note })),
   withdrawLeave: (id: number) => request<LeaveRequest>(`/api/leave/requests/${id}/withdraw`, post()),
+  /** A new last day, or null: the absence did not happen. */
+  correctLeave: (id: number, endDate: string | null, note: string | null) =>
+    request<LeaveRequest>(`/api/leave/requests/${id}/correct`, post(endDate === null ? { cancel: true, note } : { end_date: endDate, note })),
+  certifyLeave: (id: number) => request<LeaveRequest>(`/api/leave/requests/${id}/certificate`, post()),
   leaveBalance: (employeeId: number, year: number) =>
     request<LeaveBalance>(`/api/leave/balance?employee_id=${employeeId}&year=${year}`),
   entitlements: (employeeId: number, year: number) =>

@@ -31,6 +31,8 @@ import { listSchedules, worksOn } from './schedules.js';
  *   holidays (shared/holidays.ts) and the company's extra days. Remaining
  *   leave = the entitlement ledger − approved vacation days. Changing a
  *   holiday or a work pattern re-prices open requests on the next read.
+ * - **Sickness interrupts vacation.** Days of sickness proven by a certificate
+ *   are not counted as vacation (`creditedSickness`).
  * - **Append-only.** Entitlements are a ledger (allowance, carryover,
  *   corrections); every step of a request is an event with the person.
  * - **Who may do what** is one named function each, below the policy
@@ -146,12 +148,46 @@ function workingDaysWith(
   start: string,
   end: string,
   halfDay: boolean,
+  notCounted: DateRange[] = [],
 ): number {
   let count = 0;
   for (let day = start; day <= end; day = addDaysIso(day, 1)) {
-    if (worksOn(schedules, day) && !holidays.has(day)) count += 1;
+    if (worksOn(schedules, day) && !holidays.has(day) && !notCounted.some((r) => r.start <= day && day <= r.end)) count += 1;
   }
   return halfDay ? count / 2 : count;
+}
+
+interface DateRange {
+  start: string;
+  end: string;
+}
+
+/**
+ * The days of sickness that are not counted against vacation, once `manage` has
+ * seen the certificate (the `certified` event).
+ *
+ * Germany: every day the certificate proves (§ 9 BUrlG). Austria: only if the
+ * sickness lasted longer than three calendar days (§ 5 Abs. 1 UrlG) — then all
+ * of them, counted over sick leave that follows on without a gap. Read on every
+ * request, like the holidays: nothing stores what a day was worth.
+ */
+function creditedSickness(db: Database.Database, employeeId: number): DateRange[] {
+  const proven = db
+    .prepare(
+      `SELECT start_date AS start, end_date AS end FROM leave_requests r
+        WHERE employee_id = ? AND type = 'sick' AND status = 'approved' AND half_day = 0
+          AND EXISTS (SELECT 1 FROM leave_events WHERE request_id = r.id AND type = 'certified')
+        ORDER BY start_date`,
+    )
+    .all(employeeId) as DateRange[];
+  if (readLeaveSettings(db).country !== 'AT') return proven;
+  const spells: DateRange[] = [];
+  for (const range of proven) {
+    const last = spells.at(-1);
+    if (last && range.start <= addDaysIso(last.end, 1)) last.end = range.end > last.end ? range.end : last.end;
+    else spells.push({ ...range });
+  }
+  return spells.filter((s) => s.end > addDaysIso(s.start, 2));
 }
 
 // ── Who may do what ─────────────────────────────────────────────────────
@@ -219,7 +255,8 @@ function requestRow(db: Database.Database, id: number): RequestStored {
 }
 
 function costOf(db: Database.Database, row: RequestStored): number {
-  return workingDays(db, row.employee_id, row.start_date, row.end_date, row.half_day === 1);
+  const credited = row.type === 'vacation' ? creditedSickness(db, row.employee_id) : [];
+  return workingDaysWith(listSchedules(db, row.employee_id), holidaysOf(db, Number(row.start_date.slice(0, 4))), row.start_date, row.end_date, row.half_day === 1, credited);
 }
 
 function toRequest(db: Database.Database, row: RequestStored, viewer: Viewer, today: string): LeaveRequest {
@@ -237,16 +274,23 @@ function toRequests(db: Database.Database, rows: (RequestStored & { employee_nam
   const manage = viewer.access === 'manage';
   const schedules = new Map<number, ReturnType<typeof listSchedules>>();
   const holidays = new Map<number, Map<string, string>>();
-  const cost = (row: RequestStored): number => {
+  const credited = new Map<number, DateRange[]>();
+  // To a colleague a vacation costs its plain days: one that came out cheaper
+  // than its dates would say that the person was ill.
+  const cost = (row: RequestStored, masked: boolean): number => {
     const year = Number(row.start_date.slice(0, 4));
     if (!holidays.has(year)) holidays.set(year, holidaysOf(db, year));
     if (!schedules.has(row.employee_id)) schedules.set(row.employee_id, listSchedules(db, row.employee_id));
-    return workingDaysWith(schedules.get(row.employee_id)!, holidays.get(year)!, row.start_date, row.end_date, row.half_day === 1);
+    const less = row.type === 'vacation' && !masked;
+    if (less && !credited.has(row.employee_id)) credited.set(row.employee_id, creditedSickness(db, row.employee_id));
+    return workingDaysWith(schedules.get(row.employee_id)!, holidays.get(year)!, row.start_date, row.end_date, row.half_day === 1, less ? credited.get(row.employee_id) : []);
   };
-  return rows.map((row) => {
+  return rows.map((stored) => {
     // maySeeReason, mayDecide and mayActFor, with `me` resolved once.
-    const own = me === row.employee_id;
+    const own = me === stored.employee_id;
     const masked = !(manage || own);
+    const row = masked ? asColleaguesSee(db, stored) : stored;
+    const certificate = masked ? null : certificateOf(db, row);
     return {
       id: row.id,
       employee_id: row.employee_id,
@@ -255,7 +299,7 @@ function toRequests(db: Database.Database, rows: (RequestStored & { employee_nam
     start_date: row.start_date,
     end_date: row.end_date,
     half_day: row.half_day === 1,
-    days: cost(row),
+    days: cost(row, masked),
     note: masked ? null : row.note,
     status: row.status,
     created_by: masked ? null : row.created_by,
@@ -265,8 +309,45 @@ function toRequests(db: Database.Database, rows: (RequestStored & { employee_nam
     decision_note: masked ? null : row.decision_note,
     can_decide: row.status === 'requested' && manage && !own,
     can_withdraw: withdrawable(row, today) && (manage || own),
+    can_correct: row.status === 'approved' && manage && !own,
+    certificate,
+    can_certify: certificate === 'missing' && manage && !own,
     };
   });
+}
+
+/** Where a certificate stands — asked for only where it changes something: sick leave during vacation. */
+function certificateOf(db: Database.Database, row: RequestStored): 'missing' | 'seen' | null {
+  if (row.type !== 'sick' || row.status !== 'approved' || row.half_day === 1) return null;
+  const during = db
+    .prepare(`SELECT 1 FROM leave_requests WHERE employee_id = ? AND type = 'vacation' AND status = 'approved' AND start_date <= ? AND end_date >= ?`)
+    .get(row.employee_id, row.end_date, row.start_date);
+  if (!during) return null;
+  return db.prepare("SELECT 1 FROM leave_events WHERE request_id = ? AND type = 'certified'").get(row.id) ? 'seen' : 'missing';
+}
+
+/**
+ * Only sick leave can lie on top of vacation, so two absences on one day would
+ * tell a colleague what the masked type does not. In SQL, of a row `r`: the one
+ * that adds no day to the other is left out …
+ */
+const COVERED = `EXISTS (SELECT 1 FROM leave_requests o WHERE o.employee_id = r.employee_id AND o.status = 'approved' AND o.id <> r.id
+  AND o.start_date <= r.start_date AND o.end_date >= r.end_date
+  AND ((r.type = 'sick' AND o.type = 'vacation')
+    OR (r.type = 'vacation' AND o.type = 'sick' AND (o.start_date < r.start_date OR o.end_date > r.end_date))))`;
+
+/** … and sick leave that runs past the vacation begins or ends where the vacation does. */
+function asColleaguesSee<T extends RequestStored>(db: Database.Database, row: T): T {
+  if (row.type !== 'sick') return row;
+  let { start_date, end_date } = row;
+  const vacations = db
+    .prepare(`SELECT start_date, end_date FROM leave_requests WHERE employee_id = ? AND type = 'vacation' AND status = 'approved' AND start_date <= ? AND end_date >= ? ORDER BY start_date`)
+    .all(row.employee_id, row.end_date, row.start_date) as { start_date: string; end_date: string }[];
+  for (const v of vacations) {
+    if (v.start_date <= start_date && v.end_date < end_date) start_date = addDaysIso(v.end_date, 1);
+    else if (v.end_date >= end_date && v.start_date > start_date) end_date = addDaysIso(v.start_date, -1);
+  }
+  return { ...row, start_date, end_date };
 }
 
 function withdrawable(row: RequestStored, today: string): boolean {
@@ -326,7 +407,7 @@ function requestWhere(db: Database.Database, viewer: Viewer, filter: RequestFilt
   // open, refused or withdrawn is between them and the office — and an absence
   // nobody ever saw as a request would otherwise be sick leave.
   if (viewer.access !== 'manage') {
-    clauses.push("(r.status = 'approved' OR r.employee_id IS ?)");
+    clauses.push(`(r.employee_id IS ? OR (r.status = 'approved' AND NOT ${COVERED}))`);
     params.push(employeeOf(db, viewer.actor));
   }
   if (filter.employeeId !== undefined) {
@@ -352,7 +433,8 @@ function requestWhere(db: Database.Database, viewer: Viewer, filter: RequestFilt
 export function getRequest(db: Database.Database, id: number, viewer: Viewer, today = todayIso()): LeaveRequest {
   const row = requestRow(db, id);
   // As in the lists: of a colleague there is only approved leave.
-  if (row.status !== 'approved' && !maySeeReason(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(404, 'Leave request not found');
+  const hidden = () => row.status !== 'approved' || db.prepare(`SELECT 1 FROM leave_requests r WHERE r.id = ? AND ${COVERED}`).get(id) !== undefined;
+  if (!maySeeReason(db, viewer.actor, viewer.access, row.employee_id) && hidden()) throw new DomainError(404, 'Leave request not found');
   return toRequest(db, row, viewer, today);
 }
 
@@ -432,11 +514,13 @@ export function createRequest(db: Database.Database, input: RequestInput, viewer
     const overlap = db
       .prepare(
         `SELECT id, start_date, end_date FROM leave_requests WHERE employee_id = ? AND status IN ('requested', 'approved')
-           AND start_date <= ? AND end_date >= ?`,
+           AND start_date <= ? AND end_date >= ? AND NOT (? = 'sick' AND type = 'vacation')`,
       )
-      .get(input.employeeId, input.endDate, input.startDate) as { id: number; start_date: string; end_date: string } | undefined;
+      // Falling ill on vacation is the one overlap there is: the vacation
+      // stands, and the proven days come off it (creditedSickness).
+      .get(input.employeeId, input.endDate, input.startDate, input.type) as { id: number; start_date: string; end_date: string } | undefined;
     if (overlap) {
-      throw new DomainError(409, `${person.name} already has leave from ${overlap.start_date} to ${overlap.end_date} — withdraw it first`);
+      throw new DomainError(409, `${person.name} already has leave from ${overlap.start_date} to ${overlap.end_date} — withdraw it first, or have it corrected if it has begun`);
     }
     if (input.type === 'vacation') {
       const account = balance(db, input.employeeId, Number(input.startDate.slice(0, 4)));
@@ -501,12 +585,66 @@ export function withdrawRequest(db: Database.Database, id: number, viewer: Viewe
     const row = requestRow(db, id);
     if (!mayActFor(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(403, 'You can only withdraw your own leave');
     if (!withdrawable(row, today)) {
-      throw new DomainError(409, row.status === 'approved' ? 'This leave has begun — it was taken and stays on record' : `This request is already ${row.status}`);
+      throw new DomainError(409, row.status === 'approved' ? 'This leave has begun — a manager can correct it' : `This request is already ${row.status}`);
     }
     db.prepare("UPDATE leave_requests SET status = 'withdrawn' WHERE id = ?").run(id);
     event(db, id, 'withdrawn', viewer.actor, null);
     return toRequest(db, requestRow(db, id), viewer, today);
   })();
+}
+
+/**
+ * Correct an approved absence that did not go as entered: the person came back
+ * earlier (`endDate`), or was not away at all (null). The request keeps its
+ * event history, which says what stood there before, who changed it and why.
+ *
+ * `manage`, and nobody their own — giving oneself vacation days back is deciding
+ * one's own leave. Longer is not a correction but another absence.
+ */
+export function correctRequest(db: Database.Database, id: number, endDate: string | null, reason: string | null, viewer: Viewer, today = todayIso()): LeaveRequest {
+  return db.transaction((): LeaveRequest => {
+    const row = decidable(db, id, viewer, 'corrects');
+    if (row.status !== 'approved') throw new DomainError(409, `This request is ${row.status} — only an approved absence is corrected`);
+    // As for its entry: whatever is written about sick leave would be a diagnosis.
+    if (row.type === 'sick' && reason) throw new DomainError(422, 'Validation failed', [{ field: 'note', message: 'Sick leave carries no note — the new dates are enough' }]);
+    if (row.type !== 'sick' && !reason) throw new DomainError(422, 'Validation failed', [{ field: 'note', message: 'A correction says why' }]);
+    const because = reason ? ` — ${reason}` : '';
+    if (endDate === null) {
+      db.prepare("UPDATE leave_requests SET status = 'withdrawn' WHERE id = ?").run(id);
+      event(db, id, 'cancelled', viewer.actor, `${row.start_date} to ${row.end_date} not taken${because}`);
+    } else {
+      if (endDate < row.start_date || endDate >= row.end_date) {
+        throw new DomainError(422, 'Validation failed', [
+          { field: 'end_date', message: row.start_date === row.end_date ? 'A single day can only be cancelled' : `The new last day lies between ${row.start_date} and the day before ${row.end_date}; days after it are a new absence` },
+        ]);
+      }
+      if (workingDays(db, row.employee_id, row.start_date, endDate) === 0) {
+        throw new DomainError(422, 'Validation failed', [{ field: 'end_date', message: 'No working day would be left — cancel the absence instead' }]);
+      }
+      db.prepare('UPDATE leave_requests SET end_date = ? WHERE id = ?').run(endDate, id);
+      event(db, id, 'corrected', viewer.actor, `ends ${endDate} instead of ${row.end_date}${because}`);
+    }
+    return toRequest(db, requestRow(db, id), viewer, today);
+  })();
+}
+
+/** `manage` has seen the medical certificate: the proven days no longer count as vacation. */
+export function certifyRequest(db: Database.Database, id: number, viewer: Viewer, today = todayIso()): LeaveRequest {
+  return db.transaction((): LeaveRequest => {
+    const row = decidable(db, id, viewer, 'confirms');
+    const certificate = certificateOf(db, row);
+    if (certificate === null) throw new DomainError(409, 'A certificate matters for whole days of sick leave during approved vacation only');
+    if (certificate === 'missing') event(db, id, 'certified', viewer.actor, null);
+    return toRequest(db, requestRow(db, id), viewer, today);
+  })();
+}
+
+/** The request, if the viewer decides about it (`mayDecide`). */
+function decidable(db: Database.Database, id: number, viewer: Viewer, verb: string): RequestStored {
+  const row = requestRow(db, id);
+  if (employeeOf(db, viewer.actor) === row.employee_id) throw new DomainError(403, `Nobody ${verb} their own leave`);
+  if (!mayDecide(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(403, 'Leave is decided by someone with manage access');
+  return row;
 }
 
 /** How it came about — for those who may see what it is; "recorded" exists for sick leave only. */
@@ -545,15 +683,24 @@ export function calendar(db: Database.Database, month: string, viewer: Viewer): 
       const schedules = listSchedules(db, p.id);
       const absences: CalendarRow['absences'] = [];
       const seesAll = viewer.access === 'manage' || me === p.id;
-      for (const r of rows.filter((x) => x.employee_id === p.id)) {
+      // One absence per day; on a day of both, the person was ill rather than on vacation.
+      const mine = rows.filter((x) => x.employee_id === p.id);
+      const sick = mine.filter((x) => x.type === 'sick' && x.half_day === 0);
+      for (const r of mine) {
         if (!seesAll && r.status !== 'approved') continue;
         const shown: ShownLeaveType = seesAll ? r.type : 'absent';
         for (const day of days) {
           if (day.date < r.start_date || day.date > r.end_date) continue;
           if (day.holiday || !worksOn(schedules, day.date)) continue;
-          absences.push({ date: day.date, type: shown, status: r.status as 'requested' | 'approved', half: r.half_day === 1 });
+          if (r.type === 'vacation' && sick.some((s) => s.start_date <= day.date && day.date <= s.end_date)) continue;
+          // Two halves of one day are one absence to a colleague, for the same reason.
+          const half = seesAll ? undefined : absences.find((a) => a.date === day.date);
+          if (half) half.half = false;
+          else absences.push({ date: day.date, type: shown, status: r.status as 'requested' | 'approved', half: r.half_day === 1 });
         }
       }
+      // By date, not by row: the order would show where one lies on another.
+      absences.sort((a, b) => a.date.localeCompare(b.date));
       return { employee_id: p.id, employee_name: p.name, absences };
     }),
   };

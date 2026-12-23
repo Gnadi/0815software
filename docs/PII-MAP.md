@@ -61,7 +61,10 @@ MOD-11 stores only the type and the dates of a sick day: a note is refused,
 and there is no sick-note upload. The kind of an absence is shown only to the
 person and to `manage`; everyone else sees every kind as `absent`, once
 approved, without who entered it when — in lists, the team calendar and the
-shell summary, which counts absences without saying why. The audit event says
+shell summary, which counts absences without saying why. Sick leave during
+vacation shows to them as the one absence it is, not as two. That a medical
+certificate was seen is kept as an event with the person who saw it, never the
+certificate; a correction of sick leave takes no reason. The audit event says
 `leave.entered` for every kind of leave. Hours, flexitime accounts, leave
 balances and contract hours are readable by the person and `manage` only. Leave rows, working-time models and flexitime
 bookings block deleting the employee, since working-time and leave records have statutory retention (AT: AZG § 26; DE:

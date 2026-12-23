@@ -91,8 +91,13 @@ export function flexDays(db: Database.Database, employeeId: number, from: string
     const schedule = scheduleOn(schedules, date);
     const tracked = start !== null && date >= start && schedule !== null && schedule.weekly_minutes !== null;
     const target = tracked && !holiday ? dailyTarget(schedule, weekday) : 0;
-    const absent = !holiday && worksOn(schedules, date) ? leave.find((r) => r.start_date <= date && date <= r.end_date) : undefined;
-    const credited = absent && CREDITED.includes(absent.type) ? (absent.half_day ? Math.round(target / 2) : target) : 0;
+    // Two on one day are sick leave during vacation: ill is what the person was,
+    // and together they cover the day at most once.
+    const absences = !holiday && worksOn(schedules, date) ? leave.filter((r) => r.start_date <= date && date <= r.end_date) : [];
+    const absent = absences.find((r) => r.type === 'sick') ?? absences[0];
+    const halves = absences.reduce((sum, r) => sum + (r.half_day ? 1 : 2), 0);
+    const creditedHalves = absences.reduce((sum, r) => sum + (CREDITED.includes(r.type) ? (r.half_day ? 1 : 2) : 0), 0);
+    const credited = creditedHalves >= 2 ? target : creditedHalves === 1 ? Math.round(target / 2) : 0;
     const minutes = worked.get(date) ?? 0;
     days.push({
       date,
@@ -105,7 +110,7 @@ export function flexDays(db: Database.Database, employeeId: number, from: string
       worked: minutes,
       diff: tracked ? minutes - (target - credited) : 0,
       absence: absent ? (seeReason ? absent.type : 'absent') : null,
-      absence_half: absent ? absent.half_day === 1 : false,
+      absence_half: halves === 1,
       over_max: minutes > settings.daily_max_minutes,
     });
   }

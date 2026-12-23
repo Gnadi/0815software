@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { CalendarDay, CalendarRow, Employee, LeaveBalance, LeaveRequest, LeaveType, ShownLeaveType } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
@@ -223,7 +223,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
               <input type="checkbox" checked={halfDay} onChange={(e) => setHalfDay(e.target.checked)} /> HALF DAY
             </label>
             {type === 'sick' ? (
-              <span className="field__hint">The dates are enough — no reason, no diagnosis.</span>
+              <span className="field__hint">The dates are enough — no reason, no diagnosis. Also during vacation.</span>
             ) : (
               <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
             )}
@@ -284,6 +284,7 @@ function RequestTable({
   empty: string;
 }) {
   const cols = showPerson ? 7 : 6;
+  const [correcting, setCorrecting] = useState<number | null>(null);
   return (
     <div className="table-wrap">
       <table className="table">
@@ -307,7 +308,8 @@ function RequestTable({
             </tr>
           )}
           {requests.map((r) => (
-            <tr key={r.id}>
+            <Fragment key={r.id}>
+            <tr>
               {showPerson && <td>{r.employee_name}</td>}
               <td>{LEAVE_LABEL[r.type]}</td>
               <td className="mono">
@@ -323,6 +325,8 @@ function RequestTable({
               <td className="cell-note">
                 {r.note}
                 {r.decision_note && <> — {r.decision_note}</>}
+                {r.certificate === 'missing' && 'During vacation — the days come back once a certificate is seen'}
+                {r.certificate === 'seen' && 'Certificate seen'}
               </td>
               <td>
                 <div className="table__rowactions">
@@ -354,13 +358,70 @@ function RequestTable({
                       WITHDRAW
                     </button>
                   )}
+                  {r.can_certify && (
+                    <button
+                      className="rowbtn"
+                      disabled={busy}
+                      title="A medical certificate was presented: the proven days no longer count as vacation"
+                      onClick={() => void run(() => api.certifyLeave(r.id))}
+                    >
+                      CERTIFICATE SEEN
+                    </button>
+                  )}
+                  {r.can_correct && (
+                    <button className="rowbtn" disabled={busy} aria-expanded={correcting === r.id} onClick={() => setCorrecting(correcting === r.id ? null : r.id)}>
+                      CORRECT
+                    </button>
+                  )}
                 </div>
               </td>
             </tr>
+            {correcting === r.id && (
+              <tr>
+                <td colSpan={cols}>
+                  <CorrectionForm request={r} busy={busy} run={run} onDone={() => setCorrecting(null)} />
+                </td>
+              </tr>
+            )}
+            </Fragment>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+
+/** What really happened: the person was back earlier, or was not away at all. */
+function CorrectionForm({ request: r, busy, run, onDone }: { request: LeaveRequest; busy: boolean; run: (action: () => Promise<unknown>) => Promise<void>; onDone: () => void }) {
+  const single = r.start_date === r.end_date;
+  const [cancel, setCancel] = useState(single);
+  const [end, setEnd] = useState('');
+  const [why, setWhy] = useState('');
+  const sick = r.type === 'sick';
+  return (
+    <form
+      className="editbar"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void run(async () => {
+          await api.correctLeave(r.id, cancel ? null : end, sick ? null : why.trim());
+          onDone();
+        });
+      }}
+    >
+      {!cancel && (
+        <label className="inline-check mono">
+          NEW LAST DAY <input className="field__input field__input--narrow" type="date" required min={r.start_date} max={r.end_date} value={end} onChange={(e) => setEnd(e.target.value)} />
+        </label>
+      )}
+      <label className="inline-check mono">
+        <input type="checkbox" checked={cancel} disabled={single} onChange={(e) => setCancel(e.target.checked)} /> NOT AWAY AT ALL
+      </label>
+      {!sick && <input className="field__input" required maxLength={300} placeholder="Why — the person sees this" aria-label="Why" value={why} onChange={(e) => setWhy(e.target.value)} />}
+      <button className="btn btn--primary" type="submit" disabled={busy}>
+        {cancel ? 'CANCEL THIS ABSENCE' : 'SAVE CORRECTION'}
+      </button>
+    </form>
   );
 }
 

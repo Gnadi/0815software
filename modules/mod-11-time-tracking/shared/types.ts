@@ -199,7 +199,7 @@ export interface LeaveRequest {
   start_date: string;
   end_date: string;
   half_day: boolean;
-  /** Working days it costs — derived from the dates, work days and holidays. */
+  /** Working days it costs — derived from the dates, work days and holidays; for vacation, less the days of proven sickness. */
   days: number;
   note: string | null;
   status: LeaveStatus;
@@ -212,6 +212,12 @@ export interface LeaveRequest {
   can_decide: boolean;
   /** May the viewer withdraw it (their own or `manage`, and not yet begun)? */
   can_withdraw: boolean;
+  /** May the viewer shorten or cancel it after approval (`manage`, never their own)? */
+  can_correct: boolean;
+  /** Sick leave during vacation: null where that does not apply or the viewer may not know. */
+  certificate: 'missing' | 'seen' | null;
+  /** May the viewer confirm that a medical certificate was presented (`manage`, never their own)? */
+  can_certify: boolean;
 }
 
 export interface LeaveEntitlement {

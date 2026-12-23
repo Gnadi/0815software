@@ -79,6 +79,8 @@ import { CLAIM_STATUSES, type ClaimStatus } from '../shared/expense-types.js';
 import { maskIban } from '../shared/iban.js';
 import { localDateOf } from '../shared/expenses.js';
 import {
+  certifyRequest,
+  correctRequest,
   addEntitlement,
   balance,
   calendar,
@@ -789,6 +791,28 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const viewer = viewerOf(res);
     const request = withdrawRequest(db, Number(req.params.id), viewer);
     void platform.audit({ actor: viewer.actor, action: 'leave.withdrawn', resource: `employee:${request.employee_id}`, metadata: { request: request.id } });
+    res.json(request);
+  });
+
+  // An absence that did not go as entered: a new last day, or none at all.
+  app.post('/api/leave/requests/:id/correct', (req, res) => {
+    const errors: FieldError[] = [];
+    const input = body(req);
+    const cancel = input.cancel === true;
+    const endDate = cancel ? null : reqDate(input.end_date, 'end_date', errors);
+    const note = optText(input.note, 'note', errors, 300);
+    if (errors.length > 0) fail(errors);
+    const viewer = viewerOf(res);
+    const request = correctRequest(db, Number(req.params.id), endDate, note, viewer);
+    void platform.audit({ actor: viewer.actor, action: 'leave.corrected', resource: `employee:${request.employee_id}`, metadata: { request: request.id } });
+    res.json(request);
+  });
+
+  // The word "certificate" stays out of the audit log, for the reason above.
+  app.post('/api/leave/requests/:id/certificate', (req, res) => {
+    const viewer = viewerOf(res);
+    const request = certifyRequest(db, Number(req.params.id), viewer);
+    void platform.audit({ actor: viewer.actor, action: 'leave.corrected', resource: `employee:${request.employee_id}`, metadata: { request: request.id } });
     res.json(request);
   });
 

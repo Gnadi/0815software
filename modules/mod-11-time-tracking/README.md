@@ -376,6 +376,8 @@ GET    /api/leave/requests/:id            request + its history
 POST   /api/leave/requests/:id/approve    {note?}   manage, never one's own
 POST   /api/leave/requests/:id/reject     {note}    manage, never one's own; says why
 POST   /api/leave/requests/:id/withdraw   own or manage; approved leave only before it begins
+POST   /api/leave/requests/:id/correct    {end_date | cancel: true, note}   manage, never one's own; approved only
+POST   /api/leave/requests/:id/certificate   manage, never one's own; sick leave during vacation
 GET    /api/leave/balance                 ?employee_id=&year= → entitled/taken/pending/remaining/free
 GET    /api/leave/calendar                ?month=YYYY-MM → days (with holidays) × people
 GET    /api/leave/holidays                ?year= → statutory + company days
@@ -639,7 +641,7 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
   ownership rule as time, `server/ownership.ts`); a manager for anyone. A
   request covers whole days or one half day, stays within one calendar year
   (each year has its own allowance), and may not overlap another open or
-  approved one.
+  approved one (sick leave during vacation aside).
 - **Deciding.** Only `manage` approves or rejects, and **never their own
   request** — a manager's leave is decided by another manager. A rejection
   says why. Approval re-checks the balance, since another request may have
@@ -654,7 +656,17 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
   would name it. The audit event is `leave.entered` for every kind. Only the
   person and managers see more.
 - **Withdrawing.** A request can be withdrawn while open; approved leave
-  only before its first day. Leave that has begun was taken and stays.
+  only before its first day.
+- **Correcting.** Once approved, `manage` can shorten an absence or cancel it,
+  begun or past — never their own, and saying why (sick leave: no reason, it
+  would be a diagnosis). The history keeps the dates that stood there.
+- **Sick during vacation.** Sick leave may lie on top of vacation, the only
+  overlap there is. Once `manage` has confirmed the certificate, the proven
+  working days no longer count as vacation: in Germany each of them (§ 9
+  BUrlG), in Austria if the sickness lasted longer than three calendar days
+  (§ 5 UrlG). Derived on every read (`creditedSickness`). Colleagues see one
+  absence, not two — two on a day would say it. That the person reported the
+  sickness in time is for the office to judge.
 - **Days are derived.** `server/leave.ts:workingDays` counts the work days
   of the schedule on each date in the range, minus holidays; nothing stores
   a day count. The
@@ -670,7 +682,7 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
 
 Pinned by `test/leave.test.ts` (costs, part-time, calendar settings,
 balance and re-check, overlap and year split, who may do what, withdraw,
-delete guard, what colleagues see, team calendar) and `test/holidays.test.ts`
+corrections, sickness during vacation, delete guard, what colleagues see, team calendar) and `test/holidays.test.ts`
 (Easter dates and the full AT/DE lists for 2025 and 2026).
 
 ## Planning

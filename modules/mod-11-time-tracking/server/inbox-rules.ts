@@ -121,6 +121,20 @@ export function watchTime(db: Database.Database, people: People): void {
         href: '/leave',
         key: `leave:${ev.id}`,
       });
+    } else if (ev.type === 'corrected' || ev.type === 'cancelled' || ev.type === 'certified') {
+      // One wording for every kind, and no reason: this may be about sick
+      // leave, and it is kept in a service that knows nothing of health data.
+      people.notify({
+        kind: 'leave-corrected',
+        category: 'outcomes',
+        urgency: 'now',
+        recipients: [emailOf(db, r.employee_id)],
+        actor: ev.actor,
+        title: 'One of your absences was corrected',
+        detail: `From ${r.start_date}`,
+        href: '/leave',
+        key: `leave:${ev.id}`,
+      });
     }
   });
 

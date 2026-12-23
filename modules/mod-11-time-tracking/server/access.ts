@@ -52,6 +52,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // own request even with `manage` (mayDecide).
   { method: 'POST', path: '/api/leave/requests/:id/approve', access: 'manage' },
   { method: 'POST', path: '/api/leave/requests/:id/reject', access: 'manage' },
+  { method: 'POST', path: '/api/leave/requests/:id/correct', access: 'manage' },
+  { method: 'POST', path: '/api/leave/requests/:id/certificate', access: 'manage' },
   { method: 'POST', path: '/api/employees/:id/entitlements', access: 'manage' },
   { method: 'PUT', path: '/api/leave/settings', access: 'manage' },
   // Working time: the schedule is the contract, and what enters or leaves a
