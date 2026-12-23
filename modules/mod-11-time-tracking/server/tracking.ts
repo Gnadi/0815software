@@ -1,3 +1,5 @@
+import { rateOn, type ProjectRate } from '../shared/rates.js';
+import { ratesByProject, setRate } from './rates.js';
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
 import { billableCents, MAX_MINUTES_PER_DAY, weekEndOf, weekStartOf } from '../shared/time.js';
@@ -93,13 +95,14 @@ function tasksOf(db: Database.Database, projectId: number): Task[] {
   return rows.map(toTask);
 }
 
-function toProjectHead(row: ProjectStored): Omit<Project, 'entry_count' | 'tasks'> {
+function toProjectHead(row: ProjectStored, rates: ProjectRate[]): Omit<Project, 'entry_count' | 'tasks'> {
   return {
     id: row.id,
     name: row.name,
     client: row.client,
     billable_default: row.billable_default === 1,
-    rate_cents: row.rate_cents,
+    rate_cents: rateOn(rates, todayIso()),
+    rates,
     active: row.active === 1,
     created_at: row.created_at,
     budget_minutes: row.budget_minutes,
@@ -108,7 +111,7 @@ function toProjectHead(row: ProjectStored): Omit<Project, 'entry_count' | 'tasks
 
 function toProject(db: Database.Database, row: ProjectStored): Project {
   return {
-    ...toProjectHead(row),
+    ...toProjectHead(row, ratesByProject(db, row.id).get(row.id) ?? []),
     entry_count: (
       db.prepare('SELECT COUNT(*) AS n FROM time_entries WHERE project_id = ?').get(row.id) as {
         n: number;
@@ -127,7 +130,7 @@ export function getProject(db: Database.Database, id: number): Project {
 }
 
 /**
- * Every project with its tasks and entry count. Three queries whatever the
+ * Every project with its tasks, rates and entry count. Four queries whatever the
  * number of projects — `toProject` would take two per project, and this list
  * feeds every picker and the shell summary.
  */
@@ -137,19 +140,23 @@ export function listProjects(db: Database.Database, includeArchived = true): Pro
   const counts = new Map(
     (db.prepare('SELECT project_id, COUNT(*) AS n FROM time_entries GROUP BY project_id').all() as { project_id: number; n: number }[]).map((r) => [r.project_id, r.n]),
   );
+  const rates = ratesByProject(db);
   const tasks = new Map<number, Task[]>();
   const taskRows = db
     .prepare(`${TASK_SELECT} WHERE t.project_id IN (SELECT id FROM projects ${where}) ORDER BY t.name`)
     .all() as TaskStored[];
   for (const t of taskRows) tasks.set(t.project_id, [...(tasks.get(t.project_id) ?? []), toTask(t)]);
-  return rows.map((row) => ({ ...toProjectHead(row), entry_count: counts.get(row.id) ?? 0, tasks: tasks.get(row.id) ?? [] }));
+  return rows.map((row) => ({ ...toProjectHead(row, rates.get(row.id) ?? []), entry_count: counts.get(row.id) ?? 0, tasks: tasks.get(row.id) ?? [] }));
 }
 
 export interface ProjectInput {
   name: string;
   client: string | null;
   billableDefault: boolean;
-  rateCents: number;
+  /** Omitted: 0 for a new project, unchanged for an existing one. */
+  rateCents?: number;
+  /** The day a changed rate starts to hold; omitted: today. */
+  rateValidFrom?: string;
   active: boolean;
   /** Planned hours for the project in minutes; null clears it, omitted keeps it. */
   budgetMinutes?: number | null;
@@ -167,7 +174,7 @@ export function createProject(db: Database.Database, input: ProjectInput): numbe
       input.name,
       input.client,
       input.billableDefault ? 1 : 0,
-      input.rateCents,
+      input.rateCents ?? 0,
       input.active ? 1 : 0,
       input.budgetMinutes ?? null,
       input.createdAt ?? nowIso(),
@@ -175,15 +182,17 @@ export function createProject(db: Database.Database, input: ProjectInput): numbe
   return Number(info.lastInsertRowid);
 }
 
-export function updateProject(db: Database.Database, id: number, input: ProjectInput): void {
+export function updateProject(db: Database.Database, id: number, input: ProjectInput, actor: string): void {
   const current = getProject(db, id);
+  if (input.rateCents !== undefined) {
+    setRate(db, id, input.rateCents, input.rateValidFrom ?? todayIso(), input.rateValidFrom !== undefined, actor, nowIso());
+  }
   db.prepare(
-    'UPDATE projects SET name = ?, client = ?, billable_default = ?, rate_cents = ?, active = ?, budget_minutes = ? WHERE id = ?',
+    'UPDATE projects SET name = ?, client = ?, billable_default = ?, active = ?, budget_minutes = ? WHERE id = ?',
   ).run(
     input.name,
     input.client,
     input.billableDefault ? 1 : 0,
-    input.rateCents,
     input.active ? 1 : 0,
     input.budgetMinutes === undefined ? current.budget_minutes : input.budgetMinutes,
     id,
@@ -395,8 +404,9 @@ interface EntryStored {
 /** Join an entry row with its project/employee/task labels and derived money. */
 function toEntry(db: Database.Database, row: EntryStored): TimeEntry {
   const project = db
-    .prepare('SELECT name, client, rate_cents FROM projects WHERE id = ?')
-    .get(row.project_id) as { name: string; client: string | null; rate_cents: number };
+    .prepare('SELECT name, client FROM projects WHERE id = ?')
+    .get(row.project_id) as { name: string; client: string | null };
+  const rateCents = rateOn(ratesByProject(db, row.project_id).get(row.project_id) ?? [], row.entry_date);
   const employee = db.prepare('SELECT name FROM employees WHERE id = ?').get(row.employee_id) as {
     name: string;
   };
@@ -419,8 +429,8 @@ function toEntry(db: Database.Database, row: EntryStored): TimeEntry {
     minutes: row.minutes,
     billable,
     note: row.note,
-    billable_cents: billable ? billableCents(row.minutes, project.rate_cents) : 0,
-    rate_cents: project.rate_cents,
+    billable_cents: billable ? billableCents(row.minutes, rateCents) : 0,
+    rate_cents: rateCents,
     week_start: weekStart,
     timesheet_status: status,
     locked: status === 'approved',

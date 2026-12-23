@@ -16,11 +16,13 @@ interface Draft {
   client: string;
   billable_default: boolean;
   rate_eur: string;
+  /** The day a changed rate starts to hold; empty: today. */
+  rate_from: string;
   budget_hours: string;
   active: boolean;
 }
 
-const EMPTY: Draft = { name: '', client: '', billable_default: true, rate_eur: '0', budget_hours: '', active: true };
+const EMPTY: Draft = { name: '', client: '', billable_default: true, rate_eur: '0', rate_from: '', budget_hours: '', active: true };
 
 export function ProjectsView({ onAuthLost }: Props) {
   const [projects, setProjects] = useState<Project[] | null>(null);
@@ -65,6 +67,7 @@ export function ProjectsView({ onAuthLost }: Props) {
         client: draft.client || null,
         billable_default: draft.billable_default,
         rate_cents: rate,
+        rate_valid_from: editing && draft.rate_from ? draft.rate_from : undefined,
         active: draft.active,
       };
       if (editing) await api.updateProject(editing, values);
@@ -95,7 +98,6 @@ export function ProjectsView({ onAuthLost }: Props) {
         name: p.name,
         client: p.client,
         billable_default: p.billable_default,
-        rate_cents: p.rate_cents,
         active: !p.active,
       });
       await load();
@@ -179,6 +181,12 @@ export function ProjectsView({ onAuthLost }: Props) {
             BILLABLE
           </label>
           <DecimalInput money className="field__input field__input--narrow" placeholder="Rate €/h" value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
+          {editing && (
+            <label className="inline-check mono" title="Hours before this day keep the rate they had. Empty: from today.">
+              RATE FROM
+              <input className="field__input" type="date" value={draft.rate_from} onChange={(e) => setDraft({ ...draft, rate_from: e.target.value })} />
+            </label>
+          )}
           <input
             className="field__input field__input--narrow"
             placeholder="Budget h (optional)"
@@ -214,6 +222,11 @@ export function ProjectsView({ onAuthLost }: Props) {
                   {p.client ?? 'no client'} · {p.billable_default ? 'BILLABLE' : 'NON-BILLABLE'} ·{' '}
                   {fmtEur(p.rate_cents)}/h · {p.entry_count} entries
                 </div>
+                {p.rates.length > 1 && (
+                  <div className="pcard__meta mono">
+                    RATES: {p.rates.map((r) => `${fmtEur(r.rate_cents)}${r.valid_from ? ` from ${r.valid_from} (${r.actor})` : ' at first'}`).join(' · ')}
+                  </div>
+                )}
                 <ProgressLine progress={progress.get(p.id)} />
               </div>
               <div className="table__rowactions">
@@ -230,6 +243,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                         client: p.client ?? '',
                         billable_default: p.billable_default,
                         rate_eur: centsToInput(p.rate_cents),
+                        rate_from: '',
                         budget_hours: p.budget_minutes === null ? '' : fmtHm(p.budget_minutes),
                         active: p.active,
                       });

@@ -170,7 +170,9 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function reqDate(raw: unknown, field: string, errors: FieldError[]): string {
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  // Date.parse rolls 30 February over to March; the day has to come back as typed.
+  const at = typeof raw === 'string' && DATE_RE.test(raw) ? Date.parse(`${raw}T00:00:00Z`) : NaN;
+  if (typeof raw !== 'string' || Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== raw) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return '';
   }
@@ -199,7 +201,9 @@ function validateProject(input: Record<string, unknown>): ProjectInput {
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const client = optText(input.client, 'client', errors, 160);
   const billableDefault = optBool(input.billable_default, 'billable_default', errors) ?? true;
-  const rateCents = reqCents(input.rate_cents ?? 0, 'rate_cents', errors);
+  const rateCents = input.rate_cents === undefined || input.rate_cents === null ? undefined : reqCents(input.rate_cents, 'rate_cents', errors);
+  // From when a changed rate holds; hours before that day keep theirs.
+  const rateValidFrom = input.rate_valid_from === undefined || input.rate_valid_from === null || input.rate_valid_from === '' ? undefined : reqDate(input.rate_valid_from, 'rate_valid_from', errors);
   const active = optBool(input.active, 'active', errors) ?? true;
   // Budget in minutes; absent keeps it, null clears it.
   let budgetMinutes: number | null | undefined;
@@ -210,7 +214,7 @@ function validateProject(input: Record<string, unknown>): ProjectInput {
     else budgetMinutes = b;
   }
   if (errors.length > 0) fail(errors);
-  return { name, client, billableDefault, rateCents, active, budgetMinutes };
+  return { name, client, billableDefault, rateCents, rateValidFrom, active, budgetMinutes };
 }
 
 function validateEmployee(input: Record<string, unknown>): EmployeeInput {
@@ -569,7 +573,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.put('/api/projects/:id', (req, res) => {
-    updateProject(db, Number(req.params.id), validateProject(body(req)));
+    updateProject(db, Number(req.params.id), validateProject(body(req)), actorOf(res, auth));
     res.json(getProject(db, Number(req.params.id)));
   });
 

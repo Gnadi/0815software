@@ -14,6 +14,8 @@
  * it to `draft` and records an append-only event, so a rejected week is
  * simply an editable draft again with a rejection in its history.
  */
+import type { ProjectRate } from './rates.js';
+
 export const TIMESHEET_STATUSES = ['draft', 'submitted', 'approved'] as const;
 export type TimesheetStatus = (typeof TIMESHEET_STATUSES)[number];
 
@@ -26,7 +28,10 @@ export interface Project {
   name: string;
   client: string | null;
   billable_default: boolean;
+  /** Derived: the rate in force today. */
   rate_cents: number;
+  /** Every rate it ever had, oldest first (shared/rates.ts). */
+  rates: ProjectRate[];
   active: boolean;
   created_at: string;
   /** Derived: number of time entries booked against this project. */
@@ -83,7 +88,7 @@ export interface TimeEntry {
   minutes: number;
   billable: boolean;
   note: string | null;
-  /** Derived: round(minutes × rate_cents ÷ 60) when billable, else 0. */
+  /** Derived: round(minutes × rate_cents ÷ 60) when billable, else 0 — at the rate in force on entry_date. */
   billable_cents: number;
   rate_cents: number;
   /** Derived: Monday of the entry's week. */

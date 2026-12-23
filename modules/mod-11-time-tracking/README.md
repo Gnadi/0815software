@@ -15,10 +15,12 @@ suite proves each of them:
    entry stores a positive integer number of minutes (a CHECK forbids
    0/negative and caps one entry at 24h). The billable amount is always
    recomputed as `round(minutes × rate_cents ÷ 60)` from the project's
-   current rate by one shared function — so hours, amounts and rollups
+   rate **on that day** by one shared function — so hours, amounts and rollups
    can never drift. Money is computed from **exact minutes**, not from
    the 2-decimal hours shown to payroll, so display rounding never leaks
-   into a billed figure.
+   into a billed figure. A changed rate holds from a day on (today unless
+   another is named): hours worked before keep theirs, so an approved week
+   and its exports never change price (`test/project-rates.test.ts`).
 2. **A day cannot exceed 24 hours.** The sum of all of one
    (employee, date)'s entries is capped at 1440 minutes; the check runs
    in a transaction across every entry, so it holds no matter how the
@@ -104,11 +106,13 @@ In production it starts empty: example data loads there only with
 
 ## Data model
 
-Fourteen tables, no stored derived state:
+Fifteen tables, no stored derived state:
 
 ```
 projects          name, client, billable_default, rate_cents, active,
                   budget_minutes?                                      (CRUD via UI/API)
+project_rates     project, valid_from, rate_cents, actor               (append-only; `projects.rate_cents` is
+                                                                       the rate before the first of these)
 tasks             project, name, active, status, assignee?, due_date?,
                   estimate_minutes?, milestone?, description?          (optional, per project)
 milestones        project, name, due_date                              (reached is derived)
@@ -318,6 +322,7 @@ GET    /api/me
 
 GET    /api/projects                    ?active=1 → active only
 POST   /api/projects                    {name, client?, billable_default?, rate_cents?, active?}
+PUT    /api/projects/:id                the same + rate_valid_from? (the day a changed rate starts; default today)
 GET    /api/projects/:id
 PUT    /api/projects/:id
 DELETE /api/projects/:id                409 if the project has entries (archive instead)

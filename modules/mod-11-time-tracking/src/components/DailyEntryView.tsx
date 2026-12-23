@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { rateOn } from '../../shared/rates';
 import type { DaySheet, Employee, Project } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
@@ -317,7 +318,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                   </td>
                   <td className="mono">
                     {parsedMinutes !== null && effectiveBillable && selectedProject
-                      ? fmtEur(Math.round((parsedMinutes * selectedProject.rate_cents) / 60))
+                      ? fmtEur(Math.round((parsedMinutes * rateOn(selectedProject.rates, date)) / 60))
                       : '—'}
                   </td>
                   <td>

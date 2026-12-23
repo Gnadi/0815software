@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { RATE_SQL } from './rates.js';
 import { billableCents } from '../shared/time.js';
 import {
   isDateField,
@@ -118,7 +119,7 @@ function rangeEntries(db: Database.Database, from: string, to: string): RangeEnt
   return db
     .prepare(
       `SELECT te.employee_id, e.name AS employee_name, e.email AS employee_email,
-              te.project_id, p.name AS project_name, p.client AS client, p.rate_cents AS rate_cents,
+              te.project_id, p.name AS project_name, p.client AS client, ${RATE_SQL} AS rate_cents,
               t.name AS task_name, te.entry_date, te.minutes, te.billable, te.note
        FROM time_entries te
        JOIN employees e ON e.id = te.employee_id
@@ -163,10 +164,15 @@ function employeeRecords(entries: RangeEntry[], from: string, to: string): Recor
     .map(([, r]) => r);
 }
 
+/**
+ * One row per project — and per rate, when it changed within the period: hours
+ * times rate has to be the amount on every line somebody bills from.
+ */
 function projectRecords(entries: RangeEntry[], from: string, to: string): Record_[] {
-  const map = new Map<number, Record_>();
+  const map = new Map<string, Record_>();
   for (const e of entries) {
-    let r = map.get(e.project_id);
+    const key = `${e.project_id}|${e.rate_cents}`;
+    let r = map.get(key);
     if (!r) {
       r = new Map<string, Cell>([
         ['client', e.client],
@@ -179,7 +185,7 @@ function projectRecords(entries: RangeEntry[], from: string, to: string): Record
         ['billable_cents', 0],
         ['entry_count', 0],
       ]);
-      map.set(e.project_id, r);
+      map.set(key, r);
     }
     r.set('total_hours', (r.get('total_hours') as number) + e.minutes);
     if (e.billable === 1) r.set('billable_hours', (r.get('billable_hours') as number) + e.minutes);

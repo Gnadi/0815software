@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { RATE_SQL } from './rates.js';
 import {
   appliedFilters,
   SUMMARY_VERSION,
@@ -86,7 +87,7 @@ function pendingTimesheets(db: Database.Database): { row: TimesheetRow; name: st
   // Sunday — with the rate their billable value is computed from, per entry.
   const entries = db
     .prepare(
-      `SELECT t.employee_id, t.week_start, te.minutes, te.billable, p.rate_cents
+      `SELECT t.employee_id, t.week_start, te.minutes, te.billable, ${RATE_SQL} AS rate_cents
          FROM timesheets t
          JOIN time_entries te ON te.employee_id = t.employee_id AND te.entry_date BETWEEN t.week_start AND date(t.week_start, '+6 days')
          JOIN projects p ON p.id = te.project_id

@@ -11,7 +11,7 @@ import { installExpensePresets } from './expense-presets.js';
  *    entry at 24h); the whole-day cap across several entries is enforced
  *    in a transaction in tracking.ts. No billable amount is ever stored
  *    — it is always round(minutes × rate_cents ÷ 60) from the project's
- *    current rate (shared/time.ts), so hours and money can never drift.
+ *    rate on that day (shared/time.ts), so hours and money can never drift.
  *
  * 2. APPROVAL IS APPEND-ONLY. A `timesheets` row holds the stored status
  *    of one (employee, week) — draft / submitted / approved. Every
@@ -158,6 +158,20 @@ export function openDb(path: string): Database.Database {
   if (!taskColumns.includes('milestone_id')) db.exec('ALTER TABLE tasks ADD COLUMN milestone_id INTEGER REFERENCES milestones(id)');
   if (!taskColumns.includes('description')) db.exec('ALTER TABLE tasks ADD COLUMN description TEXT');
   // A budget in hours for the whole project; spent is derived from the entries.
+  // A new hourly rate holds from a day on (server/rates.ts). `projects.rate_cents`
+  // is the rate from the beginning; every change after that is a row here,
+  // append-only — a second row for the same day replaces the first.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS project_rates (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      valid_from TEXT    NOT NULL,
+      rate_cents INTEGER NOT NULL CHECK (rate_cents >= 0),
+      actor      TEXT    NOT NULL,
+      created_at TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_project_rates ON project_rates (project_id, valid_from, id);
+  `);
   if (!columns('projects').includes('budget_minutes')) {
     db.exec('ALTER TABLE projects ADD COLUMN budget_minutes INTEGER CHECK (budget_minutes IS NULL OR budget_minutes > 0)');
   }
