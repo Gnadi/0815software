@@ -198,6 +198,7 @@ BACKUP_S3_ACCESS_KEY_ID=${v('BACKUP_S3_ACCESS_KEY_ID')}
 BACKUP_S3_SECRET_ACCESS_KEY=${v('BACKUP_S3_SECRET_ACCESS_KEY')}
 
 # Scratch space while an archive is built (default: .backup-work in this dir).
+# Each run makes a folder of its own in it and deletes only that one.
 # Needs room for about twice the size of all databases and files together.
 BACKUP_WORK_DIR=${v('BACKUP_WORK_DIR')}
 `;

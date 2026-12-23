@@ -2,7 +2,7 @@
  * A stand-in for `docker compose`, for deploy/test/backup-offsite.test.ts.
  *
  * CI has no Docker, and the backup tool's whole job is talking to it. So this
- * script answers the handful of compose commands backup.mjs uses — ps, exec,
+ * script answers the handful of compose commands backup.mjs uses — ps, config, exec,
  * cp, run, stop, create, up — against plain folders: FAKE_DOCKER_ROOT/<svc>/
  * is a container's filesystem, and a container path under /data maps into it.
  * `node -e …` runs for real, with the container's env, so the code backup.mjs
@@ -97,6 +97,9 @@ let code = 0;
 switch (cmd) {
   case 'ps':
     for (const [name, s] of Object.entries(services)) if (s.running) console.log(name);
+    break;
+  case 'config':
+    for (const name of Object.keys(services)) console.log(name);
     break;
   case 'exec': {
     const o = parseOpts(rest);

@@ -23,6 +23,9 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
 
 ## What a run does
 
+0. The containers that must be in the backup come from `manifest.json` (every
+   service and module of the stack). One that is stopped, restarting or does
+   not answer makes the run a failure — it is never skipped as "no data".
 1. Every running container that ships `scripts/backup.mjs` snapshots its
    database (better-sqlite3's online backup API — never a file copy of a live
    database) and its files folders (MOD-01 documents, MOD-08 exports, MOD-09
@@ -33,7 +36,9 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
    loss and checked against their pinned digest (offline: loaded again from
    the bundle, `load.sh`, docs/NETWORK.md) — and nothing of the business. PS-14's own database (who installed what, the call log) is
    backed up like every service's.
-2. Older `run-*` folders beyond `BACKUP_KEEP_LOCAL` are deleted.
+2. Older `run-*` folders beyond `BACKUP_KEEP_LOCAL` are deleted, after a
+   failed snapshot too (with its half-written folder): a full volume is the
+   usual reason for one.
 3. The snapshots, plus the stack's `.env`, `docker-compose.yml`, `Caddyfile`,
    `manifest.json` and monitoring config, are packed into **one** archive:
    `0815-<customer>-<YYYYMMDDTHHMMSSZ>.bak`. The `.env` is included because a
@@ -42,8 +47,9 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
 4. The archive is encrypted — AES-256-GCM, key from scrypt over
    `BACKUP_PASSPHRASE`, the header authenticated too — and copied to every
    target. Each target then applies retention.
-5. The outcome goes to `backup-status.json`; a failure is POSTed to
-   `BACKUP_ALERT_URL`, a success pings `BACKUP_HEARTBEAT_URL`.
+5. A failure is POSTed to `BACKUP_ALERT_URL`, a success pings
+   `BACKUP_HEARTBEAT_URL`; the outcome goes to `backup-status.json`. A mistake
+   in `backup.env` counts as a failed run and is alerted the same way.
 
 The run exits non-zero unless every container was snapshotted **and** every
 target holds the archive. Half a backup still gets uploaded, but it is
@@ -179,14 +185,17 @@ A stack built from the checkout runs the repository's script:
 ```
 
 `verify` is the weekly restore drill: on every target it fetches the newest
-archive, decrypts it, checks every database in it is really a SQLite file and
-that `.env` is there, and fails when the newest is more than 36 hours old.
+archive, decrypts it, checks that every service and module of the stack and
+the `.env` are in it, runs SQLite's `integrity_check` on every database, and fails when the newest is more than 36 hours old.
 
 Host requirements, for a stack built from the checkout: Docker with the
-compose plugin, Node 22, `tar`, and the `sftp` client for sftp:// targets (the
+compose plugin, Node 22.13 or newer, `tar`, and the `sftp` client for sftp:// targets (the
 setup image brings all of these for `backup.sh`). Nothing is installed from npm. The working
 folder (`.backup-work` in the stack directory, or `BACKUP_WORK_DIR`) needs
-room for about twice the size of all data.
+room for about twice the size of all data. Every run makes a folder of its own
+in it and deletes only that. While a run or an applied restore works, a
+`.backup.lock` in the stack directory keeps a second one from starting; the
+lock of a killed run expires after five minutes.
 
 ## Restoring
 

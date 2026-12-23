@@ -13,6 +13,9 @@
  *
  * What `run` does, and why in this order:
  *
+ *  0. Every service and module the stack's manifest.json names must take part:
+ *     one that is stopped, restarting or does not answer is a failure, not a
+ *     container without data.
  *  1. Every running container that ships scripts/backup.mjs snapshots its own
  *     database (online-consistent, better-sqlite3's backup API) and its files
  *     into a fresh run-<stamp> folder on its own volume. The containers are
@@ -44,14 +47,17 @@ import {
   cpSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
+  rmdirSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { hostname } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath } from 'node:url';
 import { decryptFile, encryptFile } from './lib/backup-crypto.mjs';
@@ -167,10 +173,97 @@ function openTargets(config, stackDir) {
   return config.targets.map((spec) => ({ spec, target: openTarget(spec, { env: config.env, stackDir }) }));
 }
 
-function workDirOf(config, stackDir) {
-  const dir = config.env.BACKUP_WORK_DIR || join(stackDir, '.backup-work');
-  return isAbsolute(dir) ? dir : resolve(stackDir, dir);
+/**
+ * A fresh folder of our own for this run, inside BACKUP_WORK_DIR (or
+ * .backup-work in the stack). Never the configured folder itself: it is
+ * deleted afterwards, and an administrator may well have named a big disk that
+ * holds other things.
+ */
+function openWorkDir(config, stackDir, stack) {
+  const configured = config.env.BACKUP_WORK_DIR;
+  const base = configured ? resolve(stackDir, configured) : join(resolve(stackDir), '.backup-work');
+  mkdirSync(base, { recursive: true });
+  const prefix = `0815-backup-${stack}-`;
+  // What a killed run left behind: unencrypted snapshots, so it must not stay.
+  for (const name of readdirSync(base)) {
+    if (!name.startsWith(prefix)) continue;
+    const old = join(base, name);
+    if (Date.now() - statSync(old).mtimeMs > 24 * 3_600_000) rmSync(old, { recursive: true, force: true });
+  }
+  const path = mkdtempSync(join(base, prefix)); // mode 0700
+  return {
+    path,
+    close() {
+      rmSync(path, { recursive: true, force: true });
+      if (configured) return;
+      try {
+        rmdirSync(base); // our own default folder; only when nothing else is in it
+      } catch {
+        // another command is still working in there
+      }
+    },
+  };
 }
+
+const LOCK_FILE = '.backup.lock';
+const LOCK_STALE_MS = 5 * 60_000;
+
+/**
+ * One run or applied restore at a time per stack: a restore writing databases
+ * while they are being snapshotted would archive half of each. The holder
+ * touches the file, so the lock of a killed run expires by itself — a process
+ * id would say nothing here, every backup container's is 1.
+ */
+function lockStack(stackDir) {
+  const file = join(stackDir, LOCK_FILE);
+  const take = () => writeFileSync(file, `${hostname()} ${new Date().toISOString()}\n`, { flag: 'wx' });
+  try {
+    take();
+  } catch (err) {
+    if (err.code !== 'EEXIST') throw new BackupError(`cannot write ${file}: ${err.message}`);
+    if (Date.now() - statSync(file).mtimeMs < LOCK_STALE_MS) {
+      throw new BackupError(`another backup or restore of this stack is running (${file}: ${readFileSync(file, 'utf8').trim()})`);
+    }
+    rmSync(file, { force: true });
+    take();
+  }
+  const touch = setInterval(() => {
+    try {
+      utimesSync(file, new Date(), new Date());
+    } catch {
+      // gone or unwritable: the run itself reports what is wrong with the disk
+    }
+  }, 60_000);
+  touch.unref();
+  return () => {
+    clearInterval(touch);
+    rmSync(file, { force: true });
+  };
+}
+
+/**
+ * The containers that hold this stack's data and so must be in every backup:
+ * what provision.mjs wrote into manifest.json, or, for the reference stack,
+ * the services of its compose file that are Platform Services.
+ */
+async function expectedServices(stackDir) {
+  const file = join(stackDir, 'manifest.json');
+  if (existsSync(file)) {
+    let manifest;
+    try {
+      manifest = JSON.parse(readFileSync(file, 'utf8'));
+    } catch (err) {
+      throw new BackupError(`${file} is not readable (${err.message}) — it says which containers must be backed up`);
+    }
+    return [
+      ...(manifest.services ?? []).map((s) => s.composeName),
+      ...(manifest.modules ?? []).map((m) => m.subdomain),
+    ].filter(Boolean);
+  }
+  return serviceLines(await compose(stackDir, ['config', '--services'])).filter((s) => /^ps\d+$/.test(s));
+}
+
+const serviceLines = (out) => out.split('\n').map((s) => s.trim()).filter(Boolean);
 
 // ── code run inside the containers ───────────────────────────────────────────
 // Passed to `node -e`, so it may only use what a service image has: Node.
@@ -180,6 +273,9 @@ const PROBE = `const fs=require('fs');process.stdout.write(JSON.stringify({scrip
 
 /** Keep the newest N run-* folders in BACKUP_DIR, delete the rest. argv[1] = N. */
 const PRUNE = `const fs=require('fs'),p=require('path');const d=process.env.BACKUP_DIR||'./backups';const keep=Number(process.argv[1]);if(!(keep>=1))process.exit(2);const runs=fs.existsSync(d)?fs.readdirSync(d).filter(n=>/^run-/.test(n)).sort().reverse():[];for(const n of runs.slice(keep))fs.rmSync(p.join(d,n),{recursive:true,force:true});`;
+
+/** Drop the half-written folder of a snapshot that failed. argv[1] = its path. */
+const DISCARD = `require('fs').rmSync(process.argv[1],{recursive:true,force:true})`;
 
 /**
  * Put one service's snapshot back, from RESTORE_FROM into the places the
@@ -202,40 +298,55 @@ fs.rmSync(dest,{recursive:true,force:true});fs.cpSync(p.join(src,n),dest,{recurs
 
 /** Step 1+2: snapshot every container that can, copy the snapshots out, prune old ones. */
 async function snapshotContainers(stackDir, servicesDir, stamp, keepLocal) {
-  const running = (await compose(stackDir, ['ps', '--services', '--status', 'running']))
-    .split('\n')
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const running = serviceLines(await compose(stackDir, ['ps', '--services', '--status', 'running']));
+  const expected = await expectedServices(stackDir);
   const done = [];
+  /** @type {{ svc: string, why: string }[]} */
   const failed = [];
+  const fail = (svc, why) => {
+    warn(`FAILED: ${svc} — ${why}`);
+    failed.push({ svc, why });
+  };
+  for (const svc of expected) {
+    if (!running.includes(svc)) fail(svc, 'is not running');
+  }
   for (const svc of running) {
     let probe;
     try {
       probe = JSON.parse(await compose(stackDir, ['exec', '-T', svc, 'node', '-e', PROBE]));
-    } catch {
-      continue; // no Node in it (Caddy, Prometheus …): holds no business data
+    } catch (err) {
+      // No Node in it (Caddy, Prometheus …) means no business data — unless
+      // it is one of ours, which has Node: then it could not be asked.
+      if (expected.includes(svc)) fail(svc, `did not answer: ${err.message}`);
+      continue;
     }
-    if (!probe.script) continue;
+    if (!probe.script) {
+      if (expected.includes(svc)) fail(svc, 'has no scripts/backup.mjs');
+      continue;
+    }
     const runDir = `${probe.dir.replace(/\/+$/, '')}/run-${stamp}`;
+    let ok = false;
     try {
       log(`snapshot ${svc}`);
       // node, not `npm run backup`: the release images carry no npm (deploy/Dockerfile).
       await compose(stackDir, ['exec', '-T', '-e', `BACKUP_DIR=${runDir}`, svc, 'node', 'scripts/backup.mjs']);
       await compose(stackDir, ['cp', `${svc}:${runDir}`, join(servicesDir, svc)]);
       done.push(svc);
+      ok = true;
     } catch (err) {
-      warn(`FAILED: ${svc} — ${err.message}`);
-      failed.push(svc);
-      continue;
+      fail(svc, err.message);
     }
     try {
+      // After a failure too: a full volume is the likeliest reason for one, and
+      // only pruning makes room for tomorrow's snapshot.
+      if (!ok) await compose(stackDir, ['exec', '-T', svc, 'node', '-e', DISCARD, runDir]);
       await compose(stackDir, ['exec', '-T', svc, 'node', '-e', PRUNE, String(keepLocal)]);
     } catch (err) {
       // Not fatal for tonight's backup, but the volume will fill up: say so.
       warn(`could not prune old snapshots in ${svc}: ${err.message}`);
     }
   }
-  return { running, done, failed };
+  return { done, failed };
 }
 
 /** Step 3: the stack's own files — what a fresh host needs besides the data. */
@@ -262,27 +373,39 @@ function writeStatus(stackDir, status) {
  *             targets: Record<string, TargetResult> }} BackupStatus
  */
 
+/**
+ * BACKUP_ALERT_URL from a backup.env that does not load: the typo that stops
+ * the backup is exactly what somebody has to be told about.
+ */
+function alertUrlOfBrokenConfig(stackDir) {
+  let raw = process.env.BACKUP_ALERT_URL;
+  if (raw === undefined) {
+    try {
+      raw = /^\s*BACKUP_ALERT_URL\s*=\s*["']?([^"'\r\n]*)/m.exec(readFileSync(join(stackDir, CONFIG_FILE), 'utf8'))?.[1];
+    } catch {
+      return null;
+    }
+  }
+  raw = raw?.trim();
+  return raw && /^https?:\/\/\S+$/.test(raw) ? raw : null;
+}
+
 /** @returns {Promise<BackupStatus>} */
-export async function runBackup(stackDir, { localOnly = false, now = new Date() } = {}) {
-  const config = loadConfig(stackDir);
+export async function runBackup(stackDir, options = {}) {
+  const unlock = lockStack(stackDir);
+  try {
+    return await runLocked(stackDir, options);
+  } finally {
+    unlock();
+  }
+}
+
+/** @returns {Promise<BackupStatus>} */
+async function runLocked(stackDir, { localOnly = false, now = new Date() } = {}) {
   const stack = stackNameOf(stackDir);
   const stamp = stampOf(now);
+  /** @type {string[]} */
   const errors = [];
-
-  if (config.targets.length === 0 && !localOnly) {
-    errors.push(
-      `no BACKUP_TARGETS in ${config.file} — snapshots stay on this host's disk and will not survive it. ` +
-        `Run: node ${join(HERE, 'backup.mjs')} setup ${stackDir}`,
-    );
-  }
-  const targets = localOnly ? [] : openTargets(config, stackDir);
-
-  const workDir = workDirOf(config, stackDir);
-  rmSync(workDir, { recursive: true, force: true });
-  const bundle = join(workDir, 'bundle');
-  mkdirSync(join(bundle, 'services'), { recursive: true });
-  chmodSync(workDir, 0o700);
-
   /** @type {BackupStatus} */
   const status = {
     stack,
@@ -295,20 +418,43 @@ export async function runBackup(stackDir, { localOnly = false, now = new Date() 
     services: { backedUp: [], failed: [] },
     targets: {},
   };
+
+  let config;
+  let targets;
   try {
+    config = loadConfig(stackDir);
+    targets = localOnly ? [] : openTargets(config, stackDir);
+  } catch (err) {
+    errors.push(err.message);
+    return finish(stackDir, status, { alertUrl: alertUrlOfBrokenConfig(stackDir), heartbeatUrl: null });
+  }
+
+  if (config.targets.length === 0 && !localOnly) {
+    errors.push(
+      `no BACKUP_TARGETS in ${config.file} — snapshots stay on this host's disk and will not survive it. ` +
+        `Run: node ${join(HERE, 'backup.mjs')} setup ${stackDir}`,
+    );
+  }
+
+  let work;
+  try {
+    work = openWorkDir(config, stackDir, stack);
+    const workDir = work.path;
+    const bundle = join(workDir, 'bundle');
+    mkdirSync(join(bundle, 'services'), { recursive: true });
     const snap = await snapshotContainers(stackDir, join(bundle, 'services'), stamp, config.keepLocal);
-    status.services = { backedUp: snap.done, failed: snap.failed };
+    status.services = { backedUp: snap.done, failed: snap.failed.map((f) => f.svc) };
+    for (const { svc, why } of snap.failed) errors.push(`snapshot of ${svc} failed: ${why}`);
     if (snap.done.length === 0) {
       throw new BackupError('nothing was backed up — is the stack running? (docker compose ps)');
     }
-    for (const svc of snap.failed) errors.push(`snapshot of ${svc} failed`);
 
     if (targets.length > 0) {
       const stackFiles = copyStackFiles(stackDir, join(bundle, 'stack'));
       writeFileSync(
         join(bundle, 'manifest.json'),
         `${JSON.stringify(
-          { format: ARCHIVE_FORMAT, stack, createdAt: now.toISOString(), host: hostname(), services: snap.done, failed: snap.failed, stackFiles },
+          { format: ARCHIVE_FORMAT, stack, createdAt: now.toISOString(), host: hostname(), services: snap.done, failed: status.services.failed, stackFiles },
           null,
           2,
         )}\n`,
@@ -353,29 +499,52 @@ export async function runBackup(stackDir, { localOnly = false, now = new Date() 
   } catch (err) {
     errors.push(err.message);
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    work?.close();
   }
+  return finish(stackDir, status, config);
+}
 
+/**
+ * Tell whoever has to know, then record it. In this order: on a full disk the
+ * status file cannot be written, and that must not swallow the alert.
+ * @param {BackupStatus} status
+ * @returns {Promise<BackupStatus>}
+ */
+async function finish(stackDir, status, { alertUrl, heartbeatUrl }) {
+  const { errors, stack } = status;
   status.finishedAt = new Date().toISOString();
   status.ok = errors.length === 0;
-  writeStatus(stackDir, status);
+  if (status.ok) {
+    // First here: a run whose outcome cannot be recorded is not a clean one.
+    try {
+      writeStatus(stackDir, status);
+    } catch (err) {
+      errors.push(`backup-status.json could not be written: ${err.message}`);
+      status.ok = false;
+    }
+  }
 
   if (status.ok) {
     log(`done ${status.finishedAt}: ${status.services.backedUp.join(' ')}`);
-    if (config.heartbeatUrl) {
-      await fetch(config.heartbeatUrl, { signal: AbortSignal.timeout(15_000) }).catch((err) =>
+    if (heartbeatUrl) {
+      await fetch(heartbeatUrl, { signal: AbortSignal.timeout(15_000) }).catch((err) =>
         warn(`heartbeat ping failed: ${err.message}`),
       );
     }
   } else {
     for (const e of errors) warn(`ERROR: ${e}`);
-    if (config.alertUrl) {
+    if (alertUrl) {
       const text = `0815 backup FAILED for "${stack}" on ${hostname()}: ${errors.join('; ')}`;
-      await postJson(config.alertUrl, { text, message: text, stack, host: hostname(), status: 'failed', errors, at: status.finishedAt }).catch(
+      await postJson(alertUrl, { text, message: text, stack, host: hostname(), status: 'failed', errors, at: status.finishedAt }).catch(
         (err) => warn(`alert could not be sent to BACKUP_ALERT_URL: ${err.message}`),
       );
     }
     await notifyOps(stackDir, status.services.backedUp.length === 0 ? 'Nightly backup did not run' : 'Nightly backup failed', errors.join('; '));
+    try {
+      writeStatus(stackDir, status);
+    } catch (err) {
+      warn(`backup-status.json could not be written: ${err.message}`);
+    }
   }
   return status;
 }
@@ -390,7 +559,7 @@ export async function runBackup(stackDir, { localOnly = false, now = new Date() 
 async function notifyOps(stackDir, title, detail) {
   let running;
   try {
-    running = (await compose(stackDir, ['ps', '--services', '--status', 'running'])).split('\n').map((s) => s.trim()).filter(Boolean);
+    running = serviceLines(await compose(stackDir, ['ps', '--services', '--status', 'running']));
   } catch {
     return;
   }
@@ -458,8 +627,6 @@ async function listAll(stackDir) {
 
 /** Fetch an archive, decrypt it and unpack it into `dest`. Returns its manifest. */
 async function fetchArchive(config, target, name, workDir, dest) {
-  mkdirSync(workDir, { recursive: true });
-  chmodSync(workDir, 0o700);
   const enc = join(workDir, name);
   const tarball = join(workDir, 'archive.tar.gz');
   await target.get(name, enc);
@@ -474,15 +641,36 @@ async function fetchArchive(config, target, name, workDir, dest) {
 }
 
 /**
+ * What is wrong with an unpacked database, or null. SQLite reads it itself, a
+ * page at a time: a flipped page passes every check of the archive around it,
+ * and a file past 2 GiB does not fit into one Buffer.
+ */
+async function damageOf(file) {
+  const { DatabaseSync } = await import('node:sqlite').catch(() => {
+    throw new BackupError(`checking databases needs Node 22.13 or newer, this is ${process.version}`);
+  });
+  let db;
+  try {
+    db = new DatabaseSync(file);
+    const rows = db.prepare('PRAGMA integrity_check(5)').all().map((r) => String(r.integrity_check));
+    return rows.length === 1 && rows[0] === 'ok' ? null : `is damaged: ${rows.join('; ')}`;
+  } catch (err) {
+    return `is not a readable SQLite database: ${err.message}`;
+  } finally {
+    db?.close();
+  }
+}
+
+/**
  * The restore drill: the newest archive on every target is fetched,
- * decrypted and unpacked, and every database in it is checked to really be a
- * SQLite file. Proves the passphrase, the target and the archive all work —
- * worth a cron line of its own (weekly), because an untested backup is a hope.
+ * decrypted and unpacked, every service of the stack must be in it, and every
+ * database is opened and checked page by page. Proves the passphrase, the
+ * target, the archive and the data all work — worth a cron line of its own
+ * (weekly), because an untested backup is a hope.
  */
 export async function verifyBackups(stackDir) {
   const config = loadConfig(stackDir);
   const stack = stackNameOf(stackDir);
-  const workDir = workDirOf(config, stackDir);
   const problems = [];
   for (const { target } of openTargets(config, stackDir)) {
     const [newest] = await listArchives(target, stack).catch((err) => {
@@ -493,28 +681,30 @@ export async function verifyBackups(stackDir) {
       problems.push(`${target.label}: no archive of "${stack}"`);
       continue;
     }
-    const dest = join(workDir, 'verify');
-    rmSync(workDir, { recursive: true, force: true });
+    const work = openWorkDir(config, stackDir, stack);
+    const dest = join(work.path, 'verify');
     try {
-      const manifest = await fetchArchive(config, target, newest.name, workDir, dest);
+      const manifest = await fetchArchive(config, target, newest.name, work.path, dest);
+      const missing = (await expectedServices(stackDir)).filter((svc) => !manifest.services.includes(svc));
+      if (missing.length > 0) problems.push(`${target.label}: ${newest.name} lacks ${missing.join(', ')}`);
       const ageHours = (Date.now() - newest.date.getTime()) / 3_600_000;
       let dbs = 0;
       for (const svc of manifest.services) {
         const dir = join(dest, 'services', svc);
         const db = readdirSync(dir).find((n) => /^backup-.*\.db$/.test(n));
         if (!db) throw new BackupError(`${svc} has no database snapshot`);
-        const head = readFileSync(join(dir, db)).subarray(0, 16).toString('latin1');
-        if (head !== 'SQLite format 3\0') throw new BackupError(`${svc}/${db} is not a SQLite database`);
+        const damage = await damageOf(join(dir, db));
+        if (damage) throw new BackupError(`${svc}/${db} ${damage}`);
         dbs++;
       }
       if (!existsSync(join(dest, 'stack', '.env'))) problems.push(`${target.label}: ${newest.name} carries no .env`);
-      console.log(`  ✓ ${target.label}: ${newest.name} — decrypts, ${dbs} database(s), ${ageHours.toFixed(1)} h old`);
+      console.log(`  ✓ ${target.label}: ${newest.name} — decrypts, ${dbs} sound database(s), ${ageHours.toFixed(1)} h old`);
       if (ageHours > 36) problems.push(`${target.label}: newest archive is ${ageHours.toFixed(0)} h old — is the nightly job running?`);
     } catch (err) {
       problems.push(`${target.label}: ${newest.name}: ${err.message}`);
       console.log(`  ✗ ${target.label}: ${err.message}`);
     } finally {
-      rmSync(workDir, { recursive: true, force: true });
+      work.close();
     }
   }
   if (problems.length > 0) throw new BackupError(`verification failed:\n  - ${problems.join('\n  - ')}`);
@@ -533,6 +723,15 @@ export async function restore(stackDir, { archive, from, apply = false, yes = fa
   if (apply && !yes) {
     throw new BackupError('--apply overwrites the live databases of this stack with the archive; add --yes to confirm');
   }
+  const unlock = apply ? lockStack(stackDir) : () => {};
+  try {
+    return await restoreFrom(stackDir, { archive, from, apply });
+  } finally {
+    unlock();
+  }
+}
+
+async function restoreFrom(stackDir, { archive, from, apply }) {
   const config = loadConfig(stackDir);
   const stack = stackNameOf(stackDir);
   const all = openTargets(config, stackDir);
@@ -549,13 +748,13 @@ export async function restore(stackDir, { archive, from, apply = false, yes = fa
   }
   const dest = join(stackDir, `restore-${stampOf(pick.date)}`);
   rmSync(dest, { recursive: true, force: true });
-  const workDir = workDirOf(config, stackDir);
+  const work = openWorkDir(config, stackDir, stack);
   log(`fetching ${pick.name} from ${chosen.target.label}`);
   let manifest;
   try {
-    manifest = await fetchArchive(config, chosen.target, pick.name, workDir, dest);
+    manifest = await fetchArchive(config, chosen.target, pick.name, work.path, dest);
   } finally {
-    rmSync(workDir, { recursive: true, force: true });
+    work.close();
   }
   log(`unpacked into ${dest} (${manifest.services.length} service(s))`);
 

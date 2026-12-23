@@ -15,6 +15,7 @@ node_modules/
 backup.env
 backup-status.json
 .backup-work/
+.backup.lock
 /deploy/restore-*/
 
 # Screenshots deploy/mobile-check.mjs leaves of views that fail on a phone.

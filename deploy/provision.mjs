@@ -2332,8 +2332,8 @@ export function checkStackCertificate(plan, dir, now = Date.now()) {
  * container gets the socket (it must `docker compose exec` into every
  * service, as the host script did) and the stack folder at the SAME path —
  * compose resolves ./Caddyfile and the restore's bind mounts on the host,
- * where the daemon runs. Folder targets, the SFTP key and a passphrase file
- * from backup.env are mounted the same way, with --mount, which refuses a
+ * where the daemon runs. Folder targets, the SFTP key, a passphrase file and
+ * the scratch folder from backup.env are mounted the same way, with --mount, which refuses a
  * missing source: `-v` would create an empty /mnt/nas on the system disk and
  * hide an unmounted NAS behind a backup that "worked".
  */
@@ -2360,7 +2360,7 @@ COMMAND="\${1:-run}"
 
 MOUNTS="--mount type=bind,src=$STACK,dst=$STACK"
 if [ -f "$STACK/backup.env" ]; then
-  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|PASSPHRASE_FILE)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
+  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|PASSPHRASE_FILE|WORK_DIR)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
     case "$value" in
       file://*) value="\${value#file://}" ;;
       /*) ;;
