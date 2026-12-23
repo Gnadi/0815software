@@ -483,6 +483,21 @@ export const MIGRATIONS: Migration[] = [
       if (!has.includes('end_to_end_id')) db.exec('ALTER TABLE download_reports ADD COLUMN end_to_end_id TEXT');
     },
   },
+  {
+    id: 3,
+    name: 'statement-identity-with-source',
+    up(db) {
+      // An intraday report (camt.052) and the day's statement (camt.053) may
+      // carry the same Id. `storeStatement` always treated them as two; the
+      // index did not, and the refused INSERT stopped every statement of every
+      // connection behind that file, on every tick.
+      db.exec(`
+        DROP INDEX IF EXISTS idx_statements_identity;
+        CREATE UNIQUE INDEX idx_statements_identity
+          ON statements (connection_id, account_iban, statement_id, source);
+      `);
+    },
+  },
 ];
 
 export function openDb(path: string): Database.Database {

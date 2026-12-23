@@ -3,7 +3,7 @@ import { DomainError, PAGE_DEFAULT_LIMIT } from './errors.js';
 import { publicId } from './connections.js';
 import { readBankStatement, type AccountMessageKind, type AccountStatement, type StatementEntry } from './camt.js';
 import { documentsIn, ZipError } from './zip.js';
-import type { StatementEntryRow, StatementRow } from '../shared/types.js';
+import type { StatementEntryRow, StatementRow, TickProblem } from '../shared/types.js';
 
 /**
  * Bookings, stored and made searchable.
@@ -71,16 +71,20 @@ interface DbStatementRow {
  * A file that cannot be read marks itself processed anyway. The bytes are
  * stored and the failure is logged; leaving it unprocessed would make every
  * later tick try it again and report the same problem forever.
+ *
+ * A file that is readable and could not be STORED is the opposite case: that is
+ * our fault, the bookings are missing, and it stays pending and named in
+ * `problems` until it works. It never holds up the files behind it.
  */
-export function applyStatements(db: Database.Database, now: () => string): number {
+export function applyStatements(db: Database.Database, now: () => string, problems: TickProblem[] = []): number {
   const pending = db
     .prepare(
-      `SELECT d.id AS download_id, d.public_id, d.connection_id
-         FROM downloads d
+      `SELECT d.id AS download_id, d.public_id, d.connection_id, c.key AS connection
+         FROM downloads d JOIN bank_connections c ON c.id = d.connection_id
         WHERE d.kind = 'statement' AND d.processed_at IS NULL
         ORDER BY d.id`,
     )
-    .all() as { download_id: number; public_id: string; connection_id: number }[];
+    .all() as { download_id: number; public_id: string; connection_id: number; connection: string }[];
 
   let stored = 0;
   for (const row of pending) {
@@ -98,31 +102,42 @@ export function applyStatements(db: Database.Database, now: () => string): numbe
       documents = [];
     }
 
-    for (const document of documents) {
-      const message = readBankStatement(document);
-      if (message === null) {
-        console.warn(`[ps-12] ${row.public_id} contains a document that is not a camt.053`);
-        continue;
-      }
-      for (const statement of message.statements) {
-        if (
-          storeStatement(db, {
-            connectionId: row.connection_id,
-            downloadId: row.download_id,
-            source: message.kind,
-            messageName: message.messageName,
-            version: message.version,
-            messageId: message.messageId,
-            statement,
-            at: now(),
-          })
-        ) {
-          stored += 1;
+    try {
+      // Whole or not at all: half a file's statements, marked as read, would
+      // be bookings nobody ever misses.
+      stored += db.transaction((): number => {
+        let fromThis = 0;
+        for (const document of documents) {
+          const message = readBankStatement(document);
+          if (message === null) {
+            console.warn(`[ps-12] ${row.public_id} contains a document that is not a camt.053`);
+            continue;
+          }
+          for (const statement of message.statements) {
+            if (
+              storeStatement(db, {
+                connectionId: row.connection_id,
+                downloadId: row.download_id,
+                source: message.kind,
+                messageName: message.messageName,
+                version: message.version,
+                messageId: message.messageId,
+                statement,
+                at: now(),
+              })
+            ) {
+              fromThis += 1;
+            }
+          }
         }
-      }
+        db.prepare('UPDATE downloads SET processed_at = ? WHERE id = ?').run(now(), row.download_id);
+        return fromThis;
+      })();
+    } catch (err) {
+      const message = `${row.public_id} could not be read into bookings: ${err instanceof Error ? err.message : String(err)}`;
+      console.error(`[ps-12] ${message}`);
+      problems.push({ connection: row.connection, message });
     }
-
-    db.prepare('UPDATE downloads SET processed_at = ? WHERE id = ?').run(now(), row.download_id);
   }
 
   return stored;
@@ -363,6 +378,7 @@ export function statementDetail(
 function toEntry(raw: Record<string, unknown>, statement: DbStatementRow): StatementEntryRow {
   return {
     statement: statement.public_id,
+    statement_id: statement.statement_id,
     source: statement.source as StatementEntryRow['source'],
     account_iban: statement.account_iban,
     seq: raw.seq as number,
@@ -484,7 +500,7 @@ export function findEntries(db: Database.Database, query: EntryQuery = {}): Stat
   const { sql, args } = entryWhere(query);
   const rows = db
     .prepare(
-      `SELECT e.*, s.public_id AS statement_public_id, s.account_iban AS statement_iban,
+      `SELECT e.*, s.public_id AS statement_public_id, s.statement_id AS bank_statement_id, s.account_iban AS statement_iban,
               s.source AS statement_source
          ${ENTRY_FROM}
         WHERE ${sql}
@@ -496,6 +512,7 @@ export function findEntries(db: Database.Database, query: EntryQuery = {}): Stat
   return rows.map((raw) =>
     toEntry(raw, {
       public_id: raw.statement_public_id as string,
+      statement_id: raw.bank_statement_id as string,
       account_iban: raw.statement_iban as string | null,
       source: raw.statement_source as string,
     } as DbStatementRow),

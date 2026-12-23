@@ -910,7 +910,7 @@ paths:
       tags: [ps-12-banking]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
-        '200': { description: '{downloads_fetched, orders_updated, problems}' }
+        '200': { description: '{downloads_fetched, orders_updated, statements_read, problems}' }
         '401': { description: Authentication required }
 components:
   parameters:

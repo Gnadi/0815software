@@ -765,7 +765,7 @@ async function runTick(ctx: DownloadContext, now: () => string, result: TickResu
   result.orders_updated = applyReports(ctx.db, now, ctx.actor) + applyCustomerProtocol(ctx.db, now, ctx.actor);
   // Statements last: they are the slowest to read and nothing else waits on
   // them, so an operator watching a tick sees the payment answers first.
-  result.statements_read = applyStatements(ctx.db, now);
+  result.statements_read = applyStatements(ctx.db, now, result.problems);
   return result;
 }
 

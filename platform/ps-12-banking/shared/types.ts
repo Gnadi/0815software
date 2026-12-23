@@ -373,13 +373,18 @@ export interface HacEntrySummary {
 }
 
 /** What one `POST /api/tick` did. */
+export interface TickProblem {
+  connection: string;
+  message: string;
+}
+
 export interface TickResult {
   downloads_fetched: number;
   orders_updated: number;
   /** Account statements read into bookings this pass. */
   statements_read: number;
   /** Connections that could not be reached, with the reason. Not an error. */
-  problems: { connection: string; message: string }[];
+  problems: TickProblem[];
 }
 
 // ── Account statements ────────────────────────────────────────────────
@@ -446,6 +451,8 @@ export interface StatementRow {
  */
 export interface StatementEntryRow {
   statement: string;
+  /** The bank's own Id of that statement. Survives a re-read; `statement` does not. */
+  statement_id: string;
   /** Which account message it came from — see `StatementRow.source`. */
   source: 'statement' | 'report' | 'notification';
   account_iban: string | null;

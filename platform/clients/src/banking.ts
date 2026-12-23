@@ -215,7 +215,8 @@ export interface BankDownloadDetail extends BankDownload {
 export interface TickResult {
   downloads_fetched: number;
   orders_updated: number;
-  /** Connections that could not be reached. Reported, not thrown. */
+  statements_read: number;
+  /** Connections that could not be reached, and files that could not be stored. Reported, not thrown. */
   problems: { connection: string; message: string }[];
 }
 
@@ -394,6 +395,8 @@ export interface BankStatement {
  */
 export interface BankEntry {
   statement: string;
+  /** The bank's own Id of that statement. Survives a re-read; `statement` does not. */
+  statement_id: string;
   /** Which account message it came from — see `BankStatement.source`. */
   source: 'statement' | 'report' | 'notification';
   account_iban: string | null;
