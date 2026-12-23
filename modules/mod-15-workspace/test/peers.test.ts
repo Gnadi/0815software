@@ -967,6 +967,47 @@ describe('signing someone into another module at the level PS-01 grants there', 
     });
   }
 
+  it('shows figures and customers only of modules this person may open', async () => {
+    const asked: string[] = [];
+    const answering: FetchLike = async (input) => {
+      const id = Object.keys(PEERS).find((k) => String(input).startsWith(PEERS[k]!.url))!;
+      asked.push(id);
+      return new Response(JSON.stringify(summaryOf(id)), { status: 200 });
+    };
+    const read = async (permissions: string[]) => {
+      asked.length = 0;
+      const app = asPerson(permissions, answering);
+      const cookie = await signIn(app);
+      const { body } = await request(app).get('/api/summaries').set('Cookie', cookie).expect(200);
+      const parties = (await request(app).get('/api/parties').set('Cookie', cookie)).status;
+      return { shown: body.summaries.filter((s: PeerSummary) => s.ok).map((s: PeerSummary) => s.module), body, parties };
+    };
+
+    const shop = await read(['module:workspace:edit', 'module:storefront:view']);
+    expect(shop.shown).toEqual(['mod-07-storefront']);
+    // Not asked and then hidden: the figures never left the module.
+    expect(asked).toEqual(['mod-07-storefront']);
+    expect(shop.body.summaries).toHaveLength(Object.keys(PEERS).length);
+    expect(shop.body.summaries.find((s: PeerSummary) => s.module === 'mod-04-invoice-billing').problem).toMatch(/no access/);
+    expect(shop.parties).toBe(403);
+
+    const billing = await read(['module:workspace:view', 'module:invoice-billing:view']);
+    expect(billing.shown).toEqual(['mod-04-invoice-billing']);
+    expect(billing.parties).toBe(200);
+  });
+
+  it('does not hand one person’s round to another with fewer rights', async () => {
+    const client = createPeerClient({
+      peers: PEERS,
+      serviceToken: TOKEN,
+      timeoutMs: 200,
+      fetch: async (input) => new Response(JSON.stringify(summaryOf(Object.keys(PEERS).find((k) => String(input).startsWith(PEERS[k]!.url))!))),
+    });
+    const [all, none] = await Promise.all([client.summaries({}), client.summaries({}, () => 'closed')]);
+    expect(all.every((s) => s.ok)).toBe(true);
+    expect(none.every((s) => !s.ok)).toBe(true);
+  });
+
   const recording = (bodies: unknown[]): FetchLike => async (input, init) => {
     const path = new URL(input).pathname;
     if (path === '/api/session/handoff' || path === '/api/session/issue') {

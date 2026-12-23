@@ -50,6 +50,9 @@ function body(req: Request): Record<string, unknown> {
 const ACTIVITY_LIMIT = 50;
 /** How many parties the context picker offers at once. */
 const PARTY_LIMIT = 20;
+
+/** The modules whose figures the customer filter narrows (`party` in shared/summary.ts). */
+const PARTY_MODULES = ['mod-04-invoice-billing', 'mod-10-crm-lite', 'mod-13-offers'];
 /** Longest reference an action will forward to another module. */
 const MAX_ITEM_ID_LENGTH = 200;
 
@@ -387,7 +390,18 @@ export function createApp({
     res.json({ context: writeContext(db, actorOf(res, auth), body(req)) });
   });
 
+  /**
+   * The customer list is read with the stack's token, so PS-11 cannot tell who
+   * is asking. It is open to whoever may see customers in one of the installed
+   * modules this filter works on — nobody learns a name here that no module
+   * would show them.
+   */
   app.get('/api/parties', async (req, res) => {
+    const actor = actorOf(res, auth);
+    const verdicts = PARTY_MODULES.filter((id) => peers.has(id)).map((id) => grants.levelFor(actor, id));
+    if (verdicts.length > 0 && !verdicts.some((v) => v.ok)) {
+      throw new DomainError(403, 'Choosing a customer needs access to a module that has customers');
+    }
     const search = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     res.json({ parties: await platform.parties(search, PARTY_LIMIT), configured: platform.hasCustomers() });
   });
@@ -401,11 +415,19 @@ export function createApp({
    * same three answers. The client splits the summaries across its widgets.
    *
    * The service token stays here. The browser never holds it, which is why the
-   * peers can treat it as a machine credential at all.
+   * peers can treat it as a machine credential at all. It also means a peer
+   * cannot tell who is asking, so the level PS-01 grants this person on THAT
+   * module is checked here, as for a pane, an action or the inbox: a board
+   * never shows more than signing in to the module would.
    */
   app.get('/api/summaries', async (_req, res) => {
-    const { context } = readPreferences(db, actorOf(res, auth));
-    res.json({ summaries: await peers.summaries(context), context });
+    const actor = actorOf(res, auth);
+    const { context } = readPreferences(db, actor);
+    const summaries = await peers.summaries(context, (moduleId) => {
+      const level = grants.levelFor(actor, moduleId);
+      return level.ok ? null : `is not shown: ${level.problem}`;
+    });
+    res.json({ summaries, context });
   });
 
   app.get('/api/activity', async (_req, res) => {

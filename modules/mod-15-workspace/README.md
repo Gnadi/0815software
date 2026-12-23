@@ -231,8 +231,8 @@ POST   /api/boards/:id/widgets         {kind, module_id, widget_key, x?, y?, w?,
 DELETE /api/boards/:id/widgets/:widgetId
 PUT    /api/boards/:id/layout          {widgets: [{id, x, y, w, h}]}
 PUT    /api/context                    {party?, party_name?, from?, to?} — 422 on a bad date or range
-GET    /api/parties                    ?q= — PS-11 parties for the context bar, {parties, configured}
-GET    /api/summaries                  every module's summary under the person's context
+GET    /api/parties                    ?q= — PS-11 parties for the context bar, {parties, configured}; 403 without a level on MOD-04, 10 or 13
+GET    /api/summaries                  every module's summary under the person's context; a module PS-01 grants them nothing on answers `ok: false` and is not asked
 GET    /api/activity                   {events, configured, readable} — PS-07, read as the person
 GET    /api/embed/:moduleId            ?path= → {url} a single-use signed-in URL; 409 if no level there
 POST   /api/actions/:id                {item_id} — runs a cross-module action as the person
