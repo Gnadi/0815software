@@ -1,4 +1,124 @@
 import Database from 'better-sqlite3';
+import { bringForward } from './migrate.js';
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS categories (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL UNIQUE,
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS products (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  sku              TEXT NOT NULL UNIQUE,
+  name             TEXT NOT NULL,
+  description      TEXT NOT NULL DEFAULT '',
+  unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+  vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20)),
+  stock            INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
+  category_id      INTEGER NOT NULL REFERENCES categories(id),
+  accent           TEXT,
+  archived         INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
+  created_at       TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_products_category ON products (category_id);
+
+CREATE TABLE IF NOT EXISTS carts (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS cart_lines (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  cart_id    INTEGER NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
+  product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  quantity   INTEGER NOT NULL CHECK (quantity > 0),
+  UNIQUE (cart_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cart_lines_cart ON cart_lines (cart_id);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  ref           TEXT NOT NULL UNIQUE,
+  status        TEXT NOT NULL DEFAULT 'placed'
+                  CHECK (status IN ('placed', 'confirmed', 'shipped', 'delivered', 'cancelled')),
+  customer_name TEXT NOT NULL,
+  email         TEXT NOT NULL,
+  address       TEXT NOT NULL,
+  paid_at       TEXT,
+  -- Who said the money arrived: the admin marking it, or 'customer' when
+  -- PS-08 captured the guest's own checkout payment.
+  paid_by       TEXT,
+  -- The PS-08 intent that paid it. UNIQUE: one intent pays one order once,
+  -- however many polls see it succeed (server/online-payments.ts).
+  payment_ref   TEXT UNIQUE,
+  cancelled_at  TEXT,
+  created_at    TEXT NOT NULL,
+  CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+  CHECK ((paid_at IS NULL) = (paid_by IS NULL))
+);
+
+CREATE TABLE IF NOT EXISTS order_lines (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id         INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  position         INTEGER NOT NULL,
+  product_id       INTEGER NOT NULL REFERENCES products(id),
+  sku              TEXT NOT NULL,
+  name             TEXT NOT NULL,
+  quantity         INTEGER NOT NULL CHECK (quantity > 0),
+  unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
+  vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20))
+);
+CREATE INDEX IF NOT EXISTS idx_order_lines_order ON order_lines (order_id);
+CREATE INDEX IF NOT EXISTS idx_order_lines_product ON order_lines (product_id);
+
+CREATE TABLE IF NOT EXISTS order_events (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
+  status   TEXT NOT NULL
+             CHECK (status IN ('placed', 'confirmed', 'shipped', 'delivered', 'cancelled')),
+  at       TEXT NOT NULL,
+  note     TEXT,
+  -- Who moved it: the admin's username, or 'customer' for the checkout.
+  actor    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events (order_id);
+
+-- One row per PS-08 intent a checkout started. Most providers settle
+-- after the checkout request, so the intent is remembered to be followed
+-- up; status is PS-08's last word, its fact rather than ours. problem is
+-- why captured money could not mark the order paid (it was cancelled
+-- meanwhile): a person has to look, polling again cannot help.
+CREATE TABLE IF NOT EXISTS order_payments (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     INTEGER NOT NULL REFERENCES orders(id),
+  intent_id    INTEGER NOT NULL,
+  public_id    TEXT    NOT NULL UNIQUE,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  status       TEXT    NOT NULL,
+  started_at   TEXT    NOT NULL,
+  checked_at   TEXT    NOT NULL,
+  problem      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_order_payments_order ON order_payments (order_id);
+
+CREATE TABLE IF NOT EXISTS order_counters (
+  year     INTEGER PRIMARY KEY,
+  last_seq INTEGER NOT NULL
+);
+`;
+
+/**
+ * What a column added after the first release says about rows older than it.
+ * Nobody wrote down who marked those orders paid or moved them, so the
+ * history says 'unknown' rather than naming someone.
+ */
+const FILL: Record<string, Record<string, string>> = {
+  orders: { paid_by: "CASE WHEN paid_at IS NULL THEN NULL ELSE 'unknown' END" },
+  order_events: { actor: "'unknown'" },
+};
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -24,114 +144,8 @@ export function openDb(path: string): Database.Database {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
 
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS categories (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      name       TEXT NOT NULL UNIQUE,
-      position   INTEGER NOT NULL DEFAULT 0,
-      created_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS products (
-      id               INTEGER PRIMARY KEY AUTOINCREMENT,
-      sku              TEXT NOT NULL UNIQUE,
-      name             TEXT NOT NULL,
-      description      TEXT NOT NULL DEFAULT '',
-      unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20)),
-      stock            INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
-      category_id      INTEGER NOT NULL REFERENCES categories(id),
-      accent           TEXT,
-      archived         INTEGER NOT NULL DEFAULT 0 CHECK (archived IN (0, 1)),
-      created_at       TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_products_category ON products (category_id);
-
-    CREATE TABLE IF NOT EXISTS carts (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS cart_lines (
-      id         INTEGER PRIMARY KEY AUTOINCREMENT,
-      cart_id    INTEGER NOT NULL REFERENCES carts(id) ON DELETE CASCADE,
-      product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE CASCADE,
-      quantity   INTEGER NOT NULL CHECK (quantity > 0),
-      UNIQUE (cart_id, product_id)
-    );
-    CREATE INDEX IF NOT EXISTS idx_cart_lines_cart ON cart_lines (cart_id);
-
-    CREATE TABLE IF NOT EXISTS orders (
-      id            INTEGER PRIMARY KEY AUTOINCREMENT,
-      ref           TEXT NOT NULL UNIQUE,
-      status        TEXT NOT NULL DEFAULT 'placed'
-                      CHECK (status IN ('placed', 'confirmed', 'shipped', 'delivered', 'cancelled')),
-      customer_name TEXT NOT NULL,
-      email         TEXT NOT NULL,
-      address       TEXT NOT NULL,
-      paid_at       TEXT,
-      -- Who said the money arrived: the admin marking it, or 'customer' when
-      -- PS-08 captured the guest's own checkout payment.
-      paid_by       TEXT,
-      -- The PS-08 intent that paid it. UNIQUE: one intent pays one order once,
-      -- however many polls see it succeed (server/online-payments.ts).
-      payment_ref   TEXT UNIQUE,
-      cancelled_at  TEXT,
-      created_at    TEXT NOT NULL,
-      CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
-      CHECK ((paid_at IS NULL) = (paid_by IS NULL))
-    );
-
-    CREATE TABLE IF NOT EXISTS order_lines (
-      id               INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id         INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-      position         INTEGER NOT NULL,
-      product_id       INTEGER NOT NULL REFERENCES products(id),
-      sku              TEXT NOT NULL,
-      name             TEXT NOT NULL,
-      quantity         INTEGER NOT NULL CHECK (quantity > 0),
-      unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20))
-    );
-    CREATE INDEX IF NOT EXISTS idx_order_lines_order ON order_lines (order_id);
-    CREATE INDEX IF NOT EXISTS idx_order_lines_product ON order_lines (product_id);
-
-    CREATE TABLE IF NOT EXISTS order_events (
-      id       INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id INTEGER NOT NULL REFERENCES orders(id) ON DELETE CASCADE,
-      status   TEXT NOT NULL
-                 CHECK (status IN ('placed', 'confirmed', 'shipped', 'delivered', 'cancelled')),
-      at       TEXT NOT NULL,
-      note     TEXT,
-      -- Who moved it: the admin's username, or 'customer' for the checkout.
-      actor    TEXT NOT NULL
-    );
-    CREATE INDEX IF NOT EXISTS idx_order_events_order ON order_events (order_id);
-
-    -- One row per PS-08 intent a checkout started. Most providers settle
-    -- after the checkout request, so the intent is remembered to be followed
-    -- up; status is PS-08's last word, its fact rather than ours. problem is
-    -- why captured money could not mark the order paid (it was cancelled
-    -- meanwhile): a person has to look, polling again cannot help.
-    CREATE TABLE IF NOT EXISTS order_payments (
-      id           INTEGER PRIMARY KEY AUTOINCREMENT,
-      order_id     INTEGER NOT NULL REFERENCES orders(id),
-      intent_id    INTEGER NOT NULL,
-      public_id    TEXT    NOT NULL UNIQUE,
-      amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
-      status       TEXT    NOT NULL,
-      started_at   TEXT    NOT NULL,
-      checked_at   TEXT    NOT NULL,
-      problem      TEXT
-    );
-    CREATE INDEX IF NOT EXISTS idx_order_payments_order ON order_payments (order_id);
-
-    CREATE TABLE IF NOT EXISTS order_counters (
-      year     INTEGER PRIMARY KEY,
-      last_seq INTEGER NOT NULL
-    );
-  `);
+  bringForward(db, SCHEMA, FILL);
+  db.exec(SCHEMA);
 
   return db;
 }

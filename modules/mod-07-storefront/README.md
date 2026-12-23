@@ -294,6 +294,12 @@ sku, name, requested, available}]`; state conflicts return `409`.
 | `npm start`       | Run the production server (serves API + built client)   |
 | `npm test`        | Invariant + API tests (Vitest, in-memory SQLite)        |
 
+**Updating** needs no step of its own: a database from an older release is
+brought to the current schema when it is opened (`server/migrate.ts`), in one
+transaction. Orders paid before the shop recorded who said so read `unknown`.
+A database written by a newer version is refused rather than cut down
+(`test/migrate.test.ts`).
+
 The tests prove the properties that matter: price-snapshot invariance
 (reprice after checkout, order unchanged), atomic no-oversell
 (multi-line partial failure leaves stock and orders untouched), stock
