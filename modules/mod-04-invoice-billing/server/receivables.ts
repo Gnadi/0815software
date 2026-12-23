@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { matchBookings, type BankBooking, type MatchResult, type OpenInvoice } from '../shared/matching.js';
+import { matchBookings, type AppliedBooking, type BankBooking, type MatchResult, type OpenInvoice } from '../shared/matching.js';
+import { fmtEur } from '../shared/money.js';
 import { DomainError, invoiceDetail, recordPayment } from './invoices.js';
 
 /**
@@ -68,22 +69,31 @@ export function openInvoices(db: Database.Database): OpenInvoice[] {
   return open;
 }
 
-/** The bookings already turned into payments — the replay guard's memory. */
-export function appliedBookingKeys(db: Database.Database): Set<string> {
+/** What was already recorded, per booking — the replay guard's memory. */
+export function appliedBookings(db: Database.Database): Map<string, AppliedBooking> {
   const rows = db
-    .prepare('SELECT external_ref FROM payments WHERE external_ref IS NOT NULL')
-    .all() as { external_ref: string }[];
-  return new Set(rows.map((r) => r.external_ref));
+    .prepare('SELECT external_ref, invoice_id, amount_cents FROM payments WHERE external_ref IS NOT NULL')
+    .all() as { external_ref: string; invoice_id: number; amount_cents: number }[];
+  const applied = new Map<string, { cents: number; invoice_ids: Set<number> }>();
+  for (const row of rows) {
+    const entry = applied.get(row.external_ref) ?? { cents: 0, invoice_ids: new Set<number>() };
+    entry.cents += row.amount_cents;
+    entry.invoice_ids.add(row.invoice_id);
+    applied.set(row.external_ref, entry);
+  }
+  return applied;
 }
 
 /** Match a set of bookings against what is open. Records nothing. */
 export function suggest(db: Database.Database, bookings: BankBooking[]): MatchResult {
-  return matchBookings(bookings, openInvoices(db), appliedBookingKeys(db));
+  return matchBookings(bookings, openInvoices(db), appliedBookings(db));
 }
 
 export interface Application {
   /** The booking's identity — see `bookingKey`. */
   bookingKey: string;
+  /** What the booking brought in all — the ceiling for everything recorded from it. */
+  bookingCents: number;
   invoiceId: number;
   amountCents: number;
   date: string;
@@ -108,9 +118,11 @@ export interface ApplicationOutcome {
  * nineteen that worked, plus a straight answer about the twentieth — not a
  * transaction rolled back because one invoice was cancelled meanwhile.
  *
- * The replay guard is the UNIQUE index on `payments.external_ref`, not a check
- * here: two operators pressing confirm at the same moment is exactly the case
- * a read-then-write check misses.
+ * One booking may settle several invoices, each of them once: the UNIQUE index
+ * on (`external_ref`, `invoice_id`) refuses a repeat, and the transaction below
+ * refuses to record more than the booking brought. The check and the write share
+ * the transaction, so two operators confirming at the same moment cannot spend
+ * the same money on two invoices.
  */
 export function apply(
   db: Database.Database,
@@ -118,12 +130,12 @@ export function apply(
   now?: () => string,
 ): ApplicationOutcome[] {
   const outcomes: ApplicationOutcome[] = [];
-  // Read once for the LABEL. The index below is what actually guarantees it —
-  // this only means a second confirmation reads as "already applied" rather
-  // than colliding with the overpayment check and reading as "refused".
-  const already = appliedBookingKeys(db);
+  const usedOf = db.prepare('SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM payments WHERE external_ref = ?');
+  const recorded = db.prepare('SELECT 1 FROM payments WHERE external_ref = ? AND invoice_id = ?');
   for (const application of applications) {
-    if (already.has(application.bookingKey)) {
+    // For the label only, the index is the guarantee: without this a second
+    // confirmation would run into the overpayment check and read as "refused".
+    if (recorded.get(application.bookingKey, application.invoiceId) !== undefined) {
       outcomes.push({
         bookingKey: application.bookingKey,
         invoiceId: application.invoiceId,
@@ -132,15 +144,24 @@ export function apply(
       continue;
     }
     try {
-      recordPayment(db, application.invoiceId, {
-        date: application.date,
-        amountCents: application.amountCents,
-        note: application.note,
-        externalRef: application.bookingKey,
-        actor: application.actor ?? null,
-        ...(now === undefined ? {} : { createdAt: now() }),
-      });
-      already.add(application.bookingKey);
+      db.transaction(() => {
+        const left = application.bookingCents - (usedOf.get(application.bookingKey) as { cents: number }).cents;
+        if (application.amountCents > left) {
+          const message =
+            left <= 0
+              ? 'All of this transfer is already recorded on other invoices'
+              : `Only ${fmtEur(left)} of this transfer is left to record`;
+          throw new DomainError(422, 'Validation failed', [{ field: 'amount_cents', message }]);
+        }
+        recordPayment(db, application.invoiceId, {
+          date: application.date,
+          amountCents: application.amountCents,
+          note: application.note,
+          externalRef: application.bookingKey,
+          actor: application.actor ?? null,
+          ...(now === undefined ? {} : { createdAt: now() }),
+        });
+      })();
       outcomes.push({ bookingKey: application.bookingKey, invoiceId: application.invoiceId, status: 'recorded' });
     } catch (err) {
       // The unique index fires as a SqliteError, not a DomainError — this is

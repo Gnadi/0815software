@@ -1242,6 +1242,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
           u.why === 'no_candidate' ||
           u.why === 'ambiguous' ||
           u.why === 'amount_unreadable' ||
+          u.why === 'foreign_currency' ||
           u.why === 'collective',
       ).length,
     });
@@ -1272,8 +1273,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       if (!Number.isInteger(amountCents) || amountCents <= 0) {
         errors.push({ field: `applications[${index}].amount_cents`, message: 'must be a positive amount in cents' });
       }
+      const bookingCents = Number(item.booking_amount_cents);
+      if (!Number.isInteger(bookingCents) || bookingCents <= 0) {
+        errors.push({ field: `applications[${index}].booking_amount_cents`, message: 'must be the amount of the booking in cents' });
+      }
       return {
         bookingKey,
+        bookingCents,
         invoiceId,
         amountCents,
         date: optDate(item.date, `applications[${index}].date`, errors) ?? todayIso(),

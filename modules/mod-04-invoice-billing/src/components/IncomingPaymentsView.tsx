@@ -43,12 +43,13 @@ const UNMATCHED_LABEL: Record<UnmatchedReceivable['why'], string> = {
   no_candidate: 'No open invoice fits',
   ambiguous: 'Several invoices fit — needs a decision',
   amount_unreadable: 'The amount could not be read as cents — record it by hand',
+  foreign_currency: 'Not in euros — record what your bank credited by hand',
   collective: 'A collective credit — split it across the customers by hand',
 };
 
 /** The two that are an operator's problem; the rest are just noise. */
 function needsAttention(why: UnmatchedReceivable['why']): boolean {
-  return why === 'no_candidate' || why === 'ambiguous' || why === 'amount_unreadable' || why === 'collective';
+  return why === 'no_candidate' || why === 'ambiguous' || why === 'amount_unreadable' || why === 'foreign_currency' || why === 'collective';
 }
 
 export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void }) {
@@ -99,6 +100,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
           .filter((p) => chosen.has(keyOf(p)))
           .map((p) => ({
             booking_key: p.booking.key,
+            booking_amount_cents: p.booking.amount_cents ?? 0,
             invoice_id: p.invoice.id,
             amount_cents: p.amount_cents,
             // Without a booking date the server takes today in the business time zone.
@@ -174,9 +176,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                     />
                   </td>
                   <td>
-                    {p.booking.amount_cents === null
-                      ? `${p.booking.amount_text} ${p.booking.currency}`
-                      : fmtEur(p.booking.amount_cents)}
+                    {received(p.booking)}
                     <br />
                     <span className="muted">{p.booking.booking_date ?? ''}</span>
                   </td>
@@ -234,9 +234,8 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                   <td>
                     {/* The bank's own string: an amount this could not convert
                         is exactly the one an operator has to read here. */}
-                    {u.booking.amount_cents === null
-                      ? `${u.booking.amount_text} ${u.booking.currency}`
-                      : fmtEur(u.booking.amount_cents)}
+                    {received(u.booking)}
+                    {u.left_cents !== null && <div className="muted">{fmtEur(u.left_cents)} of it not recorded yet</div>}
                     <br />
                     <span className="muted">{u.booking.booking_date ?? ''}</span>
                   </td>
@@ -258,6 +257,13 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
       )}
     </section>
   );
+}
+
+/** Never a euro sign on what is not euros. */
+function received(booking: ReceivableProposal['booking']): string {
+  return booking.amount_cents === null || booking.currency !== 'EUR'
+    ? `${booking.amount_text} ${booking.currency}`
+    : fmtEur(booking.amount_cents);
 }
 
 /** One booking may propose against several invoices, so the pair is the key. */

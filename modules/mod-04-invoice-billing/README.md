@@ -676,13 +676,19 @@ same amount is ordinary, and "the oldest" is a tie-break that would be wrong
 about half the time.
 
 What it does handle without asking: a collective payment naming several
-invoices is spent across them in order; a part payment is proposed as a part
+invoices is spent across them in order, and what is left over stays on the list
+until it is placed; a booking in another currency is listed, never proposed; a part payment is proposed as a part
 payment; a debit and a reversal are never proposed at all.
 
-**One arrival becomes at most one payment.** `payments.external_ref` holds the
-booking's identity under a UNIQUE index, and that identity is built from what
-the *bank* said — not from the row that delivered it, because a statement can
-be re-read from its stored bytes and row ids change underneath.
+**One arrival is recorded once, and never for more than it brought.**
+`payments.external_ref` holds the booking's identity, UNIQUE per invoice — one
+transfer may settle several — and the sum recorded from a booking is checked
+against its amount in the transaction that writes. The identity is built from
+what the *bank* said — not from the row that delivered it, because a statement
+can be re-read from its stored bytes and row ids change underneath. Where the
+bank writes `NONREF` or `NOTPROVIDED` it gave no reference; then it is the
+movement itself plus the bank's statement id (`test/matching.test.ts`,
+`test/receivables.test.ts`).
 
 With `AUDIT_URL` set, every payment-run event — `payment_run.created`,
 `payment_run.submitted`, `payment_run.outcome_unknown`,

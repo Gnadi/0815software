@@ -149,7 +149,7 @@ describe('with a bank connection', () => {
     await request(app)
       .post('/api/receivables/apply')
       .set('Cookie', cookie)
-      .send({ applications: [{ booking_key: 'AT61|BANKREF-1', invoice_id: invoice.id, amount_cents: 12000, date: '2026-08-15' }] })
+      .send({ applications: [{ booking_key: 'AT61|BANKREF-1', booking_amount_cents: 12000, invoice_id: invoice.id, amount_cents: 12000, date: '2026-08-15' }] })
       .expect(200);
 
     const after = await request(app).get(`/api/invoices/${invoice.id}`).set('Cookie', cookie);
@@ -167,7 +167,7 @@ describe('with a bank connection', () => {
     await build(withBookings());
     const invoice = await sentInvoice();
     bookings.push(booking({ remittance: `Rechnung ${invoice.number}` }));
-    const application = { booking_key: 'AT61|BANKREF-1', invoice_id: invoice.id, amount_cents: 12000, date: '2026-08-15' };
+    const application = { booking_key: 'AT61|BANKREF-1', booking_amount_cents: 12000, invoice_id: invoice.id, amount_cents: 12000, date: '2026-08-15' };
 
     await request(app).post('/api/receivables/apply').set('Cookie', cookie).send({ applications: [application] }).expect(200);
     const second = await request(app)
@@ -182,6 +182,31 @@ describe('with a bank connection', () => {
     expect(detail.body.paid_cents).toBe(12000);
   });
 
+  /**
+   * One transfer for two invoices. The second used to be skipped as "already
+   * applied" and vanish from the list, and the customer was dunned for it.
+   */
+  it('records every invoice of a collective transfer, and no more than it brought', async () => {
+    await build(withBookings());
+    const [first, second, third] = [await sentInvoice(), await sentInvoice(), await sentInvoice()];
+    bookings.push(booking({ amount_cents: 24000, amount_text: '240.00', remittance: `${first.number} und ${second.number}` }));
+    const { body } = await request(app).get('/api/receivables/suggestions').set('Cookie', cookie).expect(200);
+    expect(body.proposals).toHaveLength(2);
+    const of = (id: number, cents: number) => ({ booking_key: 'AT61|BANKREF-1', booking_amount_cents: 24000, invoice_id: id, amount_cents: cents, date: '2026-08-15' });
+    const applied = await request(app)
+      .post('/api/receivables/apply')
+      .set('Cookie', cookie)
+      .send({ applications: [of(first.id, 12000), of(second.id, 10000), of(second.id, 2000), of(third.id, 12000)] })
+      .expect(200);
+    expect(applied.body.outcomes.map((o: { status: string }) => o.status)).toEqual(['recorded', 'recorded', 'already_applied', 'refused']);
+    expect(applied.body.outcomes[3].message).toMatch(/Only .*20.* of this transfer is left/);
+
+    // The 20 euros nobody placed stay on the list.
+    const after = await request(app).get('/api/receivables/suggestions').set('Cookie', cookie).expect(200);
+    expect(after.body.unmatched).toMatchObject([{ why: 'no_candidate', left_cents: 2000 }]);
+    expect(after.body.unmatched_count).toBe(1);
+  });
+
   it('stops proposing a booking once it has been recorded', async () => {
     await build(withBookings());
     const invoice = await sentInvoice();
@@ -189,7 +214,7 @@ describe('with a bank connection', () => {
     await request(app)
       .post('/api/receivables/apply')
       .set('Cookie', cookie)
-      .send({ applications: [{ booking_key: 'AT61|BANKREF-1', invoice_id: invoice.id, amount_cents: 12000, date: '2026-08-15' }] })
+      .send({ applications: [{ booking_key: 'AT61|BANKREF-1', booking_amount_cents: 12000, invoice_id: invoice.id, amount_cents: 12000, date: '2026-08-15' }] })
       .expect(200);
 
     const res = await request(app).get('/api/receivables/suggestions').set('Cookie', cookie).expect(200);
@@ -216,9 +241,9 @@ describe('with a bank connection', () => {
       .set('Cookie', cookie)
       .send({
         applications: [
-          { booking_key: 'A', invoice_id: invoice.id, amount_cents: 5000, date: '2026-08-15' },
+          { booking_key: 'A', booking_amount_cents: 5000, invoice_id: invoice.id, amount_cents: 5000, date: '2026-08-15' },
           // More than is open — refused, and the first must still stand.
-          { booking_key: 'B', invoice_id: invoice.id, amount_cents: 999999, date: '2026-08-15' },
+          { booking_key: 'B', booking_amount_cents: 999999, invoice_id: invoice.id, amount_cents: 999999, date: '2026-08-15' },
         ],
       })
       .expect(200);
@@ -241,6 +266,7 @@ describe('with a bank connection', () => {
       'applications[0].booking_key',
       'applications[0].invoice_id',
       'applications[0].amount_cents',
+      'applications[0].booking_amount_cents',
     ]);
   });
 

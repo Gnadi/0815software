@@ -78,6 +78,19 @@ describe('a booking’s identity', () => {
   });
 });
 
+describe('a bank that writes "no reference" into the reference', () => {
+  const at = { account_iban: 'AT61', booking_date: '2026-08-15', amount_text: '1.00', credit: true, end_to_end_id: 'NOTPROVIDED', seq: 1, statement_id: 'S1' };
+
+  it.each(['NONREF', 'nonref', 'NOTPROVIDED', 'NOT PROVIDED', 'N/A', '0000', '-'])('%s is not an identity', (ref) => {
+    // Every arrival carried the same one, and only the first was ever offered.
+    const key = bookingKey({ ...at, account_servicer_ref: ref });
+    expect(key).toBe(bookingKey({ ...at, account_servicer_ref: null }));
+    expect(key).not.toBe(bookingKey({ ...at, account_servicer_ref: ref, seq: 2 }));
+    // The position starts at 1 again in the next statement.
+    expect(key).not.toBe(bookingKey({ ...at, account_servicer_ref: ref, statement_id: 'S2' }));
+  });
+});
+
 describe('normalising a reference', () => {
   it('reduces the ways a number gets written to one', () => {
     // Banks, payment forms and customers all mangle separators differently.
@@ -185,10 +198,25 @@ describe('what it refuses to guess', () => {
     const { proposals, unmatched } = matchBookings(
       [booking({ creditor_reference: '2026-0042' })],
       [invoice()],
-      new Set(['AT61|BANKREF-1']),
+      new Map([['AT61|BANKREF-1', { cents: 29999, invoice_ids: new Set([9]) }]]),
     );
     expect(proposals).toEqual([]);
     expect(unmatched[0]!.why).toBe('already_applied');
+  });
+
+  it('goes on with what is left of a booking that was partly recorded', () => {
+    const applied = new Map([['AT61|BANKREF-1', { cents: 29999, invoice_ids: new Set([1]) }]]);
+    const rest = booking({ amount_cents: 40000, remittance: '2026-0042 und 2026-0043' });
+    const second = matchBookings([rest], [invoice({ open_cents: 500 }), invoice({ id: 2, number: '2026-0043', open_cents: 10001 })], applied);
+    expect(second.proposals).toMatchObject([{ invoice: { id: 2 }, amount_cents: 10001, uses_whole_booking: true }]);
+    // An overpayment is not "already recorded": it is money nobody placed.
+    expect(matchBookings([rest], [], applied).unmatched).toMatchObject([{ why: 'no_candidate', left_cents: 10001 }]);
+  });
+
+  it('does not take dollars for euros, however well the reference fits', () => {
+    const { proposals, unmatched } = matchBookings([booking({ currency: 'USD', creditor_reference: '2026-0042' })], [invoice()]);
+    expect(proposals).toEqual([]);
+    expect(unmatched[0]!.why).toBe('foreign_currency');
   });
 
   it('leaves a booking alone when nothing is open for it', () => {

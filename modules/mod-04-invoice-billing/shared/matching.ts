@@ -135,9 +135,17 @@ export interface MatchProposal {
   uses_whole_booking: boolean;
 }
 
+/** What earlier confirmations already took out of one booking. */
+export interface AppliedBooking {
+  cents: number;
+  invoice_ids: ReadonlySet<number>;
+}
+
 /** A booking nothing could be proposed for, and the reason it was skipped. */
 export interface UnmatchedBooking {
   booking: BankBooking;
+  /** What is left of a booking that was partly recorded; null when none of it was. */
+  left_cents: number | null;
   why:
     | 'debit'
     | 'reversal'
@@ -145,6 +153,7 @@ export interface UnmatchedBooking {
     | 'no_candidate'
     | 'ambiguous'
     | 'amount_unreadable'
+    | 'foreign_currency'
     | 'collective';
 }
 
@@ -164,8 +173,9 @@ export interface MatchResult {
  * `AcctSvcrRef` is the bank's own reference for the booking and is the right
  * answer where there is one (the Austrian schema makes it mandatory). Where a
  * bank omits it, the fallback is the fields that together describe the
- * movement. Both are prefixed with the account, because two accounts may
- * legitimately carry the same bank reference.
+ * movement, and the statement it stands on: the position alone starts again
+ * at 1 in every statement. Both are prefixed with the account, because two
+ * accounts may legitimately carry the same bank reference.
  */
 export function bookingKey(input: {
   account_iban: string | null;
@@ -177,11 +187,12 @@ export function bookingKey(input: {
   end_to_end_id: string | null;
   /** Position within the statement — the last resort for telling two apart. */
   seq: number;
+  /** The bank's Id of the statement the booking stands on. */
+  statement_id?: string | null;
 }): string {
   const account = input.account_iban ?? 'unknown-account';
-  if (input.account_servicer_ref !== null && input.account_servicer_ref.trim() !== '') {
-    return `${account}|${input.account_servicer_ref.trim()}`;
-  }
+  const reference = input.account_servicer_ref?.trim() ?? '';
+  if (reference !== '' && !isPlaceholderReference(reference)) return `${account}|${reference}`;
   // The amount as the BANK wrote it, not a converted one: a conversion that
   // failed would otherwise fold every unconvertible booking onto one identity.
   return [
@@ -191,7 +202,20 @@ export function bookingKey(input: {
     input.credit ? 'C' : 'D',
     input.end_to_end_id ?? '',
     String(input.seq),
+    ...(input.statement_id ? [input.statement_id] : []),
   ].join('|');
+}
+
+/**
+ * "There is no reference", written into a mandatory field.
+ *
+ * `NONREF` comes from SWIFT MT940 and `NOTPROVIDED` from the SEPA rulebook;
+ * banks put both into `AcctSvcrRef`. Taken at their word they made every
+ * arrival on the account the same booking, and only the first was ever offered.
+ */
+function isPlaceholderReference(reference: string): boolean {
+  const plain = normaliseReference(reference);
+  return /^0*$/.test(plain) || ['NONREF', 'NOREF', 'NOTPROVIDED', 'NONPROVIDED', 'NA', 'NONE', 'UNKNOWN'].includes(plain);
 }
 
 /**
@@ -210,14 +234,15 @@ export function normaliseReference(value: string): string {
 /**
  * Propose a match for each booking.
  *
- * `appliedKeys` are bookings already recorded — passed in rather than looked
- * up, so this stays a pure function and so the caller decides what "already"
- * means.
+ * `applied` is what was already recorded, by booking — passed in rather than
+ * looked up, so this stays a pure function. A booking is done when its whole
+ * amount is used, not when its first invoice is: what is left of a collective
+ * transfer or an overpayment is still somebody's money.
  */
 export function matchBookings(
   bookings: BankBooking[],
   invoices: OpenInvoice[],
-  appliedKeys: ReadonlySet<string> = new Set(),
+  applied: ReadonlyMap<string, AppliedBooking> = new Map(),
 ): MatchResult {
   const proposals: MatchProposal[] = [];
   const unmatched: UnmatchedBooking[] = [];
@@ -227,20 +252,22 @@ export function matchBookings(
   const remaining = new Map<number, number>(invoices.map((i) => [i.id, i.open_cents]));
 
   for (const booking of bookings) {
+    const used = applied.get(booking.key);
+    const left_cents = used === undefined || booking.amount_cents === null ? null : booking.amount_cents - used.cents;
     if (!booking.credit) {
       // Money going out is a payment we made, not one we received.
-      unmatched.push({ booking, why: 'debit' });
+      unmatched.push({ booking, left_cents, why: 'debit' });
       continue;
     }
     if (booking.reversal) {
       // A reversal undoes an earlier booking. Recording it as income would be
       // the wrong sign, and netting it off automatically would be a guess
       // about WHICH booking it reverses.
-      unmatched.push({ booking, why: 'reversal' });
+      unmatched.push({ booking, left_cents, why: 'reversal' });
       continue;
     }
-    if (appliedKeys.has(booking.key)) {
-      unmatched.push({ booking, why: 'already_applied' });
+    if (used !== undefined && (left_cents === null || left_cents <= 0)) {
+      unmatched.push({ booking, left_cents, why: 'already_applied' });
       continue;
     }
     if (booking.batch_count !== null && booking.batch_count > 1) {
@@ -248,31 +275,44 @@ export function matchBookings(
       // customers inside it — work no rule here can do, because the bank did
       // not say which payment was whose in a form this booking carries. It is
       // surfaced so an operator splits it, never guessed at.
-      unmatched.push({ booking, why: 'collective' });
+      unmatched.push({ booking, left_cents, why: 'collective' });
+      continue;
+    }
+    if (booking.currency !== 'EUR') {
+      // Invoices are in euros. 120.00 dollars is not 120.00 euros, and how
+      // many it is depends on a rate this booking does not carry.
+      unmatched.push({ booking, left_cents, why: 'foreign_currency' });
       continue;
     }
     if (booking.amount_cents === null || booking.amount_cents <= 0) {
       // The money is real and the amount is on the screen; what is missing is
       // a cent figure to record. Surfaced rather than dropped, so an operator
       // can enter it by hand instead of wondering where it went.
-      unmatched.push({ booking, why: 'amount_unreadable' });
+      unmatched.push({ booking, left_cents, why: 'amount_unreadable' });
       continue;
     }
 
-    const found = candidatesFor(booking, invoices, remaining);
+    let left = left_cents ?? booking.amount_cents;
+    const found = candidatesFor(
+      booking,
+      left,
+      // One booking pays one invoice once; a second go at it would be refused.
+      used === undefined ? invoices : invoices.filter((i) => !used.invoice_ids.has(i.id)),
+      remaining,
+    );
     if (found === 'ambiguous') {
-      unmatched.push({ booking, why: 'ambiguous' });
+      unmatched.push({ booking, left_cents, why: 'ambiguous' });
       continue;
     }
     if (found === null) {
-      unmatched.push({ booking, why: 'no_candidate' });
+      unmatched.push({ booking, left_cents, why: 'no_candidate' });
       continue;
     }
 
     // A collective payment settles several invoices, so one booking can yield
     // several proposals — spent across them in the order they were named,
     // until the money runs out.
-    let left = booking.amount_cents;
+    const available = left;
     let made = 0;
     for (const invoice of found.invoices) {
       if (left <= 0) break;
@@ -288,10 +328,10 @@ export function matchBookings(
         reason: found.reason,
         amount_cents: amount,
         settles_invoice: amount === open,
-        uses_whole_booking: amount === booking.amount_cents,
+        uses_whole_booking: amount === available,
       });
     }
-    if (made === 0) unmatched.push({ booking, why: 'no_candidate' });
+    if (made === 0) unmatched.push({ booking, left_cents, why: 'no_candidate' });
   }
 
   return { proposals, unmatched };
@@ -313,6 +353,8 @@ export function matchBookings(
  */
 function candidatesFor(
   booking: BankBooking,
+  /** What there is to place: the booking's amount, less what was already recorded. */
+  amount: number,
   invoices: OpenInvoice[],
   remaining: Map<number, number>,
 ): { invoices: OpenInvoice[]; reason: MatchReason } | null | 'ambiguous' {
@@ -358,14 +400,14 @@ function candidatesFor(
           (invoice) =>
             normaliseReference(invoice.customer_name) === normaliseReference(booking.counterparty_name as string),
         );
-  const nameAndAmount = byName.filter((i) => (remaining.get(i.id) ?? 0) === booking.amount_cents);
+  const nameAndAmount = byName.filter((i) => (remaining.get(i.id) ?? 0) === amount);
   if (nameAndAmount.length === 1) return { invoices: nameAndAmount, reason: 'customer_and_amount' };
   if (nameAndAmount.length > 1) return 'ambiguous';
 
   // 5: the amount alone, and ONLY when it is unique across everything open.
   // Two invoices for the same amount is common enough that guessing would be
   // wrong regularly rather than rarely.
-  const byAmount = live.filter((i) => (remaining.get(i.id) ?? 0) === booking.amount_cents);
+  const byAmount = live.filter((i) => (remaining.get(i.id) ?? 0) === amount);
   if (byAmount.length === 1) return { invoices: byAmount, reason: 'amount_only' };
   if (byAmount.length > 1) return 'ambiguous';
 

@@ -328,8 +328,12 @@ export function openDb(path: string): Database.Database {
   //
   // `external_ref` is a BANK booking's identity (shared/matching.ts), and the
   // UNIQUE index on it is the whole point: one arrival can become at most one
-  // payment, however many times the bookings are fetched, re-read from stored
+  // payment of an invoice, however many times the bookings are fetched, re-read from stored
   // bytes, or offered again by a bank that never saw our receipt.
+  //
+  // Unique per INVOICE: one transfer may settle several, each with a payment
+  // of its own. How much of the booking they use together is checked where
+  // they are written (server/receivables.ts).
   //
   // Null for every payment entered by hand, which is every payment in a
   // standalone deployment — and a partial index, so those nulls do not collide
@@ -337,8 +341,13 @@ export function openDb(path: string): Database.Database {
   if (!columns('payments').includes('external_ref')) {
     db.exec('ALTER TABLE payments ADD COLUMN external_ref TEXT');
     db.exec(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_external ON payments (external_ref) WHERE external_ref IS NOT NULL',
+      'CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_external ON payments (external_ref, invoice_id) WHERE external_ref IS NOT NULL',
     );
+  } else if ((db.pragma('index_info(idx_payments_external)') as unknown[]).length === 1) {
+    // Until now the reference alone was unique, and the second invoice of a
+    // collective transfer could not be recorded at all.
+    db.exec(`DROP INDEX idx_payments_external;
+             CREATE UNIQUE INDEX idx_payments_external ON payments (external_ref, invoice_id) WHERE external_ref IS NOT NULL;`);
   }
 
   // ── Payments collected through PS-08 (server/online-payments.ts) ──────

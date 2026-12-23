@@ -990,6 +990,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           credit: entry.credit,
           end_to_end_id: entry.end_to_end_id,
           seq: entry.seq,
+          statement_id: entry.statement_id,
         }),
         amount_text: entry.amount,
         // PS-12 keeps the exact string the bank wrote and, beside it, that

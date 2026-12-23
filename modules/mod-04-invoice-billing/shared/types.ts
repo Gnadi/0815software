@@ -631,6 +631,8 @@ export interface ReceivableProposal {
 /** A booking nothing was proposed for, and why. */
 export interface UnmatchedReceivable {
   booking: ReceivableProposal['booking'];
+  /** What is left of a booking that was partly recorded; null when none of it was. */
+  left_cents: number | null;
   why:
     | 'debit'
     | 'reversal'
@@ -638,6 +640,7 @@ export interface UnmatchedReceivable {
     | 'no_candidate'
     | 'ambiguous'
     | 'amount_unreadable'
+    | 'foreign_currency'
     | 'collective';
 }
 
