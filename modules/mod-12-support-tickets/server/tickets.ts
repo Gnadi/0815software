@@ -333,6 +333,24 @@ export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number
   return rowsFor(db, db.prepare(`${sql} ORDER BY created_at DESC, id DESC`).all(params) as TicketStoredRow[], nowMs);
 }
 
+/**
+ * What a dashboard asks: the tickets still open, in full, and how many are
+ * resolved. Settled ones are counted by status alone — a helpdesk keeps them
+ * for good, and rebuilding the timeline of every one of them held up the queue
+ * on each refresh of each board.
+ */
+export function openTickets(db: Database.Database, range: { from?: string; to?: string }, nowMs: number): { open: TicketRow[]; settled: number } {
+  const matching = db
+    .prepare(
+      `SELECT * FROM (${ticketQuery({}).sql})
+        WHERE (@from IS NULL OR substr(created_at, 1, 10) >= @from) AND (@to IS NULL OR substr(created_at, 1, 10) <= @to)
+        ORDER BY created_at DESC, id DESC`,
+    )
+    .all({ from: range.from ?? null, to: range.to ?? null }) as (TicketStoredRow & { d_status: Status })[];
+  const open = matching.filter((t) => t.d_status !== 'resolved' && t.d_status !== 'closed');
+  return { open: rowsFor(db, open, nowMs), settled: matching.length - open.length };
+}
+
 /** One page of the queue, and how many tickets match in all. */
 export function listTicketsPage(db: Database.Database, opts: ListOpts, page: Page, nowMs: number): PageResult<TicketRow> {
   const { sql, params } = ticketQuery(opts);

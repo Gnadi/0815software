@@ -1,5 +1,5 @@
 import { rateOn, type ProjectRate } from '../shared/rates.js';
-import { ratesByProject, setRate } from './rates.js';
+import { RATE_SQL, ratesByProject, setRate } from './rates.js';
 import type Database from 'better-sqlite3';
 import { businessDate } from './business-date.js';
 import { billableCents, MAX_MINUTES_PER_DAY, weekEndOf, weekStartOf } from '../shared/time.js';
@@ -401,50 +401,56 @@ interface EntryStored {
   timer_capped: number;
 }
 
-/** Join an entry row with its project/employee/task labels and derived money. */
-function toEntry(db: Database.Database, row: EntryStored): TimeEntry {
-  const project = db
-    .prepare('SELECT name, client FROM projects WHERE id = ?')
-    .get(row.project_id) as { name: string; client: string | null };
-  const rateCents = rateOn(ratesByProject(db, row.project_id).get(row.project_id) ?? [], row.entry_date);
-  const employee = db.prepare('SELECT name FROM employees WHERE id = ?').get(row.employee_id) as {
-    name: string;
-  };
-  const task = row.task_id
-    ? (db.prepare('SELECT name FROM tasks WHERE id = ?').get(row.task_id) as { name: string })
-    : null;
+/**
+ * An entry with everything a reader sees of it, in one statement. Asking for
+ * the project, person, task, rate and week of each entry on its own made the
+ * summary of a year (30,000 entries) stop time tracking for everybody.
+ */
+const ENTRY_SQL = `
+  SELECT te.*, p.name AS project_name, p.client, e.name AS employee_name, k.name AS task_name,
+         ${RATE_SQL} AS rate_cents, COALESCE(ts.status, 'draft') AS timesheet_status
+    FROM time_entries te
+    JOIN projects p ON p.id = te.project_id
+    JOIN employees e ON e.id = te.employee_id
+    LEFT JOIN tasks k ON k.id = te.task_id
+    LEFT JOIN timesheets ts ON ts.employee_id = te.employee_id AND ts.week_start = date(te.entry_date, '-6 days', 'weekday 1')`;
+
+interface EntryJoined extends EntryStored {
+  project_name: string;
+  client: string | null;
+  employee_name: string;
+  task_name: string | null;
+  rate_cents: number;
+  timesheet_status: TimesheetStatus;
+}
+
+function toEntry(row: EntryJoined): TimeEntry {
   const billable = row.billable === 1;
-  const weekStart = weekStartOf(row.entry_date);
-  const status = timesheetStatus(db, row.employee_id, weekStart);
   return {
     id: row.id,
     employee_id: row.employee_id,
-    employee_name: employee.name,
+    employee_name: row.employee_name,
     project_id: row.project_id,
-    project_name: project.name,
-    client: project.client,
+    project_name: row.project_name,
+    client: row.client,
     task_id: row.task_id,
-    task_name: task?.name ?? null,
+    task_name: row.task_name,
     entry_date: row.entry_date,
     minutes: row.minutes,
     billable,
     note: row.note,
-    billable_cents: billable ? billableCents(row.minutes, rateCents) : 0,
-    rate_cents: rateCents,
-    week_start: weekStart,
-    timesheet_status: status,
-    locked: status === 'approved',
+    billable_cents: billable ? billableCents(row.minutes, row.rate_cents) : 0,
+    rate_cents: row.rate_cents,
+    week_start: weekStartOf(row.entry_date),
+    timesheet_status: row.timesheet_status,
+    locked: row.timesheet_status === 'approved',
     created_at: row.created_at,
     timer: row.timer_started_at && row.timer_stopped_at ? { started_at: row.timer_started_at, stopped_at: row.timer_stopped_at, capped: row.timer_capped === 1 } : null,
   };
 }
 
 export function getEntry(db: Database.Database, id: number): TimeEntry {
-  const row = requireRow(
-    db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as EntryStored | undefined,
-    'Time entry',
-  );
-  return toEntry(db, row);
+  return toEntry(requireRow(db.prepare(`${ENTRY_SQL} WHERE te.id = ?`).get(id) as EntryJoined | undefined, 'Time entry'));
 }
 
 export interface EntryInput {
@@ -568,8 +574,7 @@ export function deleteEntry(db: Database.Database, id: number): void {
 }
 
 function entriesWhere(db: Database.Database, sql: string, params: unknown[]): TimeEntry[] {
-  const rows = db.prepare(`SELECT * FROM time_entries ${sql}`).all(...params) as EntryStored[];
-  return rows.map((r) => toEntry(db, r));
+  return (db.prepare(`${ENTRY_SQL} ${sql}`).all(...params) as EntryJoined[]).map(toEntry);
 }
 
 // ── Daily grid ───────────────────────────────────────────────────────
@@ -578,7 +583,7 @@ export function daySheet(db: Database.Database, employeeId: number, date: string
   getEmployee(db, employeeId);
   const entries = entriesWhere(
     db,
-    'WHERE employee_id = ? AND entry_date = ? ORDER BY id',
+    'WHERE te.employee_id = ? AND te.entry_date = ? ORDER BY te.id',
     [employeeId, date],
   );
   const weekStart = weekStartOf(date);
@@ -625,29 +630,6 @@ function rollupByProject(entries: TimeEntry[]): ProjectRollup[] {
   return [...map.values()].sort((a, b) => b.total_minutes - a.total_minutes);
 }
 
-function rollupByEmployee(entries: TimeEntry[]): EmployeeRollup[] {
-  const map = new Map<number, EmployeeRollup>();
-  for (const e of entries) {
-    let r = map.get(e.employee_id);
-    if (!r) {
-      r = {
-        employee_id: e.employee_id,
-        employee_name: e.employee_name,
-        total_minutes: 0,
-        billable_minutes: 0,
-        billable_cents: 0,
-        entry_count: 0,
-      };
-      map.set(e.employee_id, r);
-    }
-    r.total_minutes += e.minutes;
-    if (e.billable) r.billable_minutes += e.minutes;
-    r.billable_cents += e.billable_cents;
-    r.entry_count += 1;
-  }
-  return [...map.values()].sort((a, b) => b.total_minutes - a.total_minutes);
-}
-
 export interface RangeSummary {
   from: string;
   to: string;
@@ -658,18 +640,50 @@ export interface RangeSummary {
   billable_cents: number;
 }
 
-/** Per-project and per-employee rollups over an inclusive date range. */
+/**
+ * Per-project and per-employee rollups over an inclusive date range — any
+ * range, so the database adds up and only the sums are read. Money is rounded
+ * per entry, as `billableCents` rounds it.
+ */
 export function rangeSummary(db: Database.Database, from: string, to: string): RangeSummary {
-  const entries = entriesWhere(db, 'WHERE entry_date BETWEEN ? AND ?', [from, to]);
+  const parts = db
+    .prepare(
+      `SELECT project_id, project_name, client, employee_id, employee_name, SUM(minutes) AS total_minutes, SUM(minutes * billable) AS billable_minutes,
+              SUM(CASE WHEN billable = 1 THEN CAST(ROUND(minutes * rate_cents / 60.0) AS INTEGER) ELSE 0 END) AS billable_cents, COUNT(*) AS entry_count
+         FROM (SELECT te.minutes, te.billable, te.project_id, te.employee_id, p.name AS project_name, p.client, e.name AS employee_name, ${RATE_SQL} AS rate_cents
+                 FROM time_entries te JOIN projects p ON p.id = te.project_id JOIN employees e ON e.id = te.employee_id
+                WHERE te.entry_date BETWEEN ? AND ?)
+        GROUP BY project_id, employee_id`,
+    )
+    .all(from, to) as (ProjectRollup & EmployeeRollup)[];
+  const by_project = rollup(parts, (p) => p.project_id, ({ project_id, project_name, client }): ProjectRollup => ({ project_id, project_name, client, ...ZERO }));
+  const by_employee = rollup(parts, (p) => p.employee_id, ({ employee_id, employee_name }): EmployeeRollup => ({ employee_id, employee_name, ...ZERO }));
+  const total = (pick: (p: ProjectRollup) => number): number => by_project.reduce((sum, p) => sum + pick(p), 0);
   return {
     from,
     to,
-    by_project: rollupByProject(entries),
-    by_employee: rollupByEmployee(entries),
-    total_minutes: entries.reduce((s, e) => s + e.minutes, 0),
-    billable_minutes: entries.filter((e) => e.billable).reduce((s, e) => s + e.minutes, 0),
-    billable_cents: entries.reduce((s, e) => s + e.billable_cents, 0),
+    by_project: by_project.sort((a, b) => b.total_minutes - a.total_minutes || a.project_name.localeCompare(b.project_name)),
+    by_employee: by_employee.sort((a, b) => b.total_minutes - a.total_minutes || a.employee_name.localeCompare(b.employee_name)),
+    total_minutes: total((p) => p.total_minutes),
+    billable_minutes: total((p) => p.billable_minutes),
+    billable_cents: total((p) => p.billable_cents),
   };
+}
+
+const ZERO = { total_minutes: 0, billable_minutes: 0, billable_cents: 0, entry_count: 0 };
+
+function rollup<P extends typeof ZERO, R extends typeof ZERO>(parts: P[], keyOf: (p: P) => number, start: (p: P) => R): R[] {
+  const rows = new Map<number, R>();
+  for (const p of parts) {
+    const key = keyOf(p);
+    const row = rows.get(key) ?? start(p);
+    row.total_minutes += p.total_minutes;
+    row.billable_minutes += p.billable_minutes;
+    row.billable_cents += p.billable_cents;
+    row.entry_count += p.entry_count;
+    rows.set(key, row);
+  }
+  return [...rows.values()];
 }
 
 // ── Weekly timesheets & approval ─────────────────────────────────────
@@ -677,7 +691,7 @@ export function rangeSummary(db: Database.Database, from: string, to: string): R
 function weekEntries(db: Database.Database, employeeId: number, weekStart: string): TimeEntry[] {
   return entriesWhere(
     db,
-    'WHERE employee_id = ? AND entry_date BETWEEN ? AND ? ORDER BY entry_date, id',
+    'WHERE te.employee_id = ? AND te.entry_date BETWEEN ? AND ? ORDER BY te.entry_date, te.id',
     [employeeId, weekStart, weekEndOf(weekStart)],
   );
 }

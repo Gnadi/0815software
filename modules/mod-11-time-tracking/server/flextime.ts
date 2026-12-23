@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { addDays, isoWeekday } from '../shared/holidays.js';
 import { fmtHoursDot } from '../shared/time.js';
-import type { FlexAccount, FlexDay, FlexEntry, FlexKind, FlexMonth, LeaveType } from '../shared/types.js';
+import type { FlexAccount, FlexDay, FlexEntry, FlexKind, FlexMonth, LeaveType, WorkSchedule } from '../shared/types.js';
 import { escapeCell } from './csv.js';
 import { holidaysOf, maySeeReason, readLeaveSettings, type Viewer } from './leave.js';
 import { dailyTarget, listSchedules, scheduleOn, worksOn } from './schedules.js';
@@ -59,10 +59,18 @@ export function monthEnd(month: string): string {
   return new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10);
 }
 
-/** Every day from `from` to `to`, with what it asked for and what was worked. */
-export function flexDays(db: Database.Database, employeeId: number, from: string, to: string, viewer: Viewer): FlexDay[] {
-  employeeName(db, employeeId);
-  const settings = readLeaveSettings(db);
+/** What a day asks of a person, and what covers it. */
+interface DueDay {
+  holiday: string | null;
+  tracked: boolean;
+  target: number;
+  credited: number;
+  absence: LeaveType | null;
+  absence_half: boolean;
+}
+
+/** Reads schedules, holidays and leave once; answers for any day from `from` to `to`. */
+function dueReader(db: Database.Database, employeeId: number, from: string, to: string): (date: string) => DueDay {
   const schedules = listSchedules(db, employeeId);
   const start = accountStart(db, employeeId);
   const holidayYears = new Map<number, Map<string, string>>();
@@ -71,21 +79,11 @@ export function flexDays(db: Database.Database, employeeId: number, from: string
     if (!holidayYears.has(year)) holidayYears.set(year, holidaysOf(db, year));
     return holidayYears.get(year)!.get(date) ?? null;
   };
-  const worked = new Map(
-    (
-      db
-        .prepare('SELECT entry_date, SUM(minutes) AS minutes FROM time_entries WHERE employee_id = ? AND entry_date BETWEEN ? AND ? GROUP BY entry_date')
-        .all(employeeId, from, to) as { entry_date: string; minutes: number }[]
-    ).map((r) => [r.entry_date, r.minutes]),
-  );
   // Only approved leave moves the balance; a request is not yet an absence.
   const leave = db
     .prepare("SELECT type, start_date, end_date, half_day FROM leave_requests WHERE employee_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?")
     .all(employeeId, to, from) as LeaveRow[];
-  const seeReason = maySeeReason(db, viewer.actor, viewer.access, employeeId);
-
-  const days: FlexDay[] = [];
-  for (let date = from; date <= to; date = addDays(date, 1)) {
+  return (date) => {
     const weekday = isoWeekday(date);
     const holiday = holidayOn(date);
     const schedule = scheduleOn(schedules, date);
@@ -98,20 +96,40 @@ export function flexDays(db: Database.Database, employeeId: number, from: string
     const halves = absences.reduce((sum, r) => sum + (r.half_day ? 1 : 2), 0);
     const creditedHalves = absences.reduce((sum, r) => sum + (CREDITED.includes(r.type) ? (r.half_day ? 1 : 2) : 0), 0);
     const credited = creditedHalves >= 2 ? target : creditedHalves === 1 ? Math.round(target / 2) : 0;
+    return { holiday, tracked, target, credited, absence: absent?.type ?? null, absence_half: halves === 1 };
+  };
+}
+
+/** Every day from `from` to `to`, with what it asked for and what was worked. */
+export function flexDays(db: Database.Database, employeeId: number, from: string, to: string, viewer: Viewer): FlexDay[] {
+  employeeName(db, employeeId);
+  const { daily_max_minutes: dailyMax } = readLeaveSettings(db);
+  const dueOn = dueReader(db, employeeId, from, to);
+  const worked = new Map(
+    (
+      db
+        .prepare('SELECT entry_date, SUM(minutes) AS minutes FROM time_entries WHERE employee_id = ? AND entry_date BETWEEN ? AND ? GROUP BY entry_date')
+        .all(employeeId, from, to) as { entry_date: string; minutes: number }[]
+    ).map((r) => [r.entry_date, r.minutes]),
+  );
+  const seeReason = maySeeReason(db, viewer.actor, viewer.access, employeeId);
+
+  const days: FlexDay[] = [];
+  for (let date = from; date <= to; date = addDays(date, 1)) {
+    const { target, credited, tracked, absence, ...day } = dueOn(date);
     const minutes = worked.get(date) ?? 0;
     days.push({
+      ...day,
       date,
-      weekday,
-      holiday,
+      weekday: isoWeekday(date),
       tracked,
       target,
       credited,
       due: target - credited,
       worked: minutes,
       diff: tracked ? minutes - (target - credited) : 0,
-      absence: absent ? (seeReason ? absent.type : 'absent') : null,
-      absence_half: halves === 1,
-      over_max: minutes > settings.daily_max_minutes,
+      absence: absence && !seeReason ? 'absent' : absence,
+      over_max: minutes > dailyMax,
     });
   }
   return days;
@@ -171,26 +189,96 @@ export interface FlexOverviewRow {
   days_over_max: number;
 }
 
-/** Everyone with an account, as of `asOf` — the manager's view and the shell tile. */
-export function flexOverview(db: Database.Database, asOf: string, viewer: Viewer): FlexOverviewRow[] {
-  const people = db.prepare('SELECT id FROM employees ORDER BY name').all() as { id: number }[];
+/**
+ * `flexAccount`'s balance without its days. The hours worked and the ledger are
+ * sums; what was due is each schedule's target times its weekdays, so only the
+ * days that differ — holidays and approved leave — are looked at one by one.
+ * Walking every day of every account since its start is what the board of the
+ * whole company cost, once a minute per open screen.
+ *
+ * test/flextime.test.ts holds the two to the same figure.
+ */
+export function flexBalance(db: Database.Database, employeeId: number, asOf: string): number {
+  const { booked } = db
+    .prepare('SELECT COALESCE(SUM(minutes), 0) AS booked FROM flex_entries WHERE employee_id = ? AND effective_date <= ?')
+    .get(employeeId, asOf) as { booked: number };
+  const schedules = listSchedules(db, employeeId);
+  let balance = booked;
+  // Days that may not ask for their weekday's target: they are walked, and
+  // taken out of the count below.
+  const special = new Set<string>();
+  const leave = db
+    .prepare("SELECT start_date, end_date FROM leave_requests WHERE employee_id = ? AND status = 'approved' AND start_date <= ?")
+    .all(employeeId, asOf) as { start_date: string; end_date: string }[];
+  for (const r of leave) for (let d = r.start_date; d <= r.end_date && d <= asOf; d = addDays(d, 1)) special.add(d);
+
+  schedules.forEach((schedule, i) => {
+    if (schedule.weekly_minutes === null || schedule.valid_from > asOf) return;
+    const from = schedule.valid_from;
+    const next = schedules[i + 1]?.valid_from;
+    const to = next !== undefined && next <= asOf ? addDays(next, -1) : asOf;
+    const { worked } = db
+      .prepare('SELECT COALESCE(SUM(minutes), 0) AS worked FROM time_entries WHERE employee_id = ? AND entry_date BETWEEN ? AND ?')
+      .get(employeeId, from, to) as { worked: number };
+    balance += worked - weekdayTargets(schedule, from, to);
+    for (let year = Number(from.slice(0, 4)); year <= Number(to.slice(0, 4)); year += 1) for (const day of holidaysOf(db, year).keys()) special.add(day);
+    for (const day of special) if (from <= day && day <= to) balance += dailyTarget(schedule, isoWeekday(day));
+  });
+  const dueOn = dueReader(db, employeeId, '', asOf);
+  for (const day of special) {
+    if (day > asOf) continue;
+    const { target, credited } = dueOn(day);
+    balance -= target - credited;
+  }
+  return balance;
+}
+
+/** What a schedule asks for from `from` to `to`, holidays and leave aside. */
+function weekdayTargets(schedule: WorkSchedule, from: string, to: string): number {
+  const days = Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000) + 1;
+  let sum = Math.floor(days / 7) * schedule.weekly_minutes!;
+  for (let i = 0; i < days % 7; i += 1) sum += dailyTarget(schedule, isoWeekday(addDays(from, i)));
+  return sum;
+}
+
+/** Everyone with an account, as of `asOf` — the manager's view. */
+export function flexOverview(db: Database.Database, asOf: string): FlexOverviewRow[] {
+  const people = db.prepare('SELECT id, name FROM employees ORDER BY name').all() as { id: number; name: string }[];
+  const { flex_cap_minutes: cap, flex_floor_minutes: floor, daily_max_minutes: dailyMax } = readLeaveSettings(db);
+  const over = new Map(
+    (
+      db
+        .prepare(
+          `SELECT employee_id, COUNT(*) AS n FROM (
+             SELECT employee_id FROM time_entries te
+              WHERE entry_date BETWEEN ? AND ?
+                AND entry_date >= (SELECT MIN(valid_from) FROM work_schedules s WHERE s.employee_id = te.employee_id AND s.weekly_minutes IS NOT NULL)
+              GROUP BY employee_id, entry_date HAVING SUM(minutes) > ?) GROUP BY employee_id`,
+        )
+        .all(`${asOf.slice(0, 7)}-01`, asOf, dailyMax) as { employee_id: number; n: number }[]
+    ).map((r) => [r.employee_id, r.n]),
+  );
   const rows: FlexOverviewRow[] = [];
-  for (const { id } of people) {
+  for (const { id, name } of people) {
     const start = accountStart(db, id);
     if (start === null || start > asOf) continue;
-    const account = flexAccount(db, id, asOf, viewer);
-    const monthStart = `${asOf.slice(0, 7)}-01`;
-    const days = flexDays(db, id, monthStart > start ? monthStart : start, asOf, viewer);
+    const balance = flexBalance(db, id, asOf);
     rows.push({
       employee_id: id,
-      employee_name: account.employee_name,
-      balance: account.balance,
-      over_cap: account.over_cap,
-      under_floor: account.under_floor,
-      days_over_max: days.filter((d) => d.over_max).length,
+      employee_name: name,
+      balance,
+      over_cap: cap === null ? 0 : Math.max(0, balance - cap),
+      under_floor: floor === null ? 0 : Math.max(0, floor - balance),
+      days_over_max: over.get(id) ?? 0,
     });
   }
   return rows;
+}
+
+/** How many accounts stand above the cap — the shell tile. Without a cap, nobody's is asked for. */
+export function accountsOverCap(db: Database.Database, asOf: string): number {
+  if (readLeaveSettings(db).flex_cap_minutes === null) return 0;
+  return flexOverview(db, asOf).filter((r) => r.over_cap > 0).length;
 }
 
 export interface FlexEntryInput {

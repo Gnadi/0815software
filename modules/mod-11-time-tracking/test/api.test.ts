@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { getEntry, rangeSummary } from '../server/tracking.js';
 import type { AuthConfig } from '../server/auth.js';
 import { billableCents, weekStartOf } from '../shared/time.js';
 import type { Employee, Project, TimeEntry, TimesheetDetail } from '../shared/types.js';
@@ -176,6 +177,24 @@ describe('billable amount is derived with documented rounding', () => {
 });
 
 describe('rollups are derived by query and match hand-computed fixtures', () => {
+  it('a range summary, added up by the database, is the sum of the entries as they are shown', () => {
+    const entries = (db.prepare('SELECT id FROM time_entries').all() as { id: number }[]).map((e) => getEntry(db, e.id));
+    expect(entries.length).toBeGreaterThan(20);
+    const sum = (rows: typeof entries) => ({
+      total_minutes: rows.reduce((s, e) => s + e.minutes, 0),
+      billable_minutes: rows.reduce((s, e) => s + (e.billable ? e.minutes : 0), 0),
+      billable_cents: rows.reduce((s, e) => s + e.billable_cents, 0),
+      entry_count: rows.length,
+    });
+    const range = rangeSummary(db, '0000-01-01', '9999-12-31');
+    const { entry_count: _n, ...all } = sum(entries);
+    expect(range).toMatchObject(all);
+    for (const p of range.by_project) expect(p).toMatchObject(sum(entries.filter((e) => e.project_id === p.project_id)));
+    for (const p of range.by_employee) expect(p).toMatchObject(sum(entries.filter((e) => e.employee_id === p.employee_id)));
+    expect(range.by_project.reduce((s, p) => s + p.entry_count, 0)).toBe(entries.length);
+    expect(rangeSummary(db, '1990-01-01', '1990-01-02')).toMatchObject({ by_project: [], by_employee: [], total_minutes: 0, billable_cents: 0 });
+  });
+
   it('per-project and per-employee rollups sum the underlying entries', async () => {
     const emp = await makeEmployee('Rollup Tester');
     const proj = await makeProject('Rollup Project', 6000); // €60/h

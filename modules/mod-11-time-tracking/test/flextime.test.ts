@@ -6,6 +6,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
+import { accountsOverCap, flexAccount, flexBalance, flexDays, flexOverview } from '../server/flextime.js';
 import { dailyTarget } from '../server/schedules.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { FlexDay, WorkSchedule } from '../shared/types.js';
@@ -206,5 +207,64 @@ describe('the month for payroll', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ employee_id: anna, over_cap: 0 });
     expect(rows[0].balance).toBeLessThan(0);
+  });
+});
+
+describe('the overview adds up without walking the days', () => {
+  it('and comes to the figure the account comes to, whatever the days hold', () => {
+    const admin = { actor: 'admin', access: 'manage' as const };
+    db.exec('DELETE FROM work_schedules; DELETE FROM time_entries');
+    // A small fixed-seed generator: the same accounts on every run.
+    let state = 7;
+    const pick = (n: number): number => (state = (state * 48271) % 2147483647) % n;
+    const day = (n: number): string => new Date(Date.UTC(2028, 0, 1 + n)).toISOString().slice(0, 10);
+    const people = (db.prepare('SELECT id FROM employees').all() as { id: number }[]).map((e) => e.id);
+    for (const person of people) {
+      const starts = new Set([pick(200), 200 + pick(200), 400 + pick(200)]);
+      for (const at of starts) {
+        db.prepare("INSERT INTO work_schedules (employee_id, valid_from, weekly_minutes, work_days, actor, created_at) VALUES (?, ?, ?, ?, 'a', 'x')").run(
+          person,
+          day(at),
+          [2400, 2310, 1111, null][pick(4)],
+          ['12345', '135', '1234567', '67'][pick(4)],
+        );
+      }
+      for (let d = 0; d < 700; d += 1 + pick(3)) {
+        db.prepare("INSERT INTO time_entries (employee_id, project_id, entry_date, minutes, billable, created_at) VALUES (?, ?, ?, ?, 1, 'x')").run(person, project, day(d), 30 + pick(900));
+      }
+      for (let i = 0; i < 25; i += 1) {
+        const from = pick(690);
+        const half = pick(3) === 0;
+        db.prepare("INSERT INTO leave_requests (employee_id, type, start_date, end_date, half_day, status, created_at, created_by) VALUES (?, ?, ?, ?, ?, ?, 'x', 'a')").run(
+          person,
+          ['vacation', 'sick', 'comp_time', 'unpaid', 'special'][pick(5)],
+          day(from),
+          day(half ? from : from + pick(9)),
+          half ? 1 : 0,
+          ['approved', 'approved', 'requested'][pick(3)],
+        );
+      }
+      db.prepare("INSERT INTO flex_entries (employee_id, kind, minutes, effective_date, actor, created_at) VALUES (?, 'adjustment', ?, ?, 'a', 'x')").run(person, pick(5000) - 2500, day(pick(700)));
+    }
+    let compared = 0;
+    for (const asOf of [day(150), day(333), day(366), day(505), day(699)]) {
+      for (const row of flexOverview(db, asOf)) {
+        const account = flexAccount(db, row.employee_id, asOf, admin);
+        expect(flexBalance(db, row.employee_id, asOf), `${row.employee_id} ${asOf}`).toBe(account.balance);
+        const month = `${asOf.slice(0, 7)}-01`;
+        const days = flexDays(db, row.employee_id, account.start! > month ? account.start! : month, asOf, admin);
+        expect(row).toEqual({
+          employee_id: row.employee_id,
+          employee_name: account.employee_name,
+          balance: account.balance,
+          over_cap: account.over_cap,
+          under_floor: account.under_floor,
+          days_over_max: days.filter((d) => d.over_max).length,
+        });
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(12);
+    expect(accountsOverCap(db, day(699))).toBe(flexOverview(db, day(699)).filter((r) => r.over_cap > 0).length);
   });
 });

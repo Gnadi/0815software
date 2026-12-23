@@ -919,7 +919,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/flex/overview', (_req, res) => {
-    res.json({ as_of: todayIso(), rows: flexOverview(db, todayIso(), viewerOf(res)) });
+    res.json({ as_of: todayIso(), rows: flexOverview(db, todayIso()) });
   });
 
   app.get('/api/employees/:id/flex-entries', (req, res) => {

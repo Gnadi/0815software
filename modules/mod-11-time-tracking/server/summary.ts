@@ -9,7 +9,7 @@ import {
   type SummaryItem,
 } from '../shared/summary.js';
 import { absentOn } from './leave.js';
-import { flexOverview } from './flextime.js';
+import { accountsOverCap } from './flextime.js';
 import { overdueCount } from './planning.js';
 import { listProjects, rangeSummary, todayIso } from './tracking.js';
 import type { TimesheetRow } from '../shared/types.js';
@@ -151,7 +151,7 @@ export function moduleSummary(
   const pending = pendingTimesheets(db);
 
   // A shell has no person behind it; counts only, so no absence reason shows.
-  const overCap = flexOverview(db, today, { actor: 'shell', access: 'view' }).filter((r) => r.over_cap > 0).length;
+  const overCap = accountsOverCap(db, today);
   const { n: leaveToDecide } = db.prepare("SELECT COUNT(*) AS n FROM leave_requests WHERE status = 'requested'").get() as { n: number };
 
   const billablePct =

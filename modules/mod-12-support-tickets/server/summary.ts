@@ -7,7 +7,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
-import { listTickets } from './tickets.js';
+import { openTickets } from './tickets.js';
 import type { TicketRow } from '../shared/types.js';
 
 /**
@@ -15,8 +15,8 @@ import type { TicketRow } from '../shared/types.js';
  *
  * Everything MOD-12-specific stays here: the consumer gets figures, short lists
  * and paths, and nothing about the timeline, channels or how an SLA leg is
- * computed. The numbers come from `listTickets` — the same function the
- * module's own screens read — so a widget cannot disagree with the module.
+ * computed. The numbers come from `openTickets`, built from the same query and
+ * the same rows as the module's own queue, so a widget cannot disagree with the module.
  */
 
 export const MODULE_ID = 'mod-12-support-tickets';
@@ -31,11 +31,6 @@ export const MODULE_ID = 'mod-12-support-tickets';
 const SUPPORTED: ContextFilter[] = ['from', 'to'];
 
 const LIST_LIMIT = 8;
-
-/** Open in the sense that matters to a board: someone still owes a reply. */
-function isOpen(ticket: TicketRow): boolean {
-  return ticket.status === 'new' || ticket.status === 'open' || ticket.status === 'pending';
-}
 
 function breached(ticket: TicketRow): boolean {
   return ticket.sla.first_response.breached || ticket.sla.resolution.breached;
@@ -70,14 +65,10 @@ export function moduleSummary(
 
   const applied = appliedFilters(context, SUPPORTED);
 
-  let tickets = listTickets(db, {}, nowMs);
-  if (context.from !== undefined) tickets = tickets.filter((t) => t.created_at.slice(0, 10) >= context.from!);
-  if (context.to !== undefined) tickets = tickets.filter((t) => t.created_at.slice(0, 10) <= context.to!);
-
-  const open = tickets.filter(isOpen);
+  // Open in the sense that matters to a board: someone still owes a reply.
+  const { open, settled } = openTickets(db, context, nowMs);
   const unassigned = open.filter((t) => t.assignee_id === null);
   const breaching = open.filter(breached);
-  const resolved = tickets.filter((t) => t.status === 'resolved' || t.status === 'closed');
 
   // Oldest first: the point of the widget is what has been waiting longest,
   // and newest-first would bury exactly those.
@@ -115,7 +106,7 @@ export function moduleSummary(
       {
         key: 'resolved',
         label: 'Resolved',
-        value: String(resolved.length),
+        value: String(settled),
         unit: null,
         tone: 'good',
         href: '/tickets?status=resolved',

@@ -7,7 +7,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
-import { listOrders } from './orders.js';
+import { ordersToDeliver } from './orders.js';
 import type { OrderRow } from '../shared/types.js';
 import { fmtEur } from '../shared/money.js';
 
@@ -61,10 +61,7 @@ export function moduleSummary(
   const applied = appliedFilters(context, SUPPORTED);
 
   // Narrowed by the order date — the day the customer committed.
-  let orders = listOrders(db);
-  if (context.from !== undefined) orders = orders.filter((row) => row.order_date >= context.from!);
-  if (context.to !== undefined) orders = orders.filter((row) => row.order_date <= context.to!);
-  const toDeliver = orders.filter((row) => row.status === 'open' || row.status === 'partially_delivered');
+  const toDeliver = ordersToDeliver(db, context);
   const { n: unbilled } = db
     .prepare(
       `SELECT COUNT(*) AS n FROM delivery_notes dn JOIN orders o ON o.id = dn.order_id

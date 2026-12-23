@@ -4,7 +4,7 @@ import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
 import { mayAct } from './inbox.js';
-import { listTickets } from './tickets.js';
+import { listTickets, openTickets } from './tickets.js';
 import type { TicketRow } from '../shared/types.js';
 
 /**
@@ -40,7 +40,7 @@ function slaOf(row: TicketRow): { tone: InboxItem['tone']; due: string | null } 
 
 export function collectInbox(db: Database.Database, person: string, level: AccessLevel, nowMs = Date.now()): { count: number; items: InboxItem[] } {
   const agent = db.prepare('SELECT id FROM agents WHERE lower(email) = ?').get(person) as { id: number } | undefined;
-  const rows = listTickets(db, {}, nowMs).filter((r) => ACTIVE.has(r.status));
+  const rows = openTickets(db, {}, nowMs).open.filter((r) => ACTIVE.has(r.status));
   const mine = agent ? rows.filter((r) => r.assignee_id === agent.id) : [];
   const unclaimed = mayAct(level, 'edit') ? rows.filter((r) => r.assignee_id === null) : [];
   const items: InboxItem[] = [
@@ -132,7 +132,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
 
   // The clocks: once per leg and due time, so a reopened ticket with a new
   // clock is told again, and a ticket that stays at risk is told once.
-  for (const row of listTickets(db, {}, nowMs).filter((r) => ACTIVE.has(r.status) && r.assignee_id !== null)) {
+  for (const row of openTickets(db, {}, nowMs).open.filter((r) => ACTIVE.has(r.status) && r.assignee_id !== null)) {
     for (const [leg, sla] of [['first-response', row.sla.first_response], ['resolution', row.sla.resolution]] as const) {
       if (sla.met_at !== null) continue;
       if (sla.state !== 'at_risk' && sla.state !== 'breached') continue;

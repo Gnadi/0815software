@@ -249,10 +249,23 @@ function rowsFor(db: Database.Database, orders: OrderStored[]): OrderRow[] {
   return orders.map((o) => toRow(o, deriveLines(o, linesByOrder.get(o.id) ?? [], delivered), notes.get(o.id) ?? 0));
 }
 
-/** Every matching order — for the shell summary, which needs them all. */
+/** Every matching order — what a page and `ordersToDeliver` are held to by the tests. */
 export function listOrders(db: Database.Database, filter: OrderFilter = {}): OrderRow[] {
   const { where, params } = orderWhere(filter);
   return rowsFor(db, db.prepare(`SELECT o.* FROM orders o ${where} ORDER BY o.number DESC, o.id DESC`).all(params) as OrderStored[]);
+}
+
+/** The orders with something left to deliver — for the shell summary; most of the book is long delivered. */
+export function ordersToDeliver(db: Database.Database, range: { from?: string; to?: string }): OrderRow[] {
+  const orders = db
+    .prepare(
+      `SELECT o.* FROM orders o
+        WHERE o.status <> 'cancelled' AND (@from IS NULL OR o.order_date >= @from) AND (@to IS NULL OR o.order_date <= @to)
+          AND ${STATUS_SQL} IN ('open', 'partially_delivered')
+        ORDER BY o.number DESC, o.id DESC`,
+    )
+    .all({ from: range.from ?? null, to: range.to ?? null }) as OrderStored[];
+  return rowsFor(db, orders);
 }
 
 /** One page of the order list, and how many orders match in all. */
