@@ -79,7 +79,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
     }
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!report) return <div className="boot mono">RUNNING…</div>;
   const missing = missingRequired(report.params, applied);
 
@@ -124,7 +124,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         </button>
       </ParamForm>
 
-      {runMsg && <div className="resource__error mono" style={{ borderColor: 'var(--line-strong)', color: 'var(--fg-dim)' }}>{runMsg}</div>}
+      {runMsg && <div className="resource__error mono" role="alert" style={{ borderColor: 'var(--line-strong)', color: 'var(--fg-dim)' }}>{runMsg}</div>}
 
       {result && result.columns.length > 0 && <AlertsPanel reportId={report.id} columns={result.columns} />}
 
@@ -136,7 +136,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         ))}
       </div>
 
-      {runError && <div className="resource__error mono">{runError}</div>}
+      {runError && <div className="resource__error mono" role="alert">{runError}</div>}
       {!result && !runError && missing.length > 0 && (
         <div className="table-wrap">
           <div className="table__empty mono">
@@ -258,7 +258,7 @@ function PivotBuilder({
         )}
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {pivot && (
         <div className="table-wrap result-scroll">
@@ -424,7 +424,7 @@ function ChartBuilder({
         </Can>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {Object.keys(values).length > 0 && (
         <p className="hint mono">Saved with these values — an embed always shows them: {describeValues(values)}</p>

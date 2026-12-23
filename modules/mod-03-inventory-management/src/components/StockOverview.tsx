@@ -75,10 +75,10 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
 
       <ScanBox label="SCAN TO OPEN" onFound={(product) => onOpenProduct(product.id)} onAuthLost={onAuthLost} />
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search SKU or name"
           className="field__input toolbar__search"
           placeholder="Search SKU or name…"
           value={search}
@@ -119,7 +119,7 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
                 className={row.low ? 'is-low' : ''}
                 onClick={() => onOpenProduct(row.id)}
               >
-                <td className="mono">{row.sku}</td>
+                <td className="mono"><button type="button" className="linklike">{row.sku}</button></td>
                 <td>
                   {row.name}
                   {row.low && <span className="lowflag mono">LOW</span>}

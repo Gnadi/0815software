@@ -68,7 +68,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
     }
   }
 
-  if (!data) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const from = (source: SellerSource) =>
     source === 'settings' ? 'SET HERE' : source === 'ps-11' ? 'FROM PS-11 CUSTOMERS' : 'FROM ENVIRONMENT';
 
@@ -86,7 +86,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
       {error && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {error}
           {details.map((d) => (
             <div key={d.field}>
@@ -139,7 +139,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
                   ))}
                 </select>
               ) : (
-                <span className="resource__error mono">MOD-03 did not answer: {data.inventory.error}</span>
+                <span className="resource__error mono" role="alert">MOD-03 did not answer: {data.inventory.error}</span>
               )}
             </label>
           </div>
@@ -147,7 +147,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
 
         {editable && (
           <div className="modal__actions">
-            {saved && <span className="mono table__id">{saved}</span>}
+            {saved && <span className="mono table__id" role="status">{saved}</span>}
             <button className="btn btn--primary" type="submit">
               SAVE SETTINGS →
             </button>

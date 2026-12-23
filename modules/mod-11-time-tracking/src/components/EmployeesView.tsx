@@ -74,17 +74,17 @@ export function EmployeesView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <Can level="manage">
         <div className="editbar">
-          <input
+          <input aria-label="Full name"
             className="field__input"
             placeholder="Full name"
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
-          <input
+          <input aria-label="Email (optional)"
             className="field__input"
             placeholder="email@example.com (optional)"
             value={email}
@@ -220,7 +220,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
     <>
       <div className="section-title mono">
         VACATION ENTITLEMENT · {employee.name.toUpperCase()} ·{' '}
-        <select className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+        <select aria-label="Year" className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
           {[year - 1, year, year + 1].map((y) => (
             <option key={y} value={y}>
               {y}
@@ -231,13 +231,13 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
       </div>
       <Can level="manage">
         <div className="editbar">
-          <select className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as LeaveEntitlement['kind'])}>
+          <select aria-label="Kind of entry" className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as LeaveEntitlement['kind'])}>
             <option value="allowance">Annual allowance</option>
             <option value="carryover">Carried over</option>
             <option value="adjustment">Correction (±)</option>
           </select>
-          <DecimalInput signed className="field__input field__input--narrow" placeholder="Days, e.g. 25 or 2,5" value={days} onText={setDays} />
-          <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <DecimalInput aria-label="Days" signed className="field__input field__input--narrow" placeholder="Days, e.g. 25 or 2,5" value={days} onText={setDays} />
+          <input aria-label="Note (optional)" className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn btn--primary" onClick={() => void add()} disabled={days.trim() === ''}>
             ADD
           </button>

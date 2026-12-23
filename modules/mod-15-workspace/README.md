@@ -147,7 +147,9 @@ and every cross-module action recorded under that account in the module it
 touched. Nothing is broken by it — the isolation is real code either way — but
 it is not what "per person" implies, so it is stated instead of assumed.
 
-Drag a widget by its header, resize it from the corner, add with **ADD
+Drag a widget by its header, resize it from the corner — or, by keyboard, focus
+its title: arrow keys move it, Shift and arrow keys resize it. ✕ removes it at
+once, and UNDO puts it back where it was for twelve seconds. Then add with **ADD
 WIDGET** — which lists what the peers actually offered on the last refresh, so
 a module that adds a tile in a new version appears here without this module
 changing. Widgets may overlap: the grid never moves something you did not

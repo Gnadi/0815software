@@ -41,7 +41,7 @@ export function Preview({
     );
   }
   if (kind === 'none') return <p className="detail__none mono">NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT</p>;
-  if (error) return <div className="page__error mono">{error}</div>;
+  if (error) return <div className="page__error mono" role="alert">{error}</div>;
   if (!text) return <p className="detail__none mono">LOADING…</p>;
   if (text.status !== 'text') {
     const why: Record<string, string> = {

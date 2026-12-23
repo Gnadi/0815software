@@ -5,6 +5,7 @@ import { api, ApiError, deliveryNotePdfUrl, fmtEur, fmtQty, orderPdfUrl } from '
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { STATUS_BADGE, STATUS_LABEL } from './OrdersView';
+import { Modal } from './Modal';
 
 /**
  * One order: what was ordered, what has been delivered (derived from the
@@ -77,7 +78,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
     });
   }
 
-  if (!order) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!order) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const deliverable = order.status === 'open' || order.status === 'partially_delivered';
 
   return (
@@ -111,9 +112,9 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {order.status === 'cancelled' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           CANCELLED {order.cancelled_at?.slice(0, 10)} — {order.cancel_reason}. Delivery notes already written stay valid.
         </div>
       )}
@@ -202,7 +203,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                   {deliverable && (
                     <td className="table__num">
                       {l.remaining_quantity > 0 && (
-                        <DecimalInput className="field__input receive-input" value={quantities[l.id] ?? ''} onText={(q) => setQuantities({ ...quantities, [l.id]: q })} />
+                        <DecimalInput aria-label={`Deliver now: ${l.description}`} className="field__input receive-input" value={quantities[l.id] ?? ''} onText={(q) => setQuantities({ ...quantities, [l.id]: q })} />
                       )}
                     </td>
                   )}
@@ -301,8 +302,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       </div>
 
       {cancelling && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setCancelling(false)} />
+        <Modal onClose={() => setCancelling(false)}>
           <form
             className="modal__card"
             onSubmit={(e) => {
@@ -328,7 +328,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

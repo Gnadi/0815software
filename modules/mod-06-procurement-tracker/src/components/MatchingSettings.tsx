@@ -70,7 +70,7 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
     }
   }
 
-  if (!data) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const s = data.settings;
   return (
     <div>
@@ -91,8 +91,8 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
-      {saved && <div className="mono table__id">SAVED</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+      {saved && <div className="mono table__id" role="status">SAVED</div>}
 
       <div className="receive-bar">
         <label className="field">

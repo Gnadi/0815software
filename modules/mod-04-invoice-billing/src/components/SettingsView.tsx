@@ -137,7 +137,7 @@ export function SettingsView({ onAuthLost }: Props) {
   }
 
   if (!seller || !config || !settings) {
-    return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+    return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   }
 
   const datev = settings.datev;
@@ -164,7 +164,7 @@ export function SettingsView({ onAuthLost }: Props) {
       </div>
 
       {error && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {error}
           {details.length > 0 && (
             <ul style={{ margin: '8px 0 0', paddingLeft: 18, textTransform: 'none' }}>
@@ -370,14 +370,14 @@ function AccountTable({
               <tr key={key}>
                 <td className="mono">{labels[key]}</td>
                 <td>
-                  <input
+                  <input aria-label={`${labels[key]}: Erlöskonto`}
                     className="field__input"
                     value={str(row.account)}
                     onChange={(e) => onChange({ ...revenue, [key]: { ...row, account: num(e.target.value) } })}
                   />
                 </td>
                 <td>
-                  <input
+                  <input aria-label={`${labels[key]}: ${extra.label}`}
                     className="field__input"
                     value={row[extra.field] ?? ''}
                     onChange={(e) => onChange({ ...revenue, [key]: { ...row, [extra.field]: e.target.value || null } })}

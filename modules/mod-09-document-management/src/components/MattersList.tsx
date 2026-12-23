@@ -45,7 +45,7 @@ export function MattersList({ onOpen, onAuthLost }: Props) {
         )}
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
       {creating && me.role === 'admin' && (
         <NewMatterForm
           onDone={() => {
@@ -78,7 +78,7 @@ export function MattersList({ onOpen, onAuthLost }: Props) {
             {matters.map((m) => (
               <tr key={m.id} className="table__row-link" onClick={() => onOpen(m.id)}>
                 <td className="mono">{m.key}</td>
-                <td>{m.name}</td>
+                <td><button type="button" className="linklike">{m.name}</button></td>
                 <td>
                   <span className="badge">{m.role}</span>
                 </td>
@@ -131,7 +131,7 @@ function NewMatterForm({ onDone }: { onDone: () => void }) {
         <span className="field__label mono">DESCRIPTION</span>
         <input className="field__input" value={description} onChange={(e) => setDescription(e.target.value)} />
       </label>
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary" type="submit" disabled={busy}>
         {busy ? 'CREATING…' : 'CREATE MATTER'}
       </button>

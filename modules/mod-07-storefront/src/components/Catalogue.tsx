@@ -44,7 +44,7 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
         <div className="chips">
@@ -64,7 +64,7 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
             </button>
           ))}
         </div>
-        <input
+        <input aria-label="Search products"
           className="field__input toolbar__search"
           placeholder="Search products…"
           value={search}

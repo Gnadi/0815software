@@ -48,7 +48,7 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="stat-row">
         <div className="stat stat--total">

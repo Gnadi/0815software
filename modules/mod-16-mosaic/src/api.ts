@@ -73,8 +73,9 @@ export const api = {
   deleteBoard: (id: number) => request<{ ok: true }>(`/api/boards/${id}`, { method: 'DELETE' }),
   setActiveBoard: (id: number) => request<{ ok: true }>(`/api/boards/${id}/active`, post()),
 
-  addPane: (boardId: number, moduleId: string) =>
-    request<unknown>(`/api/boards/${boardId}/panes`, post({ module_id: moduleId })),
+  /** Without a place it goes beside what is there; with one, back to where it was. */
+  addPane: (boardId: number, moduleId: string, place?: Omit<PanePlacement, 'id'>) =>
+    request<unknown>(`/api/boards/${boardId}/panes`, post({ module_id: moduleId, ...place })),
   removePane: (boardId: number, paneId: number) =>
     request<{ ok: true }>(`/api/boards/${boardId}/panes/${paneId}`, { method: 'DELETE' }),
   saveLayout: (boardId: number, panes: PanePlacement[]) =>

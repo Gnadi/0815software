@@ -50,14 +50,17 @@ export function AdminApp() {
     setLoggedOut(true);
   }, []);
 
+  const activeNav = view.name === 'order' ? 'orders' : view.name;
+  useEffect(() => {
+    document.title = `${NAV.find((n) => n.view.name === activeNav)!.label} · Storefront admin`;
+  }, [activeNav]);
+
   if (loggedOut) {
     return <Login onSuccess={() => void load()} />;
   }
   if (!ready) {
     return <div className="boot mono">LOADING…</div>;
   }
-
-  const activeNav = view.name === 'order' ? 'orders' : view.name;
 
   return (
     <div className="shell">

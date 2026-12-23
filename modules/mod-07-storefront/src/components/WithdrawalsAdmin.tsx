@@ -62,7 +62,7 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
                   {w.order_id !== null ? (
                     <button className="linklike" onClick={() => onOpenOrder(w.order_id!)}>{w.matched_ref}</button>
                   ) : (
-                    <>{w.order_ref} <span className="field__error">NO SUCH ORDER FOR THIS EMAIL</span></>
+                    <>{w.order_ref} <span className="field__error" role="alert">NO SUCH ORDER FOR THIS EMAIL</span></>
                   )}
                 </td>
                 <td>{w.name}<div className="table__id mono">{w.email}</div></td>

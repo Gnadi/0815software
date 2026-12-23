@@ -53,12 +53,12 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
           <h1 className="resource__title">Items</h1>
         </div>
       </header>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {canEdit && (
         <form className="toolbar" onSubmit={create}>
-          <input className="field__input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input className="field__input" placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
+          <input aria-label="Title" className="field__input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
+          <input aria-label="Notes" className="field__input" placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
           <button className="btn btn--primary" type="submit" disabled={title.trim() === ''}>
             ADD
           </button>

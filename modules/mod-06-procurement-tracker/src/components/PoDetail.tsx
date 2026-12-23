@@ -94,7 +94,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
     );
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!po) return <div className="boot mono">LOADING…</div>;
 
   const isDraft = po.status === 'draft';
@@ -204,10 +204,10 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
         </div>
       </div>
 
-      {actionError && <div className="resource__error mono">{actionError}</div>}
+      {actionError && <div className="resource__error mono" role="alert">{actionError}</div>}
 
       {wasRejected && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           REJECTED — BACK IN DRAFT. Fix the order and submit again; the voided approvals stay in the timeline below.
         </div>
       )}
@@ -296,7 +296,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
                   <td className="table__num">
                     {(correction ? line.received_quantity > 0 : line.received_quantity < line.quantity) && (
                       // The form is below the table, so the field names it.
-                      <DecimalInput form="receive-form" className="field__input receive-input" value={arriving[line.id] ?? ''} onText={(q) => setArriving({ ...arriving, [line.id]: q })} />
+                      <DecimalInput aria-label={`Arriving now: ${line.description}`} form="receive-form" className="field__input receive-input" value={arriving[line.id] ?? ''} onText={(q) => setArriving({ ...arriving, [line.id]: q })} />
                     )}
                   </td>
                 )}

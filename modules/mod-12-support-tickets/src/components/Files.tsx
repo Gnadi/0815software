@@ -51,9 +51,9 @@ export function FilePicker({ files, onChange, maxBytes, perMessage, disabled }: 
         <span className="files__hint mono">
           UP TO {perMessage} · {fmtBytes(maxBytes)} EACH
         </span>
-        <input ref={input} type="file" multiple hidden onChange={(e) => add(e.target.files)} />
+        <input aria-label="Attach files" ref={input} type="file" multiple hidden onChange={(e) => add(e.target.files)} />
       </div>
-      {problem && <div className="field__error mono">{problem}</div>}
+      {problem && <div className="field__error mono" role="alert">{problem}</div>}
       {files.length > 0 && (
         <ul className="files__list">
           {files.map((f, i) => (

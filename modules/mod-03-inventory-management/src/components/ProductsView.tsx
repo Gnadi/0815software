@@ -6,6 +6,7 @@ import { fmtQty } from '../format';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
+import { Modal } from './Modal';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -117,10 +118,10 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search SKU or name"
           className="field__input toolbar__search"
           placeholder="Search SKU or name…"
           value={search}
@@ -200,12 +201,11 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
       <Pager offset={offset} total={total} onChange={setOffset} />
 
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setForm(null)} />
+        <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">{form.id === undefined ? 'NEW PRODUCT' : 'EDIT PRODUCT'}</div>
             <h2 className="modal__title">{form.id === undefined ? 'Add product' : form.sku}</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             <div className="modal__fields">
               <label className="field">
                 <span className="field__label mono">
@@ -218,7 +218,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                   placeholder="HW-1004"
                   autoFocus
                 />
-                {fieldError('sku') && <span className="field__error mono">{fieldError('sku')}</span>}
+                {fieldError('sku') && <span className="field__error mono" role="alert">{fieldError('sku')}</span>}
               </label>
               <label className="field">
                 <span className="field__label mono">UNIT</span>
@@ -243,13 +243,13 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                 />
-                {fieldError('name') && <span className="field__error mono">{fieldError('name')}</span>}
+                {fieldError('name') && <span className="field__error mono" role="alert">{fieldError('name')}</span>}
               </label>
               <label className="field">
                 <span className="field__label mono">REORDER POINT</span>
                 <DecimalInput value={form.reorder_point} onText={(reorder_point) => setForm({ ...form, reorder_point })} />
                 {fieldError('reorder_point') && (
-                  <span className="field__error mono">{fieldError('reorder_point')}</span>
+                  <span className="field__error mono" role="alert">{fieldError('reorder_point')}</span>
                 )}
               </label>
               <label className="field">
@@ -261,7 +261,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
                   value={form.barcode}
                   onChange={(e) => setForm({ ...form, barcode: e.target.value })}
                 />
-                {fieldError('barcode') && <span className="field__error mono">{fieldError('barcode')}</span>}
+                {fieldError('barcode') && <span className="field__error mono" role="alert">{fieldError('barcode')}</span>}
               </label>
             </div>
             <div className="modal__actions">
@@ -273,7 +273,7 @@ export function ProductsView({ onOpen, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -3,6 +3,7 @@ import type { CreditorHistoryEntry, CreditorRow, FieldError } from '../../shared
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
 import { Can, useCan } from '../access';
+import { Modal } from './Modal';
 
 /**
  * CREDITORS — the people we pay, and the accounts we pay them into.
@@ -152,10 +153,10 @@ export function CreditorsView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name or IBAN"
           className="field__input toolbar__search"
           placeholder="Search name or IBAN…"
           value={search}
@@ -256,14 +257,13 @@ export function CreditorsView({ onAuthLost }: Props) {
       </div>
 
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setForm(null)} />
+        <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">{form.id === null ? 'NEW CREDITOR' : 'EDIT CREDITOR'}</div>
             <h2 className="modal__title">{form.id === null ? 'Create creditor' : form.name}</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -321,12 +321,11 @@ export function CreditorsView({ onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
 
       {history && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setHistory(null)} />
+        <Modal onClose={() => setHistory(null)}>
           <div className="modal__card">
             <div className="modal__eyebrow mono">HISTORY</div>
             <h2 className="modal__title">{history.creditor.name}</h2>
@@ -362,7 +361,7 @@ export function CreditorsView({ onAuthLost }: Props) {
               </button>
             </div>
           </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

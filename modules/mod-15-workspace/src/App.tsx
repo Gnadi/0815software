@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
 import { Board } from './components/Board';
 import { ContextBar } from './components/ContextBar';
 import { Login } from './components/Login';
 import { WidgetBody } from './components/WidgetBody';
+import { Sheet } from './components/Sheet';
 import { WidgetPicker } from './components/WidgetPicker';
 import type { ActivityEvent, Board as BoardModel, PeerSummary, ShellContext, Widget, WidgetPlacement } from '../shared/types';
 import { FRAME_ALLOW, forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
@@ -69,15 +70,18 @@ export function App() {
 
   const [picking, setPicking] = useState(false);
   const [embed, setEmbed] = useState<Embed | null>(null);
-  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean; undo?: () => void } | null>(null);
+  const toastTimer = useRef<number>(undefined);
   /** The account page or "waiting for you", over the board. */
   const [sheet, setSheet] = useState<'account' | 'inbox' | null>(null);
   /** What waits for this person across the modules — the badge's number. */
   const [waiting, setWaiting] = useState<number | null>(null);
 
-  const say = useCallback((text: string, bad = false) => {
-    setToast({ text, bad });
-    setTimeout(() => setToast(null), bad ? 6000 : 3500);
+  const say = useCallback((text: string, bad = false, undo?: () => void) => {
+    setToast({ text, bad, undo });
+    // Or the timer of the message before would take this one away.
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 12_000 : bad ? 6000 : 3500);
   }, []);
 
   const onAuthLost = useCallback(() => {
@@ -280,13 +284,23 @@ export function App() {
     async (widgetId: number) => {
       if (!active) return;
       try {
+        const gone = active.widgets.find((w) => w.id === widgetId);
         await api.removeWidget(active.id, widgetId);
         await loadBoards();
+        if (!gone) return;
+        const { kind, module_id, widget_key, x, y, w, h } = gone;
+        say('REMOVED FROM THIS BOARD', false, () => {
+          setToast(null);
+          api
+            .addWidget(active.id, { kind, module_id, widget_key, x, y, w, h })
+            .then(loadBoards)
+            .catch((err: unknown) => guard(err, 'Could not put the widget back'));
+        });
       } catch (err) {
         guard(err, 'Could not remove the widget');
       }
     },
-    [active, guard, loadBoards],
+    [active, guard, loadBoards, say],
   );
 
   /**
@@ -375,7 +389,7 @@ export function App() {
   if (!ready && bootError) {
     return (
       <div className="boot mono">
-        <p className="boot__error">{bootError}</p>
+        <p className="boot__error" role="alert">{bootError}</p>
         <button className="btn btn--primary" onClick={() => void boot()}>
           TRY AGAIN
         </button>
@@ -564,7 +578,14 @@ export function App() {
       )}
 
       {embed && (
-        <div className="embed">
+        <Sheet
+          className="embed"
+          label={embed.label}
+          onClose={() => {
+            setEmbed(null);
+            void loadWidgetData();
+          }}
+        >
           <div className="embed__bar mono">
             <span>{embed.label.toUpperCase()}</span>
             <span className="ws__spacer" />
@@ -580,7 +601,7 @@ export function App() {
             </button>
           </div>
           <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
-        </div>
+        </Sheet>
       )}
 
       {sheet === 'account' && <Account onClose={() => setSheet(null)} onSignInAgain={signOut} />}
@@ -596,7 +617,16 @@ export function App() {
           }}
         />
       )}
-      {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
+      {toast && (
+        <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`} role={toast.bad ? 'alert' : 'status'}>
+          {toast.text}
+          {toast.undo && (
+            <button type="button" className="toast__undo" autoFocus onClick={toast.undo}>
+              UNDO
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

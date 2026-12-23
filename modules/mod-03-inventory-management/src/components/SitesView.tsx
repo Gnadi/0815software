@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, Supplier, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can } from '../access';
+import { Modal } from './Modal';
 
 /** Warehouses and suppliers — what an empty installation is set up with first. */
 
@@ -73,7 +74,7 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
           <p className="resource__desc">Where stock lies and who delivers it. Neither is deleted: the ledger and the purchase orders refer to them.</p>
         </div>
       </div>
-      {error && !form && <div className="resource__error mono">{error}</div>}
+      {error && !form && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="section-title mono">WAREHOUSES</div>
       <Table
@@ -102,23 +103,22 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
       </Can>
 
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => open(null)} />
+        <Modal onClose={() => open(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <h2 className="modal__title">
               {form.id === null ? 'Add' : 'Edit'} {form.kind}
             </h2>
-            {error && <div className="modal__error mono">{error}</div>}
+            {error && <div className="modal__error mono" role="alert">{error}</div>}
             <div className="modal__fields">
               <label className="field">
                 <span className="field__label mono">{form.kind === 'warehouse' ? 'CODE' : 'EMAIL (OPTIONAL)'}</span>
                 <input className="field__input" value={form.second} onChange={(e) => setForm({ ...form, second: e.target.value })} placeholder={form.kind === 'warehouse' ? 'VIE' : 'orders@…'} autoFocus />
-                {message(secondField) && <span className="field__error mono">{message(secondField)}</span>}
+                {message(secondField) && <span className="field__error mono" role="alert">{message(secondField)}</span>}
               </label>
               <label className="field">
                 <span className="field__label mono">NAME</span>
                 <input className="field__input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-                {message('name') && <span className="field__error mono">{message('name')}</span>}
+                {message('name') && <span className="field__error mono" role="alert">{message('name')}</span>}
               </label>
             </div>
             <div className="modal__actions">
@@ -130,7 +130,7 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { accountApi, setBadge, type Inbox as InboxModel } from '../account-api';
+import { Sheet } from './Sheet';
 
 /**
  * "Waiting for you" — copy-in for both shells. Every module's inbox for this
@@ -26,7 +27,7 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
   }, [load]);
 
   return (
-    <div className="sheet" role="dialog" aria-label="Waiting for you">
+    <Sheet className="sheet" label="Waiting for you" onClose={onClose}>
       <div className="sheet__head">
         <h2 className="sheet__title mono">WAITING FOR YOU{inbox ? ` · ${inbox.count}` : ''}</h2>
         <button className="btn mono" onClick={() => void load()}>
@@ -62,6 +63,6 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
           NOT ANSWERING: {inbox.unavailable.map((u) => u.module).join(', ')} — THIS LIST MAY BE SHORT.
         </p>
       )}
-    </div>
+    </Sheet>
   );
 }

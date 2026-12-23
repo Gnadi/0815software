@@ -42,7 +42,7 @@ export function MyAgentsView({ open, onAuthLost }: { me: string; open: Open; onA
           </button>
         </Can>
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -162,7 +162,7 @@ export function CatalogueView({ me, onUsed, onAuthLost }: { me: string; onUsed: 
     <section>
       <Head eyebrow="KATALOG" title="Firmen-Agenten" />
       <p className="resource__desc">Agenten, die Kolleginnen und Kollegen veröffentlicht haben. Wer einen verwendet, bekommt eine eigene Ausführung — mit den eigenen Rechten und dem eigenen Zeitplan.</p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="cards">
         {agents?.length === 0 && <div className="table__empty">Noch nichts veröffentlicht.</div>}
         {agents?.map((a) => (
@@ -223,7 +223,7 @@ function ExecutionFiles({ id, onAuthLost }: { id: number; onAuthLost: () => void
         Dateien, die dieser Agent im Browser hochladen darf (PDF, Bilder, CSV, Text, XML, Word/Excel/PowerPoint ohne Makros; höchstens 5, je 10 MB). Er sieht nur
         die Namen — und lädt erst hoch, wenn du im Browser Ja sagst.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <ul className="attachments">
         {files?.length === 0 && <li className="field__hint">Noch keine Unterlagen.</li>}
         {files?.map((f) => (
@@ -235,7 +235,7 @@ function ExecutionFiles({ id, onAuthLost }: { id: number; onAuthLost: () => void
           </li>
         ))}
       </ul>
-      <input
+      <input aria-label="Datei hinzufügen"
         type="file"
         accept=".pdf,.png,.jpg,.jpeg,.csv,.txt,.xml,.docx,.xlsx,.pptx"
         onChange={(ev) => {

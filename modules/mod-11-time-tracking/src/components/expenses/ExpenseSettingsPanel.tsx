@@ -94,7 +94,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
     }
   }
 
-  if (!form || !state) return error ? <div className="resource__error mono">{error}</div> : null;
+  if (!form || !state) return error ? <div className="resource__error mono" role="alert">{error}</div> : null;
   const countries = (rates?.countries ?? []).filter((c) => c.country.toLowerCase().includes(filter.toLowerCase()));
 
   return (
@@ -225,7 +225,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
       </div>
 
       <div className="section-title mono">ABROAD · DAY AND NIGHT RATES TODAY</div>
-      <input className="field__input" placeholder="Find a country" value={filter} onChange={(e) => setFilter(e.target.value)} />
+      <input aria-label="Find a country" className="field__input" placeholder="Find a country" value={filter} onChange={(e) => setFilter(e.target.value)} />
       <div className="table-wrap">
         <table className="table">
           <tbody>
@@ -240,7 +240,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
         </table>
       </div>
       {message && <div className="lockbar mono">{message}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
     </div>
   );
 }

@@ -11,6 +11,7 @@ import {
   type Prefs,
 } from '../account-api';
 import { QrCode } from './QrCode';
+import { Sheet } from './Sheet';
 
 /**
  * The person's account page — copy-in for both shells (server/account.ts is
@@ -523,7 +524,7 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
   useEffect(reload, [reload]);
 
   return (
-    <div className="sheet" role="dialog" aria-label="Your account">
+    <Sheet className="sheet" label="Your account" onClose={onClose}>
       <div className="sheet__head">
         <h2 className="sheet__title mono">YOUR ACCOUNT{state?.user ? ` · ${state.user.email}` : ''}</h2>
         <button className="btn mono" onClick={onClose} aria-label="Close">
@@ -575,6 +576,6 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
         </Section>
       )}
       {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
-    </div>
+    </Sheet>
   );
 }

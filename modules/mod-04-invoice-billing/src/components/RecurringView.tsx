@@ -126,7 +126,7 @@ export function RecurringView({ onOpenInvoice, onAuthLost }: Props) {
       </div>
 
       {error && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {error}
           {details.map((d) => (
             <div key={d.field + d.message}>
@@ -342,9 +342,9 @@ function TemplateForm({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {fieldErrors.length > 0 && (
-        <div className="resource__error mono">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>
+        <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>
       )}
 
       <form className="editor" onSubmit={submit}>

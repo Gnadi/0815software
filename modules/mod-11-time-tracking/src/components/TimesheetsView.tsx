@@ -102,13 +102,13 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {lockedToSelf && ownEmployeeId === null && (
-        <div className="resource__error mono">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
+        <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
       )}
 
       <div className="toolbar">
-        <select
+        <select aria-label="Person"
           className="field__input toolbar__filter"
           value={employeeId ?? ''}
           disabled={lockedToSelf}

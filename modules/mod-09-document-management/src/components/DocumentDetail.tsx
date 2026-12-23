@@ -94,7 +94,7 @@ export function DocumentDetail({ id, onBack, onOpenMatter, onAuthLost }: Props) 
         </div>
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
 
       <div className="detail">
         <div className="detail__col">
@@ -238,7 +238,7 @@ function VersionUpload({ documentId, title, onDone }: { documentId: number; titl
           {busy ? 'UPLOADING…' : 'ADD VERSION'}
         </button>
       </div>
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
     </form>
   );
 }
@@ -296,13 +296,13 @@ function TagEditor({
       </div>
       {canEdit && (
         <form className="tagbox__add" onSubmit={(e) => void add(e)}>
-          <input className="field__input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="add tag" />
+          <input aria-label="Add tag" className="field__input" value={value} onChange={(e) => setValue(e.target.value)} placeholder="add tag" />
           <button className="btn btn--primary" type="submit">
             ADD
           </button>
         </form>
       )}
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
     </div>
   );
 }
@@ -383,7 +383,7 @@ function RetentionPanel({ documentId, retention, canOwn, onChange }: { documentI
             </button>
           ) : (
             <form className="formrow holdform" onSubmit={(e) => (e.preventDefault(), void run(() => api.setLegalHold(documentId, reason)))}>
-              <input className="field__input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="reason for a legal hold" />
+              <input aria-label="Reason for a legal hold" className="field__input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="reason for a legal hold" />
               <button className="btn btn--ghost" type="submit" disabled={!reason.trim()}>
                 HOLD
               </button>
@@ -416,7 +416,7 @@ function RetentionPanel({ documentId, retention, canOwn, onChange }: { documentI
           </button>
         </form>
       )}
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
     </div>
   );
 }
@@ -496,7 +496,7 @@ function SharesPanel({ documentId, data, onChange }: { documentId: number; data:
         <div className="sharebox">
           <span className="field__label mono">NEW LINK — SHOWN ONCE, ONLY ITS HASH IS STORED</span>
           <div className="formrow">
-            <input className="field__input mono" readOnly value={created} onFocus={(e) => e.target.select()} />
+            <input aria-label="New link" className="field__input mono" readOnly value={created} onFocus={(e) => e.target.select()} />
             <button className="btn btn--ghost" onClick={() => void navigator.clipboard?.writeText(created)}>
               COPY
             </button>
@@ -544,7 +544,7 @@ function SharesPanel({ documentId, data, onChange }: { documentId: number; data:
           {data.share_policy === 'off' ? 'Share links are switched off by the administrator.' : 'Only owners of this matter may create share links.'}
         </p>
       )}
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
     </div>
   );
 }

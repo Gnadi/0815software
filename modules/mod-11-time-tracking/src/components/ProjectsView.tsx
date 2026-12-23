@@ -156,17 +156,17 @@ export function ProjectsView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <Can level="manage">
         <div className="editbar editbar--wrap">
-          <input
+          <input aria-label="Project name"
             className="field__input"
             placeholder="Project name"
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
-          <input
+          <input aria-label="Client (optional)"
             className="field__input"
             placeholder="Client (optional)"
             value={draft.client}
@@ -180,14 +180,14 @@ export function ProjectsView({ onAuthLost }: Props) {
             />
             BILLABLE
           </label>
-          <DecimalInput money className="field__input field__input--narrow" placeholder="Rate €/h" value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
+          <DecimalInput aria-label="Rate in euro per hour" money className="field__input field__input--narrow" placeholder="Rate €/h" value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
           {editing && (
             <label className="inline-check mono" title="Hours before this day keep the rate they had. Empty: from today.">
               RATE FROM
               <input className="field__input" type="date" value={draft.rate_from} onChange={(e) => setDraft({ ...draft, rate_from: e.target.value })} />
             </label>
           )}
-          <input
+          <input aria-label="Budget in hours (optional)"
             className="field__input field__input--narrow"
             placeholder="Budget h (optional)"
             value={draft.budget_hours}
@@ -287,7 +287,7 @@ export function ProjectsView({ onAuthLost }: Props) {
               ))}
               <Can level="manage">
                 <span className="taskchip taskchip--add">
-                  <input
+                  <input aria-label={`New task for ${p.name}`}
                     className="taskchip__input mono"
                     placeholder="+ task"
                     value={taskName[p.id] ?? ''}

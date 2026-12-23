@@ -48,7 +48,7 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
     <>
       <div className="section-title mono">HOLIDAY CALENDAR {year}</div>
       <div className="editbar">
-        <select
+        <select aria-label="Holidays of"
           className="field__input field__input--narrow"
           value={settings.country}
           disabled={busy}
@@ -57,8 +57,8 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
           <option value="AT">Austria — statutory holidays</option>
           <option value="DE">Germany — nationwide holidays</option>
         </select>
-        <input className="field__input field__input--narrow" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        <input className="field__input" placeholder="Company or regional day off, e.g. Christmas Eve" value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label="Date of the day off" className="field__input field__input--narrow" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <input aria-label="Name of the day off" className="field__input" placeholder="Company or regional day off, e.g. Christmas Eve" value={name} onChange={(e) => setName(e.target.value)} />
         <button
           className="btn btn--primary"
           disabled={busy || date === '' || name.trim() === ''}

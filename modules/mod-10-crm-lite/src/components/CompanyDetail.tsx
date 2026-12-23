@@ -78,7 +78,7 @@ export function CompanyDetailView({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="detail-grid">
         <div>

@@ -66,7 +66,7 @@ export function CannedView({ onAuthLost }: { onAuthLost: () => void }) {
         )}
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {editing && (
         <div className="panel">

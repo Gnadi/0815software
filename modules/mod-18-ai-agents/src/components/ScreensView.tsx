@@ -60,7 +60,7 @@ export function ScreensView({ open, onAuthLost }: { open: (id: number) => void; 
       <p className="field__hint">
         Wo ein Agent im Browser arbeitet, sehen nur Sie zu. Anmelden, Codes und Captchas erledigen Sie selbst; senden, herunterladen und bezahlen tut er erst nach Ihrem Ja.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {data && !data.available && <div className="notice">Kein Browser-Dienst eingerichtet (BROWSER_URL fehlt).</div>}
       <div className="table-wrap">
         <table className="table">
@@ -82,7 +82,7 @@ export function ScreensView({ open, onAuthLost }: { open: (id: number) => void; 
             )}
             {data?.screens.map((s) => (
               <tr key={s.id} onClick={() => open(s.id)} className="is-clickable">
-                <td className="table__id mono">{s.id}</td>
+                <td className="table__id mono"><button type="button" className="linklike">#{s.id}</button></td>
                 <td className="mono">{s.run_id ? `#${s.run_id}` : '—'}</td>
                 <td>
                   <Badge state={s.state} />
@@ -164,7 +164,7 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
           </button>
         )}
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {screen && (
         <>
           <div className="stat-row">

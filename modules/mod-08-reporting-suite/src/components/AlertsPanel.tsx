@@ -33,7 +33,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
   return (
     <div className="alerts">
       <div className="field__label mono">TELL ME WHEN THE FIRST ROW’S …</div>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <form
         className="alerts__form"
         onSubmit={(e) => {

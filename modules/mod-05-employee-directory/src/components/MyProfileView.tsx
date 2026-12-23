@@ -78,8 +78,8 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
     }
   }
 
-  if (noRecord) return <div className="resource__error mono">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK HR TO ADD YOUR EMAIL TO ONE</div>;
-  if (!p) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (noRecord) return <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK HR TO ADD YOUR EMAIL TO ONE</div>;
+  if (!p) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
 
   const offboarded = p.employee.status !== 'active';
   const pending = (field: 'name' | 'address') => p.requests.find((r) => r.field === field && r.status === 'pending');
@@ -102,9 +102,9 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && <div className="mono table__id">{notice}</div>}
-      {offboarded && <div className="resource__error mono">OFFBOARDED — THIS RECORD IS READ-ONLY</div>}
+      {offboarded && <div className="resource__error mono" role="alert">OFFBOARDED — THIS RECORD IS READ-ONLY</div>}
 
       <div className="section-title mono">IN THE DIRECTORY</div>
       <div className="editor__meta">{input('phone', 'WORK PHONE', '+43 1 234 567')}</div>
@@ -146,16 +146,16 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
       </div>
       {!offboarded && (
         <div className="editbar">
-          <select className="field__input" value={requestField} onChange={(e) => setRequestField(e.target.value as 'name' | 'address')}>
+          <select aria-label="What to change" className="field__input" value={requestField} onChange={(e) => setRequestField(e.target.value as 'name' | 'address')}>
             <option value="address">New private address</option>
             <option value="name">New name</option>
           </select>
           {requestField === 'address' ? (
-            <textarea className="field__input" rows={2} placeholder={'Street and number\nPostcode and town'} value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
+            <textarea aria-label="New private address" className="field__input" rows={2} placeholder={'Street and number\nPostcode and town'} value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
           ) : (
-            <input className="field__input" placeholder="Name as it should read" value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
+            <input aria-label="New name" className="field__input" placeholder="Name as it should read" value={requestValue} onChange={(e) => setRequestValue(e.target.value)} />
           )}
-          <input className="field__input" placeholder="Reason (optional), e.g. moved, married" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <input aria-label="Reason (optional)" className="field__input" placeholder="Reason (optional), e.g. moved, married" value={reason} onChange={(e) => setReason(e.target.value)} />
           <button
             className="btn"
             disabled={busy || requestValue.trim() === '' || Boolean(pending(requestField))}

@@ -143,9 +143,9 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {fieldErrors.length > 0 && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
         </div>
       )}

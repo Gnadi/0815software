@@ -110,7 +110,9 @@ else answers `404`, the same as one that never existed. Without an identity
 provider everyone shares one account, and the board says so above the grid
 rather than letting you find out.
 
-Drag a pane by its header, resize from the corner, add with **ADD PANE**. Panes
+Drag a pane by its header, resize from the corner — or, by keyboard, focus its
+title: arrow keys move it, Shift and arrow keys resize it. ✕ removes it at once,
+and UNDO puts it back where it was for twelve seconds. Then add with **ADD PANE**. Panes
 may overlap: the grid never moves something you did not touch. The minimum size
 is a quarter of the width — narrower than that, a real application is unusable
 rather than merely small.

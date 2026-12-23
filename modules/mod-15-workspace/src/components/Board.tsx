@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { GRID_COLUMNS, MAX_WIDGET_H, MAX_WIDGET_W, MIN_WIDGET_H, MIN_WIDGET_W, type Widget, type WidgetPlacement } from '../../shared/types';
 
 /**
@@ -14,6 +14,9 @@ import { GRID_COLUMNS, MAX_WIDGET_H, MAX_WIDGET_W, MIN_WIDGET_H, MIN_WIDGET_W, t
  * things the person did not touch and that is far more annoying than an overlap
  * they can see and fix. And it does not persist mid-drag: one PUT on release,
  * so a drag across the board is one row in the log rather than forty.
+ *
+ * The same by keyboard: the title is a button, arrows move it, Shift and
+ * arrows resize it, and the release of the key is the release of the pointer.
  */
 
 interface Props {
@@ -90,8 +93,29 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
     setPreview(next);
   };
 
+  /** One cell per key press, from where it stands now. */
+  const onArrow = (event: KeyboardEvent, id: number): void => {
+    const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+    if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const [dx, dy] = step as [number, number];
+    const next = new Map(preview ?? widgets.map((w) => [w.id, { id: w.id, x: w.x, y: w.y, w: w.w, h: w.h }] as const));
+    const at = next.get(id)!;
+    next.set(
+      id,
+      event.shiftKey
+        ? {
+            ...at,
+            w: clamp(at.w + dx, MIN_WIDGET_W, Math.min(MAX_WIDGET_W, GRID_COLUMNS - at.x)),
+            h: clamp(at.h + dy, MIN_WIDGET_H, MAX_WIDGET_H),
+          }
+        : { ...at, x: clamp(at.x + dx, 0, GRID_COLUMNS - at.w), y: Math.max(0, at.y + dy) },
+    );
+    setPreview(next);
+  };
+
   const end = (): void => {
-    if (!gesture || !preview) return;
+    if (!preview) return;
     const placements = [...preview.values()];
     const changed = placements.some((p) => {
       const original = widgets.find((w) => w.id === p.id);
@@ -126,6 +150,7 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
       {widgets.map((widget) => {
         const place = placementOf(widget);
         const head = title(widget);
+        const name = `${head.source} ${head.label}`;
         return (
           <section
             key={widget.id}
@@ -141,12 +166,26 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
                 begin(e, { kind: 'move', id: widget.id, startX: e.clientX, startY: e.clientY, originX: place.x, originY: place.y })
               }
             >
-              <span className="widget__src">{head.source}</span>
-              <span>{head.label}</span>
+              <button
+                type="button"
+                className="widget__handle"
+                title="Arrow keys move it, Shift and arrow keys resize it"
+                aria-describedby={`place-${widget.id}`}
+                onKeyDown={(e) => onArrow(e, widget.id)}
+                onKeyUp={end}
+                onBlur={end}
+              >
+                <span className="widget__src">{head.source}</span>
+                <span>{head.label}</span>
+              </button>
+              <span className="sr-only" id={`place-${widget.id}`} aria-live={preview ? 'polite' : 'off'}>
+                {`Column ${place.x + 1}, row ${place.y + 1}, ${place.w} wide, ${place.h} high`}
+              </span>
               <span style={{ flex: 1 }} />
               <button
                 className="widget__x"
                 title="Remove from this board"
+                aria-label={`Remove ${name} from this board`}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onRemove(widget.id)}
               >

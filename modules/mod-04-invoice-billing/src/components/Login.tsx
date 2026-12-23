@@ -133,7 +133,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
             />
           </label>
         )}
-        {error && <div className="login__error mono">{error}</div>}
+        {error && <div className="login__error mono" role="alert">{error}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
           {busy ? 'SIGNING IN…' : 'SIGN IN →'}
         </button>

@@ -107,7 +107,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
 
   return (
     <div className="claims">
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="claims__list">
         {scope === 'office' && (
           <>
@@ -115,7 +115,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
             {toDecide.length === 0 && <div className="table__empty mono">Nothing waits for a decision.</div>}
             {toDecide.map(row)}
             <div className="toolbar">
-              <select className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
+              <select aria-label="Status" className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="approved">Approved</option>
                 <option value="paid">Paid</option>
                 <option value="submitted">Submitted</option>

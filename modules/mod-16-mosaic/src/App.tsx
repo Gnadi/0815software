@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
 import { Login } from './components/Login';
 import { Board } from './components/Board';
 import { PaneFrame } from './components/PaneFrame';
+import { Sheet } from './components/Sheet';
 import { PanePicker } from './components/PanePicker';
 import type { Board as BoardModel, PanePlacement } from '../shared/types';
 import { forgetOffline, isOffline, keepOffline, readOffline, signOutOfModules } from './frame';
@@ -50,7 +51,8 @@ export function App() {
   const [boards, setBoards] = useState<BoardModel[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [picking, setPicking] = useState(false);
-  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean; undo?: () => void } | null>(null);
+  const toastTimer = useRef<number>(undefined);
   /** Started without a connection: the arrangement from this device, panes that can open offline. */
   const [offline, setOffline] = useState(false);
   const narrow = useNarrow();
@@ -63,9 +65,11 @@ export function App() {
   /** What waits for this person across the modules — the badge's number. */
   const [waiting, setWaiting] = useState<number | null>(null);
 
-  const say = useCallback((text: string, bad = false) => {
-    setToast({ text, bad });
-    window.setTimeout(() => setToast(null), 4000);
+  const say = useCallback((text: string, bad = false, undo?: () => void) => {
+    setToast({ text, bad, undo });
+    // Or the timer of the message before would take this one away.
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), undo ? 12_000 : 4000);
   }, []);
 
   const guard = useCallback(
@@ -232,23 +236,48 @@ export function App() {
     async (paneId: number) => {
       if (!active) return;
       try {
+        const gone = active.panes.find((p) => p.id === paneId);
         await api.removePane(active.id, paneId);
         await loadBoards();
+        if (!gone) return;
+        const { module_id, x, y, w, h } = gone;
+        say('REMOVED FROM THIS BOARD', false, () => {
+          setToast(null);
+          api
+            .addPane(active.id, module_id, { x, y, w, h })
+            .then(loadBoards)
+            .catch((err: unknown) => guard(err, 'Could not put the pane back'));
+        });
       } catch (err) {
         guard(err, 'Could not remove that pane');
       }
     },
-    [active, guard, loadBoards],
+    [active, guard, loadBoards, say],
   );
 
   const saveLayout = useCallback(
     async (placements: PanePlacement[]) => {
       if (!active) return;
+      // On screen at once: the next arrow key counts from here, not from what
+      // the server still answers with.
+      setBoards((current) =>
+        current.map((board) =>
+          board.id !== active.id
+            ? board
+            : {
+                ...board,
+                panes: board.panes.map((pane) => {
+                  const p = placements.find((it) => it.id === pane.id);
+                  return p ? { ...pane, x: p.x, y: p.y, w: p.w, h: p.h } : pane;
+                }),
+              },
+        ),
+      );
       try {
         await api.saveLayout(active.id, placements);
-        await loadBoards();
       } catch (err) {
         guard(err, 'Could not save the arrangement');
+        void loadBoards();
       }
     },
     [active, guard, loadBoards],
@@ -258,7 +287,7 @@ export function App() {
   if (!ready && bootError) {
     return (
       <div className="boot mono">
-        <p className="boot__error">{bootError}</p>
+        <p className="boot__error" role="alert">{bootError}</p>
         <button className="btn btn--primary" onClick={() => void boot()}>
           TRY AGAIN
         </button>
@@ -415,7 +444,14 @@ export function App() {
         />
       )}
       {focus && (
-        <div className="sheet sheet--frame" role="dialog" aria-label={moduleOf(focus)?.label ?? focus}>
+        <Sheet
+          className="sheet sheet--frame"
+          label={moduleOf(focus)?.label ?? focus}
+          onClose={() => {
+            setFocus(null);
+            recount();
+          }}
+        >
           <div className="sheet__head">
             <h2 className="sheet__title mono">{(moduleOf(focus)?.label ?? focus).toUpperCase()}</h2>
             <button
@@ -430,10 +466,19 @@ export function App() {
             </button>
           </div>
           <PaneFrame module={moduleOf(focus)} />
-        </div>
+        </Sheet>
       )}
 
-      {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
+      {toast && (
+        <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`} role={toast.bad ? 'alert' : 'status'}>
+          {toast.text}
+          {toast.undo && (
+            <button type="button" className="toast__undo" autoFocus onClick={toast.undo}>
+              UNDO
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

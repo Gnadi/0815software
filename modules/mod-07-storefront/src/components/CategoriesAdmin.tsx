@@ -86,10 +86,10 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <form className="toolbar" onSubmit={(e) => void create(e)}>
-        <input
+        <input aria-label="New category name"
           className="field__input toolbar__search"
           placeholder="New category name…"
           value={name}
@@ -116,7 +116,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 {editing?.id === c.id ? (
                   <>
                     <td>
-                      <input
+                      <input aria-label={`Position of ${editing.name}`}
                         className="field__input cartline__qty mono"
                         type="number"
                         value={editing.position}
@@ -124,7 +124,7 @@ export function CategoriesAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                       />
                     </td>
                     <td>
-                      <input
+                      <input aria-label="Category name"
                         className="field__input"
                         value={editing.name}
                         onChange={(e) => setEditing({ ...editing, name: e.target.value })}

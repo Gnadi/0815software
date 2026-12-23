@@ -150,7 +150,7 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
       </div>
 
       {!online && <div className="lockbar mono">OFFLINE — CAPTURES ARE KEPT ON THIS DEVICE AND SENT WHEN THE CONNECTION IS BACK</div>}
-      {ownEmployeeId === null && !canManage && <div className="resource__error mono">No employee record carries {username} — ask a manager to add your email to it.</div>}
+      {ownEmployeeId === null && !canManage && <div className="resource__error mono" role="alert">No employee record carries {username} — ask a manager to add your email to it.</div>}
 
       <div className="tabs">
         {tabs
@@ -162,13 +162,16 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
           ))}
       </div>
 
-      {beyond > 0 && <div className="resource__error mono">{beyond} more open item(s) not shown — claim these first.</div>}
+      {beyond > 0 && <div className="resource__error mono" role="alert">{beyond} more open item(s) not shown — claim these first.</div>}
       {message && (
-        <div className="lockbar mono" onClick={() => setMessage('')}>
-          {message}
+        <div className="lockbar mono" role="status">
+          {message}{' '}
+          <button type="button" className="rowbtn" onClick={() => setMessage('')}>
+            OK
+          </button>
         </div>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {tab === 'capture' && (
         <>

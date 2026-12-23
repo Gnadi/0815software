@@ -30,7 +30,7 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
     void load();
   }, [load]);
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!ledger) return <div className="boot mono">LOADING…</div>;
 
   const { customer } = ledger;

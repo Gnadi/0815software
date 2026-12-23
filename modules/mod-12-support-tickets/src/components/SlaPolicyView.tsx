@@ -79,7 +79,7 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
     }
   }
 
-  if (!draft || !current) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!draft || !current) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const set = (patch: Partial<SlaPolicy>) => setDraft({ ...draft, ...patch });
   const ro = !canManage || busy;
 
@@ -100,7 +100,7 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && <div className="mono table__id">{notice}</div>}
 
       <div className="section-title mono">TARGETS</div>
@@ -124,11 +124,11 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
                     <span className={`badge mono badge--${p}`}>{p.toUpperCase()}</span>
                   </td>
                   <td className="mono">
-                    <input className="field__input field__input--num" type="number" min={1} value={t.first_response_minutes} disabled={ro} onChange={(e) => setT({ first_response_minutes: Number(e.target.value) })} />{' '}
+                    <input aria-label={`${p}: first response in minutes`} className="field__input field__input--num" type="number" min={1} value={t.first_response_minutes} disabled={ro} onChange={(e) => setT({ first_response_minutes: Number(e.target.value) })} />{' '}
                     {fmtMinutes(t.first_response_minutes)}
                   </td>
                   <td className="mono">
-                    <input className="field__input field__input--num" type="number" min={1} value={t.resolution_minutes} disabled={ro} onChange={(e) => setT({ resolution_minutes: Number(e.target.value) })} />{' '}
+                    <input aria-label={`${p}: resolution in minutes`} className="field__input field__input--num" type="number" min={1} value={t.resolution_minutes} disabled={ro} onChange={(e) => setT({ resolution_minutes: Number(e.target.value) })} />{' '}
                     {fmtMinutes(t.resolution_minutes)}
                   </td>
                   <td>
@@ -179,8 +179,8 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
       <div className="holidays">
         {draft.holidays.map((h, i) => (
           <div className="holidays__row" key={i}>
-            <input className="field__input" type="date" value={h.date} disabled={ro} onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, date: e.target.value } : x)) })} />
-            <input className="field__input" value={h.name} disabled={ro} placeholder="Name" onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+            <input aria-label={`Holiday ${i + 1}: date`} className="field__input" type="date" value={h.date} disabled={ro} onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, date: e.target.value } : x)) })} />
+            <input aria-label={`Holiday ${i + 1}: name`} className="field__input" value={h.name} disabled={ro} placeholder="Name" onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
             {canManage && (
               <button className="linklike mono" disabled={busy} onClick={() => set({ holidays: draft.holidays.filter((_, j) => j !== i) })}>
                 REMOVE

@@ -5,6 +5,7 @@ import { fmtDate, fmtDateTime, fmtEur, fmtQty } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { fmtRate } from '../../shared/vat';
+import { Modal } from './Modal';
 
 interface Props {
   id: number;
@@ -67,7 +68,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
     }
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!offer) return <div className="boot mono">LOADING…</div>;
 
   const isDraft = offer.status === 'draft';
@@ -191,7 +192,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {actionError && <div className="resource__error mono">{actionError}</div>}
+      {actionError && <div className="resource__error mono" role="alert">{actionError}</div>}
 
       {offer.supersedes_number && (
         <div className="resource__notice mono">
@@ -351,8 +352,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
       </div>
 
       {withdrawing && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setWithdrawing(false)} />
+        <Modal onClose={() => setWithdrawing(false)}>
           <form
             className="modal__card"
             onSubmit={(e) => {
@@ -379,7 +379,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

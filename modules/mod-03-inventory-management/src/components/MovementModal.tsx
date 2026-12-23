@@ -3,6 +3,7 @@ import type { FieldError, Product, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
+import { Modal } from './Modal';
 
 export type MovementMode = 'receipt' | 'adjustment' | 'transfer';
 
@@ -95,12 +96,11 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
   }
 
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">LEDGER MOVEMENT</div>
         <h2 className="modal__title">{TITLES[mode]}</h2>
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field" style={{ gridColumn: '1 / -1' }}>
             <span className="field__label mono">
@@ -148,7 +148,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
                 ))}
               </select>
               {fieldError('to_warehouse_id') && (
-                <span className="field__error mono">{fieldError('to_warehouse_id')}</span>
+                <span className="field__error mono" role="alert">{fieldError('to_warehouse_id')}</span>
               )}
             </label>
           )}
@@ -158,7 +158,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
               {mode === 'adjustment' ? ' (± ALLOWED)' : ''}
             </span>
             <DecimalInput required signed={mode === 'adjustment'} value={quantityStr} onText={setQuantityStr} />
-            {fieldError('quantity') && <span className="field__error mono">{fieldError('quantity')}</span>}
+            {fieldError('quantity') && <span className="field__error mono" role="alert">{fieldError('quantity')}</span>}
           </label>
           <label className="field">
             <span className="field__label mono">REFERENCE</span>
@@ -179,7 +179,7 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
               onChange={(e) => setNote(e.target.value)}
               placeholder={mode === 'adjustment' ? 'Why is the level being corrected?' : ''}
             />
-            {fieldError('note') && <span className="field__error mono">{fieldError('note')}</span>}
+            {fieldError('note') && <span className="field__error mono" role="alert">{fieldError('note')}</span>}
           </label>
         </div>
         <div className="modal__actions">
@@ -191,6 +191,6 @@ export function MovementModal({ mode, warehouses, productId, onClose, onDone, on
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

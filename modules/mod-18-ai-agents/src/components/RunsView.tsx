@@ -28,7 +28,7 @@ export function RunsView({ open, onAuthLost }: { open: (id: number) => void; onA
   return (
     <section>
       <Head eyebrow="LÄUFE" title="Läufe" />
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -52,7 +52,7 @@ export function RunsView({ open, onAuthLost }: { open: (id: number) => void; onA
             {runs?.map((r) => (
               <tr key={r.id} onClick={() => open(r.id)} className="is-clickable">
                 <td className="table__id mono">{r.id}</td>
-                <td>{r.agent_title}</td>
+                <td><button type="button" className="linklike">{r.agent_title}</button></td>
                 <td className="mono">{TRIGGER[r.trigger]}</td>
                 <td>
                   <StatusBadge status={r.status} />
@@ -123,7 +123,7 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
           </button>
         )}
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {run && (
         <>
           <div className="stat-row">
@@ -146,7 +146,7 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
               <div className="stat__value">{cents(run.cost_cents)}</div>
             </div>
           </div>
-          {run.reason && <div className="resource__error mono">{run.reason}</div>}
+          {run.reason && <div className="resource__error mono" role="alert">{run.reason}</div>}
           {run.cause && (
             <p className="field__hint">
               Gestartet durch {eventLabel(run.cause.module, run.cause.action)} — Datensatz <span className="mono">{run.cause.resource}</span>, {when(run.cause.at)}

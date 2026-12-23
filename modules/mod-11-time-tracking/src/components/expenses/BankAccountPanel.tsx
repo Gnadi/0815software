@@ -93,7 +93,7 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
         <button className="btn btn--primary">{account ? 'CHANGE ACCOUNT' : 'SAVE ACCOUNT'}</button>
       </form>
       {message && <div className="lockbar mono">{message}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {history.length > 1 && (
         <>
           <div className="section-title mono">EARLIER</div>

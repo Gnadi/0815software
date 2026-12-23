@@ -157,7 +157,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {employeeId === null && !canManage && (
         <div className="lockbar mono">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.</div>
@@ -165,7 +165,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
 
       <div className="toolbar">
         {canManage && (
-          <select className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
+          <select aria-label="Person" className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}
@@ -174,7 +174,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
             ))}
           </select>
         )}
-        <select className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+        <select aria-label="Year" className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
           {[thisYear() - 1, thisYear(), thisYear() + 1].map((y) => (
             <option key={y} value={y}>
               {y}
@@ -208,7 +208,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
       {employeeId !== null && (own || canManage) && (
         <Can>
           <form className="editbar" onSubmit={submit}>
-            <select className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
+            <select aria-label="Kind of absence" className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
               {(Object.keys(LEAVE_LABEL) as ShownLeaveType[])
                 .filter((t): t is LeaveType => t !== 'absent')
                 .map((t) => (
@@ -217,15 +217,15 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
                   </option>
                 ))}
             </select>
-            <input className="field__input field__input--narrow" type="date" required value={start} onChange={(e) => setStart(e.target.value)} title="First day" />
-            {!halfDay && <input className="field__input field__input--narrow" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} title="Last day — empty for one day" />}
+            <input aria-label="First day" className="field__input field__input--narrow" type="date" required value={start} onChange={(e) => setStart(e.target.value)} title="First day" />
+            {!halfDay && <input aria-label="Last day — empty for one day" className="field__input field__input--narrow" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} title="Last day — empty for one day" />}
             <label className="inline-check mono">
               <input type="checkbox" checked={halfDay} onChange={(e) => setHalfDay(e.target.checked)} /> HALF DAY
             </label>
             {type === 'sick' ? (
               <span className="field__hint">The dates are enough — no reason, no diagnosis. Also during vacation.</span>
             ) : (
-              <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+              <input aria-label="Note (optional)" className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
             )}
             <button className="btn btn--primary" type="submit" disabled={busy || start === ''}>
               {type === 'sick' ? 'RECORD' : 'REQUEST'}

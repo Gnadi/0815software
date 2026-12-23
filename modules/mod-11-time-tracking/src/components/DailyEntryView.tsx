@@ -156,9 +156,9 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {lockedToSelf && ownEmployeeId === null && (
-        <div className="resource__error mono">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
+        <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
       )}
 
       {employeeId !== null && date === todayIso() && (
@@ -166,7 +166,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
       )}
 
       <div className="toolbar">
-        <select
+        <select aria-label="Person"
           className="field__input toolbar__filter"
           value={employeeId ?? ''}
           disabled={lockedToSelf}
@@ -181,7 +181,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         <button className="rowbtn" onClick={() => setDate(addDays(date, -1))}>
           ‹ PREV
         </button>
-        <input
+        <input aria-label="Date"
           className="field__input toolbar__filter"
           type="date"
           value={date}
@@ -262,7 +262,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
               <Can>
                 <tr className="addrow">
                   <td>
-                    <select
+                    <select aria-label="Project"
                       className="field__input"
                       value={row.project_id}
                       onChange={(e) => setRow({ ...row, project_id: e.target.value, task_id: '' })}
@@ -276,7 +276,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     </select>
                   </td>
                   <td>
-                    <select
+                    <select aria-label="Task"
                       className="field__input"
                       value={row.task_id}
                       onChange={(e) => setRow({ ...row, task_id: e.target.value })}
@@ -293,7 +293,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     </select>
                   </td>
                   <td>
-                    <input
+                    <input aria-label="Time, e.g. 1:30"
                       className="field__input field__input--narrow mono"
                       placeholder="1:30"
                       value={row.hours}
@@ -322,7 +322,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       : '—'}
                   </td>
                   <td>
-                    <input
+                    <input aria-label="Note"
                       className="field__input"
                       placeholder="note"
                       value={row.note}

@@ -124,7 +124,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
         <Can>
           <div className="resource__actions">
             <form className="toolbar" onSubmit={(e) => void importOffer(e)}>
-              <input
+              <input aria-label="Accepted offer number"
                 className="field__input"
                 placeholder="Accepted offer no."
                 value={offerNumber}
@@ -141,11 +141,11 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
         </Can>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input className="toolbar__search field__input" placeholder="Search number or customer" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="field__input" value={status} onChange={(e) => setStatus(e.target.value as OrderStatus | '')}>
+        <input aria-label="Search number or customer" className="toolbar__search field__input" placeholder="Search number or customer" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Status" className="field__input" value={status} onChange={(e) => setStatus(e.target.value as OrderStatus | '')}>
           <option value="">All</option>
           {(Object.keys(STATUS_LABEL) as OrderStatus[]).map((s) => (
             <option key={s} value={s}>
@@ -294,8 +294,8 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
           <p className="resource__desc">Saving confirms it: the order gets its number, and its lines are what the customer ordered from then on.</p>
         </div>
       </div>
-      {error && <div className="resource__error mono">{error}</div>}
-      {fieldErrors.length > 0 && <div className="resource__error mono">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+      {fieldErrors.length > 0 && <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>}
       <form onSubmit={(e) => void submit(e)}>
         <div className="modal__fields">
           {field('CUSTOMER', name, setName, true)}

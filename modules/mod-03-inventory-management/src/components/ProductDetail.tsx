@@ -70,7 +70,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
         <button className="backlink mono" onClick={onBack}>
           ← PRODUCTS
         </button>
-        <div className="resource__error mono">{error}</div>
+        <div className="resource__error mono" role="alert">{error}</div>
       </div>
     );
   }

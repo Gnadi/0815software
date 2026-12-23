@@ -80,7 +80,7 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="tree">
         {roots?.map((root) => renderNode(root, 0))}

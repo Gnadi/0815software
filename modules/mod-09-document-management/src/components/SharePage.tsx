@@ -78,7 +78,7 @@ export function SharePage({ token }: { token: string }) {
           <button className="btn btn--primary" type="submit">
             OPEN
           </button>
-          {error && <div className="login__error mono">{error}</div>}
+          {error && <div className="login__error mono" role="alert">{error}</div>}
         </form>
       ) : (
         <Preview kind={share.preview} inlineUrl={sharedUrl(token, 'preview', grant)} loadText={loadText} title={share.title} />

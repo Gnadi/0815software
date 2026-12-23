@@ -54,7 +54,7 @@ export function ActivityForm({
 
   return (
     <div className="inline-form">
-      {error && <div className="modal__error mono">{error}</div>}
+      {error && <div className="modal__error mono" role="alert">{error}</div>}
       <div className="inline-form__row">
         <Field label="TYPE">
           <select className="field__input" value={type} onChange={(e) => setType(e.target.value as typeof type)}>

@@ -155,7 +155,7 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
           </p>
         </div>
       </header>
-      {error && <p className="resource__error">{error}</p>}
+      {error && <p className="resource__error" role="alert">{error}</p>}
 
       <h2 className="section-title mono">Status</h2>
       <p>

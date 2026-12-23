@@ -8,12 +8,15 @@ import { fmtRate } from '../../shared/vat';
 
 export function ProductView({
   id,
+  onName,
   cart,
   onCartChange,
   onBack,
   onGoToCart,
 }: {
   id: number;
+  /** Its name, once known — for the title of the page. */
+  onName: (name: string) => void;
   cart: Cart;
   onCartChange: (cart: Cart) => void;
   onBack: () => void;
@@ -28,15 +31,18 @@ export function ProductView({
   useEffect(() => {
     shop
       .product(id)
-      .then(setProduct)
+      .then((found) => {
+        setProduct(found);
+        onName(found.name);
+      })
       .catch(() => setError('Product not found'));
-  }, [id]);
+  }, [id, onName]);
 
   if (!product) {
     return (
       <section>
         <button className="backlink mono" onClick={onBack}>← BACK TO CATALOGUE</button>
-        {error && <div className="resource__error mono">{error}</div>}
+        {error && <div className="resource__error mono" role="alert">{error}</div>}
       </section>
     );
   }
@@ -88,7 +94,7 @@ export function ProductView({
           </div>
           {product.stock > 0 && (
             <div className="product__buy">
-              <input
+              <input aria-label="Quantity"
                 className="field__input product__qty"
                 type="number"
                 min={1}
@@ -101,7 +107,7 @@ export function ProductView({
               </button>
             </div>
           )}
-          {error && <div className="resource__error mono">{error}</div>}
+          {error && <div className="resource__error mono" role="alert">{error}</div>}
           {added && !error && (
             <div className="product__added mono">
               ADDED.{' '}

@@ -52,7 +52,7 @@ export function UsersView({ me, onAuthLost }: Props) {
         </button>
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
       {creating && (
         <NewUserForm
           onDone={() => {
@@ -208,7 +208,7 @@ function NewUserForm({ onDone }: { onDone: () => void }) {
         <span className="field__label mono">PASSWORD (MIN 8)</span>
         <input className="field__input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </label>
-      {error && <div className="login__error mono">{error}</div>}
+      {error && <div className="login__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary" type="submit" disabled={busy}>
         {busy ? 'CREATING…' : 'CREATE USER'}
       </button>

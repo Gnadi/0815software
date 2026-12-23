@@ -71,7 +71,7 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
         Microsoft 365 und andere Systeme, die Agenten lesen dürfen. Jeder Konnektor wird von der Administration geprüft und in einer festen Fassung freigegeben; ändert der Anbieter
         etwas, wird er gesperrt, bis die Änderung geprüft ist. Agenten nutzen ihn immer mit deinem eigenen Konto.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && (
         <div className="notice">
           {notice}{' '}
@@ -169,15 +169,15 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
               });
             }}
           >
-            <select className="field__input" value={ask.kind} onChange={(e) => setAsk({ ...ask, kind: e.target.value as typeof ask.kind, name: defaultName(e.target.value) })}>
+            <select aria-label="Art der Verbindung" className="field__input" value={ask.kind} onChange={(e) => setAsk({ ...ask, kind: e.target.value as typeof ask.kind, name: defaultName(e.target.value) })}>
               {KINDS.map((k) => (
                 <option key={k.value} value={k.value}>
                   {k.label}
                 </option>
               ))}
             </select>
-            <input className="field__input" placeholder="Name, z. B. Business Central" value={ask.name} onChange={(e) => setAsk({ ...ask, name: e.target.value })} />
-            <input className="field__input" placeholder="Wofür?" value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} />
+            <input aria-label="Name" className="field__input" placeholder="Name, z. B. Business Central" value={ask.name} onChange={(e) => setAsk({ ...ask, name: e.target.value })} />
+            <input aria-label="Wofür?" className="field__input" placeholder="Wofür?" value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} />
             <button className="btn" type="submit" disabled={!ask.name.trim()}>
               ANFRAGEN
             </button>
@@ -217,7 +217,7 @@ function AgentModules({ onAuthLost }: { onAuthLost: () => void }) {
       <p className="resource__desc">
         Welche 0815-Module Agenten lesen dürfen. Jedes Modul ist aus, bis die Administration es hier bewusst einschaltet; zusätzlich muss im Modul selbst der KI-Zugang an sein.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {manage && modules.every((m) => !m.enabled) && <div className="notice">Noch kein Modul ist für Agenten freigeschaltet — Agenten können bisher nur Konnektoren nutzen.</div>}
       <ul className="plain-list">
         {modules.map((m) => (
@@ -256,7 +256,7 @@ function LoginSites({ onAuthLost }: { onAuthLost: () => void }) {
     <>
       <h3 className="section-title mono">SELBST BESTÄTIGTE ANMELDE-WEBSITES</h3>
       <p className="resource__desc">Websites außerhalb der Login-Liste, auf denen sich jemand für seinen Agenten angemeldet hat. Lesen bleibt, wie die Regel es sagt; gesperrt wird nur das Anmelden.</p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <ul className="plain-list">
         {data.confirmed.length === 0 && <li className="table__empty">Keine.</li>}
         {data.confirmed.map((c) => (
@@ -288,7 +288,7 @@ function LoginSites({ onAuthLost }: { onAuthLost: () => void }) {
           setHost('');
         }}
       >
-        <input className="field__input mono" placeholder="website.example" value={host} onChange={(e) => setHost(e.target.value)} />
+        <input aria-label="Website" className="field__input mono" placeholder="website.example" value={host} onChange={(e) => setHost(e.target.value)} />
         <button className="btn" type="submit" disabled={!host.includes('.')}>
           SPERREN
         </button>
@@ -419,7 +419,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       <h3 className="section-title mono">
         {c.name} · <Badge status={c.status} />
       </h3>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {c.reason && (
         <p className="resource__desc">
           Angefragt von {c.requested_by}: „{c.reason}“
@@ -542,17 +542,17 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
                 return (
                   <tr key={a.name}>
                     <td>
-                      <input type="checkbox" disabled={a.missing} checked={p.on} onChange={(e) => set({ on: e.target.checked })} />
+                      <input aria-label={`${a.name} erlauben`} type="checkbox" disabled={a.missing} checked={p.on} onChange={(e) => set({ on: e.target.checked })} />
                     </td>
                     <td>
                       <strong>
                         {c.prefix}.{a.name}
                       </strong>
                       <div className="note-cell">{a.title}</div>
-                      {a.missing && <div className="field__error">Der Server bietet {a.remote_tool} nicht an.</div>}
+                      {a.missing && <div className="field__error" role="alert">Der Server bietet {a.remote_tool} nicht an.</div>}
                     </td>
                     <td>
-                      <select className="field__input" value={p.access} onChange={(e) => set({ access: e.target.value as 'read' | 'write' })}>
+                      <select aria-label={`${a.name}: Zugriff`} className="field__input" value={p.access} onChange={(e) => set({ access: e.target.value as 'read' | 'write' })}>
                         <option value="read">liest</option>
                         <option value="write">schreibt</option>
                       </select>
@@ -564,7 +564,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
                       )}
                     </td>
                     <td>
-                      <textarea className="field__input" rows={3} value={p.description} onChange={(e) => set({ description: e.target.value })} />
+                      <textarea aria-label={`${a.name}: Beschreibung`} className="field__input" rows={3} value={p.description} onChange={(e) => set({ description: e.target.value })} />
                     </td>
                     <td className="table__rowactions">
                       {a.access === 'read' && !a.missing && (
@@ -584,7 +584,7 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       {trial && (
         <div className="notice">
           <strong className="mono">TEST: {trial.action}</strong>
-          <textarea className="field__input mono" rows={3} value={trial.args} onChange={(e) => setTrial({ ...trial, args: e.target.value })} />
+          <textarea aria-label="Eingaben für den Test (JSON)" className="field__input mono" rows={3} value={trial.args} onChange={(e) => setTrial({ ...trial, args: e.target.value })} />
           <button
             className="btn"
             onClick={() =>

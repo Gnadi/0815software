@@ -63,7 +63,7 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
           </button>
         </form>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table" style={{ minWidth: 520 }}>

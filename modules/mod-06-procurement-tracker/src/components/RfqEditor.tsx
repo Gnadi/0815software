@@ -100,7 +100,7 @@ export function RfqEditor({ id, onDone, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <form className="editor" onSubmit={(e) => void submit(e)}>
         <div className="editor__meta">

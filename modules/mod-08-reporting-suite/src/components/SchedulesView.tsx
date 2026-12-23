@@ -99,7 +99,7 @@ export function SchedulesView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="section-title mono">PER-REPORT SCHEDULE</div>
       <div className="table-wrap">
@@ -131,7 +131,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                   <tr>
                     <td>{r.name}</td>
                     <td>
-                      <select
+                      <select aria-label={`${r.name}: interval`}
                         className="field__input"
                         style={{ width: 100 }}
                         value={s?.interval ?? 'daily'}
@@ -143,7 +143,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                       </select>
                     </td>
                     <td>
-                      <select
+                      <select aria-label={`${r.name}: format`}
                         className="field__input"
                         style={{ width: 80 }}
                         value={s?.format ?? 'csv'}

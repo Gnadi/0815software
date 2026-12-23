@@ -88,7 +88,7 @@ export function ExportView({ onOpenSettings, onAuthLost }: Props) {
       </div>
 
       {error && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {error}
           {details.length > 0 && (
             <ul style={{ margin: '8px 0 0', paddingLeft: 18, textTransform: 'none' }}>

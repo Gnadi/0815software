@@ -9,6 +9,7 @@ import { UNITS, withUnit, type UnitCode } from '../../shared/units';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { fmtRate } from '../../shared/vat';
+import { Modal } from './Modal';
 
 interface Props {
   id: number;
@@ -86,7 +87,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
     );
   }
 
-  if (error) return <div className="resource__error mono">{error}</div>;
+  if (error) return <div className="resource__error mono" role="alert">{error}</div>;
   if (!invoice) return <div className="boot mono">LOADING…</div>;
 
   const isDraft = invoice.status === 'draft';
@@ -165,10 +166,10 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
         </div>
       </div>
 
-      {actionError && <div className="resource__error mono">{actionError}</div>}
+      {actionError && <div className="resource__error mono" role="alert">{actionError}</div>}
 
       {invoice.status === 'cancelled' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           CANCELLED {invoice.cancelled_on ? fmtDate(invoice.cancelled_on) : ''} — {invoice.cancellation_reason}
           {' · '}the number {invoice.number} is kept; issue a new invoice for corrections.
         </div>
@@ -424,8 +425,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
       )}
 
       {cancelling && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setCancelling(false)} />
+        <Modal onClose={() => setCancelling(false)}>
           <form
             className="modal__card"
             onSubmit={(e) => {
@@ -459,7 +459,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );
@@ -650,8 +650,7 @@ function ReversalForm({
   const [date, setDate] = useState(payment.date);
   const [reason, setReason] = useState('');
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form
         className="modal__card"
         onSubmit={(e) => {
@@ -706,7 +705,7 @@ function ReversalForm({
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }
 
@@ -746,8 +745,7 @@ function CreditNoteForm({
   );
 
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form
         className="modal__card"
         style={{ maxWidth: 760 }}
@@ -819,6 +817,6 @@ function CreditNoteForm({
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

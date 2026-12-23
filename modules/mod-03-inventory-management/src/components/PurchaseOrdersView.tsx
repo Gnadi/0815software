@@ -7,6 +7,7 @@ import { DecimalInput } from './DecimalInput';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
+import { Modal } from './Modal';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -108,7 +109,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -154,14 +155,13 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
       <Pager offset={offset} total={total} onChange={setOffset} />
 
       {creating && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setCreating(false)} />
+        <Modal onClose={() => setCreating(false)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">NEW PURCHASE ORDER</div>
             <h2 className="modal__title">Draft PO</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -238,7 +238,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

@@ -80,7 +80,7 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       ) : (
         <textarea className="field__input" rows={rows} value={form![field]} onChange={(e) => setForm({ ...form!, [field]: e.target.value })} />
       )}
-      {fieldErrors[field] && <span className="field__error mono">{fieldErrors[field]}</span>}
+      {fieldErrors[field] && <span className="field__error mono" role="alert">{fieldErrors[field]}</span>}
     </label>
   );
 
@@ -98,7 +98,7 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
       {view && !view.mail && (
-        <p className="resource__error mono">
+        <p className="resource__error mono" role="alert">
           NO MAILS GO OUT: SET UP PS-03 (NOTIFICATION_URL) — CONSUMERS ARE OWED A CONFIRMATION AND A WITHDRAWAL RECEIPT BY MAIL.
         </p>
       )}

@@ -160,7 +160,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
       </header>
 
       <div className="toolbar">
-        <input
+        <input aria-label={`Search ${resource.label.toLowerCase()}`}
           className="toolbar__search field__input"
           placeholder={`Search ${resource.label.toLowerCase()}…`}
           value={search}
@@ -209,7 +209,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
         </div>
       )}
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -239,7 +239,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
               {tableFields.map((f) => (
                 <th key={f.name}>
                   {f.type === 'select' && f.options ? (
-                    <select
+                    <select aria-label={`Filter by ${f.name}`}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -252,7 +252,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                       ))}
                     </select>
                   ) : f.type === 'boolean' ? (
-                    <select
+                    <select aria-label={`Filter by ${f.name}`}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -262,7 +262,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                       <option value="false">no</option>
                     </select>
                   ) : (
-                    <input
+                    <input aria-label={`Filter by ${f.name}`}
                       className="table__filter"
                       placeholder="filter"
                       value={filters[f.name] ?? ''}

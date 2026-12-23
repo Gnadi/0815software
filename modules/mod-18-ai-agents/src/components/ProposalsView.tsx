@@ -41,7 +41,7 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
   return (
     <section>
       <Head eyebrow="VORSCHLÄGE" title="Vorschläge">
-        <select className="field__input" value={filter} onChange={(e) => setFilter(e.target.value as ProposalStatus | '')}>
+        <select aria-label="Status" className="field__input" value={filter} onChange={(e) => setFilter(e.target.value as ProposalStatus | '')}>
           <option value="proposed">Wartend</option>
           <option value="">Alle</option>
           <option value="executed">Ausgeführt</option>
@@ -52,7 +52,7 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
       <p className="field__hint">
         Was ein Agent ändern würde, tut er nicht selbst: er schlägt es vor, und erst Ihre Freigabe führt es aus — mit Ihrem Namen.
       </p>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="table-wrap">
         <table className="table">
           <thead>
@@ -77,7 +77,7 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
                 <td className="table__id mono">{p.id}</td>
                 <td>{p.agent_title}</td>
                 <td>
-                  {p.title} <span className="mono field__hint">{p.action}</span>
+                  <button type="button" className="linklike">{p.title}</button> <span className="mono field__hint">{p.action}</span>
                 </td>
                 <td>
                   <Badge status={p.status} />
@@ -148,7 +148,7 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
           </button>
         )}
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {p && (
         <>
           <div className="stat-row">
@@ -171,7 +171,7 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
               <div className="stat__value mono">{when(p.created_at)}</div>
             </div>
           </div>
-          {p.reason && <div className="resource__error mono">{p.reason}</div>}
+          {p.reason && <div className="resource__error mono" role="alert">{p.reason}</div>}
           {result?.detail && (
             <>
               <h2 className="section-title mono">{result.type === 'executed' ? 'ERGEBNIS' : 'FEHLER'}</h2>
@@ -198,7 +198,7 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
                 </button>
               </Can>
               <>
-                  <input className="field__input" placeholder="Grund (optional)" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
+                  <input aria-label="Grund (optional)" className="field__input" placeholder="Grund (optional)" value={reason} maxLength={500} onChange={(e) => setReason(e.target.value)} />
                   <button className="btn btn--ghost" disabled={busy} onClick={() => void guard(() => api.rejectProposal(id, reason))}>
                     Ablehnen
                   </button>

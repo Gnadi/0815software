@@ -148,7 +148,7 @@ export function PublicOffer({ refId, token }: Props) {
         </>
       )}
 
-      {error && <div className="resource__error mono" style={{ marginTop: 24 }}>{error}</div>}
+      {error && <div className="resource__error mono" role="alert" style={{ marginTop: 24 }}>{error}</div>}
 
       {offer.decidable ? (
         <div className="public__decision">

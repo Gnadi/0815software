@@ -96,7 +96,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
     }
   }
 
-  if (!progress) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!progress) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const milestoneName = (id: number | null) => milestones.find((m) => m.id === id)?.name;
   const overBudget = progress.budget_minutes !== null && progress.spent_minutes > progress.budget_minutes;
 
@@ -121,7 +121,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="stat-row">
         <div className="stat">
@@ -149,7 +149,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
 
       <Can level="manage">
         <div className="editbar" style={{ marginTop: 14 }}>
-          <input className="field__input" placeholder="New task" value={newTask} onChange={(e) => setNewTask(e.target.value)} />
+          <input aria-label="New task" className="field__input" placeholder="New task" value={newTask} onChange={(e) => setNewTask(e.target.value)} />
           <button
             className="btn btn--primary"
             disabled={busy || newTask.trim() === ''}
@@ -210,8 +210,8 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
       <div className="section-title mono">MILESTONES</div>
       <Can level="manage">
         <div className="editbar">
-          <input className="field__input" placeholder="Milestone, e.g. Go-live" value={msName} onChange={(e) => setMsName(e.target.value)} />
-          <input className="field__input field__input--narrow" type="date" value={msDate} onChange={(e) => setMsDate(e.target.value)} />
+          <input aria-label="Milestone" className="field__input" placeholder="Milestone, e.g. Go-live" value={msName} onChange={(e) => setMsName(e.target.value)} />
+          <input aria-label="Milestone due" className="field__input field__input--narrow" type="date" value={msDate} onChange={(e) => setMsDate(e.target.value)} />
           <button
             className="btn btn--primary"
             disabled={busy || msName.trim() === '' || msDate === ''}
@@ -297,7 +297,7 @@ function PlanForm({
 
   return (
     <div className="kcard__plan">
-      <select className="field__input" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+      <select aria-label="Assignee" className="field__input" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
         <option value="">Unassigned</option>
         {employees.map((e) => (
           <option key={e.id} value={e.id}>
@@ -305,9 +305,9 @@ function PlanForm({
           </option>
         ))}
       </select>
-      <input className="field__input" type="date" value={due} title="Due" onChange={(e) => setDue(e.target.value)} />
-      <input className="field__input" placeholder="Estimate, e.g. 8 or 7:30" value={estimate} onChange={(e) => setEstimate(e.target.value)} />
-      <select className="field__input" value={milestone} onChange={(e) => setMilestone(e.target.value)}>
+      <input aria-label="Due" className="field__input" type="date" value={due} title="Due" onChange={(e) => setDue(e.target.value)} />
+      <input aria-label="Estimate in hours" className="field__input" placeholder="Estimate, e.g. 8 or 7:30" value={estimate} onChange={(e) => setEstimate(e.target.value)} />
+      <select aria-label="Milestone" className="field__input" value={milestone} onChange={(e) => setMilestone(e.target.value)}>
         <option value="">No milestone</option>
         {milestones.map((m) => (
           <option key={m.id} value={m.id}>
@@ -315,7 +315,7 @@ function PlanForm({
           </option>
         ))}
       </select>
-      <textarea className="field__input" rows={2} placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+      <textarea aria-label="Description" className="field__input" rows={2} placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
       {problem && <div className="qty-neg mono">{problem}</div>}
       <button
         type="button"

@@ -115,7 +115,7 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
               <div key={p.public_id} className="timeline__row">
                 <span className="timeline__at mono">{fmtDateTime(p.started_at)}</span>
                 <span className="table__id mono">ONLINE {fmtEur(p.amount_cents)} · {p.status.replaceAll('_', ' ').toUpperCase()} · {p.public_id}</span>
-                {p.problem && <span className="field__error mono">{p.problem}</span>}
+                {p.problem && <span className="field__error mono" role="alert">{p.problem}</span>}
                 {p.problem && p.status === 'succeeded' && (
                   <button
                     className="rowbtn mono"

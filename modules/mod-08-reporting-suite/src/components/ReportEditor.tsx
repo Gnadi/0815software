@@ -110,7 +110,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="editor">
         <label className="field">
@@ -211,13 +211,13 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
               {params.map((p, i) => (
                 <tr key={i}>
                   <td>
-                    <input className="field__input mono" style={{ minWidth: 100 }} value={p.name} onChange={(e) => set(i, { name: e.target.value })} />
+                    <input aria-label={`Parameter ${i + 1}: name`} className="field__input mono" style={{ minWidth: 100 }} value={p.name} onChange={(e) => set(i, { name: e.target.value })} />
                   </td>
                   <td>
-                    <input className="field__input" style={{ minWidth: 100 }} value={p.label} placeholder={p.name} onChange={(e) => set(i, { label: e.target.value })} />
+                    <input aria-label={`Parameter ${i + 1}: label`} className="field__input" style={{ minWidth: 100 }} value={p.label} placeholder={p.name} onChange={(e) => set(i, { label: e.target.value })} />
                   </td>
                   <td>
-                    <select className="field__input" style={{ minWidth: 100 }} value={p.type} onChange={(e) => set(i, { type: e.target.value as ParamType, default: '' })}>
+                    <select aria-label={`Parameter ${i + 1}: type`} className="field__input" style={{ minWidth: 100 }} value={p.type} onChange={(e) => set(i, { type: e.target.value as ParamType, default: '' })}>
                       {PARAM_TYPES.map((t) => (
                         <option key={t} value={t}>
                           {t}
@@ -226,13 +226,13 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
                     </select>
                   </td>
                   <td>
-                    <input type="checkbox" checked={p.required} onChange={(e) => set(i, { required: e.target.checked })} />
+                    <input aria-label={`Parameter ${i + 1}: required`} type="checkbox" checked={p.required} onChange={(e) => set(i, { required: e.target.checked })} />
                   </td>
                   <td style={{ minWidth: 290 }}>
                     {p.type === 'date' ? (
-                      <DateValueInput value={p.default} onChange={(v) => set(i, { default: v })} />
+                      <DateValueInput label={`Parameter ${i + 1}: default`} value={p.default} onChange={(v) => set(i, { default: v })} />
                     ) : p.type === 'choice' ? (
-                      <select className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })}>
+                      <select aria-label={`Parameter ${i + 1}: default`} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })}>
                         <option value="">—</option>
                         {fromDraft(p).choices.map((c) => (
                           <option key={c} value={c}>
@@ -241,12 +241,12 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
                         ))}
                       </select>
                     ) : (
-                      <input className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })} />
+                      <input aria-label={`Parameter ${i + 1}: default`} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })} />
                     )}
                   </td>
                   <td>
                     {p.type === 'choice' ? (
-                      <input className="field__input" style={{ minWidth: 140 }} placeholder="North, South, East" value={p.choices} onChange={(e) => set(i, { choices: e.target.value })} />
+                      <input aria-label={`Parameter ${i + 1}: choices, separated by commas`} className="field__input" style={{ minWidth: 140 }} placeholder="North, South, East" value={p.choices} onChange={(e) => set(i, { choices: e.target.value })} />
                     ) : (
                       <span className="mono" style={{ color: 'var(--fg-mute)' }}>
                         —

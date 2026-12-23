@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import type { FieldDef, ResourceDef } from '../../shared/resources';
 import { api, ApiError, type Row } from '../api';
+import { Modal } from './Modal';
 
 interface Props {
   resource: ResourceDef;
@@ -66,8 +67,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
   }
 
   return (
-    <div className="modal" role="dialog" aria-modal="true">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">
           {record ? `EDIT · ${resource.name.toUpperCase()} #${record.id}` : `NEW · ${resource.name.toUpperCase()}`}
@@ -114,13 +114,13 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
                 />
               )}
               {fieldErrors[field.name] && (
-                <span className="field__error mono">{fieldErrors[field.name]}</span>
+                <span className="field__error mono" role="alert">{fieldErrors[field.name]}</span>
               )}
             </label>
           ))}
         </div>
 
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
 
         <div className="modal__actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>
@@ -131,6 +131,6 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

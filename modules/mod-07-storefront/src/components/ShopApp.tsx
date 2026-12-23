@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { WITHDRAW_BUTTON } from '../../shared/legal';
 import { SHOP_SETTINGS_DEFAULT, type Cart, type ShopConfig } from '../../shared/types';
 import { shop, type CheckoutResult } from '../api';
@@ -27,6 +27,27 @@ const EMPTY_CART: Cart = {
   item_count: 0,
 };
 
+/** What the browser tab and a screen reader call the page. */
+function titleOf(view: ShopView, product: string): string {
+  switch (view.name) {
+    case 'catalogue':
+      return 'Shop';
+    case 'product':
+      return product;
+    case 'cart':
+      return 'Cart';
+    case 'checkout':
+      return 'Checkout';
+    case 'confirmation':
+    case 'status':
+      return `Order ${view.name === 'status' ? view.ref : view.result.ref}`;
+    case 'legal':
+      return LEGAL_PAGES[view.page].title;
+    case 'withdraw':
+      return WITHDRAW_BUTTON;
+  }
+}
+
 const NO_CONFIG: ShopConfig = { online_payments: false, mail: false, settings: SHOP_SETTINGS_DEFAULT };
 
 export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?: ShopView }) {
@@ -36,6 +57,9 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
   const [config, setConfig] = useState<ShopConfig | null>(null);
   const [configFailed, setConfigFailed] = useState(false);
   const [cart, setCart] = useState<Cart>(EMPTY_CART);
+
+  /** The name of the product on screen; its page loads it. */
+  const [product, setProduct] = useState('');
 
   const refreshCart = useCallback(async () => {
     setCart(await shop.cart());
@@ -53,6 +77,23 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
   }, []);
 
   const settings = (config ?? NO_CONFIG).settings;
+  const seller = settings.seller_name;
+  useEffect(() => {
+    document.title = [titleOf(view, product), seller].filter(Boolean).join(' · ');
+  }, [view, product, seller]);
+  // A new page starts at its top, for the eye and for the keyboard: the button
+  // that was pressed is gone, and the focus would be nowhere.
+  const main = useRef<HTMLElement>(null);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) {
+      first.current = false;
+      return;
+    }
+    window.scrollTo(0, 0);
+    main.current?.focus();
+  }, [view]);
+
   const browse = () => setView({ name: 'catalogue' });
   const needsConfig = view.name === 'checkout' || view.name === 'legal' || view.name === 'withdraw';
 
@@ -81,13 +122,14 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
           </a>
         </nav>
       </header>
-      <main className="shop__main">
+      <main className="shop__main" ref={main} tabIndex={-1}>
         {view.name === 'catalogue' && (
           <Catalogue onOpen={(id) => setView({ name: 'product', id })} />
         )}
         {view.name === 'product' && (
           <ProductView
             id={view.id}
+            onName={setProduct}
             cart={cart}
             onCartChange={setCart}
             onBack={() => setView({ name: 'catalogue' })}

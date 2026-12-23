@@ -7,6 +7,7 @@ import { Can } from '../access';
 import { ExpenseClaimsPanel } from './ExpenseClaimsPanel';
 import { Pager } from './Pager';
 import { fmtRate } from '../../shared/vat';
+import { Modal } from './Modal';
 
 const PAGE_SIZE = 50;
 
@@ -360,14 +361,14 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <ExpenseClaimsPanel onImported={() => void load()} onAuthLost={onAuthLost} />
 
       {/* The debtor account. Unusable, and nothing can be paid at all — so it
           says so here, before anyone selects a single bill. */}
       {config && !config.ready && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {config.problem} · set SELLER_IBAN to your own account and restart.
         </div>
       )}
@@ -398,13 +399,13 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       )}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search reference or creditor"
           className="field__input toolbar__search"
           placeholder="Search reference or creditor…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}
@@ -620,14 +621,13 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       </div>
 
       {form && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setForm(null)} />
+        <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <div className="modal__eyebrow mono">{form.id === null ? 'NEW BILL' : 'EDIT BILL'}</div>
             <h2 className="modal__title">{form.id === null ? 'Record a bill' : form.reference}</h2>
-            {formError && <div className="modal__error mono">{formError}</div>}
+            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
-              <div className="modal__error mono">
+              <div className="modal__error mono" role="alert">
                 {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
               </div>
             )}
@@ -761,7 +761,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </div>
   );

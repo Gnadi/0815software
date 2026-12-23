@@ -178,7 +178,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
         <button className="backlink mono" onClick={onBack}>
           ← BACK TO QUEUE
         </button>
-        {error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
       </div>
     );
   }
@@ -203,7 +203,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="detail">
         <div className="detail__main">
@@ -239,7 +239,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                 </button>
               </div>
               {canned.length > 0 && (
-                <select className="field__input composer__canned" value="" onChange={(e) => e.target.value && void applyCanned(Number(e.target.value))}>
+                <select aria-label="Canned response" className="field__input composer__canned" value="" onChange={(e) => e.target.value && void applyCanned(Number(e.target.value))}>
                   <option value="">Start from a canned response…</option>
                   {canned.map((c) => (
                     <option key={c.id} value={c.id}>
@@ -248,7 +248,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                   ))}
                 </select>
               )}
-              <textarea
+              <textarea aria-label={visibility === 'internal' ? 'Internal note' : 'Reply'}
                 className="field__input"
                 value={reply}
                 onChange={(e) => {

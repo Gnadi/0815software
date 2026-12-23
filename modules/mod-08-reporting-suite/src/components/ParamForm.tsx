@@ -43,12 +43,12 @@ export function describeValues(values: Record<string, unknown> | null | undefine
     .join(' · ');
 }
 
-export function DateValueInput({ value, onChange, disabled }: { value: string; onChange: (v: string) => void; disabled?: boolean }) {
+export function DateValueInput({ label, value, onChange, disabled }: { label: string; value: string; onChange: (v: string) => void; disabled?: boolean }) {
   const offset = OFFSET.exec(value);
   const mode = value === '' ? '' : /^\d{4}-\d{2}-\d{2}$/.test(value) ? 'fixed' : offset ? 'offset' : value;
   return (
     <span style={{ display: 'flex', gap: 6 }}>
-      <select
+      <select aria-label={label}
         className="field__input"
         style={mode === 'fixed' || mode === 'offset' ? { minWidth: 140, width: 'auto' } : undefined}
         value={mode}
@@ -69,9 +69,9 @@ export function DateValueInput({ value, onChange, disabled }: { value: string; o
         ))}
         <option value="offset">Days from today…</option>
       </select>
-      {mode === 'fixed' && <input className="field__input" type="date" style={{ minWidth: 150 }} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />}
+      {mode === 'fixed' && <input aria-label={`${label}: date`} className="field__input" type="date" style={{ minWidth: 150 }} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />}
       {mode === 'offset' && (
-        <input
+        <input aria-label={`${label}: days from today, negative for days ago`}
           className="field__input"
           type="number"
           style={{ width: 90 }}
@@ -89,10 +89,10 @@ export function DateValueInput({ value, onChange, disabled }: { value: string; o
 }
 
 function ValueInput({ param, value, onChange, disabled }: { param: ReportParam; value: string; onChange: (v: string) => void; disabled?: boolean }) {
-  if (param.type === 'date') return <DateValueInput value={value} onChange={onChange} disabled={disabled} />;
+  if (param.type === 'date') return <DateValueInput label={param.label} value={value} onChange={onChange} disabled={disabled} />;
   if (param.type === 'choice') {
     return (
-      <select className="field__input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
+      <select aria-label={param.label} className="field__input" value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         <option value="">{param.required ? '—' : '(all)'}</option>
         {param.choices.map((c) => (
           <option key={c} value={c}>
@@ -103,7 +103,7 @@ function ValueInput({ param, value, onChange, disabled }: { param: ReportParam; 
     );
   }
   return (
-    <input
+    <input aria-label={param.label}
       className="field__input"
       inputMode={param.type === 'number' ? 'decimal' : undefined}
       value={value}

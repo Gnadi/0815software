@@ -264,7 +264,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
           COMPANY CARD
         </button>
       </div>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
         {busy ? 'SAVING…' : 'SAVE RECEIPT'}
       </button>
@@ -417,7 +417,7 @@ export function TripForm({ owner, reference, onSaved, onAuthLost }: FormProps) {
           <div className="capture__sum mono">ABOUT {fmtEur(total)} — THE SERVER PRICES IT WITH THE RATES IN FORCE ON THE DAY</div>
         </div>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
         {busy ? 'SAVING…' : 'SAVE TRIP'}
       </button>
@@ -512,7 +512,7 @@ export function DriveForm({ owner, reference, openTrips, onSaved, onAuthLost }: 
         </label>
       </div>
       {preview !== null && <div className="capture__sum mono">ABOUT {fmtEur(preview)}</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary capture__save" disabled={busy}>
         {busy ? 'SAVING…' : 'SAVE DRIVE'}
       </button>

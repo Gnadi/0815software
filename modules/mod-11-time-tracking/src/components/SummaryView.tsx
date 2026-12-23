@@ -40,13 +40,13 @@ export function SummaryView({ onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
         <label className="field__label mono">FROM</label>
-        <input className="field__input toolbar__filter" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
+        <input aria-label="From" className="field__input toolbar__filter" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
         <label className="field__label mono">TO</label>
-        <input className="field__input toolbar__filter" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+        <input aria-label="To" className="field__input toolbar__filter" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
 
       {summary && (

@@ -24,9 +24,9 @@ export function ReportsView({ open, onAuthLost }: { open: (id: number) => void; 
   return (
     <section>
       <Head eyebrow="ARCHIV" title="Berichte" />
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="toolbar">
-        <input className="field__input toolbar__search" placeholder="Suchen in Titel und Inhalt" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input aria-label="Suchen in Titel und Inhalt" className="field__input toolbar__search" placeholder="Suchen in Titel und Inhalt" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="table-wrap">
         <table className="table">
@@ -50,7 +50,7 @@ export function ReportsView({ open, onAuthLost }: { open: (id: number) => void; 
             {reports?.map((r) => (
               <tr key={r.id} onClick={() => open(r.id)} className="is-clickable">
                 <td>
-                  {r.title}
+                  <button type="button" className="linklike">{r.title}</button>
                   {r.kept && <span className="mono note-cell"> · BEHALTEN</span>}
                 </td>
                 <td>{r.agent_title}</td>
@@ -105,7 +105,7 @@ export function ReportDetailView({ id, me, back, onAuthLost }: { id: number; me:
           </button>
         )}
       </Head>
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {report && (
         <>
           <div className="note-cell mono">
@@ -117,7 +117,7 @@ export function ReportDetailView({ id, me, back, onAuthLost }: { id: number; me:
               <button className="rowbtn mono" onClick={() => void guard(() => api.share(id, 'private'))} disabled={report.visibility === 'private'}>
                 PRIVAT
               </button>
-              <input className="field__input" placeholder="E-Mails, mit Komma getrennt" value={people} onChange={(e) => setPeople(e.target.value)} />
+              <input aria-label="E-Mails, mit Komma getrennt" className="field__input" placeholder="E-Mails, mit Komma getrennt" value={people} onChange={(e) => setPeople(e.target.value)} />
               <button
                 className="rowbtn mono"
                 disabled={people.trim() === ''}

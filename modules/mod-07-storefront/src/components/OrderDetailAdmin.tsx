@@ -52,7 +52,7 @@ export function OrderDetailAdmin({
     return (
       <section>
         <button className="backlink mono" onClick={onBack}>← ORDERS</button>
-        {error && <div className="resource__error mono">{error}</div>}
+        {error && <div className="resource__error mono" role="alert">{error}</div>}
       </section>
     );
   }
@@ -113,7 +113,7 @@ export function OrderDetailAdmin({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {order.withdrawals.map((w) => (
         <div key={w.id} className="keepbox">
           <p className="keepbox__title mono">

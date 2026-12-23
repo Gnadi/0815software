@@ -103,11 +103,11 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
         {canManage && (
-          <select className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
+          <select aria-label="Person" className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}
@@ -331,16 +331,16 @@ function BookingForm({ busy, onSubmit }: { busy: boolean; onSubmit: (values: Rec
 
   return (
     <form className="editbar" onSubmit={submit}>
-      <select className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as FlexKind)}>
+      <select aria-label="Kind of entry" className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as FlexKind)}>
         {(Object.keys(KIND_LABEL) as FlexKind[]).map((k) => (
           <option key={k} value={k}>
             {KIND_LABEL[k]}
           </option>
         ))}
       </select>
-      <input className="field__input field__input--narrow" placeholder={kind === 'payout' ? 'Hours paid, e.g. 8' : 'Hours ±, e.g. -2:30'} value={hours} onChange={(e) => setHours(e.target.value)} />
-      <input className="field__input field__input--narrow" type="date" value={date} title="Effective on — empty: today" onChange={(e) => setDate(e.target.value)} />
-      <input className="field__input" placeholder={kind === 'adjustment' ? 'Why (required)' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)} />
+      <input aria-label={kind === 'payout' ? 'Hours paid' : 'Hours, plus or minus'} className="field__input field__input--narrow" placeholder={kind === 'payout' ? 'Hours paid, e.g. 8' : 'Hours ±, e.g. -2:30'} value={hours} onChange={(e) => setHours(e.target.value)} />
+      <input aria-label="Effective on — empty: today" className="field__input field__input--narrow" type="date" value={date} title="Effective on — empty: today" onChange={(e) => setDate(e.target.value)} />
+      <input aria-label={kind === 'adjustment' ? 'Why (required)' : 'Note (optional)'} className="field__input" placeholder={kind === 'adjustment' ? 'Why (required)' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)} />
       <button className="btn btn--primary" type="submit" disabled={busy || hours.trim() === ''}>
         BOOK →
       </button>

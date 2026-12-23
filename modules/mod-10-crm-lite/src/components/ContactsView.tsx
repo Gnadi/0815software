@@ -53,10 +53,10 @@ export function ContactsView({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name, email, title"
           className="field__input toolbar__search"
           placeholder="Search name, email, title…"
           value={search}

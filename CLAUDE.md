@@ -56,7 +56,7 @@ MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
 `guard.ts`, `mcp.ts`, `shared/summary.ts`, `src/access.tsx`,
-`src/components/AiApps.tsx`, and the tests `access`, `handoff`, `sign-out`,
+`src/components/AiApps.tsx`, `src/components/Modal.tsx`, and the tests `access`, `handoff`, `sign-out`,
 `transport-hardening`, `config-env`, `upgrade`, `mcp`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
@@ -152,6 +152,14 @@ bundle (`deploy/bundle.mjs`, `--offline`).
 | Gaps vs. Odoo, module roadmap | `docs/ODOO-GAP-ANALYSIS.md` |
 | E-invoices (XRechnung, ZUGFeRD), review and gaps in the standards | `docs/E-RECHNUNG.md`, `docs/E-RECHNUNG-REVIEW.md` |
 | Reading supplier invoices into fields | PS-15 README (models only through PS-04 `/api/extract`) |
+
+## Screens everyone can use
+
+`deploy/test/a11y.test.ts` reads every module's screens and refuses: a field
+without a name (`<label>` or `aria-label`; a placeholder is none), a row that
+opens on a click but holds no button (`className="linklike"`), a dialog that is
+not `Modal.tsx` (MOD-15/16: `Sheet.tsx`, below their toast), an error without
+`role="alert"`, a text colour under 4.5:1, `outline: none`.
 
 ## Style
 

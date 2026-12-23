@@ -104,7 +104,7 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
       </div>
 
       {error && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           {error}
           {details.map((d) => (
             <div key={d.field + d.message}>
@@ -246,7 +246,7 @@ function LevelsPanel({
       <div className="section-title mono">LEVELS</div>
       {form.levels.map((level, i) => (
         <div key={i} className="editbar" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          <input className="field__input" style={{ width: 180 }} disabled={!editable} value={level.name} onChange={(e) => setLevel(i, { name: e.target.value })} />
+          <input aria-label={`Name of level ${i + 1}`} className="field__input" style={{ width: 180 }} disabled={!editable} value={level.name} onChange={(e) => setLevel(i, { name: e.target.value })} />
           <label className="mono">
             FROM DAY{' '}
             <input className="field__input" style={{ width: 70 }} disabled={!editable} value={level.days_after_due} onChange={(e) => setLevel(i, { days_after_due: Number(e.target.value) })} />
@@ -255,7 +255,7 @@ function LevelsPanel({
             FEE €{' '}
             <DecimalInput money style={{ width: 90 }} disabled={!editable} value={fees[i] ?? ''} onText={(text) => setFees(fees.map((f, j) => (j === i ? text : f)))} />
           </label>
-          <textarea className="field__input" style={{ width: '100%', minHeight: 60 }} disabled={!editable} value={level.text} onChange={(e) => setLevel(i, { text: e.target.value })} />
+          <textarea aria-label={`Letter text of level ${i + 1}`} className="field__input" style={{ width: '100%', minHeight: 60 }} disabled={!editable} value={level.text} onChange={(e) => setLevel(i, { text: e.target.value })} />
         </div>
       ))}
       <div className="editbar" style={{ gap: 12 }}>
@@ -272,7 +272,7 @@ function LevelsPanel({
             SAVE LEVELS
           </button>
         )}
-        {saved && <span className="mono table__id">{saved}</span>}
+        {saved && <span className="mono table__id" role="status">{saved}</span>}
       </div>
     </div>
   );

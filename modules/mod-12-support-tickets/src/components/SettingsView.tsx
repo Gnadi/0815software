@@ -60,7 +60,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
       return 'Saved.';
     });
 
-  if (!data || !mailbox) return error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data || !mailbox) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
   const { settings } = data;
 
   return (
@@ -76,7 +76,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && <div className="mono table__id">{notice}</div>}
 
       <div className="section-title mono">SATISFACTION RATINGS</div>
@@ -110,7 +110,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
             New mail opens a ticket; a reply with <span className="mono">[TKT-…]</span> in the subject lands on that ticket — as an internal note when it is not from the requester. Auto-replies and
             bounces are ignored. Each message is taken once, then marked read in the mailbox.
           </p>
-          {mailbox.connections_error && <div className="resource__error mono">PS-05: {mailbox.connections_error}</div>}
+          {mailbox.connections_error && <div className="resource__error mono" role="alert">PS-05: {mailbox.connections_error}</div>}
           <div className="policy-grid">
             <label className="field">
               <span className="field__label mono">MAILBOX</span>

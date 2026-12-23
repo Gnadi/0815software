@@ -46,7 +46,7 @@ export function PortfolioView({ config, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {p && (
         <>

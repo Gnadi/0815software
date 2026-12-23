@@ -5,6 +5,7 @@ import { centsToInput, fmtEur, parseEurToCents } from '../format';
 import { DecimalInput } from './DecimalInput';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { ProductMark } from './ProductMark';
+import { Modal } from './Modal';
 
 interface EditorState {
   id: number | null;
@@ -163,10 +164,10 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search SKU / name"
           className="field__input toolbar__search"
           placeholder="Search SKU / name…"
           value={search}
@@ -231,8 +232,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
 
       {editor && (
-        <div className="modal">
-          <div className="modal__backdrop" onClick={() => setEditor(null)} />
+        <Modal onClose={() => setEditor(null)}>
           <form className="modal__card" onSubmit={(e) => void save(e)}>
             <p className="modal__eyebrow mono">{editor.id === null ? 'NEW PRODUCT' : 'EDIT PRODUCT'}</p>
             <h2 className="modal__title">{editor.id === null ? 'Add a product' : editor.name}</h2>
@@ -321,7 +321,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 onChange={(e) => setEditor({ ...editor, description: e.target.value })}
               />
             </label>
-            {editorError && <div className="modal__error mono">{editorError}</div>}
+            {editorError && <div className="modal__error mono" role="alert">{editorError}</div>}
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setEditor(null)}>
                 CANCEL
@@ -331,7 +331,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
               </button>
             </div>
           </form>
-        </div>
+        </Modal>
       )}
     </section>
   );

@@ -77,7 +77,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
         <button className="backlink mono" onClick={onBack}>
           ← PURCHASE ORDERS
         </button>
-        <div className="resource__error mono">{error}</div>
+        <div className="resource__error mono" role="alert">{error}</div>
       </div>
     ) : (
       <div className="boot mono">LOADING…</div>
@@ -128,7 +128,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
         )}
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {receivable && (
         <ScanBox
@@ -176,7 +176,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
                     {receivable && (
                       <td>
                         {open > 0 ? (
-                          <DecimalInput
+                          <DecimalInput aria-label={`Receive now: ${line.sku}`}
                             className="field__input receive-input mono"
                             placeholder="0"
                             value={receiveQty[line.id] ?? ''}

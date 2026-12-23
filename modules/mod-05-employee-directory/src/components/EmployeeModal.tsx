@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { DepartmentRow, Employee } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { Modal } from './Modal';
 
 interface Props {
   /** null = create a new employee. */
@@ -70,12 +71,11 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
   }
 
   return (
-    <div className="modal">
-      <div className="modal__backdrop" onClick={onClose} />
+    <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">{initial ? `EMPLOYEE #${initial.id}` : 'NEW EMPLOYEE'}</div>
         <h2 className="modal__title">{initial ? 'Edit employee' : 'Add employee'}</h2>
-        {error && <div className="modal__error mono">{error}</div>}
+        {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field">
             <span className="field__label mono">
@@ -143,6 +143,6 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
           </button>
         </div>
       </form>
-    </div>
+    </Modal>
   );
 }

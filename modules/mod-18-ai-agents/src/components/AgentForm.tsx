@@ -134,7 +134,7 @@ export function AgentForm({
       <span className="field__label mono">{label}</span>
       {input}
       {hint && <span className="field__hint">{hint}</span>}
-      {errors[name] && <span className="field__error mono">{errors[name]}</span>}
+      {errors[name] && <span className="field__error mono" role="alert">{errors[name]}</span>}
     </label>
   );
 
@@ -145,7 +145,7 @@ export function AgentForm({
       </button>
       <Head eyebrow={agent ? `AGENT ${agent.id} · VERSION ${agent.version}` : 'NEUER AGENT'} title={agent ? agent.title : 'Neuer Agent'} />
       {draft && !agent && <div className="notice">Entwurf aus dem Gespräch. Gespeichert wird erst, was du hier prüfst und bestätigst.</div>}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {demo && <div className="notice">Keine KI-Plattform verbunden: Agenten laufen mit dem Demo-Modell, das ohne KI eine Beispielantwort schreibt.</div>}
       <form className="form" onSubmit={(e) => void save(e)}>
         {field('title', 'Titel', <input className="field__input" value={title} maxLength={120} onChange={(e) => setTitle(e.target.value)} />)}
@@ -250,16 +250,16 @@ export function AgentForm({
           'default_schedule',
           'Zeitplan',
           <div className="schedule">
-            <select className="field__input" value={kind} onChange={(e) => setKind(e.target.value as Schedule['kind'])}>
+            <select aria-label="Zeitplan" className="field__input" value={kind} onChange={(e) => setKind(e.target.value as Schedule['kind'])}>
               <option value="manual">Nur von Hand</option>
               <option value="once">Einmal</option>
               <option value="cron">Wiederkehrend (Cron)</option>
               {(events?.available || kind === 'event') && <option value="event">Bei einem Ereignis</option>}
             </select>
-            {kind === 'once' && <input className="field__input" type="datetime-local" value={once} onChange={(e) => setOnce(e.target.value)} />}
-            {kind === 'cron' && <input className="field__input mono" value={cron} onChange={(e) => setCron(e.target.value)} />}
+            {kind === 'once' && <input aria-label="Zeitpunkt" className="field__input" type="datetime-local" value={once} onChange={(e) => setOnce(e.target.value)} />}
+            {kind === 'cron' && <input aria-label="Cron-Ausdruck" className="field__input mono" value={cron} onChange={(e) => setCron(e.target.value)} />}
             {kind === 'event' && (
-              <select className="field__input" value={onEvent} onChange={(e) => setOnEvent(e.target.value)}>
+              <select aria-label="Ereignis" className="field__input" value={onEvent} onChange={(e) => setOnEvent(e.target.value)}>
                 <option value="">— Ereignis wählen —</option>
                 {events?.sources.map((s) => (
                   <optgroup key={s.slug} label={s.label}>

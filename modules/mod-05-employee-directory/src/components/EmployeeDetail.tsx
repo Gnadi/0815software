@@ -49,7 +49,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
         <button className="backlink mono" onClick={onBack}>
           ← DIRECTORY
         </button>
-        {error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
       </div>
     );
   }
@@ -100,9 +100,9 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {offboarded && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           OFFBOARDED {employee.offboarded_at ? fmtDate(employee.offboarded_at) : ''} · RECORD KEPT FOR HISTORY ·
           NOT ON THE ORG CHART
         </div>

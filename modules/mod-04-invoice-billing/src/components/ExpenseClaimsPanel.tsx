@@ -51,7 +51,7 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
       {state.unreported.length > 0 && (
         <div className="readbox__warn mono">Paid here, not yet confirmed by time tracking: {state.unreported.join(', ')} — sent again on the next visit.</div>
       )}
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
       {waiting.length === 0 ? (
         <p className="resource__desc">No approved claim is waiting to be paid by transfer.</p>
       ) : (

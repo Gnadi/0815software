@@ -53,7 +53,7 @@ export function CartView({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -76,7 +76,7 @@ export function CartView({
                       <div>{line.name}</div>
                       <div className="table__id mono">{line.sku}</div>
                       {line.quantity > line.available && (
-                        <div className="field__error mono">
+                        <div className="field__error mono" role="alert">
                           ONLY {line.available} AVAILABLE — REDUCE THE QUANTITY
                         </div>
                       )}
@@ -85,7 +85,7 @@ export function CartView({
                 </td>
                 <td className="table__num mono">{fmtEur(line.unit_price_cents)}</td>
                 <td>
-                  <input
+                  <input aria-label={`Quantity of ${line.name}`}
                     className="field__input cartline__qty"
                     type="number"
                     min={0}

@@ -86,8 +86,8 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
       <div className="section-title mono">WORKING TIME · {employee.name.toUpperCase()}</div>
       <Can level="manage">
         <div className="editbar">
-          <input className="field__input field__input--narrow" type="date" value={validFrom} title="Valid from" onChange={(e) => setValidFrom(e.target.value)} />
-          <input
+          <input aria-label="Valid from" className="field__input field__input--narrow" type="date" value={validFrom} title="Valid from" onChange={(e) => setValidFrom(e.target.value)} />
+          <input aria-label="Hours per week — empty: no flexitime account"
             className="field__input field__input--narrow"
             placeholder="Hours/week, e.g. 38,5"
             title="Empty: no flexitime account, only the work days"
@@ -95,7 +95,7 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
             onChange={(e) => setHours(e.target.value)}
           />
           <WorkDaysPicker value={workDays} onChange={setWorkDays} />
-          <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+          <input aria-label="Note (optional)" className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn btn--primary" onClick={() => void add()} disabled={validFrom === '' || workDays === ''}>
             ADD FROM DATE
           </button>

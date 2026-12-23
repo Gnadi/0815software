@@ -64,7 +64,7 @@ export function PaymentRunsView({ onOpen, onAuthLost }: ListProps) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         <table className="table">
@@ -182,7 +182,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
         <button className="backlink mono" onClick={onBack}>
           ← PAYMENT RUNS
         </button>
-        {error && <div className="resource__error mono">{error}</div>}
+        {error && <div className="resource__error mono" role="alert">{error}</div>}
       </div>
     );
   }
@@ -301,7 +301,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="stat-row">
         <div className="stat">
@@ -325,7 +325,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
       </div>
 
       {run.status === 'created' && run.pain_version === 'pain.001.001.03' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           THIS FILE IS IN THE OLDER FORMAT PAIN.001.001.03, WHICH GERMAN BANKS NO LONGER ACCEPT FROM NOVEMBER 2026. IF
           YOURS REFUSES IT, DISCARD THE RUN AND CREATE IT AGAIN.
         </div>
@@ -343,25 +343,25 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
           or may not have reached the bank, and neither resending nor
           forgetting it is safe. */}
       {outcomeUnknown && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           THE CONVERSATION WITH THE BANK BROKE — WHETHER THE FILE ARRIVED IS UNKNOWN. CHECK IN YOUR ONLINE
           BANKING BEFORE SENDING ANYTHING ELSE. {run.bank_message?.toUpperCase()}
         </div>
       )}
       {run.bank_status === 'partial' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           THE BANK REFUSED PART OF THIS FILE. ONLY THE BILLS MARKED REFUSED BELOW ARE BACK TO OPEN; THE OTHERS STAY
           WITH THIS RUN AND MUST NOT BE PAID AGAIN.
         </div>
       )}
       {run.bank_status === 'contested' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           THE BANK HAS REPORTED THIS FILE BOTH AS PAID AND AS REFUSED. NOTHING WAS CHANGED HERE — CHECK THE ACCOUNT
           STATEMENT BEFORE PAYING ANY OF THESE BILLS AGAIN.
         </div>
       )}
       {run.status === 'rejected' && (
-        <div className="resource__error mono">
+        <div className="resource__error mono" role="alert">
           THE BANK REFUSED THIS FILE{run.bank_message ? ` — ${run.bank_message.toUpperCase()}` : ''}. ITS BILLS
           ARE BACK TO OPEN; BUILD A NEW RUN, WHICH GETS A NEW MESSAGE ID.
         </div>

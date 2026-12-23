@@ -51,10 +51,10 @@ export function CompaniesView({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input
+        <input aria-label="Search name or domain"
           className="field__input toolbar__search"
           placeholder="Search name or domain…"
           value={search}

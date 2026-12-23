@@ -77,7 +77,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
         <button className="backlink mono" onClick={onBack}>
           ← BACK TO PROGRAMS
         </button>
-        {error ? <div className="resource__error mono">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
       </div>
     );
   }
@@ -108,7 +108,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="detail">
         <div className="detail__main">

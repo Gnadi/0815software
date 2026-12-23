@@ -109,7 +109,7 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {showForm && (
         <form className="form" onSubmit={(e) => void create(e)}>
@@ -156,8 +156,8 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
       )}
 
       <div className="toolbar">
-        <input className="field__input toolbar__search" placeholder="Search ref, title, reference…" value={search} onChange={(e) => setSearch(e.target.value)} />
-        <select className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <input aria-label="Search ref, title, reference" className="field__input toolbar__search" placeholder="Search ref, title, reference…" value={search} onChange={(e) => setSearch(e.target.value)} />
+        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">ALL STATUS</option>
           {config.statuses.map((s) => (
             <option key={s} value={s}>
@@ -165,7 +165,7 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <select className="field__input toolbar__filter" value={programId} onChange={(e) => setProgramId(e.target.value)}>
+        <select aria-label="Program" className="field__input toolbar__filter" value={programId} onChange={(e) => setProgramId(e.target.value)}>
           <option value="">ALL PROGRAMS</option>
           {programs.map((p) => (
             <option key={p.id} value={String(p.id)}>

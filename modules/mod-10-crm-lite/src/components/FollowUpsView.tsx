@@ -58,7 +58,7 @@ export function FollowUpsView({
         </div>
       </div>
 
-      {error && <div className="resource__error mono">{error}</div>}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
         {followups.length === 0 && <div className="board__empty mono" style={{ padding: 40 }}>NOTHING DUE — INBOX ZERO</div>}

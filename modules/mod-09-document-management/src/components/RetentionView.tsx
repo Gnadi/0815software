@@ -71,7 +71,7 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
         </p>
       </div>
 
-      {error && <div className="page__error mono">{error}</div>}
+      {error && <div className="page__error mono" role="alert">{error}</div>}
 
       <h2 className="detail__heading mono">DUE FOR DISPOSAL ({due.length})</h2>
       <div className="table-wrap">
@@ -236,13 +236,13 @@ function ClassRow({ cls, onSave, onDelete }: { cls: RetentionClass; onSave: (inp
   return (
     <tr>
       <td>
-        <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label="Name" className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
       </td>
       <td>
-        <input className="field__input" type="number" min={1} max={100} value={years} onChange={(e) => setYears(e.target.value)} />
+        <input aria-label="Years" className="field__input" type="number" min={1} max={100} value={years} onChange={(e) => setYears(e.target.value)} />
       </td>
       <td>
-        <input className="field__input" value={basis} onChange={(e) => setBasis(e.target.value)} />
+        <input aria-label="Legal basis" className="field__input" value={basis} onChange={(e) => setBasis(e.target.value)} />
       </td>
       <td className="table__num">{cls.document_count}</td>
       <td className="table__actions">
