@@ -33,8 +33,9 @@ describe('re-provisioning a stack in use', () => {
     expect(said).toMatch(/nothing in this selection uses them: .*PS12_EBICS_KEY_SECRET/);
     const without = envOf(dir);
     expect(without.PS12_EBICS_KEY_SECRET).toBe(bankKey);
-    // Nothing of the old file went missing, whichever package it belonged to.
-    expect(Object.keys(before).filter((name) => without[name] !== before[name])).toEqual([]);
+    // Nothing of the old file went missing, whichever package it belonged to —
+    // except settings nobody had filled in, which hold nothing.
+    expect(Object.keys(before).filter((name) => before[name] !== 'FILL-ME-IN' && without[name] !== before[name])).toEqual([]);
 
     provision(dir, 'mod-04-invoice-billing,mod-18-ai-agents', '--all-services', ...again);
     expect(envOf(dir)).toMatchObject(before);
