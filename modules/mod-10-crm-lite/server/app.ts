@@ -101,7 +101,7 @@ function optText(raw: unknown, field: string, errors: FieldError[], max = 500): 
 
 function optEmail(raw: unknown, field: string, errors: FieldError[]): string | null {
   const text = optText(raw, field, errors, 160);
-  if (text !== null && !/^\S+@\S+\.\S+$/.test(text)) {
+  if (text !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(text)) {
     errors.push({ field, message: `${field} must look like an email address` });
   }
   return text;

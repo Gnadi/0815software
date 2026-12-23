@@ -217,7 +217,7 @@ function validateEmployee(input: Record<string, unknown>): EmployeeInput {
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
   if (errors.length > 0) fail(errors);

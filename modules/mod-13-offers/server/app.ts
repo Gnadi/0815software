@@ -117,7 +117,7 @@ function validateCustomer(input: Record<string, unknown>): CustomerInput {
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const contact_person = optText(input.contact_person, 'contact_person', errors, 120);
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
   const vat_id = optText(input.vat_id, 'vat_id', errors, 32);

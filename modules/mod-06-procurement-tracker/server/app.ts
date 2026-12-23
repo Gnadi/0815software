@@ -161,7 +161,7 @@ function validateSupplier(input: Record<string, unknown>): SupplierInput {
   if (name === '' || name.length > 160) errors.push({ field: 'name', message: 'Name is required (max 160 characters)' });
   const contact = optText(input.contact, 'contact', errors, 160);
   const email = optText(input.email, 'email', errors, 160);
-  if (email !== null && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
   const notes = optText(input.notes, 'notes', errors, 500);

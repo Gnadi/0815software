@@ -45,7 +45,7 @@ export function buildZip(files: { name: string; data: Buffer | string; store?: b
   });
   const crc32 = (buf: Buffer): number => {
     let c = 0xffffffff;
-    for (const b of buf) c = crcTable[(c ^ b) & 0xff]! ^ (c >>> 8);
+    for (let i = 0; i < buf.length; i++) c = crcTable[(c ^ buf[i]!) & 0xff]! ^ (c >>> 8);
     return (c ^ 0xffffffff) >>> 0;
   };
   const locals: Buffer[] = [];
@@ -53,6 +53,7 @@ export function buildZip(files: { name: string; data: Buffer | string; store?: b
   let offset = 0;
   for (const f of files) {
     const data = typeof f.data === 'string' ? Buffer.from(f.data, 'utf8') : f.data;
+    const crc = crc32(data);
     const body = f.store ? data : deflateRawSync(data);
     const name = Buffer.from(f.name, 'utf8');
     const local = Buffer.alloc(30);
@@ -60,7 +61,7 @@ export function buildZip(files: { name: string; data: Buffer | string; store?: b
     local.writeUInt16LE(20, 4);
     local.writeUInt16LE(0x0800, 6);
     local.writeUInt16LE(f.store ? 0 : 8, 8);
-    local.writeUInt32LE(crc32(data), 14);
+    local.writeUInt32LE(crc, 14);
     local.writeUInt32LE(body.length, 18);
     local.writeUInt32LE(data.length, 22);
     local.writeUInt16LE(name.length, 26);
@@ -71,7 +72,7 @@ export function buildZip(files: { name: string; data: Buffer | string; store?: b
     central.writeUInt16LE(20, 6);
     central.writeUInt16LE(0x0800, 8);
     central.writeUInt16LE(f.store ? 0 : 8, 10);
-    central.writeUInt32LE(crc32(data), 16);
+    central.writeUInt32LE(crc, 16);
     central.writeUInt32LE(body.length, 20);
     central.writeUInt32LE(data.length, 24);
     central.writeUInt16LE(name.length, 28);

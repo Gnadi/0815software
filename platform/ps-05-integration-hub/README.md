@@ -72,7 +72,9 @@ administrator's.
 Limits: a message over `MAIL_MAX_MESSAGE_BYTES` (10 MiB) comes as headers only
 (`body_omitted: true`); one fetch carries at most `MAIL_MAX_FETCH_BYTES`
 (25 MiB) and leaves the rest for the next (`remaining`); the mail server gets
-`MAIL_TIMEOUT_SECONDS` (30) to answer. A refused login or an unreachable
+`MAIL_TIMEOUT_SECONDS` (30) to answer. A message whose body cannot be
+read — malformed, or built to keep the parser busy past five seconds — also
+comes as headers only, so one message never holds up the mailbox. A refused login or an unreachable
 server is **502** and recorded on the connection's events — what failed,
 never a password or a message.
 

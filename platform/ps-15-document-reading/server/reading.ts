@@ -7,6 +7,7 @@ import { decimalCents, readEInvoice, syntaxOf } from './einvoice-read.js';
 import { DomainError } from './errors.js';
 import { emptyFields, firstDate, ibanValid, readInvoiceText, type OwnIdentity } from './invoice-text.js';
 import { embeddedInvoiceXml, isPdf, pdfStreams, pdfText } from './pdf-read.js';
+import { TimeLimitError, withTimeLimit } from './time-limit.js';
 import { parseXml, XmlError } from './xml.js';
 
 /**
@@ -68,6 +69,18 @@ function sniffType(data: Buffer, declared: string | undefined, filename: string 
   // Valid UTF-8 without control bytes is text; anything else we cannot read.
   const text = data.toString('utf8');
   return !text.includes('�') && !/[\x00-\x08\x0e-\x1f]/.test(text) ? 'text/plain' : 'application/octet-stream';
+}
+
+/** What taking one document apart may take. Real invoices take milliseconds. */
+const READ_LIMIT_MS = 5_000;
+
+function within<T>(fn: () => T): T {
+  try {
+    return withTimeLimit(READ_LIMIT_MS, fn);
+  } catch (err) {
+    if (err instanceof TimeLimitError) throw new DomainError(422, `The document could not be read: ${err.message}`);
+    throw err;
+  }
 }
 
 function fromEInvoice(xml: string, embedded: boolean): Read | null {
@@ -252,13 +265,15 @@ export async function readInvoice(db: Database.Database, ai: AiPlatform | null, 
   let read: Read | null = null;
   let text = '';
   if (type === 'application/xml') {
-    read = fromEInvoice(data.toString('utf8'), false);
+    read = within(() => fromEInvoice(data.toString('utf8'), false));
     if (!read) throw new DomainError(422, 'This XML is not an e-invoice (CII, UBL or ebInterface)');
   } else if (type === 'application/pdf') {
-    const streams = pdfStreams(data);
-    const xml = embeddedInvoiceXml(streams);
-    read = xml ? fromEInvoice(xml, true) : null;
-    if (!read) text = pdfText(streams);
+    [read, text] = within((): [Read | null, string] => {
+      const streams = pdfStreams(data);
+      const xml = embeddedInvoiceXml(streams);
+      const structured = xml ? fromEInvoice(xml, true) : null;
+      return [structured, structured ? '' : pdfText(streams)];
+    });
   } else if (type === 'text/plain') {
     text = data.toString('utf8');
   } else if (!IMAGE_TYPES.has(type)) {
@@ -268,7 +283,7 @@ export async function readInvoice(db: Database.Database, ai: AiPlatform | null, 
   if (!read && text.trim() !== '') {
     if (wantsModel) read = await byModel({ text: text.slice(0, 40_000) });
     else {
-      const found = readInvoiceText(text, own);
+      const found = within(() => readInvoiceText(text, own));
       read = { source: 'text', syntax: null, embedded: false, provider: 'none', model: null, ...found, lines: [] };
     }
   }

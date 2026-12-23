@@ -402,7 +402,7 @@ form?.addEventListener('submit', async (e) => {
   if (!data.email) {
     setError('cf-email-error', await t('contact.err.email'));
     hasError = true;
-  } else if (data.email.length > MAX.email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
+  } else if (data.email.length > MAX.email || !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(data.email)) {
     setError('cf-email-error', await t('contact.err.emailInvalid'));
     hasError = true;
   }

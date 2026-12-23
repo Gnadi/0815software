@@ -349,7 +349,7 @@ export function parseArgs(argv) {
   }
 
   const ownerEmail = raw['--owner-email']?.trim().toLowerCase();
-  if (ownerEmail !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(ownerEmail)) fail(`--owner-email "${ownerEmail}" is not an email address`);
+  if (ownerEmail !== undefined && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(ownerEmail)) fail(`--owner-email "${ownerEmail}" is not an email address`);
 
   const imageVersion = raw['--image-version']?.replace(/^v/, '');
   if (imageVersion !== undefined && !IMAGE_VERSION.test(imageVersion)) {
@@ -936,7 +936,7 @@ export function fillSettings(plan, values = {}) {
     formatEnvValue(name, value);
     // PS-03 refuses these at start-up too; said here, the operator hears it before the stack is written.
     if (name === 'SMTP_SECURE' && !['starttls', 'tls', 'none'].includes(value)) fail(`SMTP_SECURE "${value}" must be starttls, tls or none`);
-    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL' || name === 'MAIL_FROM') && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
+    if ((name === 'ACME_EMAIL' || name === 'OWNER_EMAIL' || name === 'MAIL_FROM') && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(value)) fail(`${name} "${value}" is not an email address`);
     settings[name] = value;
   }
   const placeholders = plan.placeholders.filter((name) => settings[name] === PLACEHOLDER);

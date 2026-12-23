@@ -288,7 +288,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const customerName = requireText(input.name, 'name', errors, 160);
     const email = requireText(input.email, 'email', errors, 160);
-    if (email !== '' && !/^\S+@\S+\.\S+$/.test(email)) {
+    if (email !== '' && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
       errors.push({ field: 'email', message: 'email must look like an email address' });
     }
     const address = requireText(input.address, 'address', errors, 500);

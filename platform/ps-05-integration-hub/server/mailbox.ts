@@ -2,7 +2,8 @@ import type { FieldError, MailFetchResult, MailMessage, MailboxProbeResult } fro
 import { DomainError } from './errors.js';
 import { checkEgressHost, enforceEgress, type EgressPolicy, type ResolveHost } from './egress.js';
 import { fetchUnseen, ImapError, markSeen, probeMailbox, type ImapLimits, type MailSecurity, type MailTransport, type MailboxTarget } from './imap.js';
-import { parseHeadersOnly, parseMessage } from './mime.js';
+import { parseHeadersOnly, parseMessage, type ParsedMessage } from './mime.js';
+import { withTimeLimit } from './time-limit.js';
 
 /**
  * Mailbox connections — provider `imap`. The credentials (host, port,
@@ -81,15 +82,34 @@ export async function probe(target: MailboxTarget, deps: MailboxDeps): Promise<M
   return { mailbox: target.mailbox, ...result };
 }
 
+/** What reading one message may take. Real mail takes milliseconds. */
+const READ_LIMIT_MS = 5_000;
+
+/**
+ * One message that cannot be read must not stop the mailbox: it stays unread
+ * at the server, so every later fetch would start with it again. Its headers
+ * still say who wrote and about what, and `body_omitted` that there is more.
+ */
+function readMessage(raw: Buffer, headersOnly: boolean): { parsed: ParsedMessage; bodyOmitted: boolean } {
+  if (headersOnly) return { parsed: parseHeadersOnly(raw), bodyOmitted: true };
+  try {
+    return { parsed: withTimeLimit(READ_LIMIT_MS, () => parseMessage(raw)), bodyOmitted: false };
+  } catch (err) {
+    console.warn(`[ps-05] a message of ${raw.length} bytes could not be read, passing on its headers: ${err instanceof Error ? err.message : err}`);
+    const blank = [raw.indexOf('\r\n\r\n'), raw.indexOf('\n\n')].filter((i) => i >= 0);
+    return { parsed: parseHeadersOnly(raw.subarray(0, Math.min(64 * 1024, ...blank))), bodyOmitted: true };
+  }
+}
+
 export async function fetchMail(target: MailboxTarget, deps: MailboxDeps, limit: number): Promise<MailFetchResult> {
   const address = await approvedAddress(target, deps);
   const fetched = await fetchUnseen(target, address, deps.transport, limit, deps.limits);
   const messages: MailMessage[] = fetched.messages.map((m) => {
-    const parsed = m.headersOnly ? parseHeadersOnly(m.raw) : parseMessage(m.raw);
+    const { parsed, bodyOmitted } = readMessage(m.raw, m.headersOnly);
     return {
       uid: m.uid,
       size: m.size,
-      body_omitted: m.headersOnly,
+      body_omitted: bodyOmitted,
       message_id: parsed.message_id,
       from: parsed.from,
       reply_to: parsed.reply_to,

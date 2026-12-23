@@ -194,6 +194,18 @@ export interface InflateLimits {
 
 export const DEFAULT_INFLATE_LIMITS: InflateLimits = { perStreamBytes: 32 * 1024 * 1024, totalBytes: 128 * 1024 * 1024 };
 
+/**
+ * `indexOf` for positions that only grow. A word that comes late, or never,
+ * is looked for once — not from every object to the end of the file.
+ */
+function finder(text: string, word: string): (from: number) => number {
+  let hit = -2;
+  return (from) => {
+    if (hit !== -1 && hit < from) hit = text.indexOf(word, from);
+    return hit;
+  };
+}
+
 class PdfFile {
   readonly objects = new Map<number, PdfObject>();
   trailer: Map<string, Val> | null = null;
@@ -203,13 +215,22 @@ class PdfFile {
   constructor(pdf: Buffer, private readonly limits: InflateLimits = DEFAULT_INFLATE_LIMITS) {
     this.inflateLeft = limits.totalBytes;
     const latin = pdf.toString('latin1');
-    const objStart = /(\d+)\s+\d+\s+obj\b/g;
-    let m: RegExpExecArray | null;
-    while ((m = objStart.exec(latin))) {
-      const num = Number(m[1]);
-      const bodyStart = m.index + m[0].length;
-      const endobj = latin.indexOf('endobj', bodyStart);
-      const streamAt = latin.indexOf('stream', bodyStart);
+    const nextObj = finder(latin, 'obj');
+    const nextEndobj = finder(latin, 'endobj');
+    const nextStream = finder(latin, 'stream');
+    let from = 0;
+    for (let at = nextObj(0); at !== -1; at = nextObj(from)) {
+      const bodyStart = at + 3;
+      // `12 0 obj`, read backwards from the word: a pattern starting at the
+      // digits starts over at every digit of the file.
+      const header = /(?:^|\D)(\d{1,10})\s{1,8}\d{1,10}\s{1,8}$/.exec(latin.slice(Math.max(from, at - 40), at));
+      if (!header || /\w/.test(latin[bodyStart] ?? '')) {
+        from = bodyStart;
+        continue;
+      }
+      const num = Number(header[1]);
+      const endobj = nextEndobj(bodyStart);
+      const streamAt = nextStream(bodyStart);
       if (streamAt !== -1 && (endobj === -1 || streamAt < endobj) && latin.slice(streamAt - 3, streamAt) !== 'end') {
         const value = parseValue(latin.slice(bodyStart, streamAt));
         let dataStart = streamAt + 6;
@@ -228,12 +249,12 @@ class PdfFile {
         }
         // A later definition (an incremental update) replaces an earlier one.
         this.objects.set(num, { value, stream: pdf.subarray(dataStart, dataEnd) });
-        const after = latin.indexOf('endobj', dataEnd);
-        objStart.lastIndex = after === -1 ? dataEnd : after + 6;
+        const after = nextEndobj(dataEnd);
+        from = after === -1 ? dataEnd : after + 6;
       } else {
         if (endobj === -1) break;
         this.objects.set(num, { value: parseValue(latin.slice(bodyStart, endobj)), stream: null });
-        objStart.lastIndex = endobj + 6;
+        from = endobj + 6;
       }
     }
 
@@ -246,7 +267,8 @@ class PdfFile {
       const first = obj.value.get('First');
       if (!data || typeof n !== 'number' || typeof first !== 'number') continue;
       const header = data.subarray(0, first).toString('latin1').trim().split(/\s+/).map(Number);
-      for (let i = 0; i < n; i++) {
+      // `N` is the file's claim; the header says how many there are.
+      for (let i = 0; i < Math.min(n, header.length / 2); i++) {
         const num = header[2 * i];
         const off = header[2 * i + 1];
         if (num === undefined || off === undefined || this.objects.has(num)) continue;

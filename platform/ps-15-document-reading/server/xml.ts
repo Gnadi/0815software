@@ -34,6 +34,27 @@ const prefixOf = (qname: string) => (qname.includes(':') ? qname.slice(0, qname.
 
 export class XmlError extends Error {}
 
+/** No e-invoice syntax nests deeper than about twenty. */
+const MAX_DEPTH = 200;
+
+/** `name="value"` pairs of a start tag, in one pass from left to right. */
+function* attributes(inner: string): Generator<[name: string, value: string]> {
+  let i = 0;
+  for (;;) {
+    const eq = inner.indexOf('=', i);
+    if (eq === -1) return;
+    const name = inner.slice(i, eq).trim();
+    let open = eq + 1;
+    while (open < inner.length && /\s/.test(inner[open]!)) open++;
+    const quote = inner[open];
+    if (name === '' || /\s/.test(name) || (quote !== '"' && quote !== "'")) throw new XmlError('Malformed attribute');
+    const close = inner.indexOf(quote, open + 1);
+    if (close === -1) throw new XmlError('Unclosed attribute value');
+    yield [name, inner.slice(open + 1, close)];
+    i = close + 1;
+  }
+}
+
 /** Parse a whole document. Throws `XmlError` on anything not well-formed. */
 export function parseXml(source: string): XmlElement {
   const text = source.replace(/^﻿/, '');
@@ -97,11 +118,12 @@ export function parseXml(source: string): XmlElement {
       if (!nameMatch) throw new XmlError('Empty tag name');
       const qname = nameMatch[1]!;
       const attrs: Record<string, string> = {};
-      const parentScope = stack.length > 0 ? stack[stack.length - 1]!.scope : {};
-      const scope: Record<string, string> = { ...parentScope };
-      for (const m of inner.slice(qname.length).matchAll(/([^\s=]+)\s*=\s*("([^"]*)"|'([^']*)')/g)) {
-        const key = m[1]!;
-        const value = decode(m[3] ?? m[4] ?? '');
+      const parentScope = stack.length > 0 ? stack[stack.length - 1]!.scope : null;
+      // Inherits instead of copying: a copy per element costs as much as the
+      // document declares namespaces.
+      const scope: Record<string, string> = Object.create(parentScope) as Record<string, string>;
+      for (const [key, raw] of attributes(inner.slice(qname.length))) {
+        const value = decode(raw);
         if (key === 'xmlns') scope[''] = value;
         else if (key.startsWith('xmlns:')) scope[key.slice(6)] = value;
         else attrs[localName(key)] = value;
@@ -110,7 +132,7 @@ export function parseXml(source: string): XmlElement {
       if (stack.length > 0) stack[stack.length - 1]!.el.children.push(el);
       else if (root) throw new XmlError('More than one root element');
       else root = el;
-      if (!selfClosing) stack.push({ el, qname, scope });
+      if (!selfClosing && stack.push({ el, qname, scope }) > MAX_DEPTH) throw new XmlError('Nested too deeply');
       i = j + 1;
     }
   }

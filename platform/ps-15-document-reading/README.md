@@ -112,6 +112,9 @@ No runtime dependency beyond `express` and `better-sqlite3`:
 
 - The XML reader (`server/xml.ts`) skips DTDs instead of expanding entities,
   so an entity bomb reads as text.
+- **A document takes time in proportion to its size.** Readers go through it
+  once (`test/hostile-input.test.ts`); five seconds is the end in any case,
+  answered with 422.
 - The PDF reader (`server/pdf-read.ts`) inflates streams with `node:zlib`
   and reads literal-string text shown in single-byte fonts. Composite fonts
   without a usable map yield no text, and the PDF goes the vision route or

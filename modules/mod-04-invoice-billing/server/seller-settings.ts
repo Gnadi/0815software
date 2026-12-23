@@ -277,7 +277,7 @@ export function writeSellerSettings(
       value = normalizeBic(value);
       if (!isValidBic(value)) problems.push({ field: key, message: 'BIC has 8 or 11 characters, e.g. BYLADEMMXXX' });
     }
-    if (key === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+    if (key === 'email' && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(value)) {
       problems.push({ field: key, message: 'not an email address' });
     }
     if (key === 'phone' && !isPhoneNumber(value)) {

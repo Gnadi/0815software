@@ -83,7 +83,7 @@ function reqText(raw: unknown, field: string, errors: FieldError[], maxLength: n
 
 function reqEmail(raw: unknown, field: string, errors: FieldError[]): string {
   const text = typeof raw === 'string' ? raw.trim() : '';
-  if (text === '' || text.length > 200 || !/^\S+@\S+\.\S+$/.test(text)) {
+  if (text === '' || text.length > 200 || !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(text)) {
     errors.push({ field, message: `${field} must look like an email address` });
   }
   return text;

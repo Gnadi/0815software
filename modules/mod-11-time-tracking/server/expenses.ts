@@ -97,7 +97,7 @@ export function expenseSettingsStamp(db: Database.Database): { updated_at: strin
   return { updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null };
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 export function validateExpenseSettings(input: Record<string, unknown>): ExpenseSettings {
   const d = DEFAULT_EXPENSE_SETTINGS;

@@ -1,4 +1,6 @@
 import { decodeCp1252, pdfToText } from './pdf-text.js';
+import { dropBetween, dropElements, elements, replaceTags } from './markup.js';
+import { withTimeLimit } from './time-limit.js';
 import { openZip } from './unzip.js';
 
 /**
@@ -90,15 +92,13 @@ function safeCodePoint(n: number): string | null {
   return Number.isInteger(n) && n > 0 && n <= 0x10ffff && !(n >= 0xd800 && n <= 0xdfff) ? String.fromCodePoint(n) : null;
 }
 
-/** Markup to its words: elements that end a block end a line. */
-function markupText(xml: string, opts: { breaks: RegExp; tabs?: RegExp; spaces?: RegExp; drop?: RegExp }): string {
-  let s = xml;
-  if (opts.drop) s = s.replace(opts.drop, ' ');
-  s = s.replace(opts.breaks, '\n');
-  if (opts.tabs) s = s.replace(opts.tabs, '\t');
-  if (opts.spaces) s = s.replace(opts.spaces, ' ');
-  s = s.replace(/<[^>]*>/g, '');
-  return tidy(decodeEntities(s));
+/** Markup to its words. `mark` says what a tag leaves behind; most leave nothing. */
+function markupText(xml: string, mark: (name: string, closing: boolean, selfClosing: boolean) => string = () => ''): string {
+  const text = replaceTags(xml, (inner) => {
+    const name = /^\/?([a-zA-Z][a-zA-Z0-9:-]{0,40})/.exec(inner)?.[1];
+    return name === undefined ? '' : mark(name, inner[0] === '/', inner.endsWith('/'));
+  });
+  return tidy(decodeEntities(text));
 }
 
 function tidy(s: string): string {
@@ -112,23 +112,30 @@ function tidy(s: string): string {
     .slice(0, MAX_TEXT_CHARS);
 }
 
+const HTML_BLOCK = /^(p|div|br|li|tr|h[1-6]|section|article|header|footer|table|ul|ol|blockquote|pre)$/;
 const htmlText = (html: string): string =>
-  markupText(html, {
-    drop: /<(script|style|template|noscript)\b[\s\S]*?<\/\1\s*>|<!--[\s\S]*?-->/gi,
-    breaks: /<\/?(p|div|br|li|tr|h[1-6]|section|article|header|footer|table|ul|ol|blockquote|pre)\b[^>]*>/gi,
-    tabs: /<\/t[dh]\s*>/gi,
+  markupText(dropElements(dropBetween(html, '<!--', '-->'), ['script', 'style', 'template', 'noscript']), (raw, closing) => {
+    const name = raw.toLowerCase();
+    if (HTML_BLOCK.test(name)) return '\n';
+    return closing && (name === 'td' || name === 'th') ? '\t' : '';
   });
 
 // Word: a paragraph ends a line, <w:tab/> and <w:br/> are what they say.
-const wordText = (xml: string): string => markupText(xml, { breaks: /<\/w:p>|<w:br\b[^>]*\/>/g, tabs: /<w:tab\b[^>]*\/>/g });
+const wordText = (xml: string): string =>
+  markupText(xml, (name, closing, selfClosing) => {
+    if ((name === 'w:p' && closing) || (name === 'w:br' && selfClosing)) return '\n';
+    return name === 'w:tab' && selfClosing ? '\t' : '';
+  });
 
 // OpenDocument: paragraphs and headings end a line; <text:s/> is a space.
 const odfText = (xml: string): string =>
-  markupText(xml, {
-    drop: /<office:(font-face-decls|automatic-styles|scripts)\b[\s\S]*?<\/office:\1>/g,
-    breaks: /<\/text:(p|h)>|<text:line-break\s*\/>|<\/table:table-row>/g,
-    tabs: /<text:tab\s*\/>|<\/table:table-cell>/g,
-    spaces: /<text:s\b[^>]*\/>/g,
+  markupText(dropElements(xml, ['office:font-face-decls', 'office:automatic-styles', 'office:scripts']), (name, closing, selfClosing) => {
+    if (closing) {
+      if (name === 'text:p' || name === 'text:h' || name === 'table:table-row') return '\n';
+      return name === 'table:table-cell' ? '\t' : '';
+    }
+    if (!selfClosing) return '';
+    return { 'text:line-break': '\n', 'text:tab': '\t', 'text:s': ' ' }[name] ?? '';
   });
 
 function zipFormat(bytes: Buffer): FileFormat | null {
@@ -177,16 +184,14 @@ function officeText(format: FileFormat, bytes: Buffer): string | null {
     case 'xlsx': {
       // Text cells live in the shared-string table; inline strings and
       // numbers in the sheets themselves.
-      const shared = [...xml('xl/sharedStrings.xml').matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => markupText(m[1]!, { breaks: /$^/ }));
+      const shared = elements(xml('xl/sharedStrings.xml'), 'si').map((si) => markupText(si.body));
       const sheets = ordered(/^xl\/worksheets\/sheet\d+\.xml$/).map((n) =>
-        [...xml(n).matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)]
+        elements(xml(n), 'row')
           .map((row) =>
-            [...row[1]!.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)]
-              .map((c) => {
-                const attrs = c[1]!;
-                const body = c[2] ?? '';
+            elements(row.body, 'c')
+              .map(({ attrs, body }) => {
                 if (/\bt="s"/.test(attrs)) return shared[Number(/<v>(\d+)<\/v>/.exec(body)?.[1] ?? -1)] ?? '';
-                if (/\bt="inlineStr"/.test(attrs)) return markupText(body, { breaks: /$^/ });
+                if (/\bt="inlineStr"/.test(attrs)) return markupText(body);
                 return decodeEntities(/<v>([^<]*)<\/v>/.exec(body)?.[1] ?? '');
               })
               .filter(Boolean)
@@ -197,15 +202,15 @@ function officeText(format: FileFormat, bytes: Buffer): string | null {
       return tidy(sheets.join('\n\n'));
     }
     case 'pptx':
-      return tidy(ordered(/^ppt\/slides\/slide\d+\.xml$/).map((n) => markupText(xml(n), { breaks: /<\/a:p>/g })).join('\n\n'));
+      return tidy(ordered(/^ppt\/slides\/slide\d+\.xml$/).map((n) => markupText(xml(n), (name, closing) => (closing && name === 'a:p' ? '\n' : ''))).join('\n\n'));
     case 'ods': {
       // A cell's paragraphs are one value; cells are tab-separated like a sheet.
       const content = xml('content.xml');
       return tidy(
-        [...content.matchAll(/<table:table-row\b[^>]*>([\s\S]*?)<\/table:table-row>/g)]
+        elements(content, 'table:table-row')
           .map((row) =>
-            [...row[1]!.matchAll(/<table:table-cell\b[^>]*?(?:\/>|>([\s\S]*?)<\/table:table-cell>)/g)]
-              .map((c) => odfText(c[1] ?? '').replace(/\n/g, ' '))
+            elements(row.body, 'table:table-cell')
+              .map((c) => odfText(c.body).replace(/\n/g, ' '))
               .filter(Boolean)
               .join('\t'),
           )
@@ -220,7 +225,19 @@ function officeText(format: FileFormat, bytes: Buffer): string | null {
   }
 }
 
-export function extract(bytes: Buffer, contentType = '', filename = ''): Extracted {
+/** What reading one file may take; past it the file is stored without its text. */
+const READ_LIMIT_MS = 10_000;
+
+export function extract(bytes: Buffer, contentType = '', filename = '', limitMs = READ_LIMIT_MS): Extracted {
+  try {
+    return withTimeLimit(limitMs, () => read(bytes, contentType, filename));
+  } catch (err) {
+    console.warn(`[mod-09] the text of a file of ${bytes.length} bytes could not be read: ${err instanceof Error ? err.message : err}`);
+    return { format: 'binary', preview: 'none', status: 'failed', text: '' };
+  }
+}
+
+function read(bytes: Buffer, contentType: string, filename: string): Extracted {
   let format: FileFormat;
   try {
     format = sniff(bytes, contentType, filename);

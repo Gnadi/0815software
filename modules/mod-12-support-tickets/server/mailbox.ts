@@ -51,10 +51,11 @@ export function replyText(text: string): string {
     const m = marker.exec(text);
     if (m && m.index < cut) cut = m.index;
   }
-  const own = text
-    .slice(0, cut)
-    .replace(/(?:^|\n)(?:>.*(?:\n|$))+\s*$/, '')
-    .trim();
+  // The quoted block at the end, read from the end: a pattern for it starts
+  // over at every quoted line, and a long thread has thousands.
+  const lines = text.slice(0, cut).trimEnd().split('\n');
+  while (lines.length > 0 && lines[lines.length - 1]!.startsWith('>')) lines.pop();
+  const own = lines.join('\n').trim();
   return own === '' ? text.trim() : own;
 }
 
@@ -78,7 +79,7 @@ function takeAttachments(files: readonly MailAttachment[], limits: AttachmentLim
 
 function bodyOf(m: MailMessage, text: string, notes: string[], attachments: number): string {
   let body = text;
-  if (m.body_omitted) body = `(This message is ${megabytes(m.size)} — too large to take over. It is still in the mailbox.)`;
+  if (m.body_omitted) body = `(This message of ${megabytes(m.size)} is too large, or could not be read. It is still in the mailbox.)`;
   else if (body === '') body = attachments > 0 ? '(No text — see the attachments.)' : '(No text.)';
   if (notes.length > 0) body += `\n\n[Not taken over — still in the mailbox: ${notes.join('; ')}]`;
   return body.length > BODY_MAX ? `${body.slice(0, BODY_MAX - 20)}\n[…shortened]` : body;

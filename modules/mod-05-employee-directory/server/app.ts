@@ -118,7 +118,7 @@ function validateEmployee(input: Record<string, unknown>): EmployeeInput {
   const errors: FieldError[] = [];
   const name = reqText(input.name, 'name', errors);
   const email = reqText(input.email, 'email', errors, 160);
-  if (email !== '' && !/^\S+@\S+\.\S+$/.test(email)) {
+  if (email !== '' && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'email must look like an email address' });
   }
   const jobTitle = reqText(input.job_title, 'job_title', errors);

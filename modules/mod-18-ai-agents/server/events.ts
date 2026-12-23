@@ -150,7 +150,7 @@ export function personLeftOf(db: Database.Database, body: string, signature: str
   const sub = db.prepare('SELECT secret FROM event_subscriptions WHERE event_type = ?').get(PERSON_LEFT) as { secret: string } | undefined;
   if (!sub || !signatureMatches(body, sub.secret, signature)) throw new DomainError(401, 'Signature does not match');
   const email = parsed.payload?.email;
-  if (typeof email !== 'string' || !/^\S+@\S+$/.test(email)) throw new DomainError(422, 'Validation failed', [{ field: 'payload.email', message: 'must name the person' }]);
+  if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email)) throw new DomainError(422, 'Validation failed', [{ field: 'payload.email', message: 'must name the person' }]);
   return email.toLowerCase();
 }
 

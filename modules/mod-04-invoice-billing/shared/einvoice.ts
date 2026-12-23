@@ -201,7 +201,7 @@ export function categoryOf(rate: number, exemption: EInvoiceModel['exemption']):
 // ── Validation ─────────────────────────────────────────────────────────
 
 const VAT_ID_RE = /^[A-Z]{2}[A-Z0-9+*]{2,13}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const EMAIL_RE = /^[^\s@]+@[^\s@.]+\.[^\s@]+$/;
 
 /** At least three digits (BR-DE-27): "n/a" or "-" is a contact no one can call. */
 export function isPhoneNumber(value: string | null | undefined): boolean {

@@ -131,10 +131,18 @@ function afterLabel(lines: string[], label: RegExp, read: (s: string) => string 
   return null;
 }
 
-export function readInvoiceText(text: string, own: OwnIdentity = {}): Found {
+/**
+ * How much text an invoice has, generously: some hundred pages. The patterns
+ * for amounts start over at every digit of a line, so a line has an end too.
+ */
+const MAX_TEXT = 300_000;
+const MAX_LINE = 1_000;
+
+export function readInvoiceText(whole: string, own: OwnIdentity = {}): Found {
+  const text = whole.slice(0, MAX_TEXT);
   const lines = text
     .split(/\r?\n/)
-    .map((l) => l.replace(/ /g, ' ').replace(/[ \t]+$/, ''))
+    .map((l) => l.slice(0, MAX_LINE).replace(/ /g, ' ').trimEnd())
     .filter((l) => l.trim() !== '');
   const fields: ExtractedFields = emptyFields();
   const confidence: Found['confidence'] = {};
