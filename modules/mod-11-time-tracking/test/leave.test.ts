@@ -163,25 +163,58 @@ describe('who may do what', () => {
   });
 });
 
-describe('sick leave is private', () => {
-  it('is recorded, not requested — and others see only "absent"', async () => {
-    const sick = (await ask(ANNA, { type: 'sick', start_date: '2030-03-04', end_date: '2030-03-05', note: 'Grippe' }).expect(201)).body;
-    expect(sick).toMatchObject({ type: 'sick', status: 'approved', decided_by: 'anna@0815software.example', note: 'Grippe' });
-    const seenBy = async (cookie: string) => (await request(app).get(`/api/leave/requests?employee_id=${anna}`).set('Cookie', cookie)).body.requests[0];
-    expect(await seenBy(BOB)).toMatchObject({ type: 'absent', note: null });
-    expect(await seenBy(as('view', 'clara@0815software.example'))).toMatchObject({ type: 'absent', note: null });
-    expect(await seenBy(BOSS)).toMatchObject({ type: 'sick', note: 'Grippe' });
-    const calendar = (await request(app).get('/api/leave/calendar?month=2030-03').set('Cookie', BOB).expect(200)).body;
-    expect(calendar.rows.find((r: { employee_id: number }) => r.employee_id === anna).absences).toEqual([
-      { date: '2030-03-04', type: 'absent', status: 'approved', half: false },
-      { date: '2030-03-05', type: 'absent', status: 'approved', half: false },
-    ]);
+describe('colleagues see that someone is away, not why', () => {
+  const shownTo = async (cookie: string, query = `employee_id=${anna}`) => (await request(app).get(`/api/leave/requests?${query}`).set('Cookie', cookie).expect(200)).body;
+
+  it('sick leave is recorded without a note — what stands there would be a diagnosis', async () => {
+    const no = await ask(ANNA, { type: 'sick', start_date: '2030-03-04', note: 'Grippe' }).expect(422);
+    expect(no.body.details).toEqual([{ field: 'note', message: expect.stringMatching(/carries no note/) }]);
+    const sick = (await ask(ANNA, { type: 'sick', start_date: '2030-03-04', end_date: '2030-03-05' }).expect(201)).body;
+    expect(sick).toMatchObject({ type: 'sick', status: 'approved', decided_by: 'anna@0815software.example', note: null });
+    expect((await shownTo(BOSS)).requests[0]).toMatchObject({ type: 'sick' });
+  });
+
+  it('nothing sets sick leave apart from vacation: not the word, not the history, not the times', async () => {
+    const sick = (await ask(ANNA, { type: 'sick', start_date: '2030-03-04' }).expect(201)).body;
+    const others = [];
+    for (const [i, type] of ['vacation', 'special', 'unpaid', 'comp_time'].entries()) {
+      const r = (await ask(ANNA, { type, start_date: `2030-03-1${i + 1}`, note: 'Hochzeit' }).expect(201)).body;
+      await request(app).post(`/api/leave/requests/${r.id}/approve`).set('Cookie', BOSS).send({ note: 'ok' }).expect(200);
+      others.push(r);
+    }
+    for (const cookie of [BOB, as('view', 'clara@0815software.example')]) {
+      const seen = [];
+      for (const { id } of [sick, ...others]) {
+        const detail = (await request(app).get(`/api/leave/requests/${id}`).set('Cookie', cookie).expect(200)).body;
+        const { id: _, start_date, end_date, ...rest } = detail.request;
+        seen.push(JSON.stringify({ rest, events: detail.events }));
+        expect(start_date).toBe(end_date);
+      }
+      expect(new Set(seen).size).toBe(1);
+      expect(JSON.parse(seen[0]!)).toMatchObject({ rest: { type: 'absent', note: null, decision_note: null, created_by: null, created_at: null, decided_by: null, decided_at: null }, events: [] });
+      const calendar = (await request(app).get('/api/leave/calendar?month=2030-03').set('Cookie', cookie).expect(200)).body;
+      const row = calendar.rows.find((r: { employee_id: number }) => r.employee_id === anna).absences as { type: string }[];
+      expect(row).toHaveLength(5);
+      expect(new Set(row.map((a) => a.type))).toEqual(new Set(['absent']));
+    }
+  });
+
+  it('nor does what never stood there as a request: others see approved leave only', async () => {
+    const open = (await ask(ANNA, { type: 'vacation', start_date: '2030-03-11' }).expect(201)).body;
+    expect(await shownTo(BOB)).toMatchObject({ requests: [], total: 0 });
+    await request(app).get(`/api/leave/requests/${open.id}`).set('Cookie', BOB).expect(404);
+    const row = async (cookie: string) => (await request(app).get('/api/leave/calendar?month=2030-03').set('Cookie', cookie)).body.rows.find((r: { employee_id: number }) => r.employee_id === anna).absences;
+    expect(await row(BOB)).toEqual([]);
+    expect(await row(ANNA)).toEqual([{ date: '2030-03-11', type: 'vacation', status: 'requested', half: false }]);
+    expect(await shownTo(ANNA)).toMatchObject({ total: 1 });
+    expect(await shownTo(BOSS)).toMatchObject({ total: 1 });
   });
 });
 
 describe('the team calendar', () => {
   it('a month of days with their holidays, and each person’s absences on working days only', async () => {
-    await ask(ANNA, { type: 'vacation', start_date: '2026-05-11', end_date: '2026-05-17' }).expect(201);
+    const r = (await ask(ANNA, { type: 'vacation', start_date: '2026-05-11', end_date: '2026-05-17' }).expect(201)).body;
+    await request(app).post(`/api/leave/requests/${r.id}/approve`).set('Cookie', BOSS).send({}).expect(200);
     const cal = (await request(app).get('/api/leave/calendar?month=2026-05').set('Cookie', as('view', 'x@example')).expect(200)).body;
     expect(cal.days).toHaveLength(31);
     expect(cal.days.find((d: { date: string }) => d.date === '2026-05-14')).toEqual({ date: '2026-05-14', weekday: 4, holiday: 'Christi Himmelfahrt' });

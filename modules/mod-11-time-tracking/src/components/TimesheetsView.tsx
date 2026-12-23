@@ -21,9 +21,9 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
-  const canEdit = useCan('edit');
   const canManage = useCan('manage');
-  const lockedToSelf = canEdit && !canManage;
+  // Below `manage` there is only one's own sheet to read, whatever the level.
+  const lockedToSelf = !canManage;
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [employeeId, setEmployeeId] = useState<number | null>(null);
   const [weeks, setWeeks] = useState<TimesheetRow[]>([]);

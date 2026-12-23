@@ -95,3 +95,50 @@ describe('a manager corrects anyone’s time', () => {
     await request(app).post('/api/entries').set('Cookie', as('manage', 'office@example')).send(entry(bob)).expect(201);
   });
 });
+
+describe('below manage, a person reads only their own hours', () => {
+  const paths = (id: number) => [
+    `/api/day?employee_id=${id}&date=${WEEK}`,
+    `/api/timesheets?employee_id=${id}`,
+    `/api/timesheets/${id}/${WEEK}`,
+    `/api/timer?employee_id=${id}`,
+    `/api/flex/account?employee_id=${id}`,
+    `/api/flex/days?employee_id=${id}&month=2025-03`,
+    `/api/employees/${id}/flex-entries`,
+    `/api/employees/${id}/schedules`,
+    `/api/employees/${id}/entitlements`,
+    `/api/leave/balance?employee_id=${id}&year=2025`,
+  ];
+
+  it('sheets, accounts and balances: the person and the office, nobody else', async () => {
+    for (const level of ['view', 'edit'] as const) {
+      const cookie = as(level, 'Anna@0815software.example');
+      for (const path of paths(anna)) await request(app).get(path).set('Cookie', cookie).expect(200);
+      for (const path of paths(bob)) {
+        const no = await request(app).get(path).set('Cookie', cookie);
+        expect([path, no.status, no.body.error]).toEqual([path, 403, 'You can only see your own hours']);
+      }
+    }
+    const office = as('manage', 'office@example');
+    for (const path of paths(bob)) await request(app).get(path).set('Cookie', office).expect(200);
+    const bobs = (await request(app).post('/api/entries').set('Cookie', office).send(entry(bob)).expect(201)).body.id;
+    await request(app).get(`/api/entries/${bobs}`).set('Cookie', as('edit', 'anna@0815software.example')).expect(403);
+  });
+
+  it('everyone at once — totals per person, exports for payroll — is the office’s', async () => {
+    for (const path of ['/api/summary?from=2025-03-01&to=2025-03-31', '/api/flex/overview', '/api/export/profiles', '/api/export/timesheets.csv?profile=payroll&from=2025-03-01&to=2025-03-31', '/api/export/flex.csv?month=2025-03']) {
+      const no = await request(app).get(path).set('Cookie', as('edit', 'anna@0815software.example'));
+      expect([path, no.status, no.body.required]).toEqual([path, 403, 'manage']);
+    }
+  });
+
+  it('a colleague’s contract hours are not in the list of names', async () => {
+    db.exec("INSERT INTO work_schedules (employee_id, valid_from, weekly_minutes, work_days, actor, created_at) SELECT id, '2000-01-01', 1200, '12', 'office', '2000-01-01T00:00:00Z' FROM employees WHERE NOT EXISTS (SELECT 1 FROM work_schedules s WHERE s.employee_id = employees.id AND s.valid_from = '2000-01-01')");
+    const hours = async (cookie: string) => new Map(((await request(app).get('/api/employees').set('Cookie', cookie).expect(200)).body.employees as { id: number; weekly_minutes: number | null }[]).map((e) => [e.id, e.weekly_minutes]));
+    const seen = await hours(as('view', 'anna@0815software.example'));
+    expect(seen.get(anna)).toBeGreaterThan(0);
+    expect(seen.get(bob)).toBeNull();
+    expect((await hours(as('manage', 'office@example'))).get(bob)).toBeGreaterThan(0);
+    expect((await request(app).get(`/api/employees/${bob}`).set('Cookie', as('view', 'anna@0815software.example')).expect(200)).body.weekly_minutes).toBeNull();
+  });
+});

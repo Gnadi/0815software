@@ -573,7 +573,7 @@ screen. Protocol and rules: [`server/mcp.ts`](server/mcp.ts),
 
 Not offered: submitting or approving a week, approving leave, expenses —
 the person's or the manager's decision. The routes show each person what
-the screen shows them (sick leave as "absent" where they may not see why).
+the screen shows them (a colleague's leave as "absent", whatever kind it is).
 
 ## License
 
@@ -595,12 +595,12 @@ person signs in as themselves and gets the level PS-01 grants them here:
 
 | PS-01 permission | Level | May |
 | --- | --- | --- |
-| `module:time-tracking:view` | `view` | read everything, change nothing |
+| `module:time-tracking:view` | `view` | read projects, the team calendar and one's own hours; change nothing |
 | `module:time-tracking:edit` | `edit` | the day-to-day work: create, update, delete |
 | `module:time-tracking:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
-method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) reserves approving and rejecting weeks, deciding leave, granting entitlements, the holiday calendar, working-time models and flexitime bookings, planning tasks (assignee, due date, estimate, milestone) and milestones, maintaining employees, projects and tasks (including importing an offer as a project), who is on the clock, the time zone and the reminders, and for expenses deciding and paying claims, the payroll export, the rates and the settings, for `manage`. A refused request answers **403**
+method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) reserves approving and rejecting weeks, deciding leave, granting entitlements, the holiday calendar, working-time models and flexitime bookings, planning tasks (assignee, due date, estimate, milestone) and milestones, maintaining employees, projects and tasks (including importing an offer as a project), who is on the clock, the time zone and the reminders, everyone's hours at once (the summary, the flexitime overview, the payroll and flexitime exports), and for expenses deciding and paying claims, the payroll export, the rates and the settings, for `manage`. A refused request answers **403**
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
@@ -615,7 +615,13 @@ held to that in [`server/ownership.ts`](./server/ownership.ts) — the one rule
 here that depends on the row rather than the route, so it is one function the
 entry routes call, not checks spread through them. Someone whose email no
 employee carries is told so (**403**) rather than shown a colleague's sheet.
-`GET /api/me` reports `employee_id`, and the daily and weekly screens open on
+
+Reading follows the same line: day and week sheets, single entries, the
+flexitime account, the leave balance and entitlements, and the contract hours
+are the person's own and the office's — a colleague's answer **403**, whatever
+the level below `manage` (`assertMaySee`). Projects, boards and their totals
+stay open to everyone who has a level: they say what a project cost, not who
+worked when. `GET /api/me` reports `employee_id`, and the daily and weekly screens open on
 it and stay there for an editor. A manager records and corrects anyone's time.
 `test/ownership.test.ts` pins every case.
 
@@ -634,9 +640,14 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
   says why. Approval re-checks the balance, since another request may have
   been approved in between.
 - **Sick leave** is reported, not asked for: it stands approved as it is
-  recorded. Only the person and managers see that it is sickness; everyone
-  else sees `absent` in lists and the calendar. Health data is special
-  category data (GDPR Art. 9) — see `docs/PII-MAP.md`.
+  recorded, and takes no note (**422**): anything written there would be a
+  diagnosis. Health data is special category data (GDPR Art. 9) — see
+  `docs/PII-MAP.md`.
+- **Colleagues see that someone is away, not why.** Every kind of absence
+  shows as `absent` in lists and the calendar, approved ones only, and without
+  who entered or decided it, when, or its history: masking sick leave alone
+  would name it. The audit event is `leave.entered` for every kind. Only the
+  person and managers see more.
 - **Withdrawing.** A request can be withdrawn while open; approved leave
   only before its first day. Leave that has begun was taken and stays.
 - **Days are derived.** `server/leave.ts:workingDays` counts the work days
@@ -654,7 +665,7 @@ own. Types: vacation, sick leave, special leave, unpaid leave, comp time.
 
 Pinned by `test/leave.test.ts` (costs, part-time, calendar settings,
 balance and re-check, overlap and year split, who may do what, withdraw,
-delete guard, sick-leave masking, team calendar) and `test/holidays.test.ts`
+delete guard, what colleagues see, team calendar) and `test/holidays.test.ts`
 (Easter dates and the full AT/DE lists for 2025 and 2026).
 
 ## Planning

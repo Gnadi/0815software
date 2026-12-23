@@ -18,7 +18,8 @@ import { AiApps } from './components/AiApps';
 
 export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export' | 'ai';
 
-const NAV: { view: View; label: string }[] = [
+/** `manage`: everyone's hours at once — the server refuses them below that (server/access.ts). */
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: 'my-area', label: 'My Area' },
   { view: 'daily', label: 'Daily Entry' },
   { view: 'my-tasks', label: 'My Tasks' },
@@ -26,8 +27,8 @@ const NAV: { view: View; label: string }[] = [
   { view: 'absences', label: 'Absences' },
   { view: 'expenses', label: 'Expenses' },
   { view: 'flex', label: 'Flexitime' },
-  { view: 'summary', label: 'Summary' },
-  { view: 'export', label: 'Export' },
+  { view: 'summary', label: 'Summary', manage: true },
+  { view: 'export', label: 'Export', manage: true },
   { view: 'projects', label: 'Projects' },
   { view: 'employees', label: 'Employees' },
   { view: 'ai', label: 'AI apps' },
@@ -108,7 +109,7 @@ export function App() {
             <span>TIME & EXPENSES</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target}
                 className={`sidebar__item mono ${target === view ? 'is-active' : ''}`}

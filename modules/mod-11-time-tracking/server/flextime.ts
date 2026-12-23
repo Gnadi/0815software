@@ -104,7 +104,7 @@ export function flexDays(db: Database.Database, employeeId: number, from: string
       due: target - credited,
       worked: minutes,
       diff: tracked ? minutes - (target - credited) : 0,
-      absence: absent ? (absent.type === 'sick' && !seeReason ? 'absent' : absent.type) : null,
+      absence: absent ? (seeReason ? absent.type : 'absent') : null,
       absence_half: absent ? absent.half_day === 1 : false,
       over_max: minutes > settings.daily_max_minutes,
     });

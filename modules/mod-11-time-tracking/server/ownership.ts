@@ -45,6 +45,17 @@ export function assertMayRecordFor(
 }
 
 /**
+ * Refuse unless `actor` at `access` may read `employeeId`'s hours — day and
+ * week sheets, the flexitime account, the leave balance, the contract hours.
+ * `view` is the level every employee needs to see their own; it says nothing
+ * about a colleague's. The projects' own totals name nobody and stay open.
+ */
+export function assertMaySee(db: Database.Database, actor: string, access: AccessLevel, employeeId: number): void {
+  if (access === 'manage' || employeeOf(db, actor) === employeeId) return;
+  throw new DomainError(403, 'You can only see your own hours');
+}
+
+/**
  * May `actor` move a task across the board? `manage` plans and moves any task;
  * `edit` moves the tasks assigned to them — the person doing the work says
  * where it stands. Who does what (assigning) stays with `manage`, so an editor

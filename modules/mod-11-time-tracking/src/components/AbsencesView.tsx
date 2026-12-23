@@ -151,8 +151,8 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">§ TT.06 · ABSENCES</div>
           <h1 className="resource__title">Absences</h1>
           <p className="resource__desc">
-            Vacation is requested and approved by a manager — never by the person themselves. Sick leave is recorded, not asked for, and only the person and managers see
-            that it is sickness; everyone else sees “absent”. Days are counted from work days and the holiday calendar.
+            Vacation is requested and approved by a manager — never by the person themselves. Sick leave is recorded, not asked for. Only the person and managers see
+            what kind of absence it is; everyone else sees “absent”, once it is approved. Days are counted from work days and the holiday calendar.
           </p>
         </div>
       </div>
@@ -222,7 +222,11 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
             <label className="inline-check mono">
               <input type="checkbox" checked={halfDay} onChange={(e) => setHalfDay(e.target.checked)} /> HALF DAY
             </label>
-            <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            {type === 'sick' ? (
+              <span className="field__hint">The dates are enough — no reason, no diagnosis.</span>
+            ) : (
+              <input className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+            )}
             <button className="btn btn--primary" type="submit" disabled={busy || start === ''}>
               {type === 'sick' ? 'RECORD' : 'REQUEST'}
               {!own && person ? ` FOR ${person.name.toUpperCase()}` : ''} →

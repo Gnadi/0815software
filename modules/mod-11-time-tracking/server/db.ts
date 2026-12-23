@@ -237,6 +237,9 @@ export function openDb(path: string): Database.Database {
       CHECK (half_day = 0 OR start_date = end_date)
     );
     CREATE INDEX IF NOT EXISTS idx_leave_requests_employee ON leave_requests (employee_id, start_date);
+    -- Sick leave carries no note (server/app.ts). One from before that was a
+    -- reason somebody wrote down: health data nobody may keep, so it goes.
+    UPDATE leave_requests SET note = NULL WHERE type = 'sick' AND note IS NOT NULL;
 
     -- Every step of every request, append-only, with the person.
     CREATE TABLE IF NOT EXISTS leave_events (

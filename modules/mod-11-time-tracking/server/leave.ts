@@ -37,8 +37,10 @@ import { listSchedules, worksOn } from './schedules.js';
  *   (`server/access.ts`): `mayActFor` (own, or `manage`) and `mayDecide`
  *   (`manage`, and never one's own request).
  * - **Sick leave is health data.** It is recorded, not requested (approved
- *   as it is entered), and shown as plain "absent" — no type, no note — to
- *   anyone but the person and `manage`.
+ *   as it is entered), and carries no note. Anyone but the person and `manage`
+ *   sees EVERY absence as plain "absent", approved ones only, without who
+ *   entered or decided it when: whatever set sick leave apart — a word of its
+ *   own, no request before it, entered on the first day — would say it.
  */
 
 // ── Settings: the holiday calendar ──────────────────────────────────────
@@ -182,7 +184,7 @@ export function mayDecide(db: Database.Database, actor: string, access: AccessLe
   return access === 'manage' && employeeOf(db, actor) !== employeeId;
 }
 
-/** May `actor` see that an absence is sick leave, and its note? */
+/** May `actor` see what kind of absence it is, its notes and how it came about? */
 export function maySeeReason(db: Database.Database, actor: string, access: AccessLevel, employeeId: number): boolean {
   return access === 'manage' || employeeOf(db, actor) === employeeId;
 }
@@ -244,7 +246,7 @@ function toRequests(db: Database.Database, rows: (RequestStored & { employee_nam
   return rows.map((row) => {
     // maySeeReason, mayDecide and mayActFor, with `me` resolved once.
     const own = me === row.employee_id;
-    const masked = row.type === 'sick' && !(manage || own);
+    const masked = !(manage || own);
     return {
       id: row.id,
       employee_id: row.employee_id,
@@ -256,10 +258,10 @@ function toRequests(db: Database.Database, rows: (RequestStored & { employee_nam
     days: cost(row),
     note: masked ? null : row.note,
     status: row.status,
-    created_by: row.created_by,
-    created_at: row.created_at,
-    decided_by: row.decided_by,
-    decided_at: row.decided_at,
+    created_by: masked ? null : row.created_by,
+    created_at: masked ? null : row.created_at,
+    decided_by: masked ? null : row.decided_by,
+    decided_at: masked ? null : row.decided_at,
     decision_note: masked ? null : row.decision_note,
     can_decide: row.status === 'requested' && manage && !own,
     can_withdraw: withdrawable(row, today) && (manage || own),
@@ -320,6 +322,13 @@ export function listRequestsPage(
 function requestWhere(db: Database.Database, viewer: Viewer, filter: RequestFilter): { where: string; params: unknown[] } {
   const clauses: string[] = [];
   const params: unknown[] = [];
+  // maySeeReason in SQL: of others, only that they are away. A request that is
+  // open, refused or withdrawn is between them and the office — and an absence
+  // nobody ever saw as a request would otherwise be sick leave.
+  if (viewer.access !== 'manage') {
+    clauses.push("(r.status = 'approved' OR r.employee_id IS ?)");
+    params.push(employeeOf(db, viewer.actor));
+  }
   if (filter.employeeId !== undefined) {
     clauses.push('r.employee_id = ?');
     params.push(filter.employeeId);
@@ -341,7 +350,10 @@ function requestWhere(db: Database.Database, viewer: Viewer, filter: RequestFilt
 }
 
 export function getRequest(db: Database.Database, id: number, viewer: Viewer, today = todayIso()): LeaveRequest {
-  return toRequest(db, requestRow(db, id), viewer, today);
+  const row = requestRow(db, id);
+  // As in the lists: of a colleague there is only approved leave.
+  if (row.status !== 'approved' && !maySeeReason(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(404, 'Leave request not found');
+  return toRequest(db, row, viewer, today);
 }
 
 // ── The year's account ──────────────────────────────────────────────────
@@ -497,8 +509,9 @@ export function withdrawRequest(db: Database.Database, id: number, viewer: Viewe
   })();
 }
 
-export function requestEvents(db: Database.Database, id: number): { type: string; actor: string; note: string | null; at: string }[] {
-  requestRow(db, id);
+/** How it came about — for those who may see what it is; "recorded" exists for sick leave only. */
+export function requestEvents(db: Database.Database, id: number, viewer: Viewer): { type: string; actor: string; note: string | null; at: string }[] {
+  if (!maySeeReason(db, viewer.actor, viewer.access, requestRow(db, id).employee_id)) return [];
   return db.prepare('SELECT type, actor, note, at FROM leave_events WHERE request_id = ? ORDER BY id').all(id) as {
     type: string;
     actor: string;
@@ -520,6 +533,7 @@ export function calendar(db: Database.Database, month: string, viewer: Viewer): 
     days.push({ date: d, weekday: isoWeekday(d), holiday: holidays.get(d) ?? null });
   }
   const people = db.prepare('SELECT id, name FROM employees ORDER BY name').all() as { id: number; name: string }[];
+  const me = employeeOf(db, viewer.actor);
   const rows = db
     .prepare(
       `SELECT * FROM leave_requests WHERE status IN ('requested', 'approved') AND start_date <= ? AND end_date >= ? ORDER BY start_date`,
@@ -530,8 +544,10 @@ export function calendar(db: Database.Database, month: string, viewer: Viewer): 
     rows: people.map((p) => {
       const schedules = listSchedules(db, p.id);
       const absences: CalendarRow['absences'] = [];
+      const seesAll = viewer.access === 'manage' || me === p.id;
       for (const r of rows.filter((x) => x.employee_id === p.id)) {
-        const shown: ShownLeaveType = r.type === 'sick' && !maySeeReason(db, viewer.actor, viewer.access, p.id) ? 'absent' : r.type;
+        if (!seesAll && r.status !== 'approved') continue;
+        const shown: ShownLeaveType = seesAll ? r.type : 'absent';
         for (const day of days) {
           if (day.date < r.start_date || day.date > r.end_date) continue;
           if (day.holiday || !worksOn(schedules, day.date)) continue;

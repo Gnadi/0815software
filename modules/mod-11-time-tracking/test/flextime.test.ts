@@ -113,9 +113,8 @@ describe('the balance — derived from the days', () => {
       ['sick', 240, 240, 0],
       ['comp_time', 0, 480, -480],
     ]);
-    // A colleague sees an absence, not that it was sickness.
-    const seenByBob = (await days('2030-03', BOB)).find((d) => d.date === '2030-03-14')!;
-    expect(seenByBob.absence).toBe('absent');
+    // The days say when somebody was away and for how long: a colleague's are not Bob's to read.
+    await request(app).get(`/api/flex/days?employee_id=${anna}&month=2030-03`).set('Cookie', BOB).expect(403);
   });
 
   it('a new schedule changes the days from its date on, not before', async () => {

@@ -57,11 +57,13 @@ employee paid an expense claim) therefore leaves their old accounts here; the
 lever is again the end of the accounting retention period, not deletion.
 
 **Health data in MOD-11.** Sick leave is special-category data (GDPR Art. 9).
-MOD-11 stores only the type and the dates of a sick day (no diagnosis, no
-sick-note upload), shows the type only to the person and to `manage`, and
-masks it as `absent` for everyone else — in lists, the team calendar and the
+MOD-11 stores only the type and the dates of a sick day: a note is refused,
+and there is no sick-note upload. The kind of an absence is shown only to the
+person and to `manage`; everyone else sees every kind as `absent`, once
+approved, without who entered it when — in lists, the team calendar and the
 shell summary, which counts absences without saying why. The audit event says
-`leave.recorded`, not the reason. Leave rows, working-time models and flexitime
+`leave.entered` for every kind of leave. Hours, flexitime accounts, leave
+balances and contract hours are readable by the person and `manage` only. Leave rows, working-time models and flexitime
 bookings block deleting the employee, since working-time and leave records have statutory retention (AT: AZG § 26; DE:
 § 16 ArbZG); erase the person's name and email on the employee row instead
 once that period has passed.

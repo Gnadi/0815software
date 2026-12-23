@@ -73,6 +73,14 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'PUT', path: '/api/settings/timer', access: 'manage' },
   { method: 'GET', path: '/api/reminders', access: 'manage' },
   { method: 'POST', path: '/api/reminders/run', access: 'manage' },
+  // Everyone's hours at once: the totals per person, all flexitime accounts and
+  // what goes to payroll. One person's sheets and accounts are readable by that
+  // person — which depends on the row: server/ownership.ts (assertMaySee).
+  { method: 'GET', path: '/api/summary', access: 'manage' },
+  { method: 'GET', path: '/api/flex/overview', access: 'manage' },
+  { method: 'GET', path: '/api/export/profiles', access: 'manage' },
+  { method: 'GET', path: '/api/export/timesheets.csv', access: 'manage' },
+  { method: 'GET', path: '/api/export/flex.csv', access: 'manage' },
   // Expenses: recording one's own trips, drives and receipts and submitting
   // them is `edit` — whose items an editor may touch is server/expenses.ts
   // (own only, and only while no claim holds them). Deciding, paying out,

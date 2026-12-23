@@ -27,7 +27,7 @@ import { importTransfer } from './transfer-import.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
-import { assertMayRecordFor, employeeOf } from './ownership.js';
+import { assertMayRecordFor, assertMaySee, employeeOf } from './ownership.js';
 import { discardTimer, readTimerSettings, runningTimer, runningTimers, startTimer, stopTimer, timerSettingsStamp, updateTimer, validateTimerSettings, writeTimerSettings, type TimerInput } from './timer.js';
 import { dueReminders, listReminders, runReminders } from './reminders.js';
 import { myOverview } from './my-area.js';
@@ -73,6 +73,7 @@ import {
   withdrawClaim,
   writeExpenseSettings,
 } from './expenses.js';
+import type { Employee } from '../shared/types.js';
 import { fmtEuro, sendExpenseMail, tellEmployee } from './expense-platform.js';
 import { CLAIM_STATUSES, type ClaimStatus } from '../shared/expense-types.js';
 import { maskIban } from '../shared/iban.js';
@@ -686,8 +687,21 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Employees ────────────────────────────────────────────────────────
+  /** Everyone's name and work days — a colleague's contract hours are theirs and the office's. */
+  const shownEmployee = (res: Response) => {
+    const { actor, access } = viewerOf(res);
+    const own = employeeOf(db, actor);
+    return (e: Employee): Employee => (access === 'manage' || e.id === own ? e : { ...e, weekly_minutes: null });
+  };
+  /** Before any row of one person's hours is read (server/ownership.ts). */
+  const mayRead = (res: Response, employeeId: number): number => {
+    getEmployee(db, employeeId);
+    assertMaySee(db, actorOf(res, auth), accessOf(res), employeeId);
+    return employeeId;
+  };
+
   app.get('/api/employees', (_req, res) => {
-    res.json({ employees: listEmployees(db) });
+    res.json({ employees: listEmployees(db).map(shownEmployee(res)) });
   });
 
   app.post('/api/employees', (req, res) => {
@@ -696,7 +710,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/employees/:id', (req, res) => {
-    res.json(getEmployee(db, Number(req.params.id)));
+    res.json(shownEmployee(res)(getEmployee(db, Number(req.params.id))));
   });
 
   app.put('/api/employees/:id', (req, res) => {
@@ -739,15 +753,19 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const endDate = input.end_date === undefined || input.end_date === '' ? startDate : reqDate(input.end_date, 'end_date', errors);
     if (input.half_day !== undefined && typeof input.half_day !== 'boolean') errors.push({ field: 'half_day', message: 'half_day is true or false' });
     const note = optText(input.note, 'note', errors, 300);
+    // Whatever is written there would be a diagnosis, and nobody needs one to plan a day.
+    if (type === 'sick' && note) errors.push({ field: 'note', message: 'Sick leave carries no note — the reason is nobody else’s business' });
     if (errors.length > 0) fail(errors);
     const request = createRequest(db, { employeeId, type, startDate, endDate, halfDay: input.half_day === true, note }, viewer);
-    void platform.audit({ actor: viewer.actor, action: `leave.${type === 'sick' ? 'recorded' : 'requested'}`, resource: `employee:${employeeId}`, metadata: { request: request.id } });
+    // One word for every kind: a name of its own for sick leave would write
+    // health data into the audit log, which has no end to its keeping.
+    void platform.audit({ actor: viewer.actor, action: 'leave.entered', resource: `employee:${employeeId}`, metadata: { request: request.id } });
     res.status(201).json(request);
   });
 
   app.get('/api/leave/requests/:id', (req, res) => {
     const id = Number(req.params.id);
-    res.json({ request: getRequest(db, id, viewerOf(res)), events: requestEvents(db, id) });
+    res.json({ request: getRequest(db, id, viewerOf(res)), events: requestEvents(db, id, viewerOf(res)) });
   });
 
   const decide = (decision: 'approved' | 'rejected') => (req: Request, res: Response) => {
@@ -774,11 +792,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const viewer = viewerOf(res);
     const employeeId = optInt(req.query.employee_id) ?? employeeOf(db, viewer.actor);
     if (employeeId === null || employeeId === undefined) throw new DomainError(404, 'No employee record carries this login');
-    res.json(balance(db, employeeId, optInt(req.query.year) ?? Number(todayIso().slice(0, 4))));
+    res.json(balance(db, mayRead(res, employeeId), optInt(req.query.year) ?? Number(todayIso().slice(0, 4))));
   });
 
   app.get('/api/employees/:id/entitlements', (req, res) => {
-    res.json({ entitlements: listEntitlements(db, Number(req.params.id), optInt(req.query.year)) });
+    res.json({ entitlements: listEntitlements(db, mayRead(res, Number(req.params.id)), optInt(req.query.year)) });
   });
 
   app.post('/api/employees/:id/entitlements', (req, res) => {
@@ -827,8 +845,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
   app.get('/api/employees/:id/schedules', (req, res) => {
-    getEmployee(db, Number(req.params.id));
-    res.json({ schedules: listSchedules(db, Number(req.params.id)) });
+    res.json({ schedules: listSchedules(db, mayRead(res, Number(req.params.id))) });
   });
 
   app.post('/api/employees/:id/schedules', (req, res) => {
@@ -858,7 +875,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   const accountHolder = (req: Request, res: Response): number => {
     const id = optInt(req.query.employee_id) ?? employeeOf(db, viewerOf(res).actor);
     if (id === null || id === undefined) throw new DomainError(404, 'No employee record carries this login');
-    return id;
+    return mayRead(res, id);
   };
 
   app.get('/api/flex/account', (req, res) => {
@@ -878,7 +895,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/employees/:id/flex-entries', (req, res) => {
-    res.json({ entries: listFlexEntries(db, Number(req.params.id)) });
+    res.json({ entries: listFlexEntries(db, mayRead(res, Number(req.params.id))) });
   });
 
   app.post('/api/employees/:id/flex-entries', (req, res) => {
@@ -915,7 +932,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const employeeId = reqId(req.query.employee_id, 'employee_id', errors);
     const date = reqDate(req.query.date ?? todayIso(), 'date', errors);
     if (errors.length > 0) fail(errors);
-    res.json(daySheet(db, employeeId, date));
+    res.json(daySheet(db, mayRead(res, employeeId), date));
   });
 
   app.post('/api/entries', (req, res) => {
@@ -926,7 +943,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/entries/:id', (req, res) => {
-    res.json(getEntry(db, Number(req.params.id)));
+    const entry = getEntry(db, Number(req.params.id));
+    mayRead(res, entry.employee_id);
+    res.json(entry);
   });
 
   app.put('/api/entries/:id', (req, res) => {
@@ -953,6 +972,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       const id = reqId(raw, 'employee_id', errors);
       if (errors.length > 0) fail(errors);
       if (write) assertMayRecordFor(db, actorOf(res, auth), accessOf(res), id);
+      else mayRead(res, id);
       return id;
     }
     const own = employeeOf(db, actorOf(res, auth));
@@ -1039,7 +1059,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const employeeId = reqId(req.query.employee_id, 'employee_id', errors);
     if (errors.length > 0) fail(errors);
-    res.json({ timesheets: listTimesheets(db, employeeId) });
+    res.json({ timesheets: listTimesheets(db, mayRead(res, employeeId)) });
   });
 
   app.get('/api/timesheets/:employeeId/:weekStart', (req, res) => {
@@ -1048,7 +1068,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const weekStart = reqDate(req.params.weekStart, 'week_start', errors);
     if (errors.length > 0) fail(errors);
     // Normalise to the Monday so a mid-week date still resolves the week.
-    res.json(timesheetDetail(db, employeeId, weekStartOf(weekStart)));
+    res.json(timesheetDetail(db, mayRead(res, employeeId), weekStartOf(weekStart)));
   });
 
   function transitionHandler(

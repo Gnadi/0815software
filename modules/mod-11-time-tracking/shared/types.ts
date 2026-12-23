@@ -63,7 +63,7 @@ export interface Employee {
   email: string | null;
   /** Derived from today's work schedule: ISO weekdays worked, e.g. "12345" (Mon–Fri). */
   work_days: string;
-  /** Derived from today's work schedule: the weekly target, null without a flexitime account. */
+  /** Derived from today's work schedule: the weekly target, null without a flexitime account — and for a colleague, whose contract it is. */
   weekly_minutes: number | null;
   created_at: string;
   /** Derived: number of time entries booked by this employee. */
@@ -179,7 +179,7 @@ export interface ExportProfileInfo {
 
 export const LEAVE_TYPES = ['vacation', 'sick', 'special', 'unpaid', 'comp_time'] as const;
 export type LeaveType = (typeof LEAVE_TYPES)[number];
-/** What a viewer without the right to see the reason gets instead of the type. */
+/** What a viewer without the right to see the reason gets instead of the type, whichever it is. */
 export type ShownLeaveType = LeaveType | 'absent';
 
 export const LEAVE_STATUSES = ['requested', 'approved', 'rejected', 'withdrawn'] as const;
@@ -189,7 +189,7 @@ export interface LeaveRequest {
   id: number;
   employee_id: number;
   employee_name: string;
-  /** `absent` when the viewer may not see that it is sick leave. */
+  /** `absent` when the viewer is neither the person nor the office; then what follows about how it came about is null too. */
   type: ShownLeaveType;
   start_date: string;
   end_date: string;
@@ -198,8 +198,8 @@ export interface LeaveRequest {
   days: number;
   note: string | null;
   status: LeaveStatus;
-  created_by: string;
-  created_at: string;
+  created_by: string | null;
+  created_at: string | null;
   decided_by: string | null;
   decided_at: string | null;
   decision_note: string | null;
