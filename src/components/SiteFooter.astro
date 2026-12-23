@@ -1,5 +1,6 @@
 ---
 import Monogram from './Monogram.astro';
+import { copyrightNotice, operator } from '../data/operator';
 
 type FooterLink = string | { label: string; href: string; external?: boolean };
 
@@ -50,10 +51,10 @@ const linkCols: { title: string; links: FooterLink[] }[] = [
 ];
 
 const legalMeta = [
-  ['REGISTERED', '0815software GmbH'],
+  ['OPERATOR',   operator.name],
   ['LOCATION',   'Linz, Austria · CET'],
-  ['VAT',        'ATU 0815 0815'],
-  ['CONTACT',    'hello@0815software.com'],
+  ['VAT',        operator.vatId],
+  ['CONTACT',    operator.email],
 ];
 ---
 
@@ -116,7 +117,7 @@ const legalMeta = [
   <!-- Bottom bar -->
   <div class="footer-bottom">
     <div class="footer-bottom__left">
-      <span>© 2026 0815SOFTWARE GMBH</span>
+      <span>© {copyrightNotice.toUpperCase()}</span>
       <span>· MIT-LICENSED</span>
       <span>· HUMAN-WRITTEN</span>
     </div>

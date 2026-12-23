@@ -1,3 +1,4 @@
+import { LEGAL } from './legal';
 import { UC } from './use-cases';
 
 export type Lang = 'en' | 'de';
@@ -7,6 +8,8 @@ export const T: Record<Lang, Record<string, string>> = {
   en: {
     // Use-case copy lives in its own file (src/i18n/use-cases.ts).
     ...UC.en,
+    // So does the imprint and the privacy policy (src/i18n/legal.ts).
+    ...LEGAL.en,
 
     // ─── Nav ────────────────────────────────────────────────────────────
     'nav.compare':       `Your own SaaS`,
@@ -770,6 +773,7 @@ export const T: Record<Lang, Record<string, string>> = {
 
   de: {
     ...UC.de,
+    ...LEGAL.de,
 
     // ─── Nav ────────────────────────────────────────────────────────────
     'nav.compare':       `Ihr eigenes SaaS`,
