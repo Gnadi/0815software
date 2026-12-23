@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import Database from 'better-sqlite3';
@@ -101,6 +101,50 @@ function event(overrides: Record<string, unknown> = {}) {
 
 const send = (e: Record<string, unknown>) => request(app).post('/api/events').set(svc).send(e);
 const states = () => db.prepare('SELECT recipient, state FROM notify_events ORDER BY id').all();
+
+/** 65 bytes that start like a public key and are no point on the curve. */
+const BROKEN_KEY = Buffer.concat([Buffer.from([4]), Buffer.alloc(64, 1)]).toString('base64url');
+
+describe('one broken subscription', () => {
+  it('is refused when it arrives', async () => {
+    const res = await request(app)
+      .post('/api/push/subscriptions')
+      .set(svc)
+      .send({ recipient: 'ada@acme.test', subscription: { endpoint: 'https://fcm.googleapis.com/fcm/send/x', keys: { ...KEYS, p256dh: BROKEN_KEY } } });
+    expect(res.status).toBe(422);
+    expect(res.body.details[0].field).toBe('subscription.keys');
+  });
+
+  it('already stored, is dropped — and the person still hears by mail, as does everyone behind them', async () => {
+    await subscribe('ada@acme.test');
+    await subscribe('bob@acme.test', 'https://fcm.googleapis.com/fcm/send/dev-2');
+    db.prepare('UPDATE push_subscriptions SET p256dh = ? WHERE recipient = ?').run(BROKEN_KEY, 'ada@acme.test');
+    await send(event({ recipients: ['ada@acme.test'], actor: 'x@acme.test' }));
+    await send(event({ recipients: ['bob@acme.test'], actor: 'x@acme.test', idempotency_key: 'second' }));
+    const out = await tickAsAdmin();
+    expect(out.notify).toMatchObject({ pushed: 1, emailed: 1, subscriptions_dropped: 1 });
+    expect(states()).toEqual([
+      { recipient: 'ada@acme.test', state: 'emailed' },
+      { recipient: 'bob@acme.test', state: 'pushed' },
+    ]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM messages WHERE status = 'sent' AND to_address = 'ada@acme.test'").get()).toEqual({ n: 1 });
+  });
+
+  it('nor does an event that cannot be handled at all hold up the others or the mail', async () => {
+    await subscribe('bob@acme.test');
+    await send(event({ recipients: ['ada@acme.test'], actor: 'x@acme.test' }));
+    await send(event({ recipients: ['bob@acme.test'], actor: 'x@acme.test', idempotency_key: 'second' }));
+    db.exec(`CREATE TRIGGER broken BEFORE UPDATE ON notify_events WHEN NEW.recipient = 'ada@acme.test' BEGIN SELECT RAISE(ABORT, 'broken'); END`);
+    const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    await tickAsAdmin();
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('stays pending'), expect.anything());
+    said.mockRestore();
+    expect(states()).toEqual([
+      { recipient: 'ada@acme.test', state: 'pending' },
+      { recipient: 'bob@acme.test', state: 'pushed' },
+    ]);
+  });
+});
 
 describe('events in', () => {
   it('need the service token', async () => {

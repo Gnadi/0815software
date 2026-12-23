@@ -489,8 +489,14 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.post('/api/tick', async (_req, res) => {
     // People first: what they are owed by mail is queued here and drained below.
-    const notify = await notifyTick(db, notifyDeps, now());
+    // Drained whatever became of that — an invoice mail does not wait for push.
+    let failure: unknown = null;
+    const notify = await notifyTick(db, notifyDeps, now()).catch((err: unknown) => {
+      failure = err;
+      return null;
+    });
     const queue = await tick(db, resolve, now(), opts.retentionDays ?? 0, { egress: opts.egress, resolveHost: opts.resolveHost });
+    if (failure !== null) throw failure;
     res.json({ ...queue, notify });
   });
 

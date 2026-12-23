@@ -190,7 +190,15 @@ export async function sendPush(
     now: number;
   },
 ): Promise<{ outcome: PushOutcome; status: number | null }> {
-  const { body } = encryptPayload(Buffer.from(JSON.stringify(payload)), sub);
+  // Keys nothing can be encrypted to will not become better: the row goes, like
+  // a subscription the push service dropped.
+  if (!isUsableSubscriptionKey(sub.p256dh, sub.auth)) return { outcome: 'gone', status: null };
+  let body: Buffer;
+  try {
+    body = encryptPayload(Buffer.from(JSON.stringify(payload)), sub).body;
+  } catch {
+    return { outcome: 'failed', status: null };
+  }
   const headers: Record<string, string> = {
     'Content-Encoding': 'aes128gcm',
     'Content-Type': 'application/octet-stream',
@@ -207,6 +215,22 @@ export async function sendPush(
     return { outcome: 'failed', status: res.status };
   } catch {
     return { outcome: 'failed', status: null };
+  }
+}
+
+/**
+ * Can a message be encrypted to these keys at all? The length alone does not
+ * say: 65 arbitrary bytes are not a point on P-256, and OpenSSL throws on them.
+ */
+export function isUsableSubscriptionKey(p256dh: string, auth: string): boolean {
+  if (fromB64url(auth).length !== 16 || fromB64url(p256dh).length !== 65) return false;
+  const ecdh = createECDH('prime256v1');
+  ecdh.generateKeys();
+  try {
+    ecdh.computeSecret(fromB64url(p256dh));
+    return true;
+  } catch {
+    return false;
   }
 }
 

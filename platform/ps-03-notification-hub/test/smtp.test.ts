@@ -201,6 +201,45 @@ describe('sending through the company’s mail server', () => {
     expect(fake.encrypted.every(Boolean)).toBe(true);
   });
 
+  it.each([
+    ['says nothing on port 465 — the TLS handshake never comes', 'tls', /no answer/, () => undefined],
+    [
+      'answers STARTTLS and then says nothing',
+      'starttls',
+      /no answer/,
+      (raw: Socket) => {
+        raw.write('220 hi\r\n');
+        raw.on('data', (d: Buffer) => {
+          if (d.toString().startsWith('EHLO')) raw.write('250-smtp.test\r\n250 STARTTLS\r\n');
+          else if (d.toString().startsWith('STARTTLS')) raw.write('220 go\r\n');
+        });
+      },
+    ],
+    [
+      'answers one byte at a time, for ever',
+      'starttls',
+      /did not take the mail/,
+      (raw: Socket) => {
+        const drip = setInterval(() => raw.write('2'), 50);
+        raw.on('close', () => clearInterval(drip));
+      },
+    ],
+  ] as [string, 'tls' | 'starttls', RegExp, (raw: Socket) => void][])('gives up on a server that %s', async (_what, security, error, behave) => {
+    const server = createServer((raw) => {
+      raw.on('error', () => undefined);
+      raw.resume(); // reads, so that it notices the client hanging up
+      behave(raw);
+    });
+    servers.push(server);
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const fake = { port: (server.address() as { port: number }).port } as Fake;
+    const outcome = await smtpProvider(config(fake, { security, timeoutMs: 250 })).send(mail());
+    // Not permanent: the queue tries it again later, and the next mail now.
+    expect(outcome.ok).toBe(false);
+    expect(outcome.permanent).toBeFalsy();
+    expect(outcome.error).toMatch(error);
+  });
+
   it('refuses to go on in the clear when the server offers no STARTTLS — and does not retry', async () => {
     const fake = await fakeSmtp({ starttls: false, auth: ['PLAIN'], user: 'rechnung@firma.test', password: 'geheim' });
     const outcome = await smtpProvider(config(fake)).send(mail());

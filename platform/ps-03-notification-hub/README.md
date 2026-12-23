@@ -131,7 +131,7 @@ setting, not a database edit.
 | `SMTP_USER`, `SMTP_PASSWORD` | — | both or neither; never sent over an unencrypted connection |
 | `MAIL_FROM` | — | required with SMTP, e.g. `Firma GmbH <rechnung@firma.de>`; a channel's own `config.from` wins unless it is a reserved example domain such as the seeded `notify@example.com` |
 | `SMTP_CA_FILE` | — | PEM of the company's root, for a server whose certificate it signed |
-| `SMTP_TIMEOUT_SECONDS` | 30 | 5–300 |
+| `SMTP_TIMEOUT_SECONDS` | 30 | 5–300: how long the server may stay silent, from the first connection attempt on. A whole delivery gets four times that |
 
 Every half-configuration stops the start instead of failing mail by mail:
 a password without a user, a plaintext relay nobody agreed to, an unreadable

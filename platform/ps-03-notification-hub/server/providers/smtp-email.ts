@@ -184,19 +184,65 @@ class Dialogue {
 /** SNI carries names only (RFC 6066 § 3); the certificate is still checked against an address. */
 const sni = (host: string) => (isIP(host) ? {} : { servername: host });
 
-function open(cfg: SmtpConfig): Promise<Socket | TLSSocket> {
+/**
+ * One delivery's lifeline. A server that accepts the connection and then says
+ * nothing — in the TLS handshake, in the middle of an upgrade — raises no
+ * error of its own, and every later mail waits behind this one (queue.ts). So
+ * the silence limit is on each socket from the moment it exists, and a limit
+ * on the whole delivery stops a server that answers one byte at a time.
+ */
+class Lifeline {
+  private socket: Socket | TLSSocket | null = null;
+  private readonly timer: NodeJS.Timeout;
+  private giveUp!: (err: Error) => void;
+  /** Rejects when the delivery is given up; never resolves. */
+  readonly cut: Promise<never>;
+
+  constructor(private readonly cfg: SmtpConfig) {
+    this.cut = new Promise<never>((_, reject) => {
+      this.giveUp = (err) => {
+        reject(err);
+        this.socket?.destroy();
+      };
+    });
+    this.cut.catch(() => undefined);
+    const whole = cfg.timeoutMs * DELIVERY_TIMEOUTS;
+    this.timer = setTimeout(() => this.giveUp(new Error(`SMTP: ${cfg.host} did not take the mail within ${whole} ms`)), whole);
+  }
+
+  hold<S extends Socket>(socket: S): S {
+    this.socket = socket;
+    const { host, timeoutMs } = this.cfg;
+    socket.setTimeout(timeoutMs, () => this.giveUp(new Error(`SMTP: no answer from ${host} within ${timeoutMs} ms`)));
+    // Whoever listens decides what an error means; nobody listening must not
+    // take the process down.
+    socket.on('error', () => undefined);
+    return socket;
+  }
+
+  end() {
+    clearTimeout(this.timer);
+    this.socket?.destroy();
+  }
+}
+
+/** How many silence limits a whole delivery may take. */
+const DELIVERY_TIMEOUTS = 4;
+
+function open(cfg: SmtpConfig, line: Lifeline): Promise<Socket | TLSSocket> {
   return new Promise((resolve, reject) => {
-    const socket =
+    const socket = line.hold(
       cfg.security === 'tls'
         ? tlsConnect({ host: cfg.host, port: cfg.port, ...sni(cfg.host), ...(cfg.ca ? { ca: cfg.ca } : {}) }, () => resolve(socket))
-        : netConnect({ host: cfg.host, port: cfg.port }, () => resolve(socket));
+        : netConnect({ host: cfg.host, port: cfg.port }, () => resolve(socket)),
+    );
     socket.once('error', reject);
   });
 }
 
-function upgrade(socket: Socket, cfg: SmtpConfig): Promise<TLSSocket> {
+function upgrade(socket: Socket, cfg: SmtpConfig, line: Lifeline): Promise<TLSSocket> {
   return new Promise((resolve, reject) => {
-    const secure = tlsConnect({ socket, host: cfg.host, ...sni(cfg.host), ...(cfg.ca ? { ca: cfg.ca } : {}) }, () => resolve(secure));
+    const secure = line.hold(tlsConnect({ socket, host: cfg.host, ...sni(cfg.host), ...(cfg.ca ? { ca: cfg.ca } : {}) }, () => resolve(secure)));
     secure.once('error', reject);
   });
 }
@@ -204,8 +250,16 @@ function upgrade(socket: Socket, cfg: SmtpConfig): Promise<TLSSocket> {
 const extensions = (ehlo: Reply) => ehlo.text.split('\n').map((l) => l.trim().toUpperCase());
 
 async function deliver(cfg: SmtpConfig, from: string, to: string, data: string): Promise<string> {
-  const socket = await open(cfg);
-  socket.setTimeout(cfg.timeoutMs, () => socket.destroy(new Error(`SMTP: no answer from ${cfg.host} within ${cfg.timeoutMs} ms`)));
+  const line = new Lifeline(cfg);
+  try {
+    return await Promise.race([line.cut, converse(cfg, from, to, data, line)]);
+  } finally {
+    line.end();
+  }
+}
+
+async function converse(cfg: SmtpConfig, from: string, to: string, data: string, line: Lifeline): Promise<string> {
+  const socket = await open(cfg, line);
   const d = new Dialogue(socket);
   try {
     await d.expect([220], 'greeting');
@@ -216,8 +270,7 @@ async function deliver(cfg: SmtpConfig, from: string, to: string, data: string):
         throw new SmtpError(`SMTP: ${cfg.host} does not offer STARTTLS — refusing to send in the clear (SMTP_SECURE=starttls)`, true);
       }
       await d.say('STARTTLS', [220]);
-      const secure = await upgrade(socket as Socket, cfg);
-      secure.setTimeout(cfg.timeoutMs, () => secure.destroy(new Error(`SMTP: no answer from ${cfg.host} within ${cfg.timeoutMs} ms`)));
+      const secure = await upgrade(socket as Socket, cfg, line);
       d.swap(secure);
       encrypted = true;
       ehlo = await d.say(`EHLO ${cfg.clientName}`, [250]);

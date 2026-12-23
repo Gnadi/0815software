@@ -42,7 +42,10 @@ app.listen(config.port, () => {
     // external cron is needed. POST /api/tick still works either way.
     const resolve = buildResolver({ resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, egress: config.egress });
     const timer = setInterval(() => {
+      // Two jobs, not one: whatever happens to people's notifications, the
+      // queued mail still goes out.
       notifyTick(db, { vapid: config.vapid }, Date.now())
+        .catch((err) => console.error('[ps-03] notification tick error', err))
         .then(() => tick(db, resolve, Date.now(), config.retentionDays, { egress: config.egress }))
         .catch((err) => console.error('[ps-03] tick error', err));
     }, config.tickIntervalMs);
