@@ -212,7 +212,8 @@ as SHA-256 digests with `timingSafeEqual`, and the caller is the audit
 principal (`module:<id>`). `deploy/provision.mjs` generates one token per
 module and composes each service's list from the registry's `grants`, so a
 module holds no credential at all for a service it does not list (the shop,
-MOD-07, gets `intents` on PS-08 and nothing on PS-12). The ticker, alerting
+MOD-07, gets `intents`, `intents:confirm` and `refunds` on PS-08 and nothing
+on PS-12). The ticker, alerting
 and the operator's subject export are callers of their own; module-to-module
 calls use a separate `PEER_TOKEN`. Production refuses the dev token, a token
 under 32 characters and the `*` scope. Rotation is "replace one value in

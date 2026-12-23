@@ -294,6 +294,14 @@ useless.
 bank's duplicate check therefore accepts it.
 *If it differs:* **NOTE.**
 
+**E5 · Some transfers of a file are refused** — **L**
+*Steps:* a pain.002 with group status PART and RJCT for one of three transfers;
+read the order and the MOD-04 run.
+*Expected:* status `partial`, the refused transfer named by its end-to-end id.
+MOD-04 releases only the bill behind it; the other two stay paid.
+*If it differs:* **STOP** — releasing all of them pays two invoices twice,
+releasing none leaves one unpaid and marked as paid.
+
 ---
 
 ## 6 · Traceability

@@ -970,8 +970,7 @@ dependency, and it is deliberately narrow:
   discount (which invoice lines cannot express) is folded into a single-quantity
   line at its exact net, with the arithmetic spelled out in the description —
   and so is an undiscounted line whose source net this module's decimal
-  rounding would not reproduce (the transfer contract still rounds in floating
-  point), or whose quantity has more than four decimals.
+  rounding would not reproduce, or whose quantity has more than four decimals.
 - **It produces a DRAFT.** The operator still reviews and finalizes; nothing is
   issued behind their back.
 - **It is idempotent on the offer number,** which is recorded on the invoice
