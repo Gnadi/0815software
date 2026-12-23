@@ -109,10 +109,17 @@ const VOP_OPTION: Record<VopMode, string | null> = { default: null, opt_out: 'VO
  * no `URGVOO` — so this refuses to compose one rather than inventing a code
  * the bank never published. An operator who needs a combined option names it
  * on the BTF directly.
+ *
+ * ## The message version
+ *
+ * Where the market's table pins one (Germany), the BTF says the version of the
+ * file in hand, read from its namespace: announcing `.09` over a `.03` file is
+ * a refusal at the bank, whichever of the two it would have taken.
  */
 export function resolveBtf(
   connection: { bank_key: string; vop?: string | null },
   btf?: BtfInput,
+  payload?: Buffer,
 ): BtfInput {
   if (btf !== undefined) return btf;
   const profile = bankProfile(connection.bank_key);
@@ -120,7 +127,13 @@ export function resolveBtf(
     throw new DomainError(409, `this connection's bank profile "${connection.bank_key}" is not one this service knows`);
   }
 
-  return applyVop(profile.creditTransfer, (connection.vop ?? 'default') as VopMode);
+  const table = profile.creditTransfer;
+  const version = payload === undefined ? null : /xsd:pain\.001\.(\d{3})\.(\d{2})["']/.exec(payload.subarray(0, 2000).toString('latin1'));
+  const credit =
+    table.msg_version === undefined || !version
+      ? table
+      : { ...table, msg_variant: version[1]!, msg_version: version[2]! };
+  return applyVop(credit, (connection.vop ?? 'default') as VopMode);
 }
 
 /**
@@ -419,7 +432,7 @@ export function previewOrder(
   input: SubmitInput,
 ): { msg_id: string; payload_sha256: string; amount_minor: number | null; tx_count: number | null; btf: BtfInput; problems: ReturnType<typeof checkCeilings> } {
   const connection = requireReady(db, input.connection);
-  const btf = resolveBtf(connection, input.btf);
+  const btf = resolveBtf(connection, input.btf, input.payload);
   const facts = inspectPayload(input.payload, btf);
   return {
     msg_id: facts.msgId,
@@ -489,7 +502,7 @@ export interface SubmitResult {
  */
 export async function submitOrder(ctx: OrderContext, input: SubmitInput): Promise<SubmitResult> {
   const connection = requireReady(ctx.db, input.connection);
-  const btf = resolveBtf(connection, input.btf);
+  const btf = resolveBtf(connection, input.btf, input.payload);
   const at = (ctx.now ?? nowIso)();
 
   // 1. Replay, on the caller's key — SCOPED TO THIS CONNECTION.

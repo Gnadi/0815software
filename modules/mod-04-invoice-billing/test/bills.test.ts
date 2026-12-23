@@ -272,7 +272,7 @@ describe('the debtor account', () => {
     expect(config.ready).toBe(false);
     expect(config.problem).toContain('SELLER_IBAN is not a usable debtor account — it is still the shipped placeholder');
     expect(config.problem).toContain('SELLER_BIC');
-    expect(config.pain_version).toBe('pain.001.001.03');
+    expect(config.pain_version).toBe('pain.001.001.09');
   });
 
   it('refuses the placeholder BIC beside a real IBAN — the bank would refuse it as the debtor agent', async () => {
@@ -343,6 +343,17 @@ describe('payment runs', () => {
     expect((await bill(first.id)).payment_run_id).toBe(run.id);
   });
 
+  it('a run made as .03 stays .03: the bank already has that file', async () => {
+    const run = await runOf([(await addBill((await addCreditor()).id)).id]);
+    const download = async () => (await request(app).get(`/api/payment-runs/${run.id}/sepa.xml`).set('Cookie', cookie).expect(200)).text;
+    expect(await download()).toContain('<Dt>');
+    db.prepare("UPDATE payment_runs SET pain_version = 'pain.001.001.03'").run();
+    const old = await download();
+    expect(old).toContain('xsd:pain.001.001.03');
+    expect(old).toMatch(/<ReqdExctnDt>\d{4}-/);
+    expect(old).not.toContain('BICFI');
+  });
+
   it('downloads as a pain.001 attachment whose control sum is the bills', async () => {
     const creditor = await addCreditor();
     const first = await addBill(creditor.id);
@@ -355,7 +366,7 @@ describe('payment runs', () => {
     expect(res.headers['content-disposition']).toBe(
       `attachment; filename="sepa-${run.message_id.toLowerCase()}.xml"`,
     );
-    expect(res.text).toContain('urn:iso:std:iso:20022:tech:xsd:pain.001.001.03');
+    expect(res.text).toContain('urn:iso:std:iso:20022:tech:xsd:pain.001.001.09');
     expect(res.text).toContain(`<MsgId>${run.message_id}</MsgId>`);
     expect(res.text).toContain('<CtrlSum>400.00</CtrlSum>');
     expect(res.text).toContain('<IBAN>AT611904300234573201</IBAN>'); // us, the debtor

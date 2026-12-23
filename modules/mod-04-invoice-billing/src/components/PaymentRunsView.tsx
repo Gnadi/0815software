@@ -324,6 +324,12 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
         </div>
       </div>
 
+      {run.status === 'created' && run.pain_version === 'pain.001.001.03' && (
+        <div className="resource__error mono">
+          THIS FILE IS IN THE OLDER FORMAT PAIN.001.001.03, WHICH GERMAN BANKS NO LONGER ACCEPT FROM NOVEMBER 2026. IF
+          YOURS REFUSES IT, DISCARD THE RUN AND CREATE IT AGAIN.
+        </div>
+      )}
       {run.status === 'created' && (
         <p className="resource__desc">
           {run.banking_configured

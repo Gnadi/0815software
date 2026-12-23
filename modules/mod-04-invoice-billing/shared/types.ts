@@ -503,6 +503,8 @@ export interface PaymentRunRow {
   id: number;
   /** The pain.001 `MsgId`: the bank's duplicate check, and this run's name. */
   message_id: string;
+  /** The version of the file, fixed when the run was made. */
+  pain_version: string;
   execution_date: string;
   status: RunStatus;
   debtor_name: string;

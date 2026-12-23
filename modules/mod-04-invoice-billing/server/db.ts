@@ -318,6 +318,11 @@ export function openDb(path: string): Database.Database {
   if (!columns('payment_runs').includes('submission_started_at')) {
     db.exec('ALTER TABLE payment_runs ADD COLUMN submission_started_at TEXT');
   }
+  // Which message version the run's file is in. A run from before the column was
+  // made as .03, and keeps downloading as the file the bank already has.
+  if (!columns('payment_runs').includes('pain_version')) {
+    db.exec("ALTER TABLE payment_runs ADD COLUMN pain_version TEXT NOT NULL DEFAULT 'pain.001.001.03'");
+  }
   // The bank's word on one transfer of a partly executed run.
   if (!columns('payment_run_items').includes('bank_status')) {
     db.exec('ALTER TABLE payment_run_items ADD COLUMN bank_status TEXT');

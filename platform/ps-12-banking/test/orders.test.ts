@@ -1060,3 +1060,18 @@ describe('composing the Verification-of-Payee option', () => {
     expect(resolveBtf({ bank_key: 'at-sepa' } as never).option).toBeUndefined();
   });
 });
+
+describe('the message version a German BTF names', () => {
+  const file = (version: string) => Buffer.from(`<?xml version="1.0"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.${version}"/>`);
+
+  it('is the one of the file, and .09 when the file does not say', () => {
+    const de = { bank_key: 'de-sepa' };
+    expect(resolveBtf(de)).toMatchObject({ msg_variant: '001', msg_version: '09' });
+    expect(resolveBtf(de, undefined, file('001.001.09')).msg_version).toBe('09');
+    expect(resolveBtf(de, undefined, file('001.001.03')).msg_version).toBe('03');
+  });
+
+  it('stays unsaid where the table leaves it to the file', () => {
+    expect(resolveBtf({ bank_key: 'at-sepa' }, undefined, file('001.001.09')).msg_version).toBeUndefined();
+  });
+});

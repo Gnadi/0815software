@@ -27,6 +27,7 @@ import {
   normalizeBic,
   normalizeIban,
   PAIN_VERSION,
+  type PainVersion,
   PLACEHOLDER_BIC,
   PLACEHOLDER_IBAN,
   sepaText,
@@ -740,6 +741,7 @@ interface RunStoredRow {
   bank_status: string | null;
   bank_message: string | null;
   submission_started_at: string | null;
+  pain_version: PainVersion;
   category_purpose: string | null;
   remittance_checked: number | null;
 }
@@ -925,8 +927,8 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
       .prepare(
         `INSERT INTO payment_runs
            (message_id, execution_date, batch_booking, debtor_name, debtor_iban, debtor_bic, created_by,
-            category_purpose, remittance_checked, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            category_purpose, remittance_checked, pain_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         newMessageId(today),
@@ -942,6 +944,7 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
         // checked against one. Runs made before those patterns arrived kept a
         // stored 0 and keep it — the column exists to tell those apart.
         input.categoryPurpose === undefined ? null : 1,
+        PAIN_VERSION,
         createdAt,
       );
     const runId = Number(info.lastInsertRowid);
@@ -1000,6 +1003,7 @@ function runRow(db: Database.Database, row: RunStoredRow, known?: { count: numbe
     submitted_at: row.submitted_at ?? null,
     rejected_at: row.rejected_at ?? null,
     banking_order_id: row.banking_order_id ?? null,
+    pain_version: row.pain_version,
     bank_status: row.bank_status ?? (row.submission_started_at ? 'unknown' : null),
     bank_message: row.bank_message ?? null,
     category_purpose: (row.category_purpose ?? null) as 'TAXS' | null,
@@ -1088,7 +1092,7 @@ export function paymentRunXml(db: Database.Database, id: number): string {
     // database ever makes it reachable, rather than emitting a broken file.
     throw new DomainError(500, 'The stored payment run is not a valid SEPA instruction', problems);
   }
-  return buildPain001(instruction);
+  return buildPain001(instruction, row.pain_version);
 }
 
 /** Filename for a downloaded run: the MsgId is what the bank calls it too. */

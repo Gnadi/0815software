@@ -25,14 +25,14 @@ import {
  * about the format itself.
  *
  * The golden document below is a BYTE-for-byte expectation, deliberately:
- * element order in pain.001.001.03 is fixed by the schema (`CdtrAgt` before
+ * element order in pain.001.001.09 is fixed by the schema (`CdtrAgt` before
  * `Cdtr`, `ChrgBr` after the debtor block), and an assertion that only checked
  * for the presence of tags would pass on a file every bank rejects. It was
  * validated against the official ISO 20022 schema when it was written, and you
  * can repeat that outside the suite — the tests stay offline and dependency-
  * free, which is why the XSD is not vendored here:
  *
- *     xmllint --noout --schema pain.001.001.03.xsd sepa-….xml
+ *     xmllint --noout --schema pain.001.001.09.xsd sepa-….xml
  */
 
 /** Real-shaped IBANs whose check digits are genuinely correct. */
@@ -218,12 +218,12 @@ describe('validateSepaInstruction', () => {
   });
 });
 
-describe('the pain.001.001.03 file', () => {
+describe('the pain.001.001.09 file', () => {
   const xml = buildPain001(instruction());
 
   it('is the message the bank expects, in the order the schema demands', () => {
     expect(xml).toBe(`<?xml version="1.0" encoding="UTF-8"?>
-<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.03" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pain.001.001.09" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <CstmrCdtTrfInitn>
     <GrpHdr>
       <MsgId>MOD04-20260819-A1B2C3D4</MsgId>
@@ -245,7 +245,9 @@ describe('the pain.001.001.03 file', () => {
           <Cd>SEPA</Cd>
         </SvcLvl>
       </PmtTpInf>
-      <ReqdExctnDt>2026-08-20</ReqdExctnDt>
+      <ReqdExctnDt>
+        <Dt>2026-08-20</Dt>
+      </ReqdExctnDt>
       <Dbtr>
         <Nm>0815software GmbH</Nm>
       </Dbtr>
@@ -256,7 +258,7 @@ describe('the pain.001.001.03 file', () => {
       </DbtrAcct>
       <DbtrAgt>
         <FinInstnId>
-          <BIC>GIBAATWWXXX</BIC>
+          <BICFI>GIBAATWWXXX</BICFI>
         </FinInstnId>
       </DbtrAgt>
       <ChrgBr>SLEV</ChrgBr>
@@ -269,7 +271,7 @@ describe('the pain.001.001.03 file', () => {
         </Amt>
         <CdtrAgt>
           <FinInstnId>
-            <BIC>GIBAATWWXXX</BIC>
+            <BICFI>GIBAATWWXXX</BICFI>
           </FinInstnId>
         </CdtrAgt>
         <Cdtr>
@@ -334,7 +336,7 @@ describe('the pain.001.001.03 file', () => {
     const noBic = buildPain001(instruction({ debtor_bic: null }));
     expect(noBic).toContain('<DbtrAgt>\n        <FinInstnId>\n          <Othr>\n            <Id>NOTPROVIDED</Id>');
     // The one BIC left is the creditor's — the debtor block carries none.
-    expect(noBic.match(/<BIC>/g)).toHaveLength(1);
+    expect(noBic.match(/<BICFI>/g)).toHaveLength(1);
   });
 
   it('is a pure function: the same run renders byte-identical XML every time', () => {

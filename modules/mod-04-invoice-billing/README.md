@@ -496,7 +496,7 @@ PUT    /api/settings/bill-reading      {model: null|tier:small|tier:medium|tier:
 GET    /api/payment-runs               the runs + the debtor config
 POST   /api/payment-runs               {bill_ids: [], execution_date?} → the run
 GET    /api/payment-runs/:id           the frozen transfers inside it
-GET    /api/payment-runs/:id/sepa.xml  THE FILE — pain.001.001.03, as a download
+GET    /api/payment-runs/:id/sepa.xml  THE FILE — pain.001.001.09, as a download
 POST   /api/payment-runs/:id/submit    send it to the bank via PS-12 (BANKING_URL)
 POST   /api/payment-runs/:id/refresh   re-read the bank's word on a sent run
 POST   /api/payment-runs/:id/mark-executed  the bank executed it → bills settled
@@ -550,7 +550,7 @@ deployment.
 
 `test/sepa.test.ts` and `test/bills.test.ts` cover the payables half:
 IBAN check digits, non-SEPA countries and the placeholders `SELLER_IBAN` and
-`SELLER_BIC`; the SEPA character set; the exact bytes of a rendered `pain.001.001.03`
+`SELLER_BIC`; the SEPA character set; the exact bytes of a rendered `pain.001.001.09`
 (golden file, element order included) and that rendering it twice is
 identical; refusing to pay a bill that is already in a run, both through
 the API and at the unique index; a run's frozen creditor surviving a
@@ -987,7 +987,7 @@ With `ORDERS_URL` unset the endpoint answers `501`.
 
 The other direction of the module: the bills your suppliers send you, and
 the file that pays them. Record a bill, tick the ones to pay, and download a
-**pain.001.001.03 SEPA credit transfer** — the ISO 20022 file every Austrian
+**pain.001.001.09 SEPA credit transfer** — the ISO 20022 file every Austrian
 and German online banking accepts as a payment upload, and the payload an
 MBS / EBICS channel carries. Upload it, authorise it at your bank, come back
 and mark the run executed.
@@ -1109,17 +1109,13 @@ The file stays the standardised part either way. Every bank takes it, nothing
 here has to be certified against any bank's API, and an outage at the bank
 cannot break bookkeeping.
 
-The file is a valid pain.001.001.03 per the ISO 20022 schema (the shipped
-example output is validated against the official XSD).
-
-> **A deadline worth knowing about.** The German BTF mapping table (`ebics.de`,
-> 27 February 2026) says that from **11/2026 only pain.001.001.09** is usable
-> for SEPA credit transfers under GBIC 4/5, and only pain.002.001.10 for status
-> reports. This module still produces **.03**. Moving is not a version bump —
-> .09 is the ISO 2019 schema, with structured creditor addresses among other
-> changes — so it wants its own pass, and this note is here so it does not
-> arrive as a surprise.
- Banks still differ in
+The file is a valid pain.001.001.09, checked against the ISO 20022 schema
+(`test/sepa-schema.test.ts`). German banks take no other version for SEPA
+credit transfers from **11/2026** (BTF mapping table, `ebics.de`, 27 February
+2026). Runs made before this module wrote .09 keep downloading as the .03 file
+the bank already has; one that was never uploaded is discarded and made again.
+No postal address is written: SEPA does not ask for one within the EEA, and
+from .09 on an unstructured one is no longer welcome. Banks still differ in
 what they accept — some insist on a BIC, some cap the number of transfers,
 some want a lead time on the execution date. **Run one file through your
 bank's file check before the first live upload**, the same way MOD-06's ERP
@@ -1331,7 +1327,7 @@ can never be a rounding of a rounding.
 | `GrpHdr/MsgId` | `MOD04-<date>-<8 hex>`, generated once and stored — the bank's duplicate check |
 | `CreDtTm` | when the run was created (stored, so the file is reproducible) |
 | `NbOfTxs` · `CtrlSum` | counted and summed from the run's own transfers |
-| `ReqdExctnDt` | the execution date on the run; today by default, never in the past |
+| `ReqdExctnDt/Dt` | the execution date on the run; today by default, never in the past |
 | `Dbtr` · `DbtrAcct` | `SELLER_NAME` / `SELLER_IBAN` (or the PS-11 `self` party) |
 | `DbtrAgt` | `SELLER_BIC`, or `Othr/Id = NOTPROVIDED` when unset — SEPA is IBAN-only |
 | `BtchBookg` | `false`: one statement line per payment, so each keeps its own trail |
@@ -1362,7 +1358,7 @@ curl -s -b cookie.txt localhost:3004/api/payment-runs/1/sepa.xml
 Validate the result against the schema if you want to see it for yourself:
 
 ```sh
-xmllint --noout --schema pain.001.001.03.xsd sepa-mod04-….xml
+xmllint --noout --schema test/schema/pain.001.001.09.xsd sepa-mod04-….xml
 ```
 
 With `BANKING_URL` pointed at a PS-12 with a live connection, the same run has
@@ -1419,9 +1415,8 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **Bank transport other than EBICS** — standalone the module produces the
   file and stops there; PS-12 Banking sends it over EBICS. See
   [Bills and the SEPA payment file](#bills-and-the-sepa-payment-file).
-- **Other payment message versions and schemes** — `pain.001.001.03`
-  only. `pain.001.001.09` is a small addition to one renderer
-  (`shared/sepa.ts`) when your bank requires it; SEPA Direct Debit
+- **Other payment message versions and schemes** — `pain.001.001.09`
+  only. SEPA Direct Debit
   (`pain.008`, collecting from customers) needs mandates, which is a
   data model this module does not have.
 - **Approval before payment** — whoever can sign in can produce a file.
