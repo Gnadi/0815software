@@ -105,6 +105,15 @@ export interface OfferRow {
   created_at: string;
 }
 
+/** What another module made of an accepted offer (server/offers.ts recordFollowup). */
+export interface OfferFollowup {
+  kind: 'ordered' | 'billed' | 'bill_withdrawn';
+  /** `<module>:<its document>`, e.g. `mod-17-orders-delivery:AB-2026-0003`. */
+  reference: string;
+  actor: string;
+  created_at: string;
+}
+
 export interface OfferDetail extends OfferRow {
   intro: string | null;
   terms: string | null;
@@ -112,6 +121,7 @@ export interface OfferDetail extends OfferRow {
   lines: OfferLine[];
   vat_breakdown: VatBreakdownRow[];
   events: OfferEvent[];
+  followups: OfferFollowup[];
   /** Number of the superseded (older) offer, for display. */
   supersedes_number: string | null;
   /** Number of the superseding (newer) offer, for display. */

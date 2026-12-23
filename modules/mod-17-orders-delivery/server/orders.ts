@@ -308,6 +308,13 @@ export function deliveryNoteByNumber(db: Database.Database, number: string): Del
 }
 
 /** The customer identity an order came with — passed on to billing unchanged. */
+/** The offer an order was confirmed from, as `<module>:<number>`, taken apart; null when it was entered here. */
+export function offerOf(db: Database.Database, orderId: number): { module: string; reference: string } | null {
+  const source = getOrderStored(db, orderId).source_reference;
+  const at = source?.indexOf(':') ?? -1;
+  return source === null || at < 1 ? null : { module: source.slice(0, at), reference: source.slice(at + 1) };
+}
+
 export function customerIdentity(db: Database.Database, orderId: number): { party_id: number | null; source: string | null; external_id: string | null; accepted_at: string | null } {
   const o = getOrderStored(db, orderId);
   return { party_id: o.customer_party_id, source: o.customer_source, external_id: o.customer_external_id, accepted_at: o.source_accepted_at };
@@ -473,6 +480,23 @@ export function markInvoiced(db: Database.Database, number: string, reference: s
     if (note.invoiced_at === null) {
       db.prepare('UPDATE delivery_notes SET invoiced_at = ?, invoice_reference = ? WHERE id = ?').run(nowIso(), reference, note.id);
       record(db, note.order_id, 'invoiced', `${number} → ${reference}`, actor);
+    }
+    return getDeliveryNote(db, note.id);
+  })();
+}
+
+/**
+ * The invoice that billed a delivery is gone — its draft deleted, or
+ * cancelled — so the delivery is open to be billed again. Only for the
+ * reference recorded: a late message about an earlier invoice must not
+ * reopen a delivery that has been billed anew.
+ */
+export function withdrawInvoice(db: Database.Database, number: string, reference: string, actor: string): DeliveryNote {
+  return db.transaction((): DeliveryNote => {
+    const note = deliveryNoteByNumber(db, number);
+    if (note.invoiced_at !== null && note.invoice_reference === reference) {
+      db.prepare('UPDATE delivery_notes SET invoiced_at = NULL, invoice_reference = NULL WHERE id = ?').run(note.id);
+      record(db, note.order_id, 'invoice_withdrawn', `${number} ← ${reference}`, actor);
     }
     return getDeliveryNote(db, note.id);
   })();

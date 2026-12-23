@@ -126,7 +126,8 @@ import { expenseClaimsOverview, importExpenseClaim, reportExpensePayments } from
 import { noopPlatform, OfferFetchError, PaymentNotSentError, type PaymentRunEventInfo, type PlatformHooks } from './platform.js';
 import { proposeBill, readingRequest, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
 import { apply as applyReceivables, suggest } from './receivables.js';
-import { importTransfer, MODULE_ID } from './transfer-import.js';
+import { importTransfer, MODULE_ID, type ImportResult } from './transfer-import.js';
+import { sendSourceReports } from './source-reports.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { likeTerm } from './invoices.js';
@@ -969,12 +970,13 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
           })
         : null;
 
-    const result = importTransfer(db, transfer, { partyId });
+    const result = importTransfer(db, transfer, { partyId, actor: actorOf(res, auth) });
     // Register this module's own customer id against the master party, so PS-11
     // records that both modules refer to it. The resolve above matched on the
     // EXPORTER's reference, which is what made them converge in the first place.
     if (partyId !== null) await platform.linkParty(partyId, result.customerId);
     const detail = invoiceDetail(db, result.invoiceId);
+    await sendSourceReports(db, platform);
     if (!result.replayed) {
       await platform.offerBilled({
         offerNumber,
@@ -990,8 +992,8 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // ── Bill a delivery note (MOD-17) ────────────────────────────────────
   // The same hand-over as an offer, for an order delivered in parts: each
   // delivery note becomes its own DRAFT for exactly what was delivered.
-  // Idempotent on the delivery note number; MOD-17 is told it was billed
-  // (best-effort — the idempotency here is what prevents a second invoice).
+  // Idempotent on the delivery note number; MOD-17 is told it was billed, and
+  // when that invoice is gone again (server/source-reports.ts).
   app.post('/api/invoices/import-delivery-note', async (req, res) => {
     const raw = body(req).delivery_note_number;
     if (typeof raw !== 'string' || raw.trim() === '') {
@@ -1020,10 +1022,14 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
             externalId: party.external_id ?? number,
           })
         : null;
-    const result = importTransfer(db, transfer, { partyId, kind: 'delivery' });
+    let result: ImportResult;
+    try {
+      result = importTransfer(db, transfer, { partyId, kind: 'delivery', actor: actorOf(res, auth) });
+    } finally {
+      // Also when it is refused because the whole offer is billed: MOD-17 is told that.
+      await sendSourceReports(db, platform);
+    }
     if (partyId !== null) await platform.linkParty(partyId, result.customerId);
-    const actor = actorOf(res, auth);
-    if (!result.replayed) await platform.deliveryNoteBilled?.({ number, invoiceId: result.invoiceId, actor });
     res.status(result.replayed ? 200 : 201).json({ ...invoiceDetail(db, result.invoiceId), imported: !result.replayed });
   });
 
@@ -1054,7 +1060,8 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
 
   app.delete('/api/invoices/:id', (req, res) => {
     assertNotFinalizing(Number(req.params.id));
-    deleteDraft(db, Number(req.params.id));
+    deleteDraft(db, Number(req.params.id), actorOf(res, auth));
+    void sendSourceReports(db, platform);
     res.json({ ok: true });
   });
 
@@ -1132,6 +1139,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
     cancelInvoice(db, Number(req.params.id), reason!, undefined, actor);
+    void sendSourceReports(db, platform);
     const detail = invoiceDetail(db, Number(req.params.id));
     try {
       await platform.invoiceCancelled?.({ number: detail.number!, reason: reason!, actor });

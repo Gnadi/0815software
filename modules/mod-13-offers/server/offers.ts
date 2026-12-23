@@ -5,6 +5,7 @@ import type {
   Customer,
   OfferDetail,
   OfferEvent,
+  OfferFollowup,
   OfferLine,
   OfferRow,
   OfferStatus,
@@ -225,11 +226,51 @@ export function offerDetail(db: Database.Database, id: number, ctx: DetailContex
     lines,
     vat_breakdown: totals.by_rate,
     events,
+    followups: followupsOf(db, offer.id),
     supersedes_number: supersedesNumber,
     superseded_by_number: supersededByNumber,
     public_token: publicToken,
     public_path: publicPath,
   };
+}
+
+/** What other modules made of this offer, oldest first. */
+export function followupsOf(db: Database.Database, offerId: number): OfferFollowup[] {
+  return db
+    .prepare('SELECT kind, reference, actor, created_at FROM offer_followups WHERE offer_id = ? ORDER BY id')
+    .all(offerId) as OfferFollowup[];
+}
+
+/** Offers an invoice stands for: billed, and that invoice not withdrawn since. */
+export function billedOfferIds(db: Database.Database): Set<number> {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT b.offer_id FROM offer_followups b
+       WHERE b.kind = 'billed' AND NOT EXISTS (
+         SELECT 1 FROM offer_followups w WHERE w.offer_id = b.offer_id AND w.kind = 'bill_withdrawn' AND w.reference = b.reference)`,
+    )
+    .all() as { offer_id: number }[];
+  return new Set(rows.map((r) => r.offer_id));
+}
+
+export const FOLLOWUP_KINDS = ['ordered', 'billed', 'bill_withdrawn'] as const;
+
+/** Another module reports what it made of an offer. A repeat changes nothing. */
+export function recordFollowup(
+  db: Database.Database,
+  offerNumber: string,
+  input: { kind: OfferFollowup['kind']; reference: string; actor: string; at?: string },
+): OfferFollowup[] {
+  const offer = db.prepare('SELECT id FROM offers WHERE number = ?').get(offerNumber) as { id: number } | undefined;
+  if (!offer) throw new DomainError(404, 'Offer not found');
+  db.prepare('INSERT OR IGNORE INTO offer_followups (offer_id, kind, reference, actor, created_at) VALUES (?, ?, ?, ?, ?)').run(
+    offer.id,
+    input.kind,
+    input.reference,
+    input.actor,
+    input.at ?? nowIso(),
+  );
+  return followupsOf(db, offer.id);
 }
 
 // ── Writes ───────────────────────────────────────────────────────────────

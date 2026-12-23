@@ -6,6 +6,7 @@ import {
   STATUSES,
   type DashboardStats,
   type FieldError,
+  type OfferFollowup,
   type OfferStatus,
   type PublicOffer,
 } from '../shared/types.js';
@@ -41,11 +42,13 @@ import {
   deleteDraft,
   DomainError,
   finalizeOffer,
+  FOLLOWUP_KINDS,
   getCustomer,
   listOffers,
   listOffersPage,
   nowIso,
   offerDetail,
+  recordFollowup,
   reviseOffer,
   todayIso,
   updateDraft,
@@ -403,6 +406,26 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   app.get('/api/offers/:number/transfer', (req, res) => {
     requireServiceToken(req);
     res.json(offerTransfer(db, req.params.number, { today: today(), partyId: partyIdForOffer(req.params.number) }));
+  });
+
+  // What became of it: MOD-17 confirmed it as an order, MOD-04 billed it — or
+  // that invoice is gone again. For the offer's history and the "ready to
+  // bill" list; nothing here decides on it. Idempotent.
+  app.post('/api/offers/:number/followups', (req, res) => {
+    requireServiceToken(req);
+    const { kind, reference, actor } = body(req);
+    const errors: FieldError[] = [];
+    if (!FOLLOWUP_KINDS.some((k) => k === kind)) errors.push({ field: 'kind', message: `must be one of: ${FOLLOWUP_KINDS.join(', ')}` });
+    if (typeof reference !== 'string' || reference.trim() === '' || reference.length > 200) errors.push({ field: 'reference', message: 'reference is required — what became of the offer' });
+    if (typeof actor !== 'string' || actor.trim() === '') errors.push({ field: 'actor', message: 'actor is required — the person who did it' });
+    if (errors.length > 0) fail(errors);
+    const followups = recordFollowup(db, req.params.number, {
+      kind: kind as OfferFollowup['kind'],
+      reference: (reference as string).trim(),
+      actor: (actor as string).trim(),
+      at: stamp(),
+    });
+    res.json({ followups });
   });
 
   // What this module looks like on a shell's board (shared/summary.ts).

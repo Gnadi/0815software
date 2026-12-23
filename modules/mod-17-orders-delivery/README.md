@@ -73,7 +73,10 @@ Local dev login: `admin` / `admin`.
   (machine token) is a valid `delivery` transfer — the delivered quantities
   at the order's prices and discounts, the customer with the identity it
   arrived with. MOD-04 bills it once; the hand-back is recorded once, naming
-  the person who billed it.
+  the person who billed it. The transfer names the offer behind the order, so
+  an offer already billed as a whole is not billed again by delivery. When that
+  invoice is cancelled or its draft deleted, MOD-04 says so and the delivery is
+  *not invoiced* again.
 - **Stock follows the delivery note, never the other way round**
   (`test/settings-stock.test.ts`). With booking on and MOD-03 wired, writing a
   delivery note issues its article lines (services are skipped) from the
@@ -157,6 +160,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/orders/:id/cancel` | manage | `{reason}` — cancel what is still open |
 | `GET /api/delivery-notes/:number/transfer` | machine token | the delivery as a `delivery` document transfer |
 | `POST /api/delivery-notes/:number/invoiced` | machine token | `{reference, actor}` — MOD-04 took it over (idempotent) |
+| `POST /api/delivery-notes/:number/invoice-withdrawn` | machine token | `{reference, actor}` — that invoice is gone; ignored unless it is the one recorded |
 | `GET /api/summary` | machine token | what a shell shows (`docs/SHELL-CONTRACT.md`) |
 
 The order list is paged: `limit` defaults to 50, at most 200, `offset` from 0,

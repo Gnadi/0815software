@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { TRANSFER_VERSION, transferLineNet, transferTotals, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
-import { customerIdentity, deliveryNoteByNumber, orderDetail } from './orders.js';
+import { customerIdentity, deliveryNoteByNumber, offerOf, orderDetail } from './orders.js';
 
 export const MODULE_ID = 'mod-17-orders-delivery';
 
@@ -39,6 +39,8 @@ export function deliveryTransfer(db: Database.Database, number: string): Documen
       reference: note.number,
       issued_at: note.delivered_on,
       accepted_at: identity.accepted_at ?? order.order_date,
+      // So the billing module sees it when the offer was already billed as a whole.
+      offer: offerOf(db, note.order_id),
     },
     currency: 'EUR',
     customer: {

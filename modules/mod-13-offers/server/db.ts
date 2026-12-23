@@ -128,5 +128,20 @@ export function openDb(path: string): Database.Database {
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_origin ON offers (origin_reference)');
   }
 
+  // What other modules made of an accepted offer: an order in MOD-17, an
+  // invoice in MOD-04, that invoice gone again. Append-only like offer_events,
+  // but not one of them — it is their history, and changes no status here.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS offer_followups (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      offer_id   INTEGER NOT NULL REFERENCES offers(id),
+      kind       TEXT NOT NULL CHECK (kind IN ('ordered', 'billed', 'bill_withdrawn')),
+      reference  TEXT NOT NULL,
+      actor      TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (offer_id, kind, reference)
+    );
+  `);
+
   return db;
 }

@@ -70,7 +70,7 @@ describe('GET /api/offers paging', () => {
   it('filters the derived status before the page, and every row is its detail’s', async () => {
     const all = listOffers(db, {}, TODAY);
     for (const row of all) {
-      const { intro: _i, terms: _t, discount_cents: _d, lines: _l, vat_breakdown: _v, events: _e, supersedes_number: _s, superseded_by_number: _b, public_token: _p, public_path: _pp, ...detail } =
+      const { intro: _i, terms: _t, discount_cents: _d, lines: _l, vat_breakdown: _v, events: _e, followups: _f, supersedes_number: _s, superseded_by_number: _b, public_token: _p, public_path: _pp, ...detail } =
         offerDetail(db, row.id, { today: TODAY });
       expect(row).toEqual(detail);
     }

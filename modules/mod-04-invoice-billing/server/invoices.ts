@@ -25,6 +25,7 @@ import type {
 } from '../shared/types.js';
 import { DEFAULT_UNIT, type UnitCode } from '../shared/units.js';
 import { businessDate } from './business-date.js';
+import { reportReleased } from './source-reports.js';
 import { lineNetSql } from './db.js';
 import type { Page, PageResult } from './paging.js';
 
@@ -78,6 +79,7 @@ export function getCustomer(db: Database.Database, id: number): Customer {
 
 interface InvoiceStoredRow {
   id: number;
+  origin_offer_number: string | null;
   number: string | null;
   customer_id: number;
   status: StoredStatus;
@@ -424,6 +426,14 @@ export function invoiceDetail(
     lines,
     vat_breakdown: totals.by_rate,
     payments,
+    origin_reference: invoice.origin_offer_number,
+    // Derived: earlier invoices for the same offer or delivery that no longer stand.
+    replaces:
+      invoice.origin_offer_number === null
+        ? []
+        : (db
+            .prepare("SELECT id, number FROM invoices WHERE origin_offer_number = ? AND status = 'cancelled' AND id < ? ORDER BY id")
+            .all(invoice.origin_offer_number, id) as { id: number; number: string }[]),
     credit_notes: invoice.status === 'draft' ? [] : creditNotesOf(db, id),
     creditable: invoice.status === 'sent' ? creditableByRate(db, id) : [],
   };
@@ -526,7 +536,7 @@ export function updateDraft(db: Database.Database, id: number, input: DraftInput
 }
 
 /** Drafts can be deleted (they have no number, so no gap). Anything else → 409. */
-export function deleteDraft(db: Database.Database, id: number): void {
+export function deleteDraft(db: Database.Database, id: number, actor = 'system'): void {
   const invoice = getInvoice(db, id);
   if (invoice.status !== 'draft') {
     throw new DomainError(
@@ -534,7 +544,10 @@ export function deleteDraft(db: Database.Database, id: number): void {
       `Only drafts can be deleted — ${invoice.number} keeps its number (cancel it instead)`,
     );
   }
-  db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+  db.transaction(() => {
+    reportReleased(db, id, actor);
+    db.prepare('DELETE FROM invoices WHERE id = ?').run(id);
+  })();
 }
 
 /**
@@ -652,9 +665,12 @@ export function cancelInvoice(
     );
   }
   const at = cancelledAt ?? nowIso();
-  db.prepare(
-    "UPDATE invoices SET status = 'cancelled', cancelled_at = ?, cancelled_on = ?, cancellation_reason = ?, cancelled_by = ? WHERE id = ?",
-  ).run(at, businessDate(new Date(at)), reason, cancelledBy ?? null, id);
+  db.transaction(() => {
+    db.prepare(
+      "UPDATE invoices SET status = 'cancelled', cancelled_at = ?, cancelled_on = ?, cancellation_reason = ?, cancelled_by = ? WHERE id = ?",
+    ).run(at, businessDate(new Date(at)), reason, cancelledBy ?? null, id);
+    reportReleased(db, id, cancelledBy ?? 'system');
+  })();
 }
 
 export interface PaymentInput {

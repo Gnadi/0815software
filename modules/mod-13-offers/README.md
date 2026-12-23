@@ -109,6 +109,10 @@ SQLite (better-sqlite3, WAL, foreign keys on). Five tables:
   - a non-draft always has a `valid_until`.
 - **`offer_lines`** — `id, offer_id, position, description, quantity,
   unit_price_cents, vat_rate (0/10/20), discount_percent (0..100)`.
+- **`offer_followups`** — append-only: what other modules made of an accepted
+  offer (`ordered` in MOD-17, `billed` and `bill_withdrawn` in MOD-04), with
+  the person. Shown under the timeline; it changes no status here, only the
+  "ready to bill" list of the summary.
 - **`offer_events`** — append-only status timeline: `id, offer_id, event
   (created/sent/accepted/rejected/withdrawn/superseded/revised), actor,
   note, created_at`.

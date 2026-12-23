@@ -10,6 +10,7 @@ import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { buildPlatform, noopPlatform } from '../server/platform.js';
+import { sendSourceReports } from '../server/source-reports.js';
 import { TRANSFER_VERSION, transferLineNet, transferTotals, type DocumentTransfer } from '../shared/transfer.js';
 
 /**
@@ -44,14 +45,17 @@ function delivery(reference = 'LS-2026-0001', kind: DocumentTransfer['origin']['
 let server: Server;
 let ordersUrl: string;
 let notes: Record<string, DocumentTransfer>;
+/** While set, MOD-17 answers every message with it. */
+let refuseMessages: number | null;
 let billed: { number: string; token: string | undefined; body: unknown }[];
 
 beforeEach(async () => {
   notes = { 'LS-2026-0001': delivery(), 'AN-2026-0007': { ...delivery('AN-2026-0007', 'offer') } };
   billed = [];
+  refuseMessages = null;
   server = createServer((req, res) => {
     const transfer = /^\/api\/delivery-notes\/([^/]+)\/transfer$/.exec(req.url ?? '');
-    const invoiced = /^\/api\/delivery-notes\/([^/]+)\/invoiced$/.exec(req.url ?? '');
+    const invoiced = /^\/api\/delivery-notes\/([^/]+)\/invoiced$/.exec(req.url ?? '') ?? /^\/api\/delivery-notes\/([^/]+)\/(invoice-withdrawn)$/.exec(req.url ?? '');
     if (transfer && req.method === 'GET') {
       const note = notes[decodeURIComponent(transfer[1]!)];
       res.writeHead(note ? 200 : 404, { 'Content-Type': 'application/json' });
@@ -62,7 +66,11 @@ beforeEach(async () => {
       let raw = '';
       req.on('data', (c) => (raw += c));
       req.on('end', () => {
-        billed.push({ number: decodeURIComponent(invoiced[1]!), token: req.headers['x-service-token'] as string | undefined, body: JSON.parse(raw) });
+        if (refuseMessages !== null) {
+          res.writeHead(refuseMessages).end();
+          return;
+        }
+        billed.push({ number: `${decodeURIComponent(invoiced[1]!)}${invoiced[2] ? ' released' : ''}`, token: req.headers['x-service-token'] as string | undefined, body: JSON.parse(raw) });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end('{}');
       });
@@ -81,6 +89,99 @@ afterEach(async () => {
 function appWith(db: Database.Database): Express {
   return createApp({ db, auth, seller, platform: { ...noopPlatform, ...buildPlatform({ ordersUrl, serviceToken: 'own-platform-token', peerToken: TOKEN }) } });
 }
+
+/** An app wired to MOD-17 for the notes and to a stand-in MOD-13 for one offer. */
+function appWithOffer(): { app: Express; offersTold: unknown[] } {
+  const offersTold: unknown[] = [];
+  const offer = delivery('AN-2026-0007', 'offer');
+  offer.origin.module = 'mod-13-offers';
+  for (const n of ['LS-2026-0001', 'LS-2026-0002']) {
+    notes[n] = delivery(n);
+    notes[n]!.origin.offer = { module: 'mod-13-offers', reference: 'AN-2026-0007' };
+  }
+  const app = createApp({
+    db: (db = openDb(':memory:')),
+    auth,
+    seller,
+    platform: {
+      ...noopPlatform,
+      ...buildPlatform({ ordersUrl, peerToken: TOKEN }),
+      fetchOffer: async () => offer,
+      tellOffers: async (info) => void offersTold.push([info.number, info.action, info.invoiceId, info.actor]),
+    },
+  });
+  return { app, offersTold };
+}
+const post = (app: Express, path: string, body: object = {}) => request(app).post(path).set('Cookie', as('manage')).send(body);
+const note = (n: string) => ({ delivery_note_number: n });
+const OFFER = { offer_number: 'AN-2026-0007' };
+
+describe('one offer, two ways to bill it', () => {
+  it('refuses the delivery note once the offer is billed, and tells MOD-17 it is covered', async () => {
+    const { app, offersTold } = appWithOffer();
+    const whole = await post(app, '/api/invoices/import-offer', OFFER).expect(201);
+    const refused = await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(409);
+    expect(refused.body.error).toMatch(/LS-2026-0001 delivers offer AN-2026-0007, which draft #\d+ already bills/);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM invoices').get()).toEqual({ n: 1 });
+    expect(billed.map((b) => [b.number, b.body])).toEqual([['LS-2026-0001', { reference: `mod-04-invoice-billing:draft ${whole.body.id}`, actor: 'manage@example' }]]);
+
+    // The draft goes: the delivery is open again, over there and here.
+    await request(app).delete(`/api/invoices/${whole.body.id}`).set('Cookie', as('manage')).expect(200);
+    await sendSourceReports(db, noopPlatform);
+    expect(billed.map((b) => b.number)).toEqual(['LS-2026-0001', 'LS-2026-0001 released']);
+    expect(offersTold).toEqual([
+      ['AN-2026-0007', 'billed', whole.body.id, 'manage@example'],
+      ['AN-2026-0007', 'released', whole.body.id, 'manage@example'],
+    ]);
+    await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(201);
+  });
+
+  it('refuses the offer once a delivery of it is billed; its other deliveries go on', async () => {
+    const { app } = appWithOffer();
+    await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(201);
+    const refused = await post(app, '/api/invoices/import-offer', OFFER).expect(409);
+    expect(refused.body.error).toMatch(/already being billed by delivery: LS-2026-0001 \(draft #\d+\)/);
+    await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0002')).expect(201);
+  });
+
+  it('bills again after a cancellation, and the new invoice names the one it replaces', async () => {
+    const { app } = appWithOffer();
+    const first = await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(201);
+    const sent = await post(app, `/api/invoices/${first.body.id}/finalize`).expect(200);
+    await post(app, `/api/invoices/${first.body.id}/cancel`, { reason: 'Falsche Anschrift' }).expect(200);
+    const second = await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(201);
+    expect(second.body.id).not.toBe(first.body.id);
+    expect(second.body.replaces).toEqual([{ id: first.body.id, number: sent.body.number }]);
+    // Still once: asking again finds the invoice that stands.
+    expect((await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(200)).body.id).toBe(second.body.id);
+    expect(billed.map((b) => [b.number, (b.body as { reference: string }).reference.split(' ')[1]])).toEqual([
+      ['LS-2026-0001', String(first.body.id)],
+      ['LS-2026-0001 released', String(first.body.id)],
+      ['LS-2026-0001', String(second.body.id)],
+    ]);
+  });
+
+  it('keeps a message MOD-17 did not take, sends it later, and in order', async () => {
+    const app = appWith((db = openDb(':memory:')));
+    const platform = buildPlatform({ ordersUrl, peerToken: TOKEN });
+    refuseMessages = 503;
+    const draft = await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0001')).expect(201);
+    await request(app).delete(`/api/invoices/${draft.body.id}`).set('Cookie', as('manage')).expect(200);
+    await sendSourceReports(db, platform);
+    expect(billed).toEqual([]);
+    refuseMessages = null;
+    await sendSourceReports(db, platform);
+    expect(billed.map((b) => b.number)).toEqual(['LS-2026-0001', 'LS-2026-0001 released']);
+    await sendSourceReports(db, platform);
+    expect(billed).toHaveLength(2);
+  });
+
+  it('adopts a database whose origins were unique among cancelled invoices too', () => {
+    db = openDb(':memory:');
+    const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_invoices_origin%'").all() as { name: string }[]).map((i) => i.name);
+    expect(indexes).toEqual(['idx_invoices_origin_live']);
+  });
+});
 
 describe('POST /api/invoices/import-delivery-note', () => {
   it('bills exactly what was delivered, once, and tells MOD-17', async () => {

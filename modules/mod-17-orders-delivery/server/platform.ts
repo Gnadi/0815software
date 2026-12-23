@@ -69,6 +69,12 @@ export interface PlatformHooks {
   audit(info: AuditInfo): Promise<void>;
   /** The offer as a document transfer, or null when no offer source is configured. */
   fetchOffer(offerNumber: string): Promise<unknown | null>;
+  /**
+   * Tell MOD-13 that its offer became an order, for the offer's own history.
+   * Best-effort: nothing is decided on it — an offer is billed once because
+   * the delivery notes name it (transfer-export.ts).
+   */
+  offerOrdered?(info: { offerNumber: string; orderNumber: string; actor: string }): Promise<void>;
   /** PS-11's `self` party: null when PS-11 is unset or has none; THROWS when unreachable. */
   fetchSelf(): Promise<SelfParty | null>;
   /** Whether MOD-03 is wired at all — decided by configuration, not by asking it. */
@@ -213,6 +219,21 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         await client.record(info);
       } catch (err) {
         console.warn('[mod-17] audit failed:', err);
+      }
+    },
+
+    async offerOrdered(info: { offerNumber: string; orderNumber: string; actor: string }): Promise<void> {
+      if (!offersUrl) return;
+      try {
+        const res = await fetch(`${offersUrl}/api/offers/${encodeURIComponent(info.offerNumber)}/followups`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ kind: 'ordered', reference: `mod-17-orders-delivery:${info.orderNumber}`, actor: info.actor }),
+          signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
+        });
+        if (!res.ok) console.warn(`[mod-17] telling MOD-13 that ${info.offerNumber} became ${info.orderNumber} failed (${res.status})`);
+      } catch (err) {
+        console.warn('[mod-17] telling MOD-13 that an offer became an order failed:', err);
       }
     },
 

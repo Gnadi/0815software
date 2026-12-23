@@ -23,6 +23,8 @@ const EVENT_LABELS: Record<string, string> = {
   revised: 'REVISED',
 };
 
+const FOLLOWUP_LABELS = { ordered: 'ORDERED', billed: 'BILLED', bill_withdrawn: 'INVOICE WITHDRAWN' } as const;
+
 export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
   const [offer, setOffer] = useState<Detail | null>(null);
   const [error, setError] = useState('');
@@ -335,6 +337,14 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
             <span className="timeline__actor">{ev.actor.toUpperCase()}</span>
             <span className="timeline__note">{ev.note ?? ''}</span>
             <span className="timeline__when">{fmtDateTime(ev.created_at)}</span>
+          </div>
+        ))}
+        {offer.followups.map((f) => (
+          <div key={`${f.kind}:${f.reference}`} className="timeline__row">
+            <span className="timeline__event">{FOLLOWUP_LABELS[f.kind]}</span>
+            <span className="timeline__actor">{f.actor.toUpperCase()}</span>
+            <span className="timeline__note">{f.reference.replace(/^mod-(\d+)[a-z-]*:/, 'MOD-$1 · ')}</span>
+            <span className="timeline__when">{fmtDateTime(f.created_at)}</span>
           </div>
         ))}
       </div>

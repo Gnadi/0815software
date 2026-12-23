@@ -186,6 +186,10 @@ export interface InvoiceDetail extends InvoiceRow {
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
   payments: Payment[];
+  /** What it bills: an offer's number, or `mod-17-orders-delivery:LS-…`; null when written here. */
+  origin_reference: string | null;
+  /** Cancelled invoices for the same offer or delivery that this one takes the place of. */
+  replaces: { id: number; number: string }[];
   credit_notes: CreditNote[];
   /** Per VAT rate, the net a further credit note may still take back. */
   creditable: VatBreakdownRow[];

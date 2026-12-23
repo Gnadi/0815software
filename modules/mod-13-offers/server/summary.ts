@@ -9,7 +9,7 @@ import {
   type SummaryItem,
   type SummaryTone,
 } from '../shared/summary.js';
-import { listOffers, todayIso } from './offers.js';
+import { billedOfferIds, listOffers, todayIso } from './offers.js';
 import type { OfferRow } from '../shared/types.js';
 
 /**
@@ -103,6 +103,7 @@ export function moduleSummary(
 
   const open = withStatus('sent');
   const accepted = withStatus('accepted');
+  const billed = billedOfferIds(db);
   const rejected = withStatus('rejected');
   const expired = withStatus('expired');
   const drafts = withStatus('draft');
@@ -181,7 +182,7 @@ export function moduleSummary(
         // the offer NUMBER as its id: that is what MOD-04's import takes.
         label: 'Accepted, ready to bill',
         items: accepted
-          .filter((r) => r.number !== null)
+          .filter((r) => r.number !== null && !billed.has(r.id))
           .slice(0, LIST_LIMIT)
           .map(toItem),
         href: '/offers?status=accepted',

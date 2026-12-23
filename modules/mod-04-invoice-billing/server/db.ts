@@ -279,14 +279,35 @@ export function openDb(path: string): Database.Database {
 
   // The offer this invoice was billed from. UNIQUE is what makes importing an
   // accepted offer idempotent: a retry finds the first invoice instead of
-  // creating a second one. (SQLite treats NULLs as distinct, so hand-created
-  // invoices are unaffected.)
-  if (!columns('invoices').includes('origin_offer_number')) {
-    db.exec('ALTER TABLE invoices ADD COLUMN origin_offer_number TEXT');
-    db.exec(
-      'CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_origin_offer ON invoices (origin_offer_number)',
+  // creating a second one. Among the invoices that stand: a cancelled one
+  // bills nothing, and what it billed must be billable again.
+  if (!columns('invoices').includes('origin_offer_number')) db.exec('ALTER TABLE invoices ADD COLUMN origin_offer_number TEXT');
+  db.exec(`
+    DROP INDEX IF EXISTS idx_invoices_origin_offer;
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_invoices_origin_live ON invoices (origin_offer_number) WHERE status <> 'cancelled';
+  `);
+  // The offer behind a billed delivery note (transfer: origin.offer) — what
+  // keeps the same work from being billed once as an offer and once as delivered.
+  if (!columns('invoices').includes('delivers_offer_number')) db.exec('ALTER TABLE invoices ADD COLUMN delivers_offer_number TEXT');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_invoices_delivers_offer ON invoices (delivers_offer_number)');
+
+  // What MOD-13 and MOD-17 are to be told about it (server/source-reports.ts).
+  // No foreign key: the message that a draft is gone outlives the draft.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS source_reports (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      source     TEXT NOT NULL CHECK (source IN ('orders', 'offers')),
+      number     TEXT NOT NULL,
+      action     TEXT NOT NULL CHECK (action IN ('billed', 'released')),
+      invoice_id INTEGER NOT NULL,
+      actor      TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      sent_at    TEXT,
+      problem    TEXT
     );
-  }
+    CREATE INDEX IF NOT EXISTS idx_source_reports_open ON source_reports (id) WHERE sent_at IS NULL AND problem IS NULL;
+    CREATE INDEX IF NOT EXISTS idx_source_reports_invoice ON source_reports (invoice_id);
+  `);
 
   // Where a payment run went when PS-12 Banking is wired: the order's public
   // id, when it was handed over, and what the bank said. Null everywhere in a

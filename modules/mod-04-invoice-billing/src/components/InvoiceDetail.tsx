@@ -111,6 +111,8 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
             {invoice.due_date && <> · due {fmtDate(invoice.due_date)}</>}
             {' · '}
             <StatusBadge status={invoice.status} overdue={invoice.overdue} />
+            {invoice.origin_reference && <> · bills {invoice.origin_reference.replace(/^mod-17-orders-delivery:/, '')}</>}
+            {invoice.replaces.length > 0 && <> · replaces {invoice.replaces.map((r) => r.number).join(', ')}</>}
           </p>
         </div>
         <div className="resource__actions">

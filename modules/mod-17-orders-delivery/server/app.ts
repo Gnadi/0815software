@@ -34,6 +34,7 @@ import {
   getDeliveryNote,
   listOrdersPage,
   markInvoiced,
+  withdrawInvoice,
   getOrderStored,
   orderDetail,
   setLineSku,
@@ -291,15 +292,24 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // The billing module says it took the delivery over. Idempotent: the
   // first reference is kept, a retry changes nothing.
-  app.post('/api/delivery-notes/:number/invoiced', (req, res) => {
-    requireServiceToken(req);
+  const billingMessage = (req: Request): { reference: string; who: string } => {
     const { reference, actor } = body(req);
     if (typeof reference !== 'string' || reference.trim() === '' || reference.length > 200) {
       fail([{ field: 'reference', message: 'reference is required — what the billing module made of it' }]);
     }
-    // The person who billed it, as the billing module names them; never "service".
-    const who = typeof actor === 'string' && actor.trim() !== '' ? actor.trim() : 'billing';
-    res.json(markInvoiced(db, req.params.number, (reference as string).trim(), who));
+    // The person who did it, as the billing module names them; never "service".
+    return { reference: (reference as string).trim(), who: typeof actor === 'string' && actor.trim() !== '' ? actor.trim() : 'billing' };
+  };
+  app.post('/api/delivery-notes/:number/invoiced', (req, res) => {
+    requireServiceToken(req);
+    const { reference, who } = billingMessage(req);
+    res.json(markInvoiced(db, req.params.number, reference, who));
+  });
+  // … and that this invoice is gone again: the delivery is to be billed anew.
+  app.post('/api/delivery-notes/:number/invoice-withdrawn', (req, res) => {
+    requireServiceToken(req);
+    const { reference, who } = billingMessage(req);
+    res.json(withdrawInvoice(db, req.params.number, reference, who));
   });
 
   // What this module looks like on a shell's board (shared/summary.ts).
@@ -431,6 +441,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const result = importOffer(db, transfer, actor, today());
     if (!result.replayed) await reserveForOrder(db, platform, result.orderId, actor);
     const order = orderDetail(db, result.orderId);
+    // Said on a repeat too: importing again is how a lost message is made good.
+    void platform.offerOrdered?.({ offerNumber: (number as string).trim(), orderNumber: order.number, actor: order.created_by });
     if (!result.replayed) {
       void platform.audit({ actor, action: 'order.confirmed', resource: `order:${order.number}`, metadata: { from: order.source_reference } });
     }

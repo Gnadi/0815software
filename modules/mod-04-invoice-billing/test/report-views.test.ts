@@ -319,6 +319,7 @@ describe('the views exist and the migration is idempotent', () => {
       'recurring_invoices',
       'recurring_runs',
       'seller_settings',
+      'source_reports',
     ]);
     expect(tables.some((t) => t.startsWith('report_'))).toBe(false);
   });

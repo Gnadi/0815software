@@ -951,8 +951,19 @@ dependency, and it is deliberately narrow:
 - **It produces a DRAFT.** The operator still reviews and finalizes; nothing is
   issued behind their back.
 - **It is idempotent on the offer number,** which is recorded on the invoice
-  (`origin_offer_number`, unique). A retry — or a double click — returns the first
-  invoice with `200` instead of creating a second one.
+  (`origin_offer_number`, unique among invoices that stand). A retry — or a double
+  click — returns the first invoice with `200` instead of creating a second one.
+  Once that invoice is cancelled the offer can be billed again; the new invoice
+  names the one it replaces.
+- **An offer is billed as a whole or by delivery, never both**
+  (`test/import-delivery-note.test.ts`). An offer confirmed as an order in MOD-17
+  could arrive here twice, as the offer and as its delivery notes. The delivery
+  names its offer (`origin.offer`), and whichever way comes second is refused
+  with `409`, naming the invoice that already bills it.
+- **MOD-13 and MOD-17 are told what became of it, until they have taken it.**
+  "Billed" and — when the draft is deleted or the invoice cancelled —
+  "withdrawn" are rows of `source_reports`, written with the change itself and
+  sent at once, then every five minutes while the other module is unreachable.
 - **Only accepted offers.** MOD-13 refuses to export a draft, a merely sent, a
   rejected, a withdrawn or a superseded offer, and the reason is passed through.
 - **Never a pipeline deal.** The same transfer shape can carry one — MOD-10
@@ -978,8 +989,8 @@ offer — the same transfer shape (kind `delivery`), the same self-checking
 money, a DRAFT — for exactly the quantities on that delivery note, at the
 order's prices. Idempotent on the delivery note number (recorded as
 `mod-17-orders-delivery:LS-…`, so it can never meet an offer number); MOD-17
-is then told the delivery was billed (best-effort — the idempotency here is
-what prevents a second invoice). Each route bills only its own kind: an offer
+is then told the delivery was billed, and told again if that invoice goes away
+(see above). Each route bills only its own kind: an offer
 sent to the delivery route, or a delivery to the offer route, is refused.
 With `ORDERS_URL` unset the endpoint answers `501`.
 

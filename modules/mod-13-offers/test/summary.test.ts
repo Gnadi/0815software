@@ -175,6 +175,33 @@ describe('the summary a shell renders', () => {
     expect(body.tiles.find((t) => t.key === 'win_rate')!.value).toBe('—');
   });
 
+  it('keeps what became of an offer, and drops it from "ready to bill" while an invoice stands', async () => {
+    const id = await offer(customer('Beispiel AG'), 'Umbau', 100_00, 'accepted');
+    const { number } = db.prepare('SELECT number FROM offers WHERE id = ?').get(id) as { number: string };
+    const ready = async () => ((await summary()).body.lists as { key: string; items: { id: string }[] }[]).find((l) => l.key === 'accepted_offers')!.items.map((i) => i.id);
+    const tell = (kind: string, reference: string, status = 200) =>
+      request(app).post(`/api/offers/${number}/followups`).set('X-Service-Token', SERVICE_TOKEN).send({ kind, reference, actor: 'bea@example' }).expect(status);
+    expect(await ready()).toEqual([number]);
+    await tell('ordered', 'mod-17-orders-delivery:AB-2026-0001');
+    expect(await ready()).toEqual([number]);
+    await tell('billed', 'mod-04-invoice-billing:draft 4');
+    await tell('billed', 'mod-04-invoice-billing:draft 4');
+    expect(await ready()).toEqual([]);
+    // That invoice was cancelled: the offer is to be billed again.
+    await tell('bill_withdrawn', 'mod-04-invoice-billing:draft 4');
+    expect(await ready()).toEqual([number]);
+    const detail = await request(app).get(`/api/offers/${id}`).set('Cookie', cookie).expect(200);
+    expect(detail.body.status).toBe('accepted');
+    expect(detail.body.followups.map((f: { kind: string; actor: string }) => [f.kind, f.actor])).toEqual([
+      ['ordered', 'bea@example'],
+      ['billed', 'bea@example'],
+      ['bill_withdrawn', 'bea@example'],
+    ]);
+    await tell('paid', 'x', 422);
+    await request(app).post(`/api/offers/${number}/followups`).set('Cookie', cookie).send({ kind: 'billed', reference: 'x', actor: 'y' }).expect(401);
+    await request(app).post('/api/offers/AN-1999-0001/followups').set('X-Service-Token', SERVICE_TOKEN).send({ kind: 'billed', reference: 'x', actor: 'y' }).expect(404);
+  });
+
   it('lists accepted offers by NUMBER, which is what the billing action takes', async () => {
     const acme = customer('Acme');
     const id = await offer(acme, 'Rollout', 300_000, 'accepted');

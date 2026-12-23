@@ -242,6 +242,14 @@ describe('the hand-over out: a delivery note is billed on its own', () => {
     expect(again.body.invoice_reference).toBe('mod-04-invoice-billing:draft 12');
     const events = (await request(app).get(`/api/orders/${o.id}`).set('Cookie', as('view'))).body.events;
     expect(events.at(-1)).toMatchObject({ type: 'invoiced', actor: 'bea@example' });
+
+    // That invoice was cancelled: the delivery is open to be billed again —
+    // but not on a late word about an invoice that is not the one recorded.
+    const withdraw = (reference: string) =>
+      request(app).post(`/api/delivery-notes/${note.number}/invoice-withdrawn`).set('X-Service-Token', TOKEN).send({ reference, actor: 'bea@example' }).expect(200);
+    expect((await withdraw('mod-04-invoice-billing:draft 11')).body.invoiced_at).not.toBeNull();
+    expect((await withdraw('mod-04-invoice-billing:draft 12')).body).toMatchObject({ invoiced_at: null, invoice_reference: null });
+    await request(app).post(`/api/delivery-notes/${note.number}/invoice-withdrawn`).send({ reference: 'x' }).expect(401);
     await request(app).get('/api/delivery-notes/LS-1999-0001/transfer').set('X-Service-Token', TOKEN).expect(404);
   });
 });

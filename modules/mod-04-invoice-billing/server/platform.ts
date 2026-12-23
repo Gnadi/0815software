@@ -267,6 +267,14 @@ export interface CreditorChangedInfo {
   fields: string[];
 }
 
+export interface SourceReportInfo {
+  number: string;
+  action: 'billed' | 'released';
+  invoiceId: number;
+  /** The person who billed it, or cancelled the invoice — recorded over there. */
+  actor: string;
+}
+
 export interface PlatformHooks {
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
   /**
@@ -309,12 +317,13 @@ export interface PlatformHooks {
    */
   fetchDeliveryNote?(number: string): Promise<unknown | null>;
   /**
-   * Tell MOD-17 its delivery note became a draft here, so its screen stops
-   * listing it as not invoiced. Best-effort: the import is idempotent on the
-   * delivery note number, so a lost call costs a stale label, never a
-   * second invoice.
+   * Tell MOD-17 that a delivery note became an invoice here, or that this
+   * invoice is gone again. Throws when MOD-17 did not take it: the message is
+   * kept and sent again (server/source-reports.ts). Absent when not wired.
    */
-  deliveryNoteBilled?(info: { number: string; invoiceId: number; actor: string }): Promise<void>;
+  tellOrders?(info: SourceReportInfo): Promise<void>;
+  /** The same for an offer of MOD-13. */
+  tellOffers?(info: SourceReportInfo): Promise<void>;
   /** Whether MOD-06 is wired — decided by configuration, not by asking it. */
   procurementConfigured?: boolean;
   /**
@@ -675,20 +684,28 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       return fetchTransfer(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/transfer`, `delivery note ${number}`, 'order source', cfg.peerToken);
     },
 
-    async deliveryNoteBilled(info: { number: string; invoiceId: number; actor: string }): Promise<void> {
-      if (!ordersUrl) return;
-      try {
-        const res = await fetch(`${ordersUrl}/api/delivery-notes/${encodeURIComponent(info.number)}/invoiced`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', ...(cfg.peerToken ? { 'X-Service-Token': cfg.peerToken } : {}) },
-          body: JSON.stringify({ reference: `mod-04-invoice-billing:draft ${info.invoiceId}`, actor: info.actor }),
-          signal: AbortSignal.timeout(OFFER_FETCH_TIMEOUT_MS),
-        });
-        if (!res.ok) console.warn(`[mod-04] telling MOD-17 that ${info.number} was billed failed (${res.status})`);
-      } catch (err) {
-        console.warn('[mod-04] telling MOD-17 that a delivery note was billed failed:', err);
-      }
-    },
+    tellOrders: ordersUrl
+      ? async ({ number, action, invoiceId, actor }: SourceReportInfo) => {
+          const route = action === 'billed' ? 'invoiced' : 'invoice-withdrawn';
+          await postToPeer(
+            `${ordersUrl}/api/delivery-notes/${encodeURIComponent(number)}/${route}`,
+            { reference: `mod-04-invoice-billing:draft ${invoiceId}`, actor },
+            'order source',
+            cfg.peerToken,
+          );
+        }
+      : undefined,
+
+    tellOffers: offersUrl
+      ? async ({ number, action, invoiceId, actor }: SourceReportInfo) => {
+          await postToPeer(
+            `${offersUrl}/api/offers/${encodeURIComponent(number)}/followups`,
+            { kind: action === 'billed' ? 'billed' : 'bill_withdrawn', reference: `mod-04-invoice-billing:draft ${invoiceId}`, actor },
+            'offer source',
+            cfg.peerToken,
+          );
+        }
+      : undefined,
 
     procurementConfigured: Boolean(procurementUrl),
 
