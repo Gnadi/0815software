@@ -182,6 +182,22 @@ export const MIGRATIONS: Migration[] = [
       if (!calls.has('routing')) db.exec('ALTER TABLE completions ADD COLUMN routing TEXT');
     },
   },
+  {
+    id: 5,
+    name: 'content-retention',
+    up(db) {
+      // server/retention.ts: until when a call's text stays at most, and since
+      // when it is gone. What was logged without its text already has none.
+      const cols = new Set((db.prepare('PRAGMA table_info(completions)').all() as { name: string }[]).map((c) => c.name));
+      if (!cols.has('content_until')) db.exec('ALTER TABLE completions ADD COLUMN content_until TEXT');
+      if (!cols.has('content_erased_at')) {
+        db.exec(`
+          ALTER TABLE completions ADD COLUMN content_erased_at TEXT;
+          UPDATE completions SET content_erased_at = created_at WHERE request LIKE '{"content":"not kept"%';
+        `);
+      }
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

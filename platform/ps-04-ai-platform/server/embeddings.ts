@@ -79,6 +79,11 @@ export function embed(db: Database.Database, text: string, now = Date.now()): nu
   return vector;
 }
 
+/** Drop a text from the cache, whichever model embedded it. */
+export function forgetEmbedding(db: Database.Database, text: string): void {
+  db.prepare('DELETE FROM embeddings WHERE input_hash = ?').run(inputHash(text));
+}
+
 export function cosine(a: number[], b: number[]): number {
   let dot = 0;
   let na = 0;

@@ -11,7 +11,8 @@ import { moduleSummary } from '../server/summary.js';
 import { collectInbox } from '../server/inbox-rules.js';
 import { validateSummary } from '../shared/summary.js';
 import { demoGateway, type ModelGateway } from '../server/ai.js';
-import { createRunner, purgeOldRuns, queueRun, type Runner, type ToolHost } from '../server/runs.js';
+import { createProposal } from '../server/proposals.js';
+import { addEvent, createRunner, handlesPersonalData, purgeOldRuns, queueRun, type Runner, type ToolHost } from '../server/runs.js';
 import type { Connectors } from '../server/connectors.js';
 
 /**
@@ -352,6 +353,83 @@ describe('reports', () => {
     await request(app).get(`/api/reports/${dropped}`).set('Cookie', as('view')).expect(404);
     const steps = db.prepare('SELECT input, output, prompt_tokens FROM run_steps').all() as { input: null; output: null; prompt_tokens: number }[];
     expect(steps.every((s) => s.input === null && s.output === null && s.prompt_tokens > 0)).toBe(true);
+  });
+});
+
+describe('the runner', () => {
+  /** A model that answers only when told to, by the goal it was asked. */
+  function held() {
+    const waiting = new Map<string, () => void>();
+    const gateway: ModelGateway = {
+      ...fakeModel(() => ({})),
+      chat: (input) =>
+        new Promise((resolve) => {
+          const goal = input.messages.find((m) => m.role === 'user')!.content;
+          waiting.set(goal, () => resolve({ id: 1, model_id: 7, provider: 'x', model: 'm', text: 'Fertig', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 }));
+        }),
+    };
+    return { gateway, waiting };
+  }
+  const start = async (executionId: number) => (await request(app).post(`/api/executions/${executionId}/run`).set('Cookie', as('view')).send({}).expect(202)).body.run.id as number;
+  const status = async (id: number) => (await request(app).get(`/api/runs/${id}`).set('Cookie', as('view')).expect(200)).body.run.status as string;
+  const until = async (ok: () => boolean | Promise<boolean>) => {
+    for (let i = 0; i < 200 && !(await ok()); i++) await new Promise((r) => setTimeout(r, 5));
+  };
+
+  it('starts a run while another is still going', async () => {
+    const { gateway, waiting } = held();
+    build({ gateway });
+    const slow = await newAgent('ada@example', { model_id: 7, goal: 'Langsam' });
+    const quick = await newAgent('ada@example', { model_id: 7, goal: 'Schnell' });
+    const first = await start(slow.execution.id);
+    await until(() => waiting.has('Langsam'));
+    const second = await start(quick.execution.id);
+    await until(() => waiting.has('Schnell'));
+    waiting.get('Schnell')!();
+    await until(async () => (await status(second)) === 'succeeded');
+    expect([await status(first), await status(second)]).toEqual(['running', 'succeeded']);
+    waiting.get('Langsam')!();
+    await runner.drain();
+    expect(await status(first)).toBe('succeeded');
+  });
+
+  it('ends what a restart interrupted, and makes up once for what nobody watches', async () => {
+    build({ gateway: fakeModel(() => ({ text: 'Fertig' })) });
+    const { execution } = await newAgent('ada@example', { model_id: 7 });
+    const left = (trigger: 'manual' | 'schedule', slot: string | null) => {
+      const run = queueRun(db, execution.id, trigger, slot, 'x')!;
+      addEvent(db, run.id, 'running', 'runner');
+      return run.id;
+    };
+    const manual = left('manual', null);
+    const scheduled = left('schedule', '2026-12-08T08:00:00Z');
+    const proposing = left('schedule', '2026-12-09T08:00:00Z');
+    createProposal(db, { runId: proposing, person: 'ada@example', action: 'm365.mail_draft', title: 'Entwurf', arguments: {} });
+
+    await runner.recover();
+    const all = () => (db.prepare('SELECT id, trigger, (SELECT type FROM run_events e WHERE e.run_id = runs.id ORDER BY e.id DESC LIMIT 1) AS status FROM runs ORDER BY id').all() as { id: number; trigger: string; status: string }[]);
+    expect(all()).toEqual([
+      { id: manual, trigger: 'manual', status: 'failed' },
+      { id: scheduled, trigger: 'schedule', status: 'failed' },
+      { id: proposing, trigger: 'schedule', status: 'failed' },
+      { id: proposing + 1, trigger: 'schedule', status: 'queued' },
+    ]);
+    expect((await request(app).get(`/api/runs/${manual}`).set('Cookie', as('view'))).body.run.reason).toBe('Interrupted by a restart');
+
+    // The repeat is interrupted as well: it ends there.
+    addEvent(db, proposing + 1, 'running', 'runner');
+    await runner.recover();
+    expect(all()).toHaveLength(4);
+    expect(all().at(-1)!.status).toBe('failed');
+  });
+
+  it('says of every call whether it handles personal data, and that PS-04 keeps no copy', async () => {
+    const gateway = fakeModel(() => ({ text: 'Fertig' }));
+    build({ gateway });
+    await runNow((await newAgent('ada@example', { model_id: 7 })).execution.id);
+    expect(gateway.calls[0]).toMatchObject({ personal_data: false, keep_content: false });
+    // Whatever is not the open web: modules, connectors, and a browser someone signed in with.
+    expect(['web.search', 'crm-lite.find', 'm365.mail_search', 'browser.open'].map((n) => handlesPersonalData([n]))).toEqual([false, true, true, true]);
   });
 });
 

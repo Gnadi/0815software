@@ -231,7 +231,7 @@ describe('approved models', () => {
 describe('calling an approved model', () => {
   it('runs a whole tool loop on the mock: a call, then an answer', async () => {
     const app = makeApp();
-    const { modelId } = await mockModel(app);
+    const { modelId } = await mockModel(app, { personal_data: true });
     const first = await request(app)
       .post('/api/chat/completions')
       .set(agents)

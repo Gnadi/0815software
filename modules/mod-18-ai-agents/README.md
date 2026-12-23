@@ -78,6 +78,8 @@ Local dev login: `admin` / `admin`.
   retention unless the report is kept.
 - `proposals` (what was proposed never changes; the approved arguments are
   set once) and `proposal_events` (append-only; the status is the newest).
+  What a decision says in words — changed arguments, the action's answer, a
+  reason — is in `proposal_contents`, which retention can delete.
 
 ## Invariants the tests pin
 
@@ -149,7 +151,12 @@ phase 2).
    trigger; a report never changes. The one exception is retention
    (`RUN_RETENTION_DAYS`): it blanks the content of old steps and proposals
    and removes reports nobody kept, and keeps who, when, tokens and cost. *(api: "a run is its events and its steps…", "retention
-   blanks…")*
+   blanks…"; proposals: "…lose every word, keeping the record")* PS-04 keeps no second copy: every call says
+   `keep_content: false`, and its text is gone there after an hour.
+   Every run also says whether it handles data about people — all but reading
+   public websites does — so that PS-04 passes over a model the admin did not
+   approve for that, also when the usual one is down. *(api: "says of every
+   call whether…")*
 11. **A missing or failing model fails the run with its reason, never a
    demo answer** — with PS-04 configured the demo model does not exist.
    *(api: "a failing model fails the run with its reason…")*

@@ -258,13 +258,15 @@ describe('suggest-reply through PS-04', () => {
     expect(res.status).toBe(200);
     expect(res.body.suggestion).toBe('Sehr geehrte Frau Zoe …');
     const call = seen.find((x) => x.path === '/api/chat/completions')!.body!;
-    expect(call).toMatchObject({ tier: 'small', personal_data: true, priority: 'interactive', actor: 'agent' });
+    expect(call).toMatchObject({ tier: 'small', personal_data: true, priority: 'interactive', actor: 'agent', keep_content: false });
     expect(JSON.stringify(call.messages)).toContain('Seit 8 Uhr Fehler 500.');
   });
 
   it('keeps the former call while PS-04 has no class set up, or no classes at all', async () => {
     tiers = { status: 200, json: { tiers: [{ tier: 'small', models: [] }] } };
     expect((await draft()).body.suggestion).toBe('demo draft');
+    // Flagged there too: PS-04 then answers from the demo or an own Ollama, never from a vendor.
+    expect(seen.find((x) => x.path === '/api/chat/completions')!.body).toMatchObject({ personal_data: true, keep_content: false });
     server.close();
     tiers = { status: 404, json: { error: 'Not found' } };
     expect((await draft()).body.suggestion).toBe('demo draft');

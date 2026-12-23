@@ -146,7 +146,8 @@ export async function interviewTurn(opts: {
   const wire: WireMessage[] = [{ role: 'system', content: systemPrompt(opts.actions, now, opts.firstAgent) }, ...conversation];
   let answer;
   try {
-    answer = await opts.gateway.chat({ model_id: opts.modelId, messages: wire, response_schema: DRAFT_SCHEMA as unknown as Record<string, unknown>, actor: opts.person, max_tokens: 1500 });
+    // Someone describing their work names colleagues and customers.
+    answer = await opts.gateway.chat({ model_id: opts.modelId, messages: wire, response_schema: DRAFT_SCHEMA as unknown as Record<string, unknown>, actor: opts.person, max_tokens: 1500, personal_data: true, keep_content: false });
   } catch (err) {
     throw new DomainError(err instanceof ModelError ? 409 : 502, `The model could not answer: ${(err as Error).message}`);
   }

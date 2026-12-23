@@ -32,6 +32,8 @@ export interface ServerConfig {
   egress: EgressPolicy;
   /** One vendor call's limit in ms (PROVIDER_TIMEOUT_SECONDS, 5–3600 s, default 120). */
   providerTimeoutMs: number;
+  /** COMPLETIONS_RETENTION_DAYS: how long prompts and answers are kept (default 90); tokens and cost stay. */
+  retentionDays: number;
 }
 
 /**
@@ -105,5 +107,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     // One vendor call's limit. A cloud model answers in seconds; a local one on
     // CPU cores can need minutes for one report, and was cut off at 120 s.
     providerTimeoutMs: numberFromEnv('PROVIDER_TIMEOUT_SECONDS', env.PROVIDER_TIMEOUT_SECONDS, 120, 5, 3600) * 1000,
+    retentionDays: numberFromEnv('COMPLETIONS_RETENTION_DAYS', env.COMPLETIONS_RETENTION_DAYS, 90, 1, 3650),
   };
 }

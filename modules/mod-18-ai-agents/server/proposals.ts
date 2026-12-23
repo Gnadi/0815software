@@ -25,7 +25,9 @@ import type { ProposalDetail, ProposalStatus } from '../shared/types.js';
  *
  * A proposal's state is its events, newest wins; the arguments the model
  * proposed and the ones approved are kept until RUN_RETENTION_DAYS blank
- * them, like a run's steps.
+ * them, like a run's steps. What a decision says in words — the changed
+ * arguments, what the action answered, why it was rejected — stands beside the
+ * event, not in it (`proposal_contents`), because the event stays for ever.
  */
 
 export function proposalSchema(db: Database.Database): void {
@@ -64,7 +66,24 @@ export function proposalSchema(db: Database.Database): void {
         OR (NEW.arguments IS NOT NULL AND NEW.arguments IS NOT OLD.arguments)
         OR (NEW.final_arguments IS NOT NULL AND OLD.final_arguments IS NOT NULL AND NEW.final_arguments != OLD.final_arguments)
       BEGIN SELECT RAISE(ABORT, 'a proposal never changes'); END;
+    CREATE TABLE IF NOT EXISTS proposal_contents (
+      event_id  INTEGER PRIMARY KEY REFERENCES proposal_events(id),
+      content   TEXT    NOT NULL           -- JSON; deleted by retention
+    );
   `);
+  // Until now the words stood in the event itself, where nothing could take them out.
+  const inEvents = "actor <> 'retention' AND detail IS NOT NULL AND detail <> '{\"changed\":true}'";
+  if (db.prepare(`SELECT 1 FROM proposal_events WHERE ${inEvents} LIMIT 1`).get()) {
+    const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'proposal_events_append_only'").get() as { sql: string };
+    db.transaction(() => {
+      db.exec(`
+        DROP TRIGGER proposal_events_append_only;
+        INSERT INTO proposal_contents (event_id, content) SELECT id, json_remove(detail, '$.changed') FROM proposal_events WHERE ${inEvents};
+        UPDATE proposal_events SET detail = CASE WHEN json_extract(detail, '$.changed') THEN '{"changed":true}' END WHERE ${inEvents};
+        ${sql};
+      `);
+    })();
+  }
 }
 
 const STATUS = '(SELECT type FROM proposal_events e WHERE e.proposal_id = proposals.id ORDER BY e.id DESC LIMIT 1)';
@@ -82,8 +101,11 @@ interface ProposalRow {
   agent_title: string;
 }
 
-function addEvent(db: Database.Database, id: number, type: ProposalStatus, actor: string, detail: Record<string, unknown> | null = null): void {
-  db.prepare('INSERT INTO proposal_events (proposal_id, type, detail, actor, at) VALUES (?, ?, ?, ?, ?)').run(id, type, detail ? JSON.stringify(detail) : null, actor, nowIso());
+function addEvent(db: Database.Database, id: number, type: ProposalStatus, actor: string, detail: Record<string, unknown> | null = null, content: Record<string, unknown> | null = null): void {
+  const { lastInsertRowid } = db
+    .prepare('INSERT INTO proposal_events (proposal_id, type, detail, actor, at) VALUES (?, ?, ?, ?, ?)')
+    .run(id, type, detail ? JSON.stringify(detail) : null, actor, nowIso());
+  if (content) db.prepare('INSERT INTO proposal_contents (event_id, content) VALUES (?, ?)').run(lastInsertRowid, JSON.stringify(content));
 }
 
 /** The runner's half: what the model wanted, recorded and answered — nothing carried out. */
@@ -102,9 +124,14 @@ const SELECT = `SELECT proposals.*, ${STATUS} AS status, json_extract(a.definiti
                   FROM proposals JOIN runs r ON r.id = proposals.run_id JOIN agents a ON a.id = r.agent_id`;
 
 function detailOf(db: Database.Database, row: ProposalRow): ProposalDetail {
-  const events = (db.prepare('SELECT type, detail, actor, at FROM proposal_events WHERE proposal_id = ? ORDER BY id').all(row.id) as { type: ProposalStatus; detail: string | null; actor: string; at: string }[]).map(
-    (e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as Record<string, unknown>) : null }),
-  );
+  const events = (
+    db
+      .prepare('SELECT e.type, e.detail, c.content, e.actor, e.at FROM proposal_events e LEFT JOIN proposal_contents c ON c.event_id = e.id WHERE e.proposal_id = ? ORDER BY e.id')
+      .all(row.id) as { type: ProposalStatus; detail: string | null; content: string | null; actor: string; at: string }[]
+  ).map(({ content, ...e }) => ({
+    ...e,
+    detail: e.detail || content ? ({ ...JSON.parse(e.detail ?? '{}'), ...JSON.parse(content ?? '{}') } as Record<string, unknown>) : null,
+  }));
   const last = events[events.length - 1]!;
   return {
     id: row.id,
@@ -182,13 +209,13 @@ export async function approveProposal(
     if (status !== 'proposed' && status !== 'failed') throw new DomainError(409, `The proposal was already ${status}`);
     // final_arguments is written once: a retry after a failure keeps what was first approved unless changed again.
     if (before.final_arguments === null) db.prepare('UPDATE proposals SET final_arguments = ? WHERE id = ?').run(JSON.stringify(args), id);
-    addEvent(db, id, 'approved', actor, changed ? { changed: true, ...(before.final_arguments !== null ? { arguments: args } : {}) } : null);
+    addEvent(db, id, 'approved', actor, changed ? { changed: true } : null, changed && before.final_arguments !== null ? { arguments: args } : null);
   })();
   try {
     const result = await executor.execute(before.person, before.action, args, `mod-18:proposal-${id}`);
-    addEvent(db, id, 'executed', actor, { result: result.output.slice(0, RESULT_EXCERPT) });
+    addEvent(db, id, 'executed', actor, null, { result: result.output.slice(0, RESULT_EXCERPT) });
   } catch (err) {
-    addEvent(db, id, 'failed', actor, { error: (err as Error).message.slice(0, 500) });
+    addEvent(db, id, 'failed', actor, null, { error: (err as Error).message.slice(0, 500) });
   }
   return getProposal(db, id, actor);
 }
@@ -197,7 +224,7 @@ export function rejectProposal(db: Database.Database, id: number, actor: string,
   return db.transaction(() => {
     const before = getProposal(db, id, actor);
     if (before.status !== 'proposed' && before.status !== 'failed') throw new DomainError(409, `The proposal was already ${before.status}`);
-    addEvent(db, id, 'rejected', actor, { reason: typeof reason === 'string' && reason.trim() !== '' ? reason.trim().slice(0, 500) : 'rejected' });
+    addEvent(db, id, 'rejected', actor, null, { reason: typeof reason === 'string' && reason.trim() !== '' ? reason.trim().slice(0, 500) : 'rejected' });
     return getProposal(db, id, actor);
   })();
 }
@@ -211,6 +238,7 @@ export function purgeOldProposals(db: Database.Database, days: number, now = Dat
   const cutoff = new Date(now - days * 86_400_000).toISOString();
   const stale = db.prepare(`SELECT id FROM proposals WHERE created_at < ? AND ${STATUS} = 'proposed'`).all(cutoff) as { id: number }[];
   for (const { id } of stale) addEvent(db, id, 'rejected', 'retention', { reason: `expired after ${days} days` });
+  db.prepare('DELETE FROM proposal_contents WHERE event_id IN (SELECT e.id FROM proposal_events e JOIN proposals p ON p.id = e.proposal_id WHERE p.created_at < ?)').run(cutoff);
   return db.prepare('UPDATE proposals SET arguments = NULL, final_arguments = NULL WHERE created_at < ? AND (arguments IS NOT NULL OR final_arguments IS NOT NULL)').run(cutoff).changes;
 }
 

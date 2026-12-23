@@ -76,7 +76,7 @@ describe('AiClient ↔ PS-04 approved models', () => {
     await fetch(`${baseUrl}/api/models`, {
       method: 'POST',
       headers: admin,
-      body: JSON.stringify({ connection_id: conn.connection.id, model: 'mock-chat-001', label: 'Contract', supports_tools: true }),
+      body: JSON.stringify({ connection_id: conn.connection.id, model: 'mock-chat-001', label: 'Contract', supports_tools: true, personal_data: true }),
     });
 
     const ai = new AiClient({ baseUrl, serviceToken: 'test-service' });

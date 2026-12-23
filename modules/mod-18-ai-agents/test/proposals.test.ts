@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
-import { approveProposal, createProposal, getProposal, pendingCount, purgeOldProposals, rejectProposal, type ProposalExecutor } from '../server/proposals.js';
+import { approveProposal, createProposal, getProposal, pendingCount, proposalSchema, purgeOldProposals, rejectProposal, type ProposalExecutor } from '../server/proposals.js';
 
 /**
  * Proposals at the row level (invariants 7 and 10): what an agent proposed
@@ -57,6 +57,31 @@ describe('proposals', () => {
     await expect(approveProposal(db, null, id, 'ida@acme.test', undefined)).rejects.toMatchObject({ status: 503 });
     expect(getProposal(db, id, 'ida@acme.test').status).toBe('proposed');
     await expect(approveProposal(db, { execute: async () => ({ output: '' }) }, id, 'ida@acme.test', ['not', 'an', 'object'])).rejects.toMatchObject({ status: 422 });
+  });
+
+  it('decided long ago lose every word, keeping the record', async () => {
+    const id = proposal();
+    await approveProposal(db, { execute: async () => { throw new Error('Postfach von Frau Huber voll'); } }, id, 'ida@acme.test', undefined);
+    await approveProposal(db, { execute: async () => ({ output: 'An huber@kunde.at' }) }, id, 'ida@acme.test', { subject: 'Frau Huber' });
+    expect(getProposal(db, id, 'ida@acme.test').events.map((e) => e.detail)).toEqual([
+      null, null, { error: 'Postfach von Frau Huber voll' }, { changed: true, arguments: { subject: 'Frau Huber' } }, { result: 'An huber@kunde.at' },
+    ]);
+    purgeOldProposals(db, 90, Date.now() + 91 * 86_400_000);
+    const after = getProposal(db, id, 'ida@acme.test');
+    expect(after.events.map((e) => e.type)).toEqual(['proposed', 'approved', 'failed', 'approved', 'executed']);
+    expect(JSON.stringify(after)).not.toMatch(/huber/i);
+    for (const t of ['proposals', 'proposal_events', 'proposal_contents']) expect(JSON.stringify(db.prepare(`SELECT * FROM ${t}`).all())).not.toMatch(/huber/i);
+  });
+
+  it('from before the words had their own table are taken over, and stay append-only', () => {
+    const id = proposal();
+    const add = db.prepare("INSERT INTO proposal_events (proposal_id, type, detail, actor, at) VALUES (?, ?, ?, 'ida@acme.test', '2026-12-08T08:00:00Z')");
+    add.run(id, 'approved', '{"changed":true,"arguments":{"subject":"Frau Huber"}}');
+    add.run(id, 'executed', '{"result":"ok"}');
+    proposalSchema(db);
+    expect(getProposal(db, id, 'ida@acme.test').events.map((e) => e.detail)).toEqual([null, { changed: true, arguments: { subject: 'Frau Huber' } }, { result: 'ok' }]);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM proposal_events WHERE detail LIKE '%Huber%' OR detail LIKE '%ok%'").get()).toEqual({ n: 0 });
+    expect(() => db.prepare("UPDATE proposal_events SET type = 'executed'").run()).toThrow(/append-only/);
   });
 
   it('expire undecided after the retention days and lose their content, keeping the record', async () => {

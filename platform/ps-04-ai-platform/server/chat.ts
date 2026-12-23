@@ -11,6 +11,7 @@ import { mockProvider } from './providers/mock.js';
 import { DEFAULT_PROVIDER_TIMEOUT_MS, timedFetch, type ChatProvider, type FetchLike } from './providers/index.js';
 import { withRetry } from './retry-fetch.js';
 import { activeTemplate, renderMessages } from './prompts.js';
+import { assertStillKept, contentUntil } from './retention.js';
 
 export interface ChatConfig {
   anthropicApiKey: string | null;
@@ -72,11 +73,19 @@ export interface RunChatOptions {
   provider?: ProviderName;
   model?: string;
   idempotencyKey?: string | null;
+  /** What is sent names people: only a model on this side, never a vendor. */
+  personalData?: boolean;
+  /** False: the caller keeps its own record (server/retention.ts). */
+  keepContent?: boolean;
   now?: number;
 }
 
+/** Providers that keep what they are sent in the house: the demo and the company's own Ollama. */
+const IN_HOUSE: readonly string[] = ['mock', 'ollama'];
+
 interface CompletionRow {
   id: number;
+  content_erased_at: string | null;
   provider: string;
   model: string;
   response: string;
@@ -94,6 +103,7 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
       .prepare('SELECT * FROM completions WHERE idempotency_key = ?')
       .get(idempotencyKey) as CompletionRow | undefined;
     if (existing) {
+      assertStillKept(existing);
       return {
         id: existing.id,
         provider: existing.provider as ProviderName,
@@ -114,6 +124,11 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
   }
 
   const { provider, model } = resolveChatProvider(opts.provider, config);
+  // A vendor named by environment variable was never approved for anything:
+  // the admin's yes to personal data is on the approved models (models.ts).
+  if (opts.personalData && !IN_HOUSE.includes(provider.name)) {
+    throw new DomainError(409, `${provider.name} is not approved for personal data — approve a model for it and call that`);
+  }
   // A caller-supplied model overrides the default for any real vendor; the
   // mock provider always reports its own fixed model id.
   const usedModel = opts.model && provider.name !== 'mock' ? opts.model : model;
@@ -142,8 +157,8 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
     info = db
       .prepare(
         `INSERT INTO completions
-           (provider, model, prompt_key, request, response, prompt_tokens, completion_tokens, latency_ms, idempotency_key, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (provider, model, prompt_key, request, response, prompt_tokens, completion_tokens, latency_ms, idempotency_key, created_at, content_until)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         provider.name,
@@ -156,6 +171,7 @@ export async function runChat(db: Database.Database, config: ChatConfig, opts: R
         latency,
         idempotencyKey,
         nowIso(now),
+        contentUntil(opts.keepContent !== false, now),
       );
   } catch (err) {
     const raced =

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { assertStillKept, contentUntil, NOT_KEPT } from './retention.js';
 import {
   isConnectionKind,
   isTier,
@@ -604,6 +605,7 @@ function parseAnswer(text: string): unknown {
 
 interface CompletionRow {
   id: number;
+  content_erased_at: string | null;
   approved_model_id: number;
   provider: string;
   model: string;
@@ -616,6 +618,7 @@ interface CompletionRow {
 }
 
 function replay(row: CompletionRow, schema: Schema | undefined): ModelChatResponse {
+  assertStillKept(row);
   return {
     id: row.id,
     model_id: row.approved_model_id,
@@ -739,6 +742,7 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     errors.push({ field: 'temperature', message: 'must be from 0 to 2' });
   }
   if (b.personal_data !== undefined && typeof b.personal_data !== 'boolean') errors.push({ field: 'personal_data', message: 'must be true or false' });
+  if (b.keep_content !== undefined && typeof b.keep_content !== 'boolean') errors.push({ field: 'keep_content', message: 'must be true or false' });
   const priority = b.priority;
   if (priority !== undefined && priority !== 'interactive' && priority !== 'background') errors.push({ field: 'priority', message: 'must be interactive or background' });
   const idempotencyKey = typeof b.idempotency_key === 'string' && b.idempotency_key !== '' ? b.idempotency_key.slice(0, 200) : null;
@@ -763,8 +767,12 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     module: opts.module,
     idempotencyKey,
     caller,
-    keepContent: opts.keepContent !== false,
+    keepContent: opts.keepContent === false ? 'never' : b.keep_content === false ? 'replay' : 'log',
   };
+  // Tools bring back whatever they read — customers, staff, mail. A caller that
+  // offers some and does not say what is in there is taken to mean the careful
+  // answer; forgetting the flag must not be what sends it to any vendor.
+  const personalData = (b.personal_data as boolean | undefined) ?? (tools?.length ?? 0) > 0;
 
   if (tier === undefined) {
     const row = ctx.db.prepare('SELECT * FROM approved_models WHERE id = ?').get(modelId) as ModelRow | undefined;
@@ -772,8 +780,8 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
     const conn = connectionRow(ctx.db, row.connection_id)!;
     if (row.withdrawn_at !== null) fail(409, 'The admin withdrew this model');
     if (conn.disabled === 1) fail(409, 'The admin disabled the connection of this model');
-    if (b.personal_data === true && row.personal_data === 0) fail(409, 'This model is not approved for personal data');
     if (tools?.length && row.supports_tools === 0) fail(422, 'This model is not approved for tool calls', [{ field: 'tools', message: 'the model does not take tools' }]);
+    if (personalData && row.personal_data === 0) fail(409, 'This model is not approved for personal data');
     // Checked before the call, so a spent budget costs nothing more. Calls
     // already in flight can still overshoot it by their own cost.
     if (row.monthly_budget_cents !== null && spentMicrocents(ctx.db, row.id, ctx.now()) >= row.monthly_budget_cents * 1_000_000) {
@@ -790,7 +798,7 @@ export async function runModelChat(ctx: ModelsContext, caller: string, b: Record
   // for the next — never a model of another class, and never one that was
   // tried and answered badly.
   const routing: Routing = { tier: tier as Tier, fallback_used: false, skipped: [] };
-  const need = { tools: (tools?.length ?? 0) > 0, personalData: b.personal_data === true };
+  const need = { tools: (tools?.length ?? 0) > 0, personalData };
   const candidates = (ctx.db.prepare('SELECT * FROM approved_models WHERE tier = ? AND withdrawn_at IS NULL ORDER BY tier_rank, id').all(tier) as ModelRow[])
     .map((row) => ({ row, conn: connectionRow(ctx.db, row.connection_id)! }))
     .filter(({ conn }) => conn.disabled === 0 && reachable(ctx, conn));
@@ -832,7 +840,8 @@ interface Call {
   module: string | undefined;
   idempotencyKey: string | null;
   caller: string;
-  keepContent: boolean;
+  /** `log`: until the retention; `replay`: only so long that a repeated key gets its answer; `never`. */
+  keepContent: 'log' | 'replay' | 'never';
 }
 
 /** One model, one call: sent, logged with its cost, and its answer checked against the schema. Vendor errors are thrown as they came. */
@@ -873,20 +882,21 @@ async function callModel(ctx: ModelsContext, row: ModelRow, conn: ConnectionRow,
 
   // Logged even when the answer misses its schema: the vendor was paid, and
   // the budget has to know.
+  const kept = call.keepContent === 'log' || (call.keepContent === 'replay' && idempotencyKey !== null);
   const insert = () => ctx.db
     .prepare(
       `INSERT INTO completions
          (provider, model, prompt_key, request, response, prompt_tokens, completion_tokens, latency_ms, idempotency_key,
-          created_at, approved_model_id, cost_microcents, caller, tool_calls, stop_reason, routing)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          created_at, approved_model_id, cost_microcents, caller, tool_calls, stop_reason, routing, content_until, content_erased_at)
+       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       conn.kind,
       row.model,
-      call.keepContent
+      kept
         ? JSON.stringify({ messages, tools: tools?.map((t) => t.name), response_schema: schema !== undefined })
-        : JSON.stringify({ content: 'not kept', messages: messages.length, response_schema: schema !== undefined }),
-      call.keepContent ? result.text : '',
+        : JSON.stringify({ content: NOT_KEPT, messages: messages.length, response_schema: schema !== undefined }),
+      kept ? result.text : '',
       result.usage.prompt_tokens,
       result.usage.completion_tokens,
       latency,
@@ -895,9 +905,11 @@ async function callModel(ctx: ModelsContext, row: ModelRow, conn: ConnectionRow,
       row.id,
       cost,
       call.caller,
-      result.toolCalls.length ? JSON.stringify(result.toolCalls) : null,
+      kept && result.toolCalls.length ? JSON.stringify(result.toolCalls) : null,
       result.stopReason,
       routing ? JSON.stringify(routing) : null,
+      kept ? contentUntil(call.keepContent === 'log', ctx.now()) : null,
+      kept ? null : nowIso(ctx.now()),
     );
   let info: { lastInsertRowid: number | bigint };
   try {

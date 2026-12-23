@@ -147,12 +147,14 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       // server first, so a draft costs nothing and the thread — names, email
       // addresses, what the customer wrote — need not leave the house. Only a
       // PS-04 with no class set up (or too old to have classes) gets the
-      // former call, which uses its configured vendor or its demo model.
+      // former call — flagged all the same, so that it answers from the demo
+      // or the company's own Ollama and never from a vendor nobody approved.
+      // The draft stays with the ticket; PS-04 need not keep the thread.
       if (await hasSmallClass(ai)) {
-        const result = await ai.chatWithModel({ tier: 'small', messages, personal_data: true, priority: 'interactive', max_tokens: 800, actor: info.actor });
+        const result = await ai.chatWithModel({ tier: 'small', messages, personal_data: true, keep_content: false, priority: 'interactive', max_tokens: 800, actor: info.actor });
         return result.text;
       }
-      const result = await ai.chat({ messages });
+      const result = await ai.chat({ messages, personal_data: true, keep_content: false });
       return result.text ?? null;
     },
 

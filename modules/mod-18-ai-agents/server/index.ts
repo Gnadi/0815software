@@ -176,7 +176,11 @@ const tick = () => {
     console.warn('[mod-18] retention purge failed:', err);
   }
 };
-tick();
+// What was running when the last process stopped will never end by itself.
+runner
+  .recover()
+  .catch((err) => console.error('[mod-18] interrupted runs could not be ended:', err))
+  .then(tick);
 setInterval(tick, config.tickSeconds * 1000).unref();
 if (!config.aiUrl) console.warn('[mod-18] AI_URL not set — agents run on the demo model only');
 

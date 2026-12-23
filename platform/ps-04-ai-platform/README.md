@@ -82,6 +82,20 @@ Configure a vendor (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
 real model — see [`.env.example`](./.env.example). Production build:
 `npm run build && npm start`.
 
+**What was said does not stay.** The call log keeps who asked which model,
+tokens and cost; the text of question and answer is blanked after
+`COMPLETIONS_RETENTION_DAYS` (default 90, 1–3650), and agent transcripts and
+cached embeddings with it. A caller that keeps its own record sends
+`keep_content: false`: the text is gone after an hour, which only serves a
+request repeated with the same `idempotency_key` (later such a repeat is a
+409). RAG documents are the caller's collection and stay until deleted.
+Pinned by `test/retention.test.ts`.
+
+**Personal data goes only where it may.** A call says `personal_data`; one
+that offers tools and does not say is taken as yes. An approved model without
+that approval is refused by id and passed over by class; the former call by
+`provider` name then answers only from the demo or the company's own Ollama.
+
 **A local model needs time.** One vendor call may take
 `PROVIDER_TIMEOUT_SECONDS` (default 120, 5–3600); a call over it is a 502
 that says so. A cloud model answers in seconds, but a 7B model on a few CPU
@@ -111,9 +125,11 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `POST /api/prompts/:key/versions` | admin | Append a version. |
 | `PUT /api/prompts/:key/active` | admin | Set the active version. |
 | `POST /api/prompts/:key/render` | caller | Render the active template. |
-| `GET /api/completions`, `GET /api/completions/:id` | caller | Call log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ completions, total, limit, offset }`. Prompts stay whole: configuration, not a growing record. |
+| `GET /api/completions`, `GET /api/completions/:id` | caller | Call log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ completions, total, limit, offset }`. Prompts stay whole: configuration, not a growing record. The text of a call goes after `COMPLETIONS_RETENTION_DAYS`; model, tokens, cost and caller stay. |
+| `DELETE /api/completions/:id` | caller | Blank one call's text now. |
 | `POST /api/rag/documents` | caller | Ingest + embed a document. |
 | `POST /api/rag/search` | caller | Top-k cosine search. |
+| `DELETE /api/rag/documents/:id`, `DELETE /api/rag/collections/:collection` | caller | Take one document or a whole collection out, with its cached embeddings. |
 | `POST /api/extract` | caller (`extract`) | `{instructions, schema, text\|content_base64+content_type, tier\|provider, personal_data?}` → `{data, provider, model, routing?}`. Saves nothing; the text never in the log. |
 | `POST /api/agents/run` | caller | Bounded agent loop over the chat provider; `{goal, prompt_key?, max_steps?}`. |
 | `POST /api/images/generate` | caller | `{prompt}` → image (mock SVG data URI, or OpenAI when keyed). |
@@ -179,7 +195,7 @@ used by every caller (MOD-18's agents first). Built in `server/models.ts`.
 | `GET /api/connections` · `POST` · `PATCH /api/connections/:id` | admin | Connect a vendor; rename, re-key, re-point, disable. |
 | `GET /api/connections/:id/models` | admin | What the vendor offers, to approve from. |
 | `GET /api/model-changes` | admin | The change log, paged. |
-| `POST /api/chat/completions` with `model_id` | caller (`chat`) | `{model_id, messages, tools?, tool_choice?, response_schema?, personal_data?, actor?, idempotency_key?}` → `{text, tool_calls, stop_reason, json?, usage, cost_microcents}`. |
+| `POST /api/chat/completions` with `model_id` | caller (`chat`) | `{model_id, messages, tools?, tool_choice?, response_schema?, personal_data?, keep_content?, actor?, idempotency_key?}` → `{text, tool_calls, stop_reason, json?, usage, cost_microcents}`. |
 
 Pinned by `test/models.test.ts`: admin-only routes, encrypted keys, egress
 refusals, env connections, the tool loop and answer schema on the mock, no

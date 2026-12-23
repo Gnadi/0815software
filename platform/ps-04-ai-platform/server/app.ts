@@ -34,7 +34,8 @@ import {
 } from './prompts.js';
 import { runChat, type ChatConfig } from './chat.js';
 import { EMBED_DIMS, EMBED_MODEL, embed, embedVendor, openaiEmbedProvider } from './embeddings.js';
-import { ingestDocument, search } from './rag.js';
+import { deleteDocuments, ingestDocument, search } from './rag.js';
+import { eraseCompletion } from './retention.js';
 import { MAX_STEPS_CAP, runAgent } from './agents.js';
 import { generateImage, transcribe } from './media.js';
 import { extract, readExtractRequest } from './extract.js';
@@ -304,6 +305,8 @@ export function createApp(opts: AppOptions): express.Express {
       provider,
       model: typeof b.model === 'string' ? b.model : undefined,
       idempotencyKey: typeof b.idempotency_key === 'string' ? b.idempotency_key : null,
+      personalData: b.personal_data === true,
+      keepContent: b.keep_content !== false,
       now: now(),
     });
     res.json(response);
@@ -505,6 +508,14 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ completion: row });
   });
 
+  // Its text goes, before the retention would take it; that it was asked, and
+  // what it cost, stays.
+  app.delete('/api/completions/:id', requireCaller('completions'), (req, res) => {
+    const id = idParam(req);
+    if (!id || !eraseCompletion(db, id, now())) fail(404, 'Completion not found');
+    res.status(204).end();
+  });
+
   // ── RAG ────────────────────────────────────────────────────────────
   app.post('/api/rag/documents', requireCaller('rag'), (req, res) => {
     const b = body(req);
@@ -519,6 +530,18 @@ export function createApp(opts: AppOptions): express.Express {
     const query = reqText(b, 'query', 20000);
     const k = Number.isInteger(b.k) ? (b.k as number) : 3;
     res.json({ results: search(db, collection, query, k, now()) });
+  });
+
+  app.delete('/api/rag/documents/:id', requireCaller('rag'), (req, res) => {
+    const id = idParam(req);
+    if (!id || deleteDocuments(db, { id }) === 0) fail(404, 'Document not found');
+    res.status(204).end();
+  });
+
+  app.delete('/api/rag/collections/:collection', requireCaller('rag'), (req, res) => {
+    const deleted = deleteDocuments(db, { collection: req.params.collection as string });
+    if (deleted === 0) fail(404, 'Collection not found');
+    res.json({ deleted });
   });
 
   // ── Agents · images · speech ───────────────────────────────────────

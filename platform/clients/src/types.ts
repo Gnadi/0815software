@@ -109,6 +109,10 @@ export interface ChatInput {
   provider?: string;
   model?: string;
   idempotency_key?: string;
+  /** True: only the demo or the company's own Ollama may take it — a vendor by name was never approved for people's data. */
+  personal_data?: boolean;
+  /** False when the caller keeps its own record (see `ModelChatInput`). */
+  keep_content?: boolean;
 }
 export interface ChatResult {
   id: number;
@@ -179,7 +183,10 @@ export interface ModelChatInput {
   tools?: ToolSpec[];
   tool_choice?: 'auto' | 'none' | 'required' | { name: string };
   response_schema?: Record<string, unknown>;
+  /** Whether what is sent names people. Unset, a call with `tools` counts as true. */
   personal_data?: boolean;
+  /** False when the caller keeps its own record: PS-04 holds the text an hour, for a repeated key, and no longer. */
+  keep_content?: boolean;
   max_tokens?: number;
   temperature?: number;
   idempotency_key?: string;
