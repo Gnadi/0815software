@@ -10,6 +10,7 @@ import {
   type OrderDetail,
   type OrderEvent,
   type OrderLine,
+  type OrderRefund,
   type OrderRow,
   type OrderStatus,
   type PaymentStatus,
@@ -342,11 +343,16 @@ interface OrderStoredRow {
   payment_ref: string | null;
   cancelled_at: string | null;
   created_at: string;
+  /** What the latest row in order_refunds is, if any. */
+  last_refund: 'refund' | 'correction' | null;
 }
+
+const LAST_REFUND = '(SELECT kind FROM order_refunds r WHERE r.order_id = orders.id ORDER BY r.id DESC LIMIT 1)';
+const ORDER_SELECT = `SELECT orders.*, ${LAST_REFUND} AS last_refund FROM orders`;
 
 function getOrder(db: Database.Database, id: number): OrderStoredRow {
   return requireRow(
-    db.prepare('SELECT * FROM orders WHERE id = ?').get(id) as OrderStoredRow | undefined,
+    db.prepare(`${ORDER_SELECT} WHERE id = ?`).get(id) as OrderStoredRow | undefined,
     'Order',
   );
 }
@@ -382,7 +388,8 @@ function appendEvent(
 }
 
 function paymentStatusOf(order: OrderStoredRow): PaymentStatus {
-  return order.paid_at ? 'paid' : 'unpaid';
+  if (order.paid_at) return 'paid';
+  return order.last_refund === 'refund' ? 'refunded' : 'unpaid';
 }
 
 function toRow(db: Database.Database, order: OrderStoredRow): { row: OrderRow; lines: OrderLine[] } {
@@ -442,7 +449,11 @@ function orderWhere(opts: OrderListOptions): { where: string; params: (string | 
     params.push(opts.status);
   }
   if (opts.payment) {
-    clauses.push(opts.payment === 'paid' ? 'paid_at IS NOT NULL' : 'paid_at IS NULL');
+    clauses.push(
+      opts.payment === 'paid'
+        ? 'paid_at IS NOT NULL'
+        : `paid_at IS NULL AND ${LAST_REFUND} IS ${opts.payment === 'refunded' ? '' : 'NOT '}'refund'`,
+    );
   }
   const search = opts.search?.trim();
   if (search) {
@@ -456,7 +467,7 @@ function orderWhere(opts: OrderListOptions): { where: string; params: (string | 
 /** Every matching order — for the CSV export and the shell summary. */
 export function listOrders(db: Database.Database, opts: OrderListOptions = {}): OrderRow[] {
   const { where, params } = orderWhere(opts);
-  const orders = db.prepare(`SELECT * FROM orders ${where} ORDER BY ref DESC, id DESC`).all(...params) as OrderStoredRow[];
+  const orders = db.prepare(`${ORDER_SELECT} ${where} ORDER BY ref DESC, id DESC`).all(...params) as OrderStoredRow[];
   return rowsOf(db, orders);
 }
 
@@ -469,7 +480,7 @@ export function listOrdersPage(
   const { where, params } = orderWhere(opts);
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM orders ${where}`).get(...params) as { total: number };
   const orders = db
-    .prepare(`SELECT * FROM orders ${where} ORDER BY ref DESC, id DESC LIMIT ? OFFSET ?`)
+    .prepare(`${ORDER_SELECT} ${where} ORDER BY ref DESC, id DESC LIMIT ? OFFSET ?`)
     .all(...params, page.limit, page.offset) as OrderStoredRow[];
   return { orders: rowsOf(db, orders), total };
 }
@@ -482,6 +493,10 @@ export function orderDetail(db: Database.Database, id: number): OrderDetail {
     address: order.address,
     paid_at: order.paid_at,
     paid_by: order.paid_by,
+    paid_online: order.payment_ref !== null,
+    refunds: db
+      .prepare('SELECT id, kind, refunded_on, amount_cents, reference, actor, at, paid_at, paid_by FROM order_refunds WHERE order_id = ? ORDER BY id')
+      .all(id) as OrderRefund[],
     cancelled_at: order.cancelled_at,
     lines,
     vat_breakdown: computeTotals(lines).by_rate,
@@ -547,8 +562,8 @@ export function transitionOrder(
  * Cancel an unshipped order and RESTORE its stock — decrement and
  * restore are exact mirrors, so cancel + re-place is stock-neutral.
  * Shipped/delivered orders cannot be cancelled (409): the goods left
- * the building, returns are out of scope. Paid orders cannot either (409):
- * there is no refund path here.
+ * the building, returns are out of scope. Paid orders cannot either (409)
+ * until the payment has been given back (`undoPayment`).
  */
 export function cancelOrder(db: Database.Database, id: number, actor: string, at?: string): void {
   const order = getOrder(db, id);
@@ -559,9 +574,8 @@ export function cancelOrder(db: Database.Database, id: number, actor: string, at
     throw new DomainError(409, `Order ${order.ref} is ${order.status} and can no longer be cancelled`);
   }
   // Cancelling restores the stock and ends the order — and would leave the
-  // customer's money with us and nothing to show for it. The shop has no
-  // refund path, so a paid order is refunded outside it first, not cancelled
-  // here as if nobody had paid.
+  // customer's money with us and nothing to show for it: the refund comes
+  // first, and says who gave it back when.
   if (order.paid_at) {
     throw new DomainError(409, `Order ${order.ref} is paid — refund the payment before cancelling it`);
   }
@@ -594,4 +608,37 @@ export function markPaid(
     opts.paymentRef ?? null,
     id,
   );
+}
+
+/**
+ * Take a payment off an order: the money went back (`refund`), or it never
+ * came (`correction`). The order is then open to be cancelled with its stock
+ * returned; the payment stays readable in the refund row.
+ */
+export function undoPayment(
+  db: Database.Database,
+  id: number,
+  input: { kind: 'refund' | 'correction'; date: string; reference: string; actor: string; at?: string },
+): void {
+  db.transaction(() => {
+    const order = getOrder(db, id);
+    if (!order.paid_at) throw new DomainError(409, `Order ${order.ref} is not marked paid`);
+    const at = input.at ?? nowIso();
+    const errors: FieldError[] = [];
+    const day = new Date(`${input.date}T00:00:00Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== input.date) {
+      errors.push({ field: 'date', message: 'date must be a day (YYYY-MM-DD)' });
+    } else if (input.date > at.slice(0, 10) || input.date < order.paid_at.slice(0, 10)) {
+      errors.push({ field: 'date', message: `date must lie between the payment (${order.paid_at.slice(0, 10)}) and today` });
+    }
+    if (input.reference.trim() === '' || input.reference.length > 200) {
+      errors.push({ field: 'reference', message: 'reference is required (max 200 characters)' });
+    }
+    if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+    db.prepare(
+      `INSERT INTO order_refunds (order_id, kind, refunded_on, amount_cents, reference, actor, at, paid_at, paid_by, payment_ref)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, input.kind, input.date, computeTotals(orderLines(db, id)).gross_cents, input.reference.trim(), input.actor, at, order.paid_at, order.paid_by, order.payment_ref);
+    db.prepare('UPDATE orders SET paid_at = NULL, paid_by = NULL, payment_ref = NULL WHERE id = ?').run(id);
+  })();
 }

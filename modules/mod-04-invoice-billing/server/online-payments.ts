@@ -59,10 +59,14 @@ function unsettled(db: Database.Database, invoiceId?: number): OnlinePayment[] {
        WHERE (@invoice IS NULL OR o.invoice_id = @invoice)
          AND o.problem IS NULL
          AND o.status NOT IN ('failed', 'canceled')
+         -- Never started, or its payment page ran out: only a new "pay" changes
+         -- that. Asked about for two days all the same, for a start that landed
+         -- although its answer never did.
+         AND (o.status <> 'requires_payment' OR o.started_at > @recent)
          AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.external_ref = 'ps08:' || o.public_id)
        ORDER BY o.id`,
     )
-    .all({ invoice: invoiceId ?? null }) as OnlinePayment[];
+    .all({ invoice: invoiceId ?? null, recent: new Date(Date.now() - 2 * 86_400_000).toISOString() }) as OnlinePayment[];
 }
 
 /** How long after it was collected a payment is still watched for a refund. */
@@ -276,7 +280,16 @@ export async function startOnlinePayment(
   const before = payable(db, invoiceId);
   const pending = unsettled(db, invoiceId).find((row) => row.status === 'processing');
   if (pending) {
-    throw new DomainError(409, `A payment of ${pending.amount_cents} cents (${pending.public_id}) is still processing`);
+    // A page nobody has paid on yet is not a payment under way: the same page
+    // is handed out again, or — the open amount has changed — closed first, so
+    // that never two of them can be paid.
+    const current = await viaPs08(() => platform.paymentIntentStatus(pending.intent_id));
+    if (current?.status !== 'processing' || !current.checkout_url) {
+      throw new DomainError(409, `A payment of ${pending.amount_cents} cents (${pending.public_id}) is still processing`);
+    }
+    if (pending.amount_cents === before.open_cents) return { payment: current, invoice: before };
+    const closed = await viaPs08(() => platform.cancelPaymentIntent(pending.intent_id));
+    if (closed) noteStatus(db, pending.id, closed.status);
   }
   const ended = (
     db

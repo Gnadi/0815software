@@ -94,6 +94,40 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 4,
+    name: 'provider-references',
+    // Which machine asked for the payment (nobody else's token may refund it),
+    // what the provider calls the payment (a refund has to name it), the page
+    // the customer pays on, and refunds as things of their own: one whose
+    // answer got lost must be asked about again, not forgotten.
+    up(db) {
+      const has = new Set((db.prepare('PRAGMA table_info(payment_intents)').all() as { name: string }[]).map((c) => c.name));
+      for (const column of ['caller', 'description', 'provider_ref', 'provider_payment_ref', 'checkout_url', 'checkout_expires_at', 'checked_at']) {
+        if (!has.has(column)) db.exec(`ALTER TABLE payment_intents ADD COLUMN ${column} TEXT`);
+      }
+      db.exec(`
+      -- What was asked for. Where it stands is folded from the intent's events
+      -- that carry this id in meta: refund_requested, then refunded or
+      -- refund_failed, and refund_returned when a finished one came back.
+      CREATE TABLE IF NOT EXISTS refunds (
+        id              INTEGER PRIMARY KEY AUTOINCREMENT,
+        intent_id       INTEGER NOT NULL REFERENCES payment_intents(id) ON DELETE CASCADE,
+        amount_minor    INTEGER NOT NULL,
+        idempotency_key TEXT,
+        provider_ref    TEXT UNIQUE,
+        checked_at      TEXT,
+        created_at      TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_refunds_intent ON refunds(intent_id, id);
+      CREATE INDEX IF NOT EXISTS idx_refunds_key    ON refunds(idempotency_key);
+
+      INSERT INTO refunds (intent_id, amount_minor, idempotency_key, created_at)
+        SELECT intent_id, amount_minor, key, created_at FROM refund_idempotency ORDER BY created_at, key;
+      DROP TABLE refund_idempotency;
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

@@ -99,12 +99,28 @@ paths:
         required: true
         schema: { type: string }
     post:
-      summary: Create intents by id confirm
+      summary: Start the payment — the answer carries checkout_url, the page the customer pays on
       tags: [ps-08-payments]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
-        '201': { description: Success }
+        '200': { description: Success }
+        '502': { description: The provider refused or did not answer; nothing was charged }
         '401': { description: Authentication required }
+  /api/intents/{id}/cancel:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      summary: Call off a payment nobody has made yet
+      tags: [ps-08-payments]
+      security: [{serviceToken: []}, {adminSession: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+        '409': { description: The payment has been made or is on its way }
+        '502': { description: The provider did not answer }
   /api/intents/{id}/refund:
     parameters:
       - name: id
@@ -116,7 +132,9 @@ paths:
       tags: [ps-08-payments]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
-        '201': { description: Success }
+        '200': { description: Refunded }
+        '202': { description: Asked for; the outcome is not known yet (amount_refund_pending_minor) }
+        '502': { description: The provider refused; the balance is refundable again }
         '401': { description: Authentication required }
   /api/ledger:
     get:

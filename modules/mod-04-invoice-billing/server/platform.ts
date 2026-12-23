@@ -170,7 +170,7 @@ export interface PayInvoiceInfo {
 }
 
 /** A PS-08 intent as this module needs it, or null when Payments is not configured. */
-export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number } | null;
+export type PaymentResult = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number; checkout_url?: string | null } | null;
 
 /** A customer as PS-11 needs to see it. */
 export interface PartyInfo {
@@ -285,6 +285,8 @@ export interface PlatformHooks {
   createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult>;
   /** Charge an intent created above. Null when Payments is not configured. */
   confirmPaymentIntent(intentId: number): Promise<PaymentResult>;
+  /** Call off an intent nobody has paid yet. Throws when the customer was quicker. */
+  cancelPaymentIntent(intentId: number): Promise<PaymentResult>;
   /** Re-read an intent's status — how a payment that settles later is followed up. */
   paymentIntentStatus(intentId: number): Promise<PaymentResult>;
   /** The next invoice number from PS-10, or null to use the local counter. */
@@ -445,6 +447,9 @@ export const noopPlatform: PlatformHooks = {
   async confirmPaymentIntent() {
     return null;
   },
+  async cancelPaymentIntent() {
+    return null;
+  },
   async paymentIntentStatus() {
     return null;
   },
@@ -544,7 +549,7 @@ async function postToPeer(url: string, payload: unknown, source: string, service
 }
 
 function intentResult(intent: PaymentIntent): PaymentResult {
-  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor, amount_refunded_minor: intent.amount_refunded_minor };
+  return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor, amount_refunded_minor: intent.amount_refunded_minor, ...(intent.checkout_url ? { checkout_url: intent.checkout_url } : {}) };
 }
 
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
@@ -642,6 +647,11 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     async confirmPaymentIntent(intentId: number): Promise<PaymentResult> {
       if (!payments) return null;
       return intentResult(await payments.confirm(intentId));
+    },
+
+    async cancelPaymentIntent(intentId: number): Promise<PaymentResult> {
+      if (!payments) return null;
+      return intentResult(await payments.cancel(intentId));
     },
 
     async paymentIntentStatus(intentId: number): Promise<PaymentResult> {

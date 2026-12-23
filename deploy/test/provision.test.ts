@@ -354,9 +354,9 @@ describe('service callers', () => {
     expect(callersOf(plan, 'ps-07-audit-log')).toContain('mod-01-customer-portal:${MOD01_PLATFORM_SERVICE_TOKEN}:events');
   });
 
-  it('lets the shop pay but not bank: MOD-07 is on PS-08 with intents only, absent from PS-12', () => {
+  it('lets the shop pay but not bank: MOD-07 is on PS-08 without its ledger, absent from PS-12', () => {
     const plan = planStack(args('--modules', 'mod-07-storefront,mod-04-invoice-billing', '--all-services'));
-    expect(callersOf(plan, 'ps-08-payments')).toContain('mod-07-storefront:${MOD07_PLATFORM_SERVICE_TOKEN}:intents ');
+    expect(callersOf(plan, 'ps-08-payments')).toContain('mod-07-storefront:${MOD07_PLATFORM_SERVICE_TOKEN}:intents,intents:confirm,refunds ');
     expect(callersOf(plan, 'ps-12-banking')).not.toContain('mod-07-storefront');
     expect(callersOf(plan, 'ps-12-banking')).toContain('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:orders,statements');
   });

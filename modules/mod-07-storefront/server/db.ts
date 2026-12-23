@@ -100,9 +100,30 @@ CREATE TABLE IF NOT EXISTS order_payments (
   status       TEXT    NOT NULL,
   started_at   TEXT    NOT NULL,
   checked_at   TEXT    NOT NULL,
-  problem      TEXT
+  problem      TEXT,
+  -- Who asked PS-08 to give it back; null when nobody did here.
+  refund_by    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_order_payments_order ON order_payments (order_id);
+
+-- Append-only: money given back ('refund'), or a payment that never was one
+-- ('correction' — marked paid by mistake). Carries what orders.paid_at,
+-- paid_by and payment_ref said, because undoing a payment clears those.
+CREATE TABLE IF NOT EXISTS order_refunds (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id     INTEGER NOT NULL REFERENCES orders(id),
+  kind         TEXT    NOT NULL CHECK (kind IN ('refund', 'correction')),
+  refunded_on  TEXT    NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
+  reference    TEXT    NOT NULL,
+  actor        TEXT    NOT NULL,
+  at           TEXT    NOT NULL,
+  paid_at      TEXT    NOT NULL,
+  paid_by      TEXT,
+  payment_ref  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_order_refunds_order ON order_refunds (order_id);
+CREATE INDEX IF NOT EXISTS idx_order_refunds_payment ON order_refunds (payment_ref);
 
 CREATE TABLE IF NOT EXISTS order_counters (
   year     INTEGER PRIMARY KEY,

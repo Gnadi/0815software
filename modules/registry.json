@@ -642,7 +642,9 @@
           "events"
         ],
         "ps-08-payments": [
-          "intents"
+          "intents",
+          "intents:confirm",
+          "refunds"
         ]
       },
       "env": {
@@ -658,7 +660,7 @@
       "constraints": {
         "supportsSso": false,
         "embeddable": false,
-        "needsPublicBaseUrl": false,
+        "needsPublicBaseUrl": true,
         "acceptsSourceDb": false,
         "publishesReportViews": false,
         "installable": true

@@ -42,7 +42,7 @@ secrets, any module peers it bridges to, and its deployment constraints —
 worker; it needs the HTTPS the generated stack serves, and the shells open it
 from the browser's copy when offline — see SHELL-CONTRACT.md, section 5).
 Each module also lists its **`grants`**: per service it calls, the scopes it
-needs there (`"ps-08-payments": ["intents"]`). It also carries the twelve
+needs there (`"ps-08-payments": ["intents", "intents:confirm", "refunds"]`). It also carries the twelve
 Platform Services with their ports, Caddy route prefixes, URL env var,
 tick-driven flag, per-stack secrets and `callsModules` (the service rings back
 into modules: workflow and notification webhooks).
@@ -118,8 +118,8 @@ What it decides for you:
   own `MODxx_PLATFORM_SERVICE_TOKEN`; each service gets `SERVICE_CALLERS`
   listing exactly the callers the registry grants on it, each with only those
   scopes. A module that does not list a service holds no token it accepts —
-  MOD-01 has nothing PS-12 knows, the shop (MOD-07) may create payment intents
-  on PS-08 and do nothing else. The ticker (`STACK_TICKER_TOKEN`, `tick`),
+  MOD-01 has nothing PS-12 knows, the shop (MOD-07) may start and refund payments
+  on PS-08 — its own, not MOD-04's — but not read the ledger. The ticker (`STACK_TICKER_TOKEN`, `tick`),
   alerting and the backup's ops events (`STACK_OPS_TOKEN`, `ops` on PS-03) and
   the subject export (`STACK_OPERATOR_TOKEN`, `export` on PS-11) are callers of
   their own; PS-01 has its own towards PS-03. Modules that bridge to each other

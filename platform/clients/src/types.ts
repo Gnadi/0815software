@@ -402,8 +402,14 @@ export interface CreateIntentInput {
   amount_minor: number;
   currency?: string;
   provider?: 'mock' | string;
+  /** Start it at once (needs the `intents:confirm` grant). */
   confirm?: boolean;
   idempotency_key?: string;
+  /** What the customer reads on the payment page. */
+  description?: string;
+  /** Where the customer comes back to after paying — and, unless `cancel_url` says otherwise, after giving up. */
+  return_url?: string;
+  cancel_url?: string;
 }
 export interface LedgerEntry {
   id: number;
@@ -422,6 +428,11 @@ export interface PaymentIntent {
   currency: string;
   status: string;
   amount_refunded_minor: number;
+  /** Refunds asked for whose outcome is not known yet. */
+  amount_refund_pending_minor?: number;
+  /** The page to send the customer to while the payment is `processing`; null when there is none. */
+  checkout_url?: string | null;
+  checkout_expires_at?: string | null;
   created_at: string;
   events?: { id: number; type: string; amount_minor: number | null; created_at: string }[];
   ledger?: LedgerEntry[];

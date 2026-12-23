@@ -15,6 +15,7 @@ export function StatusBadge({ status }: { status: OrderStatus }) {
 const PAYMENT_LABELS: Record<PaymentStatus, string> = {
   unpaid: 'UNPAID',
   paid: 'PAID',
+  refunded: 'REFUNDED',
 };
 
 export function PaymentBadge({ status }: { status: PaymentStatus }) {

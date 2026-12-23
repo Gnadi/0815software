@@ -7,6 +7,8 @@ export interface ServerConfig {
   auth: AuthConfig;
   /** When set, intents may be confirmed against the real Stripe adapter. */
   stripeSecretKey: string | null;
+  /** Where a customer lands after paying when the module named no page of its own. */
+  checkoutReturnUrl: string | null;
   /** Master secret inbound webhook keys are derived from, per provider. */
   webhookSecret: string;
   /** A provider's own webhook secret (`WEBHOOK_SECRET_STRIPE` — Stripe's `whsec_…`). */
@@ -47,6 +49,14 @@ function numberFromEnv(
   return value;
 }
 
+/** An address, or null when unset. A typo here would strand every paying customer, so it stops the boot. */
+function urlFromEnv(name: string, raw: string | undefined): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) throw new Error(`${name} must be an http(s) address — got ${JSON.stringify(raw)}`);
+  return value;
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     port: numberFromEnv('PORT', env.PORT, 4008, 1, 65535),
@@ -62,7 +72,8 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
     },
-    stripeSecretKey: env.STRIPE_SECRET_KEY ?? null,
+    stripeSecretKey: env.STRIPE_SECRET_KEY?.trim() || null,
+    checkoutReturnUrl: urlFromEnv('CHECKOUT_RETURN_URL', env.CHECKOUT_RETURN_URL),
     webhookSecret: env.WEBHOOK_SECRET ?? 'dev-webhook-secret',
     webhookSecrets: Object.fromEntries(
       [

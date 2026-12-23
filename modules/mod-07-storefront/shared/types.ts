@@ -29,8 +29,8 @@ export const NEXT_STATUS: Record<OrderStatus, OrderStatus | null> = {
   cancelled: null,
 };
 
-/** Derived from paid_at — never a stored enum that could drift. */
-export const PAYMENT_STATUSES = ['unpaid', 'paid'] as const;
+/** Derived from paid_at and the refunds — never a stored enum that could drift. */
+export const PAYMENT_STATUSES = ['unpaid', 'paid', 'refunded'] as const;
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
 export interface Category {
@@ -106,6 +106,34 @@ export interface OrderEvent {
   actor: string;
 }
 
+/** Money given back, or a payment marked by mistake and taken off again. */
+export interface OrderRefund {
+  id: number;
+  kind: 'refund' | 'correction';
+  /** The day the money went back (YYYY-MM-DD). */
+  refunded_on: string;
+  amount_cents: number;
+  reference: string;
+  actor: string;
+  at: string;
+  paid_at: string;
+  paid_by: string | null;
+}
+
+/** An online payment as PS-08 knows it. */
+export interface OrderPayment {
+  public_id: string;
+  amount_cents: number;
+  status: string;
+  started_at: string;
+  checked_at: string;
+  /** Why captured money could not mark the order paid. */
+  problem: string | null;
+  refund_by: string | null;
+  /** It is what marks the order paid. */
+  booked: boolean;
+}
+
 /** One row of the admin order list — money and payment status derived. */
 export interface OrderRow {
   id: number;
@@ -126,6 +154,9 @@ export interface OrderDetail extends OrderRow {
   paid_at: string | null;
   /** Who said the money arrived: the admin's username, or 'customer' (PS-08). */
   paid_by: string | null;
+  /** Paid through PS-08: giving it back is PS-08's doing, not a note here. */
+  paid_online: boolean;
+  refunds: OrderRefund[];
   cancelled_at: string | null;
   lines: OrderLine[];
   vat_breakdown: Totals['by_rate'];

@@ -104,11 +104,11 @@ describe('platform integration on invoice finalize', () => {
  * charge), and a status that can change later — which is the whole point.
  */
 function stubPayments(confirmStatus = 'processing') {
-  type Intent = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number; key: string };
+  type Intent = { id: number; public_id: string; status: string; amount_minor: number; amount_refunded_minor?: number; checkout_url?: string; key: string };
   const intents = new Map<number, Intent>();
   const calls = { create: [] as PayInvoiceInfo[], confirm: 0, status: 0, recorded: [] as { actor: string; invoiceNumber: string }[] };
-  const state = { confirmStatus, down: false, beforeCreateReturns: null as null | (() => void) };
-  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor, amount_refunded_minor: i.amount_refunded_minor ?? 0 });
+  const state = { confirmStatus, page: false, down: false, beforeCreateReturns: null as null | (() => void) };
+  const copy = (i: Intent) => ({ id: i.id, public_id: i.public_id, status: i.status, amount_minor: i.amount_minor, amount_refunded_minor: i.amount_refunded_minor ?? 0, ...(i.checkout_url && i.status === 'processing' ? { checkout_url: i.checkout_url } : {}) });
   const hooks: PlatformHooks = {
     ...noopPlatform,
     async createPaymentIntent(info) {
@@ -128,7 +128,12 @@ function stubPayments(confirmStatus = 'processing') {
       calls.confirm += 1;
       const intent = intents.get(id)!;
       intent.status = state.confirmStatus;
+      if (state.page) intent.checkout_url = `https://pay.example/${id}`;
       return copy(intent);
+    },
+    async cancelPaymentIntent(id) {
+      intents.get(id)!.status = 'canceled';
+      return copy(intents.get(id)!);
     },
     async paymentRecorded(info) {
       calls.recorded.push(info);
@@ -215,6 +220,22 @@ describe('pay-an-invoice via PS-08', () => {
       expect.stringMatching(/:12000:1$/),
       expect.stringMatching(/:12000:2$/),
     ]);
+  });
+
+  it('hands out the same payment page again, and a new one once the open amount has changed', async () => {
+    const ps08 = stubPayments('processing');
+    ps08.state.page = true;
+    const app = createApp({ db, auth, seller, platform: ps08.hooks });
+    const { id, cookie } = await issueInvoice(app);
+    const pay = () => request(app).post(`/api/invoices/${id}/pay`).set('Cookie', cookie);
+    expect((await pay()).body.payment.checkout_url).toBe('https://pay.example/1');
+    expect((await pay()).body.payment.checkout_url).toBe('https://pay.example/1');
+    expect(ps08.intents.size).toBe(1);
+
+    await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', cookie).send({ date: '2026-07-12', amount_cents: 100 }).expect(201);
+    const next = await pay();
+    expect(next.body.payment).toMatchObject({ checkout_url: 'https://pay.example/2', status: 'processing' });
+    expect(ps08.intents.get(1)!.status).toBe('canceled');
   });
 
   it('refuses a second payment while one is still processing', async () => {

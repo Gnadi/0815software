@@ -12,8 +12,14 @@ export class PaymentsClient extends BaseClient {
     return this.apiGet(`/api/intents/${encodeURIComponent(String(id))}`);
   }
 
-  confirm(id: number): Promise<PaymentIntent> {
-    return this.apiPost<PaymentIntent>(`/api/intents/${encodeURIComponent(String(id))}/confirm`, {});
+  /** Start the payment. With a real provider the answer carries `checkout_url`: the page to send the customer to. */
+  confirm(id: number, urls: { return_url?: string; cancel_url?: string } = {}): Promise<PaymentIntent> {
+    return this.apiPost<PaymentIntent>(`/api/intents/${encodeURIComponent(String(id))}/confirm`, urls);
+  }
+
+  /** Call off a payment nobody has made yet; 409 when the customer was quicker. */
+  cancel(id: number): Promise<PaymentIntent> {
+    return this.apiPost<PaymentIntent>(`/api/intents/${encodeURIComponent(String(id))}/cancel`, {});
   }
 
   /**
@@ -21,6 +27,7 @@ export class PaymentsClient extends BaseClient {
    * `idempotencyKey` when the caller may retry: a request that timed out
    * leaves you unable to tell whether the money moved, and replaying the same
    * key is then a no-op instead of a second refund.
+   * `amount_refund_pending_minor` > 0 in the answer: asked for, not known yet.
    */
   refund(id: number, amountMinor?: number, idempotencyKey?: string): Promise<PaymentIntent> {
     const body: Record<string, unknown> = {};

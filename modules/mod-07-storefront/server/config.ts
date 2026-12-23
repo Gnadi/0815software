@@ -8,6 +8,8 @@ export interface ServerConfig {
   databasePath: string;
   auth: AuthConfig;
   platform: PlatformConfig;
+  /** PUBLIC_BASE_URL: where customers reach the shop — the way back from the payment page. */
+  publicBaseUrl: string;
   /**
    * PEER_TOKEN: the stack-wide credential modules present to EACH OTHER —
    * summaries, inboxes, transfers, the shell handoff. Not a Platform Service
@@ -49,10 +51,19 @@ function numberFromEnv(
   return value;
 }
 
+/** An origin without a trailing slash; a typo here would strand every paying customer, so it stops the boot. */
+function originFromEnv(name: string, raw: string | undefined, fallback: string): string {
+  const value = raw?.trim() || fallback;
+  if (!URL.canParse(value) || !/^https?:$/.test(new URL(value).protocol)) throw new Error(`${name} must be an http(s) address — got ${JSON.stringify(raw)}`);
+  return value.replace(/\/+$/, '');
+}
+
 /** Read configuration from the environment, with local-dev defaults. */
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
+  const port = numberFromEnv('PORT', env.PORT, 3007, 1, 65535);
   return {
-    port: numberFromEnv('PORT', env.PORT, 3007, 1, 65535),
+    port,
+    publicBaseUrl: originFromEnv('PUBLIC_BASE_URL', env.PUBLIC_BASE_URL, `http://localhost:${port}`),
     databasePath: env.DATABASE_PATH ?? './data.db',
     auth: {
       username: env.ADMIN_USERNAME ?? 'admin',

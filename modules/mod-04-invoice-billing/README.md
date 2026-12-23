@@ -620,6 +620,10 @@ and nothing below runs ([`server/online-payments.ts`](./server/online-payments.t
 - **One intent, at most one payment.** The payment's `external_ref` is
   `ps08:<public_id>` under the UNIQUE index, so any number of polls cannot
   book it twice.
+- **The customer pays on the provider's page.** With Stripe behind PS-08 the
+  answer carries `payment.checkout_url`, the page to send the customer to. It
+  is good for a day; "pay" hands out the same one while it is open, a new one
+  after that or — with the old one closed — when the open amount has changed.
 - **Checked before charging.** The intent is created, the open amount read
   again, and only then confirmed — a change in between (a payment typed in, a
   credit note) is a `409` with nothing charged. The idempotency key names the

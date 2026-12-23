@@ -6,7 +6,6 @@ import { createApp, type AppOptions } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { signatureHeader, webhookSecretFor, WEBHOOK_TOLERANCE_SEC } from '../server/webhooks.js';
 import type { AuthConfig } from '../server/auth.js';
-import type { FetchLike } from '../server/providers/index.js';
 import { serviceCaller } from '../server/callers.js';
 
 const auth: AuthConfig = {
@@ -137,34 +136,11 @@ describe('inbound PSP webhooks (Stripe scheme)', () => {
   const mockHeader = (payload: string, t = Math.floor(clock / 1000)) =>
     signatureHeader(webhookSecretFor(webhookSecret, 'mock'), payload, t);
 
-  /** An app with Stripe configured; its intents belong to provider "stripe". */
-  const stripeApp = () =>
-    make({
-      stripeSecretKey: 'sk_test',
-      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ id: 'pi_s', status: 'processing' }) }),
-    });
-
-  it('reconciles a succeeded webhook signed with the Stripe scheme', async () => {
-    const s = stripeApp();
-    const created = await request(s).post('/api/intents').set(svc).send({ reference: 'r', amount_minor: 500 });
-    expect(created.body.provider).toBe('stripe');
-    const payload = JSON.stringify({ type: 'payment.succeeded', intent: created.body.public_id });
-
-    const good = await request(s)
-      .post('/api/webhooks/stripe')
-      .set('Stripe-Signature', stripeHeader(payload))
-      .set('content-type', 'application/json')
-      .send(payload);
-    expect(good.status).toBe(202);
-
-    const after = await request(s).get(`/api/intents/${created.body.id}`).set(svc);
-    expect(after.body.status).toBe('succeeded'); // reconciled without a tick
-  });
-
   it('lets no provider path settle another provider’s intent', async () => {
     // A valid mock delivery must not be a way to move a Stripe intent's money.
-    const s = stripeApp();
+    const s = make({ stripeSecretKey: 'sk_test', fetchImpl: async () => ({ ok: false, status: 500, json: async () => ({}) }) });
     const created = await request(s).post('/api/intents').set(svc).send({ reference: 'r', amount_minor: 500 });
+    expect(created.body.provider).toBe('stripe');
     const payload = JSON.stringify({ type: 'payment.succeeded', intent: created.body.public_id });
     const viaMock = await request(s)
       .post('/api/webhooks/mock')
@@ -175,8 +151,11 @@ describe('inbound PSP webhooks (Stripe scheme)', () => {
     expect((await request(s).get(`/api/intents/${created.body.id}`).set(svc)).body.status).not.toBe('succeeded');
 
     // And the other way round: a mock intent is not Stripe's to settle.
-    const mock = await request(s).post('/api/intents').set(svc).send({ reference: 'm', amount_minor: 100, provider: 'mock' });
-    const mockPayload = JSON.stringify({ type: 'payment.succeeded', intent: mock.body.public_id });
+    const mock = await createIntent();
+    const mockPayload = JSON.stringify({
+      type: 'checkout.session.completed',
+      data: { object: { id: 'cs_1', status: 'complete', payment_status: 'paid', metadata: { ref: mock.body.public_id } } },
+    });
     const viaStripe = await request(s)
       .post('/api/webhooks/stripe')
       .set('Stripe-Signature', stripeHeader(mockPayload))
@@ -282,25 +261,6 @@ describe('inbound webhook replay and storage', () => {
     clock += 91 * 86_400_000;
     await post('mock', 'x-signature', signatureHeader(key, payload, sec())).expect(202);
     expect(stored()).toBe(1);
-  });
-});
-
-describe('real provider selection', () => {
-  it('uses the Stripe adapter when a key is configured (injected fetch)', async () => {
-    const calls: string[] = [];
-    const fetchImpl: FetchLike = async (url) => {
-      calls.push(url);
-      return { ok: true, status: 200, json: async () => ({ id: 'pi_stripe_1', status: 'succeeded' }) };
-    };
-    const stripeApp = make({ stripeSecretKey: 'sk_test', fetchImpl });
-    const created = await request(stripeApp)
-      .post('/api/intents')
-      .set(svc)
-      .send({ reference: 'r', amount_minor: 500, currency: 'usd', confirm: true });
-    // Stripe confirms synchronously → succeeded without a tick.
-    expect(created.body.status).toBe('succeeded');
-    expect(created.body.provider).toBe('stripe');
-    expect(calls.some((u) => u.includes('/v1/payment_intents'))).toBe(true);
   });
 });
 

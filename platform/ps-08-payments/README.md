@@ -15,20 +15,29 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
   (the PS-02 idiom), so it never drifts:
   `requires_payment → processing → succeeded → (partially_)refunded`, plus
   `failed` / `canceled`.
-- **Providers** — a deterministic, offline **mock PSP** by default: `confirm`
-  moves an intent to `processing`, and it settles to `succeeded` on
-  `POST /api/tick` (simulating asynchronous settlement, zero external calls).
-  An optional **Stripe** adapter (a single `fetch`, no SDK) activates when
-  `STRIPE_SECRET_KEY` is set and confirms synchronously.
+- **Providers** — with `STRIPE_SECRET_KEY` set, **Stripe**: `confirm` opens a
+  hosted Checkout Session (plain `fetch`, no SDK) and the intent carries
+  `checkout_url`, the page the customer pays on — cards, wallets, direct debit,
+  whatever is switched on in the Stripe dashboard; 3-D Secure is Stripe's job.
+  Without a key, a deterministic, offline **mock PSP**: `confirm` moves an
+  intent to `processing` and `POST /api/tick` settles it. **No money moves on
+  the mock**, and it warns so at start-up in production. An intent stays with
+  the provider it was made for; the mock is not available beside Stripe.
+- **A page that ran out** (Stripe: after 24 h) takes the intent back to
+  `requires_payment`; confirming again opens a new one. `cancel` closes a page
+  nobody paid on, and is a `409` when the customer was quicker.
 - **Refunds** — full or partial against a captured payment, validated against
   the refundable balance. The balance is claimed before the PSP is called, so
   two concurrent refunds can never exceed it, and an `idempotency_key` makes a
   retried request a no-op rather than a second refund.
-- **Ledger** — append-only credits (on capture) and debits (on refund) per
-  intent; `GET /api/ledger` is the reconciliation view.
-- **Inbound webhooks** — `POST /api/webhooks/:provider` (`stripe`, `mock`); a
-  `payment.succeeded` / `payment.failed` event reconciles the matching intent
-  (how a real PSP settles). Both sign `t=<unix>,v1=<hex hmac("<t>.<body>")>` —
+- **Ledger** — append-only credits (on capture, and when a refund came back)
+  and debits (on refund) per intent; `GET /api/ledger` is the reconciliation
+  view.
+- **Inbound webhooks** — `POST /api/webhooks/:provider` (`stripe`, `mock`); Stripe's
+  own events (`checkout.session.completed`, `.async_payment_succeeded`,
+  `.async_payment_failed`, `.expired`, `payment_intent.succeeded`,
+  `refund.created|updated|failed`), matched by the `ref` in their metadata, and
+  the mock's `payment.succeeded` / `payment.failed`. Both sign `t=<unix>,v1=<hex hmac("<t>.<body>")>` —
   Stripe in `Stripe-Signature`, its own scheme; the mock in `X-Signature` —
   each with **its own secret**: `WEBHOOK_SECRET_STRIPE` (the `whsec_…` Stripe
   issues) / `WEBHOOK_SECRET_MOCK`, else a key derived from `WEBHOOK_SECRET`:
@@ -36,8 +45,28 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
   A timestamp more than 5 minutes off is refused (403), and a signature
   already accepted is refused again (409). Only verified deliveries are
   stored (for 90 days); refusals are counted in `payments_webhooks_rejected`.
+- **Works without webhooks.** `POST /api/tick` (and reading an intent) asks
+  Stripe about everything still open, so a stack the internet cannot reach
+  notices payments too, and a lost delivery heals itself. Only a refund made by
+  hand in the Stripe dashboard needs the webhook.
 - **No card data** is ever stored — only the caller's reference and the PSP's
   own id.
+
+## Invariants
+
+| Rule | Held by |
+| --- | --- |
+| One payment is one ledger credit, however many webhooks, ticks and reads report it. | `test/stripe.test.ts` "books the payment once" |
+| A sum other than the one asked for is not booked. | "does not book a sum other than…" |
+| **No answer is not a no.** A refund the provider did not answer stays pending, its amount spoken for, and is asked about — then asked again under the same key — until its fate is known. Only a clear refusal gives the balance back. | "keeps a refund whose answer was lost", "asks again, under the same key", "gives the balance back" |
+| A start that was refused or not answered charged nobody: the intent can be started again. | "a start that goes wrong" |
+| Nothing is erased: a refund that failed or came back is an event (and a credit) of its own. | "books a refund that came back" |
+| Every field sent to Stripe exists in Stripe's published API document for the pinned version. | `test/fake-stripe.ts` against `test/fixtures/stripe-openapi-extract.json` |
+| Starting a payment needs `intents:confirm`, also through `confirm: true` on create; a machine starts, calls off and refunds only what it created itself. | `test/scopes.test.ts` |
+
+What the suites cannot show is Stripe itself: run
+[P8-4](../../docs/TEST-PLAN-PLATFORM.md) with a test-mode key before the first
+real customer.
 
 ## Stack
 
@@ -79,12 +108,13 @@ curl -s -X POST localhost:4008/api/tick -H 'X-Service-Token: dev-service-token'
 | `GET /api/health` | public | Liveness. |
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
 | `POST /api/webhooks/:provider` | signature | Inbound PSP webhook (timestamped HMAC, per-provider secret), reconciled to the intent. 403 bad or stale signature, 404 unknown provider, 409 replay or an intent of a different provider than the path. |
-| `POST /api/intents` | caller | Create an intent (`confirm:true` to confirm at once). Idempotent. |
+| `POST /api/intents` | caller | Create an intent: `reference`, `amount_minor`, `currency`, `description?` (what the customer reads). `confirm:true` starts it at once and needs the `intents:confirm` grant. Idempotent on `idempotency_key`. |
 | `GET /api/intents` · `GET /api/intents/:id` | caller | List / read (folded status, events, ledger). The list is paged, newest first — `?limit=` (default 50, max 200), `?offset=` — and answers `{ intents, total, limit, offset }`. |
-| `POST /api/intents/:id/confirm` | caller | Confirm with the provider. |
-| `POST /api/intents/:id/refund` | caller | Refund full or `{amount_minor}` partial; idempotent on `{idempotency_key}`. |
+| `POST /api/intents/:id/confirm` | caller | Start the payment: `{return_url, cancel_url?}` — where the customer comes back to (default `CHECKOUT_RETURN_URL`). The answer carries `checkout_url`. `502` when the provider refused or did not answer; nothing was charged. |
+| `POST /api/intents/:id/cancel` | caller | Call off a payment nobody has made. `409` once it has been made or is on its way. |
+| `POST /api/intents/:id/refund` | caller | Refund full or `{amount_minor}` partial; idempotent on `{idempotency_key}`. `202` with `amount_refund_pending_minor` while the outcome is not known, `502` when the provider refused. |
 | `GET /api/ledger` | caller | The reconciliation ledger, paged like intents: `{ ledger, total, limit, offset }`. |
-| `POST /api/tick` | caller | Settle processing mock intents. |
+| `POST /api/tick` | caller | Settle processing mock intents, and ask Stripe about open payments and refunds: `{settled, asked}`. |
 
 A **caller** is the admin session or a module presenting `X-Service-Token`.
 

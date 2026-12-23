@@ -52,11 +52,12 @@ import {
   shopProduct,
   shopProducts,
   transitionOrder,
+  undoPayment,
 } from './store.js';
 import { ordersCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { likeTerm } from './store.js';
-import { orderPaymentsOf, recordCheckoutPayment, reconcileOrder } from './online-payments.js';
+import { closeOpenPayments, orderPaymentsOf, reconcileOrder, refundOrderPayment, startOrderPayment, type StartedPayment } from './online-payments.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
@@ -157,6 +158,8 @@ export interface AppOptions {
   staticDir?: string;
   /** Optional PS-08 Payments integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
+  /** Where customers reach the shop; the payment page sends them back here. */
+  publicBaseUrl?: string;
   /**
    * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
@@ -169,7 +172,7 @@ export interface AppOptions {
   orderNotifyRecipients?: string[];
 }
 
-export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, serviceToken, orderNotifyRecipients = [] }: AppOptions): express.Express {
+export function createApp({ db, hardening, auth, staticDir, platform = noopPlatform, publicBaseUrl = 'http://localhost:3007', serviceToken, orderNotifyRecipients = [] }: AppOptions): express.Express {
   const app = express();
   // Every admin session is a row too, so signing out can end it (auth.ts).
   const ledger = openLedger(db);
@@ -282,6 +285,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(cartDetail(db, cartId));
   });
 
+  /** The guest's own status page — also where the payment page sends them back. */
+  const orderUrl = (ref: string) => `${publicBaseUrl}/order/${encodeURIComponent(ref)}?token=${encodeURIComponent(orderToken(auth.secret, ref))}`;
+
   // ── Public: checkout ─────────────────────────────────────────────────
   app.post('/api/shop/checkout', async (req, res) => {
     const input = body(req);
@@ -301,20 +307,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const { orderId, ref } = checkout(db, cartId, { customerName, email, address });
     res.setHeader('Set-Cookie', clearedCartCookie());
 
-    // Collect payment via PS-08 when configured. Best-effort: a payments outage
-    // leaves the order placed-but-unpaid (an admin can mark it paid later), it
-    // never fails the checkout. A synchronous success marks the order paid now;
-    // anything else is followed up by server/online-payments.ts.
-    let payment: { status: string; public_id: string } | null = null;
-    try {
-      const total = guestOrder(db, orderId).totals.gross_cents;
-      const intent = await platform.payOrder({ ref, amountMinor: total, currency: 'EUR' });
-      if (intent) {
-        recordCheckoutPayment(db, orderId, intent);
-        payment = { status: intent.status, public_id: intent.public_id };
+    // The customer pays online through PS-08 when it is configured, unless they
+    // chose to pay on invoice. A payments outage leaves the order
+    // placed-but-unpaid — payable from its status page — and never fails the
+    // checkout. What becomes of it is followed up by server/online-payments.ts.
+    let payment: StartedPayment | null = null;
+    if (input.payment !== 'invoice') {
+      try {
+        payment = await startOrderPayment(db, platform, orderId, orderUrl(ref));
+      } catch (err) {
+        console.warn('[mod-07] the online payment could not be started:', err);
       }
-    } catch (err) {
-      console.warn('[mod-07] platform.payOrder failed:', err);
     }
 
     res.status(201).json({
@@ -341,6 +344,29 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     // latest answer, not the one from a minute ago.
     await reconcileOrder(db, platform, order.id);
     res.json(guestOrder(db, order.id));
+  });
+
+  // Paying later: after giving up on the payment page, or one that ran out.
+  app.post('/api/shop/orders/:ref/pay', async (req, res) => {
+    const ref = req.params.ref;
+    if (!verifyOrderToken(auth.secret, ref, body(req).token)) throw new DomainError(404, 'Order not found');
+    const order = db.prepare('SELECT id FROM orders WHERE ref = ?').get(ref) as { id: number } | undefined;
+    if (!order) throw new DomainError(404, 'Order not found');
+    if (!platform.onlinePayments) throw new DomainError(409, 'This shop takes no online payments');
+    let payment: StartedPayment | null;
+    try {
+      payment = await startOrderPayment(db, platform, order.id, orderUrl(ref));
+    } catch (err) {
+      if (err instanceof DomainError) throw err;
+      console.warn('[mod-07] the online payment could not be started:', err);
+      throw new DomainError(502, 'The payment could not be started — nothing was charged. Please try again in a moment.');
+    }
+    res.json({ payment, order: guestOrder(db, order.id) });
+  });
+
+  // What the shop's pages need to know about this deployment.
+  app.get('/api/shop/config', (_req, res) => {
+    res.json({ online_payments: platform.onlinePayments });
   });
 
   // ── Admin: login (public), then the session guard ────────────────────
@@ -675,18 +701,57 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(order);
   });
 
-  app.post('/api/admin/orders/:id/cancel', (req, res) => {
+  app.post('/api/admin/orders/:id/cancel', async (req, res) => {
+    await closeOpenPayments(db, platform, orderDetail(db, Number(req.params.id)).id);
     cancelOrder(db, Number(req.params.id), actorOf());
     const order = orderDetail(db, Number(req.params.id));
     audit('order.cancelled', `order:${order.ref}`, { metadata: { stock_restored: true } });
     res.json(order);
   });
 
-  app.post('/api/admin/orders/:id/mark-paid', (req, res) => {
+  app.post('/api/admin/orders/:id/mark-paid', async (req, res) => {
+    await closeOpenPayments(db, platform, orderDetail(db, Number(req.params.id)).id);
     markPaid(db, Number(req.params.id), actorOf());
     const order = orderDetail(db, Number(req.params.id));
     audit('order.marked_paid', `order:${order.ref}`, { metadata: { gross_cents: order.gross_cents } });
     res.json(order);
+  });
+
+  // Give the payment back, or take back a mark that was a mistake. Online
+  // payments go back through PS-08; for the rest somebody has sent the money
+  // and says when, and under which reference.
+  app.post('/api/admin/orders/:id/refund', async (req, res) => {
+    const b = body(req);
+    const { id, ref, gross_cents } = orderDetail(db, Number(req.params.id));
+    const kind = b.kind ?? 'refund';
+    if (kind !== 'refund' && kind !== 'correction') fail([{ field: 'kind', message: 'kind must be refund or correction' }]);
+    await reconcileOrder(db, platform, id);
+    const online = orderPaymentsOf(db, id).find((p) => p.booked);
+    let done = true;
+    if (online) {
+      if (kind === 'correction') throw new DomainError(409, `Order ${ref} was paid online (${online.public_id}) — that money arrived; refund it instead`);
+      done = await refundOrderPayment(db, platform, id, online.public_id, actorOf());
+    } else {
+      undoPayment(db, id, {
+        kind,
+        date: b.date === undefined ? nowIso().slice(0, 10) : String(b.date),
+        reference: typeof b.reference === 'string' ? b.reference : '',
+        actor: actorOf(),
+      });
+    }
+    audit(kind === 'refund' ? (done ? 'order.refunded' : 'order.refund_requested') : 'order.payment_corrected', `order:${ref}`, {
+      metadata: { gross_cents, ...(online ? { payment: online.public_id } : { reference: b.reference }) },
+    });
+    // 202: PS-08 has asked for it and does not know the outcome yet.
+    res.status(done ? 200 : 202).json(orderDetail(db, id));
+  });
+
+  // Money that arrived for an order that no longer took it (`problem`).
+  app.post('/api/admin/orders/:id/payments/:publicId/refund', async (req, res) => {
+    const { id, ref } = orderDetail(db, Number(req.params.id));
+    const done = await refundOrderPayment(db, platform, id, req.params.publicId, actorOf());
+    audit(done ? 'order.refunded' : 'order.refund_requested', `order:${ref}`, { metadata: { payment: req.params.publicId } });
+    res.status(done ? 200 : 202).json({ payments: orderPaymentsOf(db, id) });
   });
 
   // ── Static client (production build) ─────────────────────────────────

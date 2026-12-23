@@ -41,8 +41,8 @@ function orderItem(order: OrderRow): SummaryItem {
     id: order.ref,
     title: `${order.ref} · ${order.customer_name}`,
     subtitle: `${order.item_count} items · ${fmtEur(order.gross_cents)}`,
-    badge: order.payment_status === 'paid' ? order.status.toUpperCase() : 'UNPAID',
-    tone: order.payment_status === 'paid' ? 'good' : 'warn',
+    badge: order.payment_status === 'unpaid' ? 'UNPAID' : order.payment_status === 'refunded' ? 'REFUNDED' : order.status.toUpperCase(),
+    tone: order.payment_status === 'paid' ? 'good' : order.payment_status === 'refunded' ? 'neutral' : 'warn',
     at: order.created_at,
     href: `/admin/orders/${order.id}`,
   };
@@ -67,8 +67,9 @@ export function moduleSummary(
 
   const live = orders.filter((o) => o.status !== 'cancelled');
   const unpaid = live.filter((o) => o.payment_status === 'unpaid');
-  const toShip = live.filter((o) => o.status === 'placed' || o.status === 'confirmed');
-  // Cancelled orders are excluded: revenue is what the shop actually took.
+  // Refunded and not cancelled yet: nobody is going to send that one.
+  const toShip = live.filter((o) => o.payment_status !== 'refunded').filter((o) => o.status === 'placed' || o.status === 'confirmed');
+  // Cancelled and refunded orders are excluded: revenue is what the shop actually took and kept.
   const revenue = live.filter((o) => o.payment_status === 'paid').reduce((acc, o) => acc + o.gross_cents, 0);
 
   return {

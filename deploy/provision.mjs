@@ -196,6 +196,12 @@ export const MAIL_SETTINGS = {
   none: [],
 };
 
+/**
+ * Online payments (PS-08), the operator's like the mail settings: blank until
+ * they have a Stripe account, and kept through a re-provision once filled in.
+ */
+export const PAYMENT_SETTINGS = ['STRIPE_SECRET_KEY', 'WEBHOOK_SECRET_STRIPE'];
+
 export class ProvisionError extends Error {}
 
 /** Fail with a message aimed at the operator, not a stack trace. */
@@ -709,6 +715,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   }
   if (mail === 'resend') addSetting('RESEND_API_KEY', PLACEHOLDER);
   if (mail !== 'none') addSetting('MAIL_FROM', PLACEHOLDER);
+  // Blank, not a placeholder: a stack without online payments is a whole one.
+  if (serviceById.has('ps-08-payments')) for (const name of PAYMENT_SETTINGS) addSetting(name, '');
 
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
@@ -815,6 +823,11 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       for (const name of MAIL_SETTINGS[mail]) env[name] = `\${${name}}`;
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
+    }
+    if (service.id === 'ps-08-payments') {
+      for (const name of PAYMENT_SETTINGS) env[name] = `\${${name}}`;
+      // Where a customer lands after paying when the module named no page.
+      env.CHECKOUT_RETURN_URL = `https://${options.domain}`;
     }
     if (service.id === 'ps-05-integration-hub') {
       // The connector gateway's sign-in comes back here (/oauth/callback), and
@@ -1034,9 +1047,9 @@ export function carryOver(plan, existingEnvText) {
   const settings = { ...plan.settings };
   for (const name of Object.keys(settings)) {
     if (settings[name] === PLACEHOLDER && old[name] && old[name] !== PLACEHOLDER) settings[name] = old[name];
-    // The mail settings are the operator's, blank defaults and all: what they
+    // The mail and payment settings are the operator's, blank defaults and all: what they
     // set (SMTP_SECURE=tls, a user) survives a module being added.
-    if (MAIL_SETTINGS.smtp.includes(name) || MAIL_SETTINGS.resend.includes(name)) {
+    if (MAIL_SETTINGS.smtp.includes(name) || MAIL_SETTINGS.resend.includes(name) || PAYMENT_SETTINGS.includes(name)) {
       if (name in old && old[name] !== PLACEHOLDER) settings[name] = old[name];
     }
     // PS-01 read it once, on the first start; a different value now would
@@ -1404,7 +1417,7 @@ const ALERT_RULES = [
     for: '30m',
     severity: 'warning',
     summary: 'PS-08 has payments stuck in processing',
-    description: 'Intents have been processing for half an hour: the PSP webhook may not be arriving.',
+    description: 'PS-08 has not been able to ask the payment provider about open payments: check `docker compose logs ps08`, the Stripe key and the way out to api.stripe.com. On the mock provider it means the ticker is gone.',
   },
   {
     service: 'ps-12-banking',
@@ -1926,6 +1939,31 @@ the server's reason; one it defers is tried again.
 `;
 }
 
+function renderPayments(plan) {
+  const ps08 = plan.services.find(({ service }) => service.id === 'ps-08-payments');
+  if (!ps08) return '';
+  return `## Online payments
+
+Until \`STRIPE_SECRET_KEY\` is set in \`.env\`, PS-08 runs on its **mock provider**:
+payments settle by themselves and no money moves. For real ones:
+
+1. In the Stripe dashboard switch on the payment methods customers may use, and
+   copy the secret key (\`sk_live_…\`, or \`sk_test_…\` to try it) to \`STRIPE_SECRET_KEY\`.
+2. Add a webhook endpoint \`https://${plan.domain}${ps08.service.routePrefix}/api/webhooks/stripe\` for
+   \`checkout.session.completed\`, \`checkout.session.async_payment_succeeded\`,
+   \`checkout.session.async_payment_failed\`, \`checkout.session.expired\`,
+   \`payment_intent.succeeded\`, \`refund.created\`, \`refund.updated\`, \`refund.failed\`, and
+   copy its signing secret (\`whsec_…\`) to \`WEBHOOK_SECRET_STRIPE\`.
+3. \`docker compose up -d\`. PS-08 needs the way out to \`api.stripe.com\`.
+
+Without the webhook — in a company network Stripe cannot reach this host — leave
+\`WEBHOOK_SECRET_STRIPE\` blank: the ticker asks Stripe about open payments every
+minute. Only refunds made by hand in the Stripe dashboard then go unnoticed;
+make them here instead.
+
+`;
+}
+
 function renderReach(plan) {
   const tls = plan.tls ?? 'acme';
   const names = hostNamesOf(plan);
@@ -2191,7 +2229,7 @@ Optional per-module settings with working defaults are listed in each module's
 \`.env.example\`; a value absent from this stack's \`.env\` simply keeps its
 default.
 
-${renderMail(plan)}${renderEgress(plan)}## Monitoring
+${renderMail(plan)}${renderPayments(plan)}${renderEgress(plan)}## Monitoring
 
 \`\`\`sh
 $EDITOR monitoring/alertmanager.yml     # put a real receiver in first
