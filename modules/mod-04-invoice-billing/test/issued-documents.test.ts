@@ -191,8 +191,9 @@ const FINGERPRINTS: Record<string, string> = {
   'mod-04-einvoice-9': '4d760a76a866ce5ab30e06c55f1b95706728230e39bfec77b4c19bee859cd834',
   // Each line in its own unit (N7): CII unitCode, ebInterface Unit, the PDF's quantity; golden case `units`.
   // Recorded again for the cases alone: the domestic ones got a German buyer (N8),
-  // and `taxno` its Geschäftsbriefangaben as BT-33, which a seller without them does not write.
-  'mod-04-einvoice-10': '572c88a65dbffd4e9b92e979a0e2c61f2269d19a8070073df97eaac2652040b8',
+  // and `taxno` its Geschäftsbriefangaben as BT-33, which a seller without them does not write;
+  // and again for the new case `at-lebensmittel` (4.9 % VAT) — no other file changed.
+  'mod-04-einvoice-10': '6b20d791d60dd9c4ff46cbdd708afca0604cdeb306cc7778bfda5c35a6c23452',
 };
 
 describe('the renderer version', () => {

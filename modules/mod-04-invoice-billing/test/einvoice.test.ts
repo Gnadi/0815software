@@ -527,7 +527,7 @@ describe('review findings: what stays frozen, and which rates an installation is
       .send({ customer_id: id, lines: [{ description: 'x', quantity: 1, unit_price_cents: 100, vat_rate: 19 }] });
     expect(refused.status).toBe(422);
     expect(refused.body.details).toEqual([
-      { field: 'lines[0].vat_rate', message: '19 % is not a VAT rate in AT — use one of: 0, 10, 13, 20' },
+      { field: 'lines[0].vat_rate', message: '19 % is not a VAT rate in AT — use one of: 0, 4.9, 10, 13, 20' },
     ]);
 
     // A draft that reached the database by another path (an imported offer) is caught at issue.

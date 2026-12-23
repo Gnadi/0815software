@@ -142,6 +142,8 @@ export const admin = {
   me: () => request<{ username: string }>('/api/admin/me'),
 
   categories: () => request<{ categories: AdminCategory[] }>('/api/admin/categories'),
+  /** What the seller's country charges, and the rate a new product starts with. */
+  vatRates: () => request<{ rates: number[]; standard: number }>('/api/admin/vat-rates'),
   createCategory: (values: Record<string, unknown>) =>
     request<Category>('/api/admin/categories', post(values)),
   updateCategory: (id: number, values: Record<string, unknown>) =>

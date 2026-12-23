@@ -14,6 +14,7 @@
 import { fmtEur } from '../shared/money.js';
 import type { DeliveryNote, OrderDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { fmtRate } from '../shared/vat.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
 
@@ -205,7 +206,7 @@ export function renderOrderPdf(order: OrderDetail, seller: SellerConfig): Buffer
     page.textRight('F3', 9, COL.qty, y, fmtQty(line.quantity));
     page.textRight('F3', 9, COL.price, y, fmtEur(line.unit_price_cents));
     page.textRight('F3', 9, COL.disc, y, line.discount_percent > 0 ? `${line.discount_percent}%` : '');
-    page.textRight('F3', 9, COL.vat, y, `${line.vat_rate}%`);
+    page.textRight('F3', 9, COL.vat, y, `${fmtRate(line.vat_rate)}%`);
     page.textRight('F3', 9, COL.net, y, fmtEur(line.net_cents));
     y += 16;
   }

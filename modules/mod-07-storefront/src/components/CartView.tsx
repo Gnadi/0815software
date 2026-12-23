@@ -3,6 +3,7 @@ import type { Cart } from '../../shared/types';
 import { ApiError, shop } from '../api';
 import { fmtEur } from '../format';
 import { ProductMark } from './ProductMark';
+import { fmtRate } from '../../shared/vat';
 
 export function CartView({
   cart,
@@ -113,7 +114,7 @@ export function CartView({
       <div className="totals">
         {cart.totals.by_rate.map((r) => (
           <div key={r.rate} className="totals__row mono">
-            <span>INCL. {r.rate}% VAT</span>
+            <span>INCL. {fmtRate(r.rate)}% VAT</span>
             <span>{fmtEur(r.vat_cents)}</span>
           </div>
         ))}

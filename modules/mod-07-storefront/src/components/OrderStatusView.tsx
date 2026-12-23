@@ -4,6 +4,7 @@ import type { GuestOrder, ShopConfig } from '../../shared/types';
 import { ApiError, shop } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
+import { fmtRate } from '../../shared/vat';
 
 /**
  * Guest order status — reachable only via the signed link
@@ -148,7 +149,7 @@ export function OrderStatusView({
       <div className="totals">
         {order.totals.by_rate.map((r) => (
           <div key={r.rate} className="totals__row mono">
-            <span>INCL. {r.rate}% VAT</span>
+            <span>INCL. {fmtRate(r.rate)}% VAT</span>
             <span>{fmtEur(r.vat_cents)}</span>
           </div>
         ))}

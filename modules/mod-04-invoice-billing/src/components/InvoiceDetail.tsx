@@ -8,6 +8,7 @@ import { DecimalInput } from './DecimalInput';
 import { UNITS, withUnit, type UnitCode } from '../../shared/units';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { fmtRate } from '../../shared/vat';
 
 interface Props {
   id: number;
@@ -224,7 +225,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                 <td>{line.description}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{withUnit(fmtQty(line.quantity), line.unit)}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.unit_price_cents)}</td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{line.vat_rate}%</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtRate(line.vat_rate)}%</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.net_cents)}</td>
               </tr>
             ))}
@@ -237,7 +238,7 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
         {invoice.vat_breakdown.map((r) => (
           <div key={r.rate} className="totals__row mono">
             <span>
-              {r.rate}% OF {fmtEur(r.base_cents)}
+              {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
             </span>
             <span className="table__num">{fmtEur(r.vat_cents)}</span>
           </div>
@@ -771,7 +772,7 @@ function CreditNoteForm({
           Its own document with its own number, issued at once and never changed. Still creditable:{' '}
           {invoice.creditable
             .filter((r) => r.base_cents > 0)
-            .map((r) => `${fmtEur(r.base_cents)} net at ${r.rate} %`)
+            .map((r) => `${fmtEur(r.base_cents)} net at ${fmtRate(r.rate)} %`)
             .join(' · ')}
           .
         </p>
@@ -790,7 +791,7 @@ function CreditNoteForm({
               <span className="field__label mono">UNIT PRICE €</span>
               <DecimalInput money required value={line.unitPrice} disabled={!line.include} onText={(unitPrice) => setLine(i, { unitPrice })} />
             </label>
-            <span className="mono table__id">{line.vatRate}%</span>
+            <span className="mono table__id">{fmtRate(line.vatRate)}%</span>
           </div>
         ))}
         <div className="editor__meta" style={{ marginTop: 12 }}>

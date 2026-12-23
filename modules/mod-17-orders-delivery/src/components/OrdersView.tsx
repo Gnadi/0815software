@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, OrderRow, OrderStatus } from '../../shared/types';
+import { fmtRate, VAT_RATES } from '../../shared/vat';
 import { Can } from '../access';
 import { api, ApiError, fmtEur, parseEurToCents } from '../api';
 import { parseDecimal } from '../numbers';
@@ -223,6 +224,17 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
   const [lines, setLines] = useState<EditableLine[]>([{ ...EMPTY }]);
+  const [rates, setRates] = useState<{ rates: readonly number[]; standard: number }>({ rates: VAT_RATES, standard: 20 });
+  useEffect(() => {
+    // On failure every rate stays on offer; the server still refuses a wrong one.
+    api.vatRates().then(
+      (vat) => {
+        setRates(vat);
+        setLines((prev) => prev.map((l) => (l.description === '' && l.unitPrice === '' ? { ...l, vatRate: String(vat.standard) } : l)));
+      },
+      () => undefined,
+    );
+  }, []);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
@@ -325,9 +337,9 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
             <label className="field">
               <span className="field__label mono">VAT</span>
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
-                {[20, 13, 10, 19, 7, 0].map((r) => (
+                {[...rates.rates].reverse().map((r) => (
                   <option key={r} value={r}>
-                    {r}%
+                    {fmtRate(r)}%
                   </option>
                 ))}
               </select>
@@ -337,7 +349,7 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
             </button>
           </div>
         ))}
-        <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY }])}>
+        <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY, vatRate: String(rates.standard) }])}>
           + ADD LINE
         </button>
         <div className="modal__actions">

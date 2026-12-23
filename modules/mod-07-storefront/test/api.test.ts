@@ -500,11 +500,23 @@ describe('admin management', () => {
     expect(lines.some((l) => l.startsWith('ORD-2026-0001,'))).toBe(true);
   });
 
+  it('offers the VAT rates of the country in the shop settings, 4.9 % on staple foods included', async () => {
+    const rates = await request(app).get('/api/admin/vat-rates').set('Cookie', cookie);
+    expect(rates.body).toEqual({ rates: [0, 4.9, 7, 10, 13, 19, 20], standard: 20 });
+    const flour = await request(app)
+      .post('/api/admin/products')
+      .set('Cookie', cookie)
+      .send({ sku: 'MEHL-1', name: 'Mehl', unit_price_cents: 1049, vat_rate: 4.9, stock: 5, category_id: 1 });
+    expect(flour.status).toBe(201);
+    expect(flour.body.vat_rate).toBe(4.9);
+    expect(computeTotals([{ quantity: 1, unit_price_cents: 1049, vat_rate: 4.9 }])).toMatchObject({ net_cents: 1000, vat_cents: 49 });
+  });
+
   it('validates products and rejects unknown VAT rates and bad accents', async () => {
     const res = await request(app)
       .post('/api/admin/products')
       .set('Cookie', cookie)
-      .send({ sku: '', name: '', unit_price_cents: -5, vat_rate: 7, stock: -1, category_id: 1, accent: 'red' });
+      .send({ sku: '', name: '', unit_price_cents: -5, vat_rate: 8, stock: -1, category_id: 1, accent: 'red' });
     expect(res.status).toBe(422);
     const fields = (res.body.details as { field: string }[]).map((d) => d.field);
     for (const f of ['sku', 'name', 'unit_price_cents', 'vat_rate', 'stock', 'accent']) {

@@ -15,6 +15,7 @@ import { withUnit } from '../shared/units.js';
 import type { CreditNote, Customer, InvoiceDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
 import { fonts, unicodeOf, winAnsiOf } from './fonts.js';
+import { fmtRate } from '../shared/vat.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
 
@@ -402,7 +403,7 @@ export function layoutInvoice(
     description.forEach((text, i) => page.text('F1', 9, M + 30, y + i * 11, text));
     page.textRight('F3', 9, COL.qty, y, qty);
     page.textRight('F3', 9, COL.price, y, fmtEur(line.unit_price_cents));
-    page.textRight('F3', 9, COL.vat, y, `${line.vat_rate}%`);
+    page.textRight('F3', 9, COL.vat, y, `${fmtRate(line.vat_rate)}%`);
     page.textRight('F3', 9, COL.net, y, fmtEur(line.net_cents));
     y += 16 + extra;
   }
@@ -423,7 +424,7 @@ export function layoutInvoice(
   label('NET TOTAL', fmtEur(invoice.net_cents));
   for (const row of invoice.vat_breakdown) {
     if (row.rate === 0) continue;
-    label(`VAT ${row.rate}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
+    label(`VAT ${fmtRate(row.rate)}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
   }
   page.line(340, y - 4, R, 0.8, 0.2);
   y += 6;

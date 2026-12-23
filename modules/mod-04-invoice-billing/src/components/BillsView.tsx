@@ -6,6 +6,7 @@ import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { ExpenseClaimsPanel } from './ExpenseClaimsPanel';
 import { Pager } from './Pager';
+import { fmtRate } from '../../shared/vat';
 
 const PAGE_SIZE = 50;
 
@@ -810,7 +811,7 @@ function BillLines({ form, onChange }: { form: BillForm; onChange: (lines: BillL
                   {l.unit_code ? ` ${l.unit_code}` : ''}
                 </td>
                 <td className="mono table__num">{l.unit_price_cents === null ? '—' : fmtEur(l.unit_price_cents)}</td>
-                <td className="mono table__num">{l.vat_rate === null ? '—' : `${l.vat_rate}%`}</td>
+                <td className="mono table__num">{l.vat_rate === null ? '—' : `${fmtRate(l.vat_rate)}%`}</td>
                 <td className="mono table__num">{fmtEur(l.net_cents)}</td>
                 <td>
                   <button

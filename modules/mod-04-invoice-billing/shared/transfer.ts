@@ -161,7 +161,8 @@ export function transferTotals(lines: TransferLine[]): TransferTotals {
   let vat = 0;
   for (const [rate, base] of [...baseByRate.entries()].sort((a, b) => a[0] - b[0])) {
     net += base;
-    vat += Math.round((base * rate) / 100);
+    // The rate in hundredths of a percent: 4.9 has no exact binary form.
+    vat += Math.round((base * Math.round(rate * 100)) / 10_000);
   }
   return { net_cents: net, vat_cents: vat, gross_cents: net + vat };
 }

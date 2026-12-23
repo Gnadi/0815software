@@ -5,6 +5,7 @@ import type { PlatformHooks } from './platform.js';
 import { isLink } from './shop-settings.js';
 import { guestOrder, nowIso } from './store.js';
 import { withdrawal } from './withdrawals.js';
+import { fmtRate } from '../shared/vat.js';
 
 /**
  * The two mails a shop owes: that the order arrived (§ 312i Abs. 1 Nr. 3 BGB,
@@ -57,7 +58,7 @@ export function orderMail(db: Database.Database, orderId: number, ctx: Pick<Mail
     order.lines.map((l) => `${l.quantity} × ${l.name} (${l.sku}) — ${fmtEur(l.unit_price_cents)} each, ${fmtEur(l.line_gross_cents)}`).join('\n'),
     [
       `Net ${fmtEur(order.totals.net_cents)}`,
-      ...order.totals.by_rate.map((r) => `VAT ${r.rate} % ${fmtEur(r.vat_cents)}`),
+      ...order.totals.by_rate.map((r) => `VAT ${fmtRate(r.rate)} % ${fmtEur(r.vat_cents)}`),
       `Total ${fmtEur(order.totals.gross_cents)}`,
     ].join('\n'),
     `Goes to:\n${[row.company, order.customer_name, row.address, row.vat_id && `VAT ID ${row.vat_id}`].filter(Boolean).join('\n')}`,

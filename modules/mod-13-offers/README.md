@@ -16,7 +16,7 @@ Self-contained: one `package.json`, no external services, no SaaS, MIT.
 - **Customers** — CRUD master data (name, contact person, email, address,
   VAT id). A customer with offers is **archived, never hard-deleted**.
 - **Offers** — a customer + a title + line items (description, quantity,
-  unit net price in cents, VAT rate 0/10/20 %, optional per-line discount
+  unit net price in cents, VAT rate of the seller's country, optional per-line discount
   %) + a validity date + optional intro/terms text. Money totals are
   **always derived from the lines**, never stored.
 - **Lifecycle** — `draft → sent → accepted / rejected`, plus `expired`
@@ -46,8 +46,8 @@ Self-contained: one `package.json`, no external services, no SaaS, MIT.
 - No conversion to invoices, order management, payments or dunning (that
   is MOD-04 Invoice & Billing).
 - No product catalogue / price book — line items are typed per offer.
-- No multi-currency (EUR only) and no configurable VAT rates beyond
-  0 / 10 / 20 %.
+- No multi-currency (EUR only) and no VAT rates beyond Austria's (0 / 4.9 /
+  10 / 13 / 20 %) and Germany's (0 / 7 / 19 %).
 - No e-signature, no PDF/A, no digital certificates.
 - No file uploads / attachments.
 
@@ -108,7 +108,7 @@ SQLite (better-sqlite3, WAL, foreign keys on). Five tables:
   - `(status = 'draft') = (sent_at IS NULL)`.
   - a non-draft always has a `valid_until`.
 - **`offer_lines`** — `id, offer_id, position, description, quantity,
-  unit_price_cents, vat_rate (0/10/20), discount_percent (0..100)`.
+  unit_price_cents, vat_rate (0/4.9/7/10/13/19/20), discount_percent (0..100)`.
 - **`offer_followups`** — append-only: what other modules made of an accepted
   offer (`ordered` in MOD-17, `billed` and `bill_withdrawn` in MOD-04), with
   the person. Shown under the timeline; it changes no status here, only the
@@ -230,6 +230,7 @@ Admin routes require the session cookie (`mod13_session`) from
 
 | Method & path                       | Purpose                                        |
 | ----------------------------------- | ---------------------------------------------- |
+| `GET /api/vat-rates`                | What the seller's country charges (by its VAT id: `shared/vat.ts`), and the standard rate a new line and an imported deal start with |
 | `GET /api/customers`                | List (`?search=`, `?archived=1`)               |
 | `POST /api/customers`               | Create                                         |
 | `GET /api/customers/:id`            | Read                                           |

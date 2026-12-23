@@ -72,6 +72,14 @@ export const AT_CASES: Record<string, EInvoiceModel> = {
     note: 'Stornorechnung zur Rechnung RE-2026-0042 vom 2026-10-21',
     preceding: { number: 'RE-2026-0042', issue_date: '2026-10-21' },
   },
+  // Staple foods at 4.9 % (§ 10 Abs. 1a UStG, since 1 July 2026) beside 10 %.
+  'at-lebensmittel': {
+    ...AT_BASE,
+    lines: [
+      { position: 1, description: 'Mehl 1 kg', quantity: 40, unit_price_cents: 125, vat_rate: 4.9 },
+      { position: 2, description: 'Kochbuch', quantity: 1, unit_price_cents: 2490, vat_rate: 10 },
+    ],
+  },
   // A partial credit note: a CreditMemo for part of the invoice, at one rate.
   'at-teilgutschrift': {
     ...AT_BASE,

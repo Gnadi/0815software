@@ -3,7 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
-import { VAT_RATES } from '../shared/money.js';
+import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import {
   ORDER_STATUSES,
   PAYMENT_STATUSES,
@@ -122,7 +122,7 @@ interface ProductInput {
   archived: 0 | 1;
 }
 
-function validateProduct(input: Record<string, unknown>): ProductInput {
+function validateProduct(input: Record<string, unknown>, rates: readonly number[]): ProductInput {
   const errors: FieldError[] = [];
   const sku = requireText(input.sku, 'sku', errors, 40);
   const name = requireText(input.name, 'name', errors, 160);
@@ -136,8 +136,8 @@ function validateProduct(input: Record<string, unknown>): ProductInput {
   }
   const unit_price_cents = intIn(input.unit_price_cents, 'unit_price_cents', errors, 0, 100_000_000);
   const vat_rate = Number(input.vat_rate);
-  if (!(VAT_RATES as readonly number[]).includes(vat_rate)) {
-    errors.push({ field: 'vat_rate', message: `vat_rate must be one of: ${VAT_RATES.join(', ')}` });
+  if (!rates.includes(vat_rate)) {
+    errors.push({ field: 'vat_rate', message: `vat_rate must be one of: ${rates.join(', ')}` });
   }
   const stock = intIn(input.stock ?? 0, 'stock', errors, 0, 1_000_000);
   const category_id = intIn(input.category_id, 'category_id', errors, 1, Number.MAX_SAFE_INTEGER);
@@ -564,6 +564,12 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Admin: products ──────────────────────────────────────────────────
+  // The rates the seller's own country charges, by the VAT id in the shop settings.
+  const sellerCountry = () => countryOfVatId(currentSettings(db).settings.seller_vat_id);
+  app.get('/api/admin/vat-rates', (_req, res) => {
+    res.json({ rates: vatRatesFor(sellerCountry()), standard: standardVatRate(sellerCountry()) });
+  });
+
   app.get('/api/admin/products', (req, res) => {
     const page = pageOr422(req, res);
     if (!page) return;
@@ -593,7 +599,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/admin/products', (req, res) => {
-    const values = validateProduct(body(req));
+    const values = validateProduct(body(req), vatRatesFor(sellerCountry()));
     getCategory(db, values.category_id);
     const clash = db.prepare('SELECT 1 FROM products WHERE sku = ?').get(values.sku);
     if (clash) fail([{ field: 'sku', message: 'A product with this SKU already exists' }]);
@@ -625,7 +631,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.put('/api/admin/products/:id', (req, res) => {
     const product = getProduct(db, Number(req.params.id));
-    const values = validateProduct(body(req));
+    // A product may keep the rate it has: a VAT id entered later must not
+    // block archiving it or correcting its text.
+    const values = validateProduct(body(req), [...vatRatesFor(sellerCountry()), product.vat_rate]);
     getCategory(db, values.category_id);
     const clash = db
       .prepare('SELECT 1 FROM products WHERE sku = ? AND id != ?')

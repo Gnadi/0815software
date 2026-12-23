@@ -15,7 +15,7 @@ CREATE TABLE IF NOT EXISTS products (
   name             TEXT NOT NULL,
   description      TEXT NOT NULL DEFAULT '',
   unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-  vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20)),
+  vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20)),
   stock            INTEGER NOT NULL DEFAULT 0 CHECK (stock >= 0),
   category_id      INTEGER NOT NULL REFERENCES categories(id),
   accent           TEXT,
@@ -109,7 +109,7 @@ CREATE TABLE IF NOT EXISTS order_lines (
   name             TEXT NOT NULL,
   quantity         INTEGER NOT NULL CHECK (quantity > 0),
   unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-  vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20))
+  vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))
 );
 CREATE INDEX IF NOT EXISTS idx_order_lines_order ON order_lines (order_id);
 CREATE INDEX IF NOT EXISTS idx_order_lines_product ON order_lines (product_id);

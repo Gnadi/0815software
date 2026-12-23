@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { AT_FOOD_RATE } from '../shared/vat.js';
 import {
   computeTotals,
   fitsQuantityDecimals,
@@ -310,7 +311,7 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
       FROM invoice_lines l JOIN invoices li ON li.id = l.invoice_id
       GROUP BY l.invoice_id, l.vat_rate
     ), inv_money AS (
-      SELECT invoice_id, SUM(base) AS net, SUM(CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS vat
+      SELECT invoice_id, SUM(base) AS net, SUM(CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER)) AS vat
       FROM inv_rate GROUP BY invoice_id
     ), cn_rate AS (
       SELECT cn.invoice_id, l.credit_note_id, l.vat_rate, SUM(${lineNetSql('l', 'li')}) AS base
@@ -319,7 +320,7 @@ function invoiceListSql(opts: ListOptions, today: string): { sql: string; params
       JOIN invoices li ON li.id = cn.invoice_id
       GROUP BY cn.invoice_id, l.credit_note_id, l.vat_rate
     ), credited AS (
-      SELECT invoice_id, SUM(base + CAST(ROUND(base * vat_rate / 100.0) AS INTEGER)) AS cents
+      SELECT invoice_id, SUM(base + CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER)) AS cents
       FROM cn_rate GROUP BY invoice_id
     ), paid AS (
       SELECT invoice_id, SUM(amount_cents) AS cents FROM (${PAYMENT_MOVEMENTS_SQL}) GROUP BY invoice_id
@@ -635,6 +636,13 @@ export function finalizeInvoice(
 ): { number: string; issue_date: string; due_date: string } {
   const invoice = assertFinalizable(db, id);
   const issue = issueDate ?? todayIso();
+  // The rate is the one of the day the goods were supplied, not of the invoice.
+  const supplied = invoice.delivery_date ?? invoice.period_end ?? issue;
+  if (supplied < AT_FOOD_RATE.from && db.prepare('SELECT 1 FROM invoice_lines WHERE invoice_id = ? AND vat_rate = ?').get(id, AT_FOOD_RATE.rate)) {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'delivery_date', message: `${AT_FOOD_RATE.rate} % VAT applies to supplies from ${AT_FOOD_RATE.from} on; this one was supplied on ${supplied}` },
+    ]);
+  }
   const year = Number(issue.slice(0, 4));
   const due = addDays(issue, invoice.payment_terms_days);
 

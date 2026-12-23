@@ -12,6 +12,7 @@
 import { fmtEur } from '../shared/money.js';
 import type { Customer, OfferDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { fmtRate } from '../shared/vat.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
 
@@ -251,7 +252,7 @@ export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: S
     page.textRight('F3', 9, COL.qty, y, fmtQty(line.quantity));
     page.textRight('F3', 9, COL.disc, y, line.discount_percent > 0 ? `${fmtQty(line.discount_percent)}%` : '—');
     page.textRight('F3', 9, COL.price, y, fmtEur(line.unit_price_cents));
-    page.textRight('F3', 9, COL.vat, y, `${line.vat_rate}%`);
+    page.textRight('F3', 9, COL.vat, y, `${fmtRate(line.vat_rate)}%`);
     page.textRight('F3', 9, COL.net, y, fmtEur(line.net_cents));
     y += 16;
   }
@@ -276,7 +277,7 @@ export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: S
   label('NET TOTAL', fmtEur(offer.net_cents));
   for (const row of offer.vat_breakdown) {
     if (row.rate === 0) continue;
-    label(`VAT ${row.rate}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
+    label(`VAT ${fmtRate(row.rate)}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
   }
   page.line(330, y - 4, R, 0.8, 0.2);
   y += 6;

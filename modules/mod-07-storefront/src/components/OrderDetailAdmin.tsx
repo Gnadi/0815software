@@ -4,6 +4,7 @@ import { admin, ApiError } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
 import { OrderMoney } from './OrderMoney';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
+import { fmtRate } from '../../shared/vat';
 
 export function OrderDetailAdmin({
   id,
@@ -148,7 +149,7 @@ export function OrderDetailAdmin({
                 <td>{line.name}</td>
                 <td className="table__num mono">{line.quantity}</td>
                 <td className="table__num mono">{fmtEur(line.unit_price_cents)}</td>
-                <td className="table__num mono">{line.vat_rate}%</td>
+                <td className="table__num mono">{fmtRate(line.vat_rate)}%</td>
                 <td className="table__num mono">{fmtEur(line.line_gross_cents)}</td>
               </tr>
             ))}
@@ -159,7 +160,7 @@ export function OrderDetailAdmin({
       <div className="totals">
         {order.vat_breakdown.map((r) => (
           <div key={r.rate} className="totals__row mono">
-            <span>{r.rate}% VAT (ON {fmtEur(r.gross_cents)})</span>
+            <span>{fmtRate(r.rate)}% VAT (ON {fmtEur(r.gross_cents)})</span>
             <span>{fmtEur(r.vat_cents)}</span>
           </div>
         ))}

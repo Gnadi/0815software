@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import { createDraft, DomainError, getCustomer, nowIso } from './invoices.js';
 import { validateTransfer, type DocumentTransfer, type TransferKind, type TransferLine } from '../shared/transfer.js';
+import { VAT_RATES } from '../shared/vat.js';
 import { reportBilled, sourceOf } from './source-reports.js';
 import { fitsQuantityDecimals, fmtEur, LINE_ROUNDING, lineNetCents } from '../shared/money.js';
 
@@ -157,6 +158,13 @@ export function importTransfer(
     );
   }
   const transfer = value as DocumentTransfer;
+
+  // The contract carries any percentage; a line here takes only the rates that
+  // exist in Austria and Germany. Said as a refusal, not as a failed CHECK.
+  const unknownRates = transfer.lines.flatMap((l, i) =>
+    (VAT_RATES as readonly number[]).includes(l.vat_rate) ? [] : [{ field: `lines[${i}].vat_rate`, message: `${l.vat_rate} % is not one of: ${VAT_RATES.join(', ')}` }],
+  );
+  if (unknownRates.length > 0) throw new DomainError(422, 'The transferred document has a VAT rate this module cannot take', unknownRates);
 
   // This module bills DOCUMENTS. The transfer shape can also carry a pipeline
   // deal — MOD-10 exports one so MOD-13 can quote it — and a deal is a guess

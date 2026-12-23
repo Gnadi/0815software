@@ -4,6 +4,7 @@ import { api, ApiError, offerPdfUrl } from '../api';
 import { fmtDate, fmtDateTime, fmtEur, fmtQty } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { fmtRate } from '../../shared/vat';
 
 interface Props {
   id: number;
@@ -280,7 +281,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 <td className="table__num mono" style={{ textAlign: 'right' }}>
                   {line.discount_percent > 0 ? `${fmtQty(line.discount_percent)}%` : '—'}
                 </td>
-                <td className="table__num mono" style={{ textAlign: 'right' }}>{line.vat_rate}%</td>
+                <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtRate(line.vat_rate)}%</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.net_cents)}</td>
               </tr>
             ))}
@@ -311,7 +312,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                {r.rate}% OF {fmtEur(r.base_cents)}
+                {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>

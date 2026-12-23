@@ -1,19 +1,9 @@
 import type Database from 'better-sqlite3';
 import { addDays, createDraft, DomainError, getCustomer, nowIso, todayIso } from './offers.js';
 import { validateTransfer, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
+import { VAT_RATES } from '../shared/vat.js';
 
 export const MODULE_ID = 'mod-13-offers';
-
-/**
- * The VAT rate a line gets when the source expressed no opinion.
- *
- * This is the rate this module's own editor puts on a new line
- * (`src/components/OfferEditor.tsx`, `EMPTY_LINE`), and using the same one is
- * the point: an imported draft starts where a hand-typed one starts, so
- * whoever finishes it is looking at the module's normal default rather than at
- * something a CRM chose. It is a DRAFT — nobody sends it without reading it.
- */
-const DEFAULT_VAT_RATE = 20;
 
 /** How long an imported quote is valid, unless someone changes it. */
 const DEFAULT_VALID_DAYS = 30;
@@ -26,6 +16,12 @@ export interface ImportContext {
   today?: string;
   /** The person importing (rule 4) — named on the draft's "created" event. */
   actor: string;
+  /**
+   * The VAT rate a line gets when the source expressed no opinion: the standard
+   * rate of the seller's country, which is also what this module's own editor
+   * puts on a new line. It is a DRAFT — nobody sends it without reading it.
+   */
+  defaultVatRate: number;
 }
 
 export interface ImportResult {
@@ -54,7 +50,7 @@ interface CustomerRow {
  * alternative, an import that silently quoted everything at 0 %, is the one
  * mistake here that reaches a customer as a wrong number.
  */
-function toOfferLine(line: TransferLine): {
+function toOfferLine(line: TransferLine, defaultVatRate: number): {
   description: string;
   quantity: number;
   unitPriceCents: number;
@@ -65,7 +61,7 @@ function toOfferLine(line: TransferLine): {
     description: line.description,
     quantity: line.quantity,
     unitPriceCents: line.unit_price_cents,
-    vatRate: line.vat_rate > 0 ? line.vat_rate : DEFAULT_VAT_RATE,
+    vatRate: line.vat_rate > 0 ? line.vat_rate : defaultVatRate,
     discountPercent: line.discount_percent,
   };
 }
@@ -165,6 +161,13 @@ export function importTransfer(
   }
   const transfer = value as DocumentTransfer;
 
+  // The contract carries any percentage; a line here takes only the rates that
+  // exist in Austria and Germany. Said as a refusal, not as a failed CHECK.
+  const unknownRates = transfer.lines.flatMap((l, i) =>
+    (VAT_RATES as readonly number[]).includes(l.vat_rate) ? [] : [{ field: `lines[${i}].vat_rate`, message: `${l.vat_rate} % is not one of: ${VAT_RATES.join(', ')}` }],
+  );
+  if (unknownRates.length > 0) throw new DomainError(422, 'The transferred document has a VAT rate this module cannot take', unknownRates);
+
   if (transfer.origin.kind !== 'deal') {
     throw new DomainError(
       422,
@@ -202,7 +205,7 @@ export function importTransfer(
       validUntil: addDays(today, DEFAULT_VALID_DAYS),
       intro: transfer.note,
       terms: null,
-      lines: transfer.lines.map(toOfferLine),
+      lines: transfer.lines.map((line) => toOfferLine(line, ctx.defaultVatRate)),
       createdAt: ctx.createdAt,
     }, ctx.actor);
     db.prepare('UPDATE offers SET origin_reference = ? WHERE id = ?').run(reference, offerId);

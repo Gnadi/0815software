@@ -4,6 +4,7 @@ import type { Buyer, Cart, ShopConfig } from '../../shared/types';
 import { ApiError, shop, type CheckoutResult } from '../api';
 import { fmtEur } from '../format';
 import { isLink, legalHref } from '../legal';
+import { fmtRate } from '../../shared/vat';
 
 /**
  * The last page before a contract. What is bought, for how much and under
@@ -183,7 +184,7 @@ export function CheckoutView({
         <div className="totals">
           <div className="totals__row mono"><span>NET</span><span>{fmtEur(cart.totals.net_cents)}</span></div>
           {cart.totals.by_rate.map((r) => (
-            <div key={r.rate} className="totals__row mono"><span>{r.rate}% VAT</span><span>{fmtEur(r.vat_cents)}</span></div>
+            <div key={r.rate} className="totals__row mono"><span>{fmtRate(r.rate)}% VAT</span><span>{fmtEur(r.vat_cents)}</span></div>
           ))}
           <div className="totals__row totals__row--gross mono"><span>TOTAL</span><span>{fmtEur(cart.totals.gross_cents)}</span></div>
         </div>

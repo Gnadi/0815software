@@ -18,6 +18,32 @@ import { businessDaySql } from './business-date.js';
  *    cancelled invoice keeps its number forever (cancellation is a
  *    status, not a deletion).
  */
+/**
+ * Let a line table that is already there take every rate `shared/vat.ts` knows.
+ * A CHECK cannot be altered in SQLite, so the table is rebuilt from its OWN
+ * definition with only the CHECK changed — columns added to it since keep their
+ * place and their values. Same rows, same ids, same indexes.
+ */
+function widenVatRates(db: Database.Database, table: string): void {
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string };
+  if (sql.includes('4.9')) return;
+  const wider = sql
+    .replace(/vat_rate\s+INTEGER\s+NOT NULL\s+CHECK \(vat_rate IN \([\d, ]+\)\)/, 'vat_rate NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))')
+    .replace(/^CREATE TABLE\s+"?\w+"?/, `CREATE TABLE ${table}_widened`);
+  if (!wider.includes('4.9')) throw new Error(`${table}: the VAT rates of this database cannot be widened — its definition is not one this module wrote`);
+  const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(table) as { sql: string }[];
+  db.transaction(() => {
+    // ALTER … RENAME refuses to run while a view names a table that is gone;
+    // openDb rebuilds the report views on every open anyway.
+    dropReportViews(db);
+    db.exec(wider);
+    db.exec(`INSERT INTO ${table}_widened SELECT * FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_widened RENAME TO ${table}`);
+    for (const index of indexes) db.exec(index.sql);
+  })();
+}
+
 /** Money in per invoice, signed: payments, and what was corrected or went back. */
 export const PAYMENT_MOVEMENTS_SQL = `
   SELECT invoice_id, amount_cents FROM payments
@@ -66,7 +92,7 @@ export function openDb(path: string): Database.Database {
       description      TEXT NOT NULL,
       quantity         REAL NOT NULL CHECK (quantity > 0),
       unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 7, 10, 13, 19, 20))
+      vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))
     );
     CREATE INDEX IF NOT EXISTS idx_lines_invoice ON invoice_lines (invoice_id);
 
@@ -448,36 +474,9 @@ export function openDb(path: string): Database.Database {
   }
 
   // ── E-invoicing (XRechnung / ZUGFeRD) ──────────────────────────────
-  // Germany's 7 % and 19 % and Austria's 13 % beside the original 0 / 10 / 20.
-  // A CHECK cannot be altered in SQLite, so a database created before this
-  // gets its line table rebuilt once — same rows, same ids, wider CHECK. The
-  // report views read the table and are dropped first (ALTER … RENAME refuses
-  // to run while a view names a table that no longer exists); they are rebuilt
-  // below on every open anyway.
-  const linesSql = (
-    db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'invoice_lines'").get() as { sql: string }
-  ).sql;
-  if (linesSql.includes('IN (0, 10, 20)')) {
-    db.transaction(() => {
-      dropReportViews(db);
-      db.exec(`
-        CREATE TABLE invoice_lines_widened (
-          id               INTEGER PRIMARY KEY AUTOINCREMENT,
-          invoice_id       INTEGER NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
-          position         INTEGER NOT NULL,
-          description      TEXT NOT NULL,
-          quantity         REAL NOT NULL CHECK (quantity > 0),
-          unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-          vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 7, 10, 13, 19, 20))
-        );
-        INSERT INTO invoice_lines_widened (id, invoice_id, position, description, quantity, unit_price_cents, vat_rate)
-          SELECT id, invoice_id, position, description, quantity, unit_price_cents, vat_rate FROM invoice_lines;
-        DROP TABLE invoice_lines;
-        ALTER TABLE invoice_lines_widened RENAME TO invoice_lines;
-        CREATE INDEX IF NOT EXISTS idx_lines_invoice ON invoice_lines (invoice_id);
-      `);
-    })();
-  }
+  // Germany's 7 % and 19 % and Austria's 13 % beside the original 0 / 10 / 20,
+  // and later Austria's 4.9 % on staple foods.
+  widenVatRates(db, 'invoice_lines');
 
   // The customer master data an e-invoice needs and a printed address block
   // does not carry: structured address, where the buyer receives e-invoices,
@@ -572,10 +571,11 @@ export function openDb(path: string): Database.Database {
       description      TEXT    NOT NULL,
       quantity         REAL    NOT NULL CHECK (quantity > 0),
       unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 7, 10, 13, 19, 20))
+      vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))
     );
     CREATE INDEX IF NOT EXISTS idx_credit_note_lines_note ON credit_note_lines(credit_note_id);
   `);
+  widenVatRates(db, 'credit_note_lines');
 
   // The supplier number a customer assigned us — ebInterface's
   // InvoiceRecipientsBillerID, which the Republic of Austria requires.

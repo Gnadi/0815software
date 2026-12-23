@@ -66,6 +66,8 @@ export const api = {
   stats: (period?: number) =>
     request<DashboardStats>(`/api/stats${period ? `?period=${period}` : ''}`),
 
+  /** What the seller's country charges, and the rate a new line starts with. */
+  vatRates: () => request<{ rates: number[]; standard: number }>('/api/vat-rates'),
   customers: (search?: string, includeArchived = false) => {
     const params = new URLSearchParams();
     if (search) params.set('search', search);

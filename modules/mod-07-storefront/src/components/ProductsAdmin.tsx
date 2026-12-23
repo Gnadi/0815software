@@ -1,5 +1,5 @@
 import { useCallback, useState, type FormEvent } from 'react';
-import { VAT_RATES } from '../../shared/money';
+import { fmtRate, VAT_RATES } from '../../shared/vat';
 import { admin, ApiError, type AdminCategory, type AdminProduct } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
 import { DecimalInput } from './DecimalInput';
@@ -34,6 +34,7 @@ const EMPTY: EditorState = {
 
 export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
   const [categories, setCategories] = useState<AdminCategory[]>([]);
+  const [vat, setVat] = useState<{ rates: readonly number[]; standard: number }>({ rates: VAT_RATES, standard: 20 });
   const [search, setSearch] = useState('');
   const query = useDebounced(search.trim());
   const [error, setError] = useState('');
@@ -56,8 +57,9 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     async (page: PageRequest, signal: AbortSignal) => {
       const params = new URLSearchParams();
       if (query) params.set('search', query);
-      const [prods, cats] = await Promise.all([admin.products(params, page, signal), admin.categories()]);
+      const [prods, cats, rates] = await Promise.all([admin.products(params, page, signal), admin.categories(), admin.vatRates()]);
       setCategories(cats.categories);
+      setVat(rates);
       setError('');
       return { items: prods.products, total: prods.total };
     },
@@ -140,7 +142,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
             accent: product.accent ?? '',
             archived: product.archived === 1,
           }
-        : { ...EMPTY, category_id: categories[0]?.id ?? '' },
+        : { ...EMPTY, vat_rate: vat.standard, category_id: categories[0]?.id ?? '' },
     );
   }
 
@@ -200,7 +202,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 </td>
                 <td className="table__id">{p.category_name}</td>
                 <td className="table__num mono">{fmtEur(p.unit_price_cents)}</td>
-                <td className="table__num mono">{p.vat_rate}%</td>
+                <td className="table__num mono">{fmtRate(p.vat_rate)}%</td>
                 <td className={`table__num mono ${p.stock === 0 ? 'qty-neg' : ''}`}>{p.stock}</td>
                 <td>
                   <div className="table__rowactions">
@@ -262,8 +264,8 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                   value={editor.vat_rate}
                   onChange={(e) => setEditor({ ...editor, vat_rate: Number(e.target.value) })}
                 >
-                  {VAT_RATES.map((r) => (
-                    <option key={r} value={r}>{r}%</option>
+                  {(vat.rates.includes(editor.vat_rate) ? vat.rates : [...vat.rates, editor.vat_rate]).map((r) => (
+                    <option key={r} value={r}>{fmtRate(r)}%</option>
                   ))}
                 </select>
               </label>

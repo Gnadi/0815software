@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { computeTotals, VAT_RATES, type LineAmounts } from '../../shared/money';
+import { computeTotals, type LineAmounts } from '../../shared/money';
+import { fmtRate, VAT_RATES } from '../../shared/vat';
 import type { FieldError } from '../../shared/types';
 import { api, ApiError, type CustomerRow } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
@@ -40,6 +41,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
   const [intro, setIntro] = useState('');
   const [terms, setTerms] = useState('');
   const [lines, setLines] = useState<EditableLine[]>([{ ...EMPTY_LINE }]);
+  const [rates, setRates] = useState<{ rates: readonly number[]; standard: number }>({ rates: VAT_RATES, standard: 20 });
   const [loaded, setLoaded] = useState(id === null);
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
@@ -47,7 +49,11 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
 
   const load = useCallback(async () => {
     try {
-      const { customers: list } = await api.customers();
+      const [{ customers: list }, vat] = await Promise.all([api.customers(), api.vatRates()]);
+      setRates(vat);
+      if (id === null) {
+        setLines((prev) => prev.map((l) => (l.description === '' && l.unitPrice === '' ? { ...l, vatRate: String(vat.standard) } : l)));
+      }
       setCustomers(list);
       setCustomerId((c) => c || String(list[0]?.id ?? ''));
       if (id !== null) {
@@ -211,9 +217,9 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
             <label className="field">
               <span className="field__label mono">VAT</span>
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
-                {VAT_RATES.map((r) => (
+                {(rates.rates.includes(Number(line.vatRate)) ? rates.rates : [...rates.rates, Number(line.vatRate)]).map((r) => (
                   <option key={r} value={r}>
-                    {r}%
+                    {fmtRate(r)}%
                   </option>
                 ))}
               </select>
@@ -231,7 +237,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
         <button
           className="toolbar__clear mono"
           type="button"
-          onClick={() => setLines([...lines, { ...EMPTY_LINE }])}
+          onClick={() => setLines([...lines, { ...EMPTY_LINE, vatRate: String(rates.standard) }])}
         >
           + ADD LINE
         </button>
@@ -258,7 +264,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
             .map((r) => (
               <div key={r.rate} className="totals__row mono">
                 <span>
-                  VAT {r.rate}% OF {fmtEur(r.base_cents)}
+                  VAT {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
                 </span>
                 <span className="table__num">{fmtEur(r.vat_cents)}</span>
               </div>

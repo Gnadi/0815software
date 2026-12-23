@@ -4,6 +4,7 @@ import type { Cart, ShopProduct } from '../../shared/types';
 import { ApiError, shop } from '../api';
 import { fmtEur } from '../format';
 import { ProductMark } from './ProductMark';
+import { fmtRate } from '../../shared/vat';
 
 export function ProductView({
   id,
@@ -76,7 +77,7 @@ export function ProductView({
           <div className="product__price mono">
             {fmtEur(product.unit_price_cents)}
             <span className="product__vat">
-              {' '}incl. {product.vat_rate}% VAT
+              {' '}incl. {fmtRate(product.vat_rate)}% VAT
               {product.vat_rate > 0 && ` · ${fmtEur(computeTotals([{ ...product, quantity: 1 }]).net_cents)} net`}
             </span>
           </div>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { computeTotals, LINE_ROUNDING, VAT_RATES, vatRatesFor } from '../../shared/money';
+import { computeTotals, LINE_ROUNDING } from '../../shared/money';
+import { fmtRate, VAT_RATES, vatRatesFor } from '../../shared/vat';
 import { DEFAULT_UNIT, UNIT_CODES, UNITS, type UnitCode } from '../../shared/units';
 import {
   RECURRING_INTERVALS,
@@ -436,7 +437,7 @@ function TemplateForm({
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                 {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
                   <option key={r} value={r}>
-                    {r}%
+                    {fmtRate(r)}%
                   </option>
                 ))}
               </select>

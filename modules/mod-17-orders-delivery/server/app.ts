@@ -23,6 +23,7 @@ import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import type { PlatformSeller } from './seller.js';
+import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import { effectiveSeller, readSettings, settingsStamp, validateSettings, writeSettings } from './settings.js';
 import { bookStock, releaseForOrder, reserveForOrder, settleReservation } from './stock.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
@@ -98,7 +99,7 @@ function quantity(raw: unknown, field: string, errors: FieldError[]): number {
 }
 
 /** An order entered by hand: the customer as they ordered, and the lines. */
-function validateOrder(input: Record<string, unknown>, today: string): OrderInput {
+function validateOrder(input: Record<string, unknown>, today: string, rates: readonly number[]): OrderInput {
   const errors: FieldError[] = [];
   const c = (typeof input.customer === 'object' && input.customer !== null ? input.customer : {}) as Record<string, unknown>;
   const name = typeof c.name === 'string' ? c.name.trim() : '';
@@ -126,7 +127,7 @@ function validateOrder(input: Record<string, unknown>, today: string): OrderInpu
     const discount = line.discount_percent === undefined || line.discount_percent === null || line.discount_percent === '' ? 0 : Number(line.discount_percent);
     if (!Number.isFinite(discount) || discount < 0 || discount > 100) errors.push({ field: `lines[${i}].discount_percent`, message: 'Discount must be between 0 and 100 %' });
     const vat = Number(line.vat_rate);
-    if (![0, 7, 10, 13, 19, 20].includes(vat)) errors.push({ field: `lines[${i}].vat_rate`, message: 'VAT rate must be one of: 0, 7, 10, 13, 19, 20' });
+    if (!rates.includes(vat)) errors.push({ field: `lines[${i}].vat_rate`, message: `VAT rate must be one of: ${rates.join(', ')}` });
     const sku = optText(line.sku, `lines[${i}].sku`, errors, 60);
     return { description, quantity: q, unitPriceCents: price, discountPercent: discount, vatRate: vat, sku };
   });
@@ -415,9 +416,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json({ orders: rows, total, ...page });
   });
 
+  // The rates the seller's own country charges. Read per request: the letterhead
+  // may come from Settings or PS-11 and change while the process runs.
+  const sellerCountry = () => countryOfVatId(effectiveSeller(db, seller, platformSeller?.current ?? null).seller.vatId);
+  app.get('/api/vat-rates', (_req, res) => {
+    res.json({ rates: vatRatesFor(sellerCountry()), standard: standardVatRate(sellerCountry()) });
+  });
+
   app.post('/api/orders', async (req, res) => {
     const actor = actorOf(res, auth);
-    const id = createOrder(db, validateOrder(body(req), today()), actor);
+    const id = createOrder(db, validateOrder(body(req), today(), vatRatesFor(sellerCountry())), actor);
     // The order stands whatever MOD-03 answers; the reservation's outcome is on it.
     await reserveForOrder(db, platform, id, actor);
     const order = orderDetail(db, id);

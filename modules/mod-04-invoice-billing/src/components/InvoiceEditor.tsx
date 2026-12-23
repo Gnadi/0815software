@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EXEMPTION_DEFAULT_REASON } from '../../shared/einvoice';
-import { computeTotals, LINE_ROUNDING, VAT_RATES, vatRatesFor, type LineAmounts } from '../../shared/money';
+import { computeTotals, LINE_ROUNDING, type LineAmounts } from '../../shared/money';
+import { fmtRate, VAT_RATES, vatRatesFor } from '../../shared/vat';
 import { TAX_EXEMPTION_CATEGORIES, type FieldError, type TaxExemptionCategory } from '../../shared/types';
 import { DEFAULT_UNIT, UNIT_CODES, UNITS, type UnitCode } from '../../shared/units';
 import { api, ApiError, type CustomerRow } from '../api';
@@ -282,7 +283,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                 {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
                   <option key={r} value={r}>
-                    {r}%
+                    {fmtRate(r)}%
                   </option>
                 ))}
               </select>
@@ -345,7 +346,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             .map((r) => (
               <div key={r.rate} className="totals__row mono">
                 <span>
-                  VAT {r.rate}% OF {fmtEur(r.base_cents)}
+                  VAT {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
                 </span>
                 <span className="table__num">{fmtEur(r.vat_cents)}</span>
               </div>

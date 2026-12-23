@@ -26,6 +26,8 @@ const line = (position: number, vat_rate: number, unit_price_cents = 10000): Lin
 const CATEGORIES: Record<string, Pick<EInvoiceModel, 'lines' | 'exemption'>> = {
   s19: { lines: [line(1, 19)], exemption: null },
   s7_19: { lines: [line(1, 7, 1999), line(2, 19)], exemption: null },
+  // Austria's rate on staple foods since 1 July 2026, the only one with a decimal.
+  s4_9: { lines: [line(1, 4.9, 1249), line(2, 20)], exemption: null },
   e: { lines: [line(1, 0)], exemption: { category: 'E', reason: 'Steuerfrei nach § 4 Nr. 14 UStG' } },
   e_s19: { lines: [line(1, 0), line(2, 19, 4550)], exemption: { category: 'E', reason: 'Steuerfrei nach § 4 Nr. 14 UStG' } },
   ae: { lines: [line(1, 0)], exemption: { category: 'AE', reason: null } },

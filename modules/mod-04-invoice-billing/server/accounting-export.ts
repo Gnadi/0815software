@@ -42,7 +42,7 @@ import { DomainError, nowIso } from './invoices.js';
  * - Exempt (E): under a provision for the supply (`E`), or because the seller is
  *   a Kleinunternehmer (`KU`). Decided by the legal ground the invoice names.
  */
-export const REVENUE_KEYS = ['S19', 'S7', 'S20', 'S13', 'S10', 'E', 'KU', 'AEI', 'AE', 'AED', 'K', 'G', 'Z', 'O'] as const;
+export const REVENUE_KEYS = ['S19', 'S7', 'S20', 'S13', 'S10', 'S4_9', 'E', 'KU', 'AEI', 'AE', 'AED', 'K', 'G', 'Z', 'O'] as const;
 export type RevenueKey = (typeof REVENUE_KEYS)[number];
 
 export const REVENUE_LABELS: Record<RevenueKey, string> = {
@@ -51,6 +51,7 @@ export const REVENUE_LABELS: Record<RevenueKey, string> = {
   S20: '20 % USt (AT)',
   S13: '13 % USt (AT)',
   S10: '10 % USt (AT)',
+  S4_9: '4,9 % USt (AT, Grundnahrungsmittel seit 1.7.2026)',
   E: 'steuerfrei (E)',
   KU: 'Kleinunternehmer (E, § 19 UStG / § 6 Abs. 1 Z 27 UStG-AT)',
   AEI: 'Reverse Charge im Inland (AE, § 13b UStG / § 19 UStG-AT)',
@@ -118,6 +119,8 @@ export function defaultSettings(): AccountingSettings {
   bmdRevenue.S20 = { account: 4000, tax_code: '1' };
   bmdRevenue.S10 = { account: 4010, tax_code: '1' };
   bmdRevenue.S13 = { account: 4013, tax_code: '1' };
+  // S4_9 stays blank: no usual account has settled for it yet, so the export
+  // asks for the client's own rather than booking onto a guess.
   return {
     datev: {
       consultant_number: null,
@@ -297,7 +300,7 @@ interface ZeroRateFacts {
 const KLEINUNTERNEHMER = /kleinunternehmer|§\s*19\b|§\s*6\s*Abs\.?\s*1\s*Z\.?\s*27/i;
 
 export function revenueKeyOf(rate: number, facts: ZeroRateFacts): RevenueKey | null {
-  if (rate > 0) return `S${rate}` as RevenueKey;
+  if (rate > 0) return `S${String(rate).replace('.', '_')}` as RevenueKey;
   const category = facts.tax_exemption_category;
   if (category === 'E') return KLEINUNTERNEHMER.test(facts.tax_exemption_reason ?? '') ? 'KU' : 'E';
   if (category !== 'AE') return category;
@@ -743,7 +746,7 @@ export function bmdExport(
       date(b.date),
       settings.symbol,
       '1', // buchcode: Soll (Ausgangsrechnung); the sign carries the direction
-      String(b.rate),
+      String(b.rate).replace('.', ','),
       revenue.tax_code,
       `${sign}${decimalComma(b.gross_cents)}`,
       b.vat_cents === 0 ? '0,00' : `${vatSign}${decimalComma(b.vat_cents)}`,

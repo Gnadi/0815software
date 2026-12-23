@@ -1,7 +1,8 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
-import { fitsQuantityDecimals, LINE_ROUNDING, QUANTITY_DECIMALS, VAT_RATES, vatRatesFor } from '../shared/money.js';
+import { fitsQuantityDecimals, LINE_ROUNDING, QUANTITY_DECIMALS } from '../shared/money.js';
+import { VAT_RATES, vatRatesFor } from '../shared/vat.js';
 import {
   EINVOICE_FORMAT_CHOICES,
   STATUSES,

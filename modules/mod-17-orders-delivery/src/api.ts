@@ -74,6 +74,8 @@ export const api = {
   reserveStock: (orderId: number) => request<OrderDetail>(`/api/orders/${orderId}/reserve-stock`, send('POST')),
   /** Book (again) the goods issue of a delivery note in MOD-03. */
   bookStock: (noteId: number) => request<DeliveryNote>(`/api/delivery-notes/${noteId}/book-stock`, send('POST')),
+  /** What the seller's country charges, and the rate a new line starts with. */
+  vatRates: () => request<{ rates: number[]; standard: number }>('/api/vat-rates'),
   settings: () => request<SettingsResponse>('/api/settings'),
   saveSettings: (values: Settings) => request<SettingsResponse>('/api/settings', send('PUT', values as unknown as Record<string, unknown>)),
 };

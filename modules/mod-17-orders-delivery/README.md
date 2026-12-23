@@ -153,6 +153,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/orders` | view | one page; `?status=`, `?search=`, `?limit=`, `?offset=` → `{orders, total, limit, offset}` |
 | `GET /api/orders/:id` · `GET /api/orders/:id/pdf` | view | detail with lines, deliveries, history; the order confirmation |
 | `POST /api/orders` | edit | confirm an order entered by hand |
+| `GET /api/vat-rates` | view | what the seller's country charges (`shared/vat.ts`), and its standard rate |
 | `POST /api/orders/import-offer` | edit | `{offer_number}` — confirm an accepted MOD-13 offer (501 without `OFFERS_URL`) |
 | `POST /api/orders/:id/delivery-notes` | edit | `{lines:[{order_line_id, quantity}], delivered_on?, note?}` |
 | `GET /api/delivery-notes/:id/pdf` | view | the delivery note, without prices |

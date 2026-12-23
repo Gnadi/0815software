@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import type Database from 'better-sqlite3';
-import { VAT_RATES } from '../shared/money.js';
+import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import {
   STATUSES,
   type DashboardStats,
@@ -129,7 +129,7 @@ function validateCustomer(input: Record<string, unknown>): CustomerInput {
   return { name, contact_person, email, vat_id, address };
 }
 
-function validateOffer(input: Record<string, unknown>): OfferInput {
+function validateOffer(input: Record<string, unknown>, rates: readonly number[]): OfferInput {
   const errors: FieldError[] = [];
   const customerId = id(input.customer_id, 'customer_id', errors);
   const title = typeof input.title === 'string' ? input.title.trim() : '';
@@ -155,8 +155,8 @@ function validateOffer(input: Record<string, unknown>): OfferInput {
       errors.push({ field: `lines[${i}].unit_price_cents`, message: 'Unit price must be a non-negative integer amount in cents' });
     }
     const vatRate = Number(line.vat_rate);
-    if (!(VAT_RATES as readonly number[]).includes(vatRate)) {
-      errors.push({ field: `lines[${i}].vat_rate`, message: `VAT rate must be one of: ${VAT_RATES.join(', ')}` });
+    if (!rates.includes(vatRate)) {
+      errors.push({ field: `lines[${i}].vat_rate`, message: `VAT rate must be one of: ${rates.join(', ')}` });
     }
     let discountPercent = 0;
     if (line.discount_percent !== undefined && line.discount_percent !== null && line.discount_percent !== '') {
@@ -671,8 +671,16 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     res.send(offersCsv(rows));
   });
 
+  // The rates the seller's own country charges. Read per request: PS-11 may
+  // replace the letterhead while the process runs (server/seller.ts).
+  const sellerCountry = () => countryOfVatId(seller.vatId);
+  const sellerRates = () => vatRatesFor(sellerCountry());
+  app.get('/api/vat-rates', (_req, res) => {
+    res.json({ rates: sellerRates(), standard: standardVatRate(sellerCountry()) });
+  });
+
   app.post('/api/offers', (req, res) => {
-    const offerId = createDraft(db, { ...validateOffer(body(req)), createdAt: stamp() }, actorOf(res, auth));
+    const offerId = createDraft(db, { ...validateOffer(body(req), sellerRates()), createdAt: stamp() }, actorOf(res, auth));
     res.status(201).json(offerDetail(db, offerId, detailCtx()));
   });
 
@@ -710,7 +718,12 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     // way twice. Resolving here as well would need a local row that does not
     // exist yet — so the link is completed below, off the request path, exactly
     // as POST /api/customers does it.
-    const result = importTransfer(db, transfer, { today: today(), createdAt: stamp(), actor: actorOf(res, auth) });
+    const result = importTransfer(db, transfer, {
+      today: today(),
+      createdAt: stamp(),
+      actor: actorOf(res, auth),
+      defaultVatRate: standardVatRate(sellerCountry()),
+    });
     const customer = getCustomer(db, result.customerId);
     if (customer.party_id === null) {
       void platform
@@ -750,7 +763,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.put('/api/offers/:id', (req, res) => {
-    updateDraft(db, Number(req.params.id), validateOffer(body(req)));
+    updateDraft(db, Number(req.params.id), validateOffer(body(req), sellerRates()));
     res.json(offerDetail(db, Number(req.params.id), detailCtx()));
   });
 

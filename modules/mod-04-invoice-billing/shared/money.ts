@@ -16,21 +16,7 @@
  * computed depends on when the invoice was issued — see `LineRounding`.
  */
 
-/**
- * Every rate a line may carry: Austria (0 / 10 / 13 / 20) and Germany
- * (0 / 7 / 19). One list for the database CHECK and the API; the editor offers
- * only the rates of the seller's own country (`vatRatesFor`), so an Austrian
- * installation never sees 19 % in its dropdown.
- */
-export const VAT_RATES = [0, 7, 10, 13, 19, 20] as const;
-export type VatRate = (typeof VAT_RATES)[number];
-
-/** The rates a seller established in `country` charges domestically. */
-export function vatRatesFor(country: string): readonly number[] {
-  if (country === 'DE') return [0, 7, 19];
-  if (country === 'AT') return [0, 10, 13, 20];
-  return VAT_RATES;
-}
+import { vatOnNet } from './vat.js';
 
 export interface LineAmounts {
   quantity: number;
@@ -102,7 +88,7 @@ export function computeTotals(lines: LineAmounts[], rounding: LineRounding): Tot
     .map(([rate, base_cents]) => ({
       rate,
       base_cents,
-      vat_cents: Math.round((base_cents * rate) / 100),
+      vat_cents: vatOnNet(base_cents, rate),
     }));
   const net_cents = by_rate.reduce((sum, r) => sum + r.base_cents, 0);
   const vat_cents = by_rate.reduce((sum, r) => sum + r.vat_cents, 0);

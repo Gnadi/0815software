@@ -65,6 +65,8 @@ module needs beyond a copy-in goes in a file of its own, never into the copy:
 backed up beside the database), `test/fixture.ts` (how the handoff and upgrade
 suites build and seed it). Change a copy-in in MOD-03, then
 `node scripts/new-module.mjs --sync` rewrites every copy; run each suite.
+Files shared by some modules only are copies too: `shared/vat.ts` and
+`shared/transfer.ts` (`deploy/test/vat.test.ts` names the modules).
 Every HMAC under one `SESSION_SECRET` has its own literal domain (`session.`,
 `handoff.`, `embed:`…) — `deploy/test/mac-domains.test.ts` refuses a bare or
 shared one. An installable app (registry `constraints.installable`) also carries the

@@ -107,7 +107,7 @@ No stored derived state:
 ```
 categories      name, position
 products        sku, name, description, unit_price_cents (GROSS,
-                VAT included), vat_rate (0|10|20), stock, category,
+                VAT included), vat_rate (0|4.9|7|10|13|19|20), stock, category,
                 accent (placeholder color), archived flag
 carts           anonymous server-side carts (signed cookie holds the id)
 cart_lines      cart × product → quantity           (live prices, never snapshotted)
@@ -312,6 +312,7 @@ POST   /api/admin/login                     {username, password} → mod07_sessi
 POST   /api/admin/logout
 GET    /api/admin/me
 
+GET    /api/admin/vat-rates                 rates of the seller's country, and its standard rate
 GET    /api/admin/categories
 POST   /api/admin/categories                {name, position?}
 PUT    /api/admin/categories/:id
@@ -434,7 +435,8 @@ these, that's commissioned work — exactly the kind 0815software does:
   Goods coming back after "shipped" are booked in by hand (stock adjustment);
   the refund is recorded on the order.
 - **Discounts, vouchers, tax zones, multi-currency** — EUR only,
-  Austrian VAT rates (0/10/20), one price per product.
+  Austrian (0/4.9/10/13/20) or German (0/7/19) VAT rates by the VAT id in the
+  shop settings, one price per product. No other country's rates (OSS).
 - **Multi-warehouse stock** — one integer per product. Real inventory
   across locations is MOD-03.
 - **SEO / SSR** — the shop is a client-rendered SPA served by Express.

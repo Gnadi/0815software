@@ -22,8 +22,7 @@
  * round() is half-away-from-zero on non-negative inputs (Math.round).
  */
 
-export const VAT_RATES = [0, 10, 20] as const;
-export type VatRate = (typeof VAT_RATES)[number];
+import { netOfGross } from './vat.js';
 
 export interface LineAmounts {
   quantity: number;
@@ -55,7 +54,7 @@ export function computeTotals(lines: LineAmounts[]): Totals {
   const by_rate = [...grossByRate.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([rate, gross_cents]) => {
-      const net_cents = Math.round((gross_cents * 100) / (100 + rate));
+      const net_cents = netOfGross(gross_cents, rate);
       return { rate, gross_cents, net_cents, vat_cents: gross_cents - net_cents };
     });
   const gross_cents = by_rate.reduce((sum, r) => sum + r.gross_cents, 0);

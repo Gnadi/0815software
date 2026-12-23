@@ -1427,8 +1427,10 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **A local user table, per-customer permissions** — standalone this is
   one staff admin; several people with their own levels come from PS-01
   (see [Users and access levels](#users-and-access-levels)).
-- **Other currencies and VAT regimes** — EUR only; the Austrian (0/10/13/20 %)
-  and German (0/7/19 %) rates. A 0 % line names its VAT category (exempt,
+- **Other currencies and VAT regimes** — EUR only; the Austrian (0/4.9/10/13/20 %)
+  and German (0/7/19 %) rates (`shared/vat.ts`, the same file in MOD-07, 13
+  and 17). 4.9 % is refused for a supply before 1 July 2026, and its revenue
+  account has no suggestion — the export asks for it (`test/vat.test.ts`). A 0 % line names its VAT category (exempt,
   reverse charge, intra-EU supply, export, zero-rated, not subject); one
   category per invoice.
 - **Subscriptions beyond fixed templates** — usage-based billing, proration,

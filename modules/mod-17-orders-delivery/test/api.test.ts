@@ -297,3 +297,22 @@ describe('the shell summary', () => {
     ]);
   });
 });
+
+describe('VAT rates', () => {
+  const at = (vatId: string) =>
+    createApp({ db, auth, seller: { name: 'S', addressLines: ['A', 'B'], vatId, email: 's@example' } as never });
+  const send = (a: Express, vat_rate: number) =>
+    request(a).post('/api/orders').set('Cookie', as('edit')).send({ ...ORDER, lines: [{ description: 'Mehl', quantity: 1, unit_price_cents: 500, discount_percent: 0, vat_rate }] });
+
+  it('are the seller country’s, with 4.9 % computed to the cent', async () => {
+    const austrian = at('ATU12345678');
+    expect((await request(austrian).get('/api/vat-rates').set('Cookie', as('view'))).body).toEqual({ rates: [0, 4.9, 10, 13, 20], standard: 20 });
+    const food = await send(austrian, 4.9);
+    expect(food.status).toBe(201);
+    expect(food.body.totals).toMatchObject({ net_cents: 500, vat_cents: 25, gross_cents: 525 });
+    expect((await send(austrian, 19)).status).toBe(422);
+    const german = at('DE123456789');
+    expect((await send(german, 19)).status).toBe(201);
+    expect((await send(german, 20)).status).toBe(422);
+  });
+});

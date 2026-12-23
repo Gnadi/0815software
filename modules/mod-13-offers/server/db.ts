@@ -1,6 +1,29 @@
 import Database from 'better-sqlite3';
 
 /**
+ * Let a line table that is already there take every rate `shared/vat.ts` knows.
+ * A CHECK cannot be altered in SQLite, so the table is rebuilt from its OWN
+ * definition with only the CHECK changed — columns added to it since keep their
+ * place and their values. Same rows, same ids, same indexes.
+ */
+function widenVatRates(db: Database.Database, table: string): void {
+  const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?").get(table) as { sql: string };
+  if (sql.includes('4.9')) return;
+  const wider = sql
+    .replace(/vat_rate\s+INTEGER\s+NOT NULL\s+CHECK \(vat_rate IN \([\d, ]+\)\)/, 'vat_rate NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))')
+    .replace(/^CREATE TABLE\s+"?\w+"?/, `CREATE TABLE ${table}_widened`);
+  if (!wider.includes('4.9')) throw new Error(`${table}: the VAT rates of this database cannot be widened — its definition is not one this module wrote`);
+  const indexes = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND sql IS NOT NULL").all(table) as { sql: string }[];
+  db.transaction(() => {
+    db.exec(wider);
+    db.exec(`INSERT INTO ${table}_widened SELECT * FROM ${table}`);
+    db.exec(`DROP TABLE ${table}`);
+    db.exec(`ALTER TABLE ${table}_widened RENAME TO ${table}`);
+    for (const index of indexes) db.exec(index.sql);
+  })();
+}
+
+/**
  * Open (or create) the database and ensure the schema exists.
  *
  * Three design rules everything else hangs off:
@@ -71,7 +94,7 @@ export function openDb(path: string): Database.Database {
       description      TEXT NOT NULL,
       quantity         REAL NOT NULL CHECK (quantity > 0),
       unit_price_cents INTEGER NOT NULL CHECK (unit_price_cents >= 0),
-      vat_rate         INTEGER NOT NULL CHECK (vat_rate IN (0, 10, 20)),
+      vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20)),
       discount_percent REAL NOT NULL DEFAULT 0 CHECK (discount_percent >= 0 AND discount_percent <= 100)
     );
     CREATE INDEX IF NOT EXISTS idx_lines_offer ON offer_lines (offer_id);
@@ -98,6 +121,9 @@ export function openDb(path: string): Database.Database {
   // exactly like MOD-04's (server/db.ts).
   const columns = (table: string): string[] =>
     (db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+
+  // Until every rate MOD-04 can bill was allowed here, a line took 0, 10 or 20 %.
+  widenVatRates(db, 'offer_lines');
 
   // The PS-11 Customers party this customer is, when the master service is
   // wired. Null in a standalone deployment, which is why it is nullable.
