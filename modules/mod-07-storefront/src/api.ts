@@ -4,10 +4,14 @@ import type {
   FieldError,
   GuestOrder,
   OrderDetail,
+  OrderPayment,
   OrderRow,
   Product,
   ShopProduct,
+  ShopConfig,
+  ShopSettings,
   ShortageItem,
+  Withdrawal,
 } from '../shared/types';
 import type { PageRequest } from './paging';
 
@@ -81,6 +85,24 @@ export interface CheckoutResult {
   ref: string;
   token: string;
   order: GuestOrder;
+  payment: StartedPayment | null;
+}
+
+export interface StartedPayment {
+  status: string;
+  public_id: string;
+  /** The page to pay on, while there is one. */
+  checkout_url: string | null;
+}
+
+export type WithdrawalReceipt = Pick<Withdrawal, 'received_at' | 'name' | 'email' | 'order_ref' | 'scope'>;
+
+export interface SettingsView {
+  settings: ShopSettings;
+  updated_at: string | null;
+  updated_by: string | null;
+  missing: (keyof ShopSettings)[];
+  mail: boolean;
 }
 
 export const shop = {
@@ -100,7 +122,12 @@ export const shop = {
   removeFromCart: (productId: number) =>
     request<Cart>(`/api/shop/cart/items/${productId}`, { method: 'DELETE' }),
 
-  checkout: (values: { name: string; email: string; address: string }) =>
+  config: () => request<ShopConfig>('/api/shop/config'),
+  withdraw: (values: { name: string; email: string; order_ref: string; scope: string }) =>
+    request<WithdrawalReceipt>('/api/shop/withdrawals', post(values)),
+  pay: (ref: string, token: string) =>
+    request<{ payment: StartedPayment | null; order: GuestOrder }>(`/api/shop/orders/${encodeURIComponent(ref)}/pay`, post({ token })),
+  checkout: (values: Record<string, unknown>) =>
     request<CheckoutResult>('/api/shop/checkout', post(values)),
   orderStatus: (ref: string, token: string) =>
     request<GuestOrder>(`/api/shop/orders/${encodeURIComponent(ref)}?token=${encodeURIComponent(token)}`),
@@ -140,6 +167,18 @@ export const admin = {
     request<OrderDetail>(`/api/admin/orders/${id}/status`, post({ status })),
   cancelOrder: (id: number) => request<OrderDetail>(`/api/admin/orders/${id}/cancel`, post()),
   markPaid: (id: number) => request<OrderDetail>(`/api/admin/orders/${id}/mark-paid`, post()),
+  orderPayments: (id: number) => request<{ payments: OrderPayment[] }>(`/api/admin/orders/${id}/payments`),
+  refund: (id: number, values: { kind: 'refund' | 'correction'; reference?: string; date?: string }) =>
+    request<OrderDetail>(`/api/admin/orders/${id}/refund`, post(values)),
+  refundPayment: (id: number, publicId: string) =>
+    request<{ payments: OrderPayment[] }>(`/api/admin/orders/${id}/payments/${encodeURIComponent(publicId)}/refund`, post()),
+
+  withdrawals: (page: PageRequest, signal?: AbortSignal) =>
+    request<Paged<{ withdrawals: Withdrawal[] }>>(`/api/admin/withdrawals?${pageQuery(page)}`, { signal }),
+  withdrawalHandled: (id: number) => request<Withdrawal>(`/api/admin/withdrawals/${id}/handled`, post()),
+  settings: () => request<SettingsView>('/api/admin/settings'),
+  saveSettings: (values: ShopSettings) =>
+    request<SettingsView>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(values) }),
 };
 
 /** URL of the CSV export with the current list filters (opens as a download). */

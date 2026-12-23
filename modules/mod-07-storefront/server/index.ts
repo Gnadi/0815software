@@ -12,6 +12,9 @@ import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
 import { watchShop } from './inbox-rules.js';
 import { startOrderPaymentPolling } from './online-payments.js';
+import { startMailer } from './mails.js';
+import { currentSettings, missingSettings } from './shop-settings.js';
+import { orderToken } from './tokens.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -41,6 +44,16 @@ const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db,
 // PAYMENTS_URL set; otherwise nothing runs.
 if (config.platform.paymentsUrl !== undefined) startOrderPaymentPolling(db, platform);
 
+// Order confirmations and withdrawal receipts PS-03 has not taken yet — only
+// with NOTIFICATION_URL set.
+if (platform.sendMail) {
+  startMailer(db, {
+    platform,
+    publicBaseUrl: config.publicBaseUrl,
+    orderUrl: (ref) => `${config.publicBaseUrl}/order/${encodeURIComponent(ref)}?token=${encodeURIComponent(orderToken(config.auth.secret, ref))}`,
+  });
+}
+
 
 // Notifications to people and the clock checks behind them
 // (server/inbox-rules.ts) — only with PS-03 wired; otherwise nothing runs.
@@ -54,6 +67,8 @@ startWatch(db, people, (database, who) => watchShop(database, who, config.orderN
 app.listen(config.port, () => {
   console.log(`[mod-07] storefront API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-07] serving client from ${staticDir}`);
+  const missing = missingSettings(currentSettings(db).settings);
+  if (missing.length > 0) console.warn(`[mod-07] WARNING: the shop's legal pages are incomplete (${missing.join(', ')}) — fill them in under Admin → Shop settings`);
   if (config.auth.password === 'admin') {
     console.warn('[mod-07] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }

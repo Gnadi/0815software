@@ -5,17 +5,23 @@ import { Login } from './Login';
 import { OrderDetailAdmin } from './OrderDetailAdmin';
 import { OrdersAdmin } from './OrdersAdmin';
 import { ProductsAdmin } from './ProductsAdmin';
+import { SettingsAdmin } from './SettingsAdmin';
+import { WithdrawalsAdmin } from './WithdrawalsAdmin';
 
 export type AdminView =
   | { name: 'orders' }
   | { name: 'order'; id: number }
   | { name: 'products' }
-  | { name: 'categories' };
+  | { name: 'categories' }
+  | { name: 'withdrawals' }
+  | { name: 'settings' };
 
 const NAV: { view: AdminView; label: string }[] = [
   { view: { name: 'orders' }, label: 'Orders' },
   { view: { name: 'products' }, label: 'Products' },
   { view: { name: 'categories' }, label: 'Categories' },
+  { view: { name: 'withdrawals' }, label: 'Withdrawals' },
+  { view: { name: 'settings' }, label: 'Shop settings' },
 ];
 
 export function AdminApp() {
@@ -99,6 +105,10 @@ export function AdminApp() {
         )}
         {view.name === 'products' && <ProductsAdmin onAuthLost={onAuthLost} />}
         {view.name === 'categories' && <CategoriesAdmin onAuthLost={onAuthLost} />}
+        {view.name === 'withdrawals' && (
+          <WithdrawalsAdmin onOpenOrder={(id) => setView({ name: 'order', id })} onAuthLost={onAuthLost} />
+        )}
+        {view.name === 'settings' && <SettingsAdmin onAuthLost={onAuthLost} />}
       </main>
     </div>
   );

@@ -40,7 +40,7 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
         <div>
           <p className="resource__eyebrow mono">CATALOGUE</p>
           <h1 className="resource__title">Everything in stock.</h1>
-          <p className="resource__desc">Gross prices, VAT included. No account needed until you say so — never.</p>
+          <p className="resource__desc">Prices include VAT. No account needed.</p>
         </div>
       </div>
 

@@ -244,6 +244,12 @@ loaded on the host with the bundle's `load.sh`. See [`NETWORK.md`](./NETWORK.md)
 README says so. `--mail smtp` (the company's mail server) or `--mail resend`
 adds the settings to fill in.
 
+**Before the shop opens.** MOD-07 starts selling to businesses only and with
+blank legal pages. Fill in Admin → Shop settings (seller, terms, privacy); to
+sell to consumers as well, the right of withdrawal, a phone number and the
+shipping note too, and set up `--mail`: they are owed a confirmation and a
+withdrawal receipt by mail.
+
 **The first sign-in.** On its first start PS-01 creates the customer's
 organization (`IDENTITY_ORG`) with one owner: `OWNER_EMAIL` (default
 `admin@<domain>`, or `--owner-email`) and `PS01_OWNER_PASSWORD`, both in

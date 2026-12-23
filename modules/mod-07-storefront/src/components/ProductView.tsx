@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { computeTotals } from '../../shared/money';
 import type { Cart, ShopProduct } from '../../shared/types';
 import { ApiError, shop } from '../api';
 import { fmtEur } from '../format';
@@ -74,7 +75,10 @@ export function ProductView({
           <p className="product__desc">{product.description}</p>
           <div className="product__price mono">
             {fmtEur(product.unit_price_cents)}
-            <span className="product__vat"> incl. {product.vat_rate}% VAT</span>
+            <span className="product__vat">
+              {' '}incl. {product.vat_rate}% VAT
+              {product.vat_rate > 0 && ` · ${fmtEur(computeTotals([{ ...product, quantity: 1 }]).net_cents)} net`}
+            </span>
           </div>
           <div className="product__stock mono">
             {product.stock === 0

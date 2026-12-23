@@ -194,6 +194,7 @@ mit.
 | Anlass | Empfänger | Stufe | Badge |
 | --- | --- | --- | --- |
 | Neue Bestellung im Shop | Shop-Verantwortliche | S (abschaltbar) | ✔ bis bearbeitet |
+| Widerruf eines Verbrauchers im Shop | Shop-Verantwortliche | S, nicht nachts | ✔ bis erledigt |
 | Kunde schreibt im Portal | Zuständige:r beim Kunden | S | ✔ |
 
 ### MOD-02 Admin-Dashboard, Betrieb

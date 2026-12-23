@@ -636,7 +636,8 @@
       },
       "grants": {
         "ps-03-notification-hub": [
-          "events"
+          "events",
+          "send"
         ],
         "ps-07-audit-log": [
           "events"

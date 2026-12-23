@@ -56,9 +56,49 @@ CREATE TABLE IF NOT EXISTS orders (
   payment_ref   TEXT UNIQUE,
   cancelled_at  TEXT,
   created_at    TEXT NOT NULL,
+  -- What the buyer said they are, and as whom; null in orders from before
+  -- the shop asked. settings_id is the shop_settings row they ordered under.
+  buyer         TEXT CHECK (buyer IN ('business', 'consumer')),
+  company       TEXT,
+  vat_id        TEXT,
+  settings_id   INTEGER REFERENCES shop_settings(id),
   CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
+  CHECK (buyer IS NOT 'business' OR company IS NOT NULL),
   CHECK ((paid_at IS NULL) = (paid_by IS NULL))
 );
+
+-- Append-only, the latest row applies: who sells here, to whom, and the texts
+-- buyers are owed (shared/types.ts ShopSettings, as JSON).
+CREATE TABLE IF NOT EXISTS shop_settings (
+  id    INTEGER PRIMARY KEY AUTOINCREMENT,
+  data  TEXT NOT NULL,
+  actor TEXT NOT NULL,
+  at    TEXT NOT NULL
+);
+
+-- Consumers' withdrawals as declared (server/withdrawals.ts); a row is only
+-- ever marked handled.
+CREATE TABLE IF NOT EXISTS withdrawals (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  order_id    INTEGER REFERENCES orders(id),
+  order_ref   TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  email       TEXT NOT NULL,
+  scope       TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  handled_at  TEXT,
+  handled_by  TEXT,
+  CHECK ((handled_at IS NULL) = (handled_by IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_withdrawals_order ON withdrawals (order_id);
+
+-- Mails PS-03 has taken over (server/mails.ts); a row missing here is due.
+CREATE TABLE IF NOT EXISTS mails_sent (
+  kind   TEXT    NOT NULL CHECK (kind IN ('order', 'withdrawal')),
+  row_id INTEGER NOT NULL,
+  at     TEXT    NOT NULL,
+  PRIMARY KEY (kind, row_id)
+) WITHOUT ROWID;
 
 CREATE TABLE IF NOT EXISTS order_lines (
   id               INTEGER PRIMARY KEY AUTOINCREMENT,

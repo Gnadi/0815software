@@ -1,4 +1,4 @@
-import { AuditClient, PaymentsClient, type PaymentIntent } from '@0815software/platform-clients';
+import { AuditClient, NotificationClient, PaymentsClient, type PaymentIntent } from '@0815software/platform-clients';
 
 /**
  * Optional integration with PS-07 Audit Log (AUDIT_URL: staff writes go on the
@@ -10,7 +10,7 @@ import { AuditClient, PaymentsClient, type PaymentIntent } from '@0815software/p
  */
 
 export interface PlatformConfig {
-  /** PS-03 — read by server/people.ts for notifications to people. */
+  /** PS-03 — mails to customers here, notifications to staff in server/people.ts. */
   notificationUrl?: string;
   paymentsUrl?: string;
   /** PS-07 — staff writes go on the tamper-evident trail when set. */
@@ -25,6 +25,13 @@ export interface AuditInfo {
   before?: unknown;
   after?: unknown;
   metadata?: Record<string, unknown>;
+}
+
+export interface CustomerMail {
+  to: string;
+  subject: string;
+  body: string;
+  idempotencyKey: string;
 }
 
 export interface PayOrderInfo {
@@ -58,6 +65,8 @@ export interface PlatformHooks {
   refundPayment(intentId: number, idempotencyKey: string): Promise<PaymentResult>;
   /** Re-read an intent — how a payment that settles after checkout is followed up. */
   paymentIntentStatus(intentId: number): Promise<PaymentResult>;
+  /** Hand a mail to PS-03, which delivers and retries it; throws when it did not take it. Absent without PS-03. */
+  sendMail?(mail: CustomerMail): Promise<void>;
   /** Record a staff write on PS-07. Best-effort: never throws. */
   audit(info: AuditInfo): Promise<void>;
 }
@@ -91,10 +100,19 @@ function intentResult(intent: PaymentIntent): PaymentResult {
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const payments = cfg.paymentsUrl ? new PaymentsClient({ baseUrl: cfg.paymentsUrl, serviceToken: cfg.serviceToken }) : null;
   const auditor = cfg.auditUrl ? new AuditClient({ baseUrl: cfg.auditUrl, serviceToken: cfg.serviceToken }) : null;
-  if (!payments && !auditor) return noopPlatform;
+  const notify = cfg.notificationUrl ? new NotificationClient({ baseUrl: cfg.notificationUrl, serviceToken: cfg.serviceToken }) : null;
+  if (!payments && !auditor && !notify) return noopPlatform;
 
   return {
     onlinePayments: payments !== null,
+
+    ...(notify
+      ? {
+          async sendMail(mail: CustomerMail): Promise<void> {
+            await notify.send({ channel: 'transactional-email', to: mail.to, subject: mail.subject, body: mail.body, idempotency_key: mail.idempotencyKey });
+          },
+        }
+      : {}),
 
     async audit(info: AuditInfo): Promise<void> {
       if (!auditor) return;

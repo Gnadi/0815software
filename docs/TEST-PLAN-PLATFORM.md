@@ -586,6 +586,18 @@ coverage from the registry. *If it differs:* **STOP.**
 **M-11 · Cancel restores exactly what checkout took** — **L** (MOD-07)
 *Expected:* cancel + re-place is stock-neutral. *If it differs:* **STOP.**
 
+**M-11a · A paid order gives the money back first** — **L** (MOD-07)
+*Steps:* mark an order paid, try to cancel it, record a refund, cancel it.
+*Expected:* 409, then `refunded` with person, date and reference, then
+cancelled with the stock back. *If it differs:* **STOP.**
+
+**M-11b · The shop opens to consumers only with its texts** — **L** (MOD-07)
+*Steps:* set the audience to everyone with the right of withdrawal blank, then
+fill it in; order as a private person; withdraw from it.
+*Expected:* 422 naming the field, then accepted; confirmation mail with the
+withdrawal text; a receipt with date and time; the withdrawal waits in the
+admin. *If it differs:* **STOP.**
+
 **M-12 · Totals are computed once, and everyone shares the answer** — **L**
 *Steps:* compare the API, the CSV export and the rendered document for one
 order/invoice.

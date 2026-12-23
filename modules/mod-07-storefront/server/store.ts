@@ -1,8 +1,9 @@
 import type Database from 'better-sqlite3';
-import { computeTotals, lineGrossCents } from '../shared/money.js';
+import { computeTotals, fmtEur, lineGrossCents } from '../shared/money.js';
 import {
   NEXT_STATUS,
   type Cart,
+  type Buyer,
   type CartLine,
   type Category,
   type FieldError,
@@ -18,6 +19,7 @@ import {
   type ShopProduct,
   type ShortageItem,
 } from '../shared/types.js';
+import { withdrawalsOf } from './withdrawals.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
 export function likeTerm(term: string): string {
@@ -241,6 +243,12 @@ export interface CheckoutInput {
   customerName: string;
   email: string;
   address: string;
+  /** Who they say they are. The shop asks everyone; the demo data does not. */
+  buyer?: Buyer;
+  company?: string | null;
+  vatId?: string | null;
+  /** The total the buyer was shown when they ordered; a different one is refused (409). */
+  expectedGrossCents?: number;
   placedAt?: string;
 }
 
@@ -292,6 +300,13 @@ export function checkout(
       );
     }
 
+    // Prices are live until this moment: what the buyer agreed to pay is what
+    // they were shown, or they are asked again.
+    const { gross_cents } = computeTotals(rows);
+    if (input.expectedGrossCents !== undefined && input.expectedGrossCents !== gross_cents) {
+      throw new DomainError(409, `Prices changed while you were ordering — the total is now ${fmtEur(gross_cents)}. Please check your order again.`);
+    }
+
     const decrement = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
     for (const row of rows) decrement.run(row.quantity, row.product_id);
 
@@ -308,10 +323,10 @@ export function checkout(
 
     const info = db
       .prepare(
-        `INSERT INTO orders (ref, status, customer_name, email, address, created_at)
-         VALUES (?, 'placed', ?, ?, ?, ?)`,
+        `INSERT INTO orders (ref, status, customer_name, email, address, created_at, buyer, company, vat_id, settings_id)
+         VALUES (?, 'placed', ?, ?, ?, ?, ?, ?, ?, (SELECT MAX(id) FROM shop_settings))`,
       )
-      .run(ref, input.customerName, input.email, input.address, placedAt);
+      .run(ref, input.customerName, input.email, input.address, placedAt, input.buyer ?? null, input.company ?? null, input.vatId ?? null);
     const orderId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(
@@ -336,6 +351,9 @@ interface OrderStoredRow {
   ref: string;
   status: OrderStatus;
   customer_name: string;
+  buyer: Buyer | null;
+  company: string | null;
+  vat_id: string | null;
   email: string;
   address: string;
   paid_at: string | null;
@@ -405,6 +423,9 @@ function rowOf(order: OrderStoredRow, lines: OrderLine[]): OrderRow {
     status: order.status,
     payment_status: paymentStatusOf(order),
     customer_name: order.customer_name,
+    buyer: order.buyer,
+    company: order.company,
+    vat_id: order.vat_id,
     email: order.email,
     item_count: lines.reduce((sum, l) => sum + l.quantity, 0),
     net_cents: totals.net_cents,
@@ -457,9 +478,9 @@ function orderWhere(opts: OrderListOptions): { where: string; params: (string | 
   }
   const search = opts.search?.trim();
   if (search) {
-    clauses.push('(ref LIKE ? ESCAPE \'\\\' OR customer_name LIKE ? ESCAPE \'\\\' OR email LIKE ? ESCAPE \'\\\')');
+    clauses.push('(ref LIKE ? ESCAPE \'\\\' OR customer_name LIKE ? ESCAPE \'\\\' OR email LIKE ? ESCAPE \'\\\' OR company LIKE ? ESCAPE \'\\\')');
     const like = likeTerm(search);
-    params.push(like, like, like);
+    params.push(like, like, like, like);
   }
   return { where: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params };
 }
@@ -497,6 +518,7 @@ export function orderDetail(db: Database.Database, id: number): OrderDetail {
     refunds: db
       .prepare('SELECT id, kind, refunded_on, amount_cents, reference, actor, at, paid_at, paid_by FROM order_refunds WHERE order_id = ? ORDER BY id')
       .all(id) as OrderRefund[],
+    withdrawals: withdrawalsOf(db, id),
     cancelled_at: order.cancelled_at,
     lines,
     vat_breakdown: computeTotals(lines).by_rate,
@@ -513,6 +535,8 @@ export function guestOrder(db: Database.Database, orderId: number): GuestOrder {
     status: order.status,
     payment_status: paymentStatusOf(order),
     customer_name: order.customer_name,
+    buyer: order.buyer,
+    company: order.company,
     created_at: order.created_at,
     lines: lines.map(({ sku, name, quantity, unit_price_cents, vat_rate, line_gross_cents }) => ({
       sku,

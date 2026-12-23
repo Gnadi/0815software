@@ -134,6 +134,69 @@ export interface OrderPayment {
   booked: boolean;
 }
 
+/** 'business': only companies may order. 'everyone': consumers too, with all the law grants them. */
+export const AUDIENCES = ['business', 'everyone'] as const;
+export type Audience = (typeof AUDIENCES)[number];
+export type Buyer = 'business' | 'consumer';
+
+/** Public by nature: all of it stands on the shop's pages. Blank means not filled in. */
+export interface ShopSettings {
+  audience: Audience;
+  seller_name: string;
+  seller_address: string;
+  seller_email: string;
+  seller_phone: string;
+  seller_vat_id: string;
+  /** Company register number and court. */
+  seller_register: string;
+  /** Whatever else the imprint needs: management, authority, chamber. */
+  seller_more: string;
+  /** Each of these is a text, or the one http(s) address of a page that has it. */
+  terms: string;
+  privacy: string;
+  withdrawal: string;
+  /** Shipping costs, delivery area and time. */
+  shipping_note: string;
+}
+
+export const SHOP_SETTINGS_DEFAULT: ShopSettings = {
+  audience: 'business',
+  seller_name: '',
+  seller_address: '',
+  seller_email: '',
+  seller_phone: '',
+  seller_vat_id: '',
+  seller_register: '',
+  seller_more: '',
+  terms: '',
+  privacy: '',
+  withdrawal: '',
+  shipping_note: '',
+};
+
+export interface ShopConfig {
+  online_payments: boolean;
+  /** Whether order confirmations and withdrawal receipts go out by mail. */
+  mail: boolean;
+  settings: ShopSettings;
+}
+
+/** A consumer's declaration, as they made it. */
+export interface Withdrawal {
+  id: number;
+  /** The order whose reference and email both match; null when a person has to find it. */
+  order_id: number | null;
+  matched_ref: string | null;
+  order_ref: string;
+  name: string;
+  email: string;
+  /** What is withdrawn from; blank means the whole order. */
+  scope: string;
+  received_at: string;
+  handled_at: string | null;
+  handled_by: string | null;
+}
+
 /** One row of the admin order list — money and payment status derived. */
 export interface OrderRow {
   id: number;
@@ -141,6 +204,10 @@ export interface OrderRow {
   status: OrderStatus;
   payment_status: PaymentStatus;
   customer_name: string;
+  /** Who the buyer said they are; null for orders from before the shop asked. */
+  buyer: Buyer | null;
+  company: string | null;
+  vat_id: string | null;
   email: string;
   item_count: number;
   net_cents: number;
@@ -157,6 +224,7 @@ export interface OrderDetail extends OrderRow {
   /** Paid through PS-08: giving it back is PS-08's doing, not a note here. */
   paid_online: boolean;
   refunds: OrderRefund[];
+  withdrawals: Withdrawal[];
   cancelled_at: string | null;
   lines: OrderLine[];
   vat_breakdown: Totals['by_rate'];
@@ -169,6 +237,8 @@ export interface GuestOrder {
   status: OrderStatus;
   payment_status: PaymentStatus;
   customer_name: string;
+  buyer: Buyer | null;
+  company: string | null;
   created_at: string;
   lines: Pick<OrderLine, 'sku' | 'name' | 'quantity' | 'unit_price_cents' | 'vat_rate' | 'line_gross_cents'>[];
   totals: Totals;

@@ -27,7 +27,7 @@ function someProductId(): number {
 async function checkout(app: Express) {
   const agent = request.agent(app);
   await agent.post('/api/shop/cart/items').send({ product_id: someProductId(), quantity: 1 }).expect(201);
-  return agent.post('/api/shop/checkout').send({ name: 'Buyer', email: 'b@example.at', address: 'Teststr. 1' });
+  return agent.post('/api/shop/checkout').send({ name: 'Buyer', email: 'b@example.at', address: 'Teststr. 1', buyer: 'business', company: 'Buyer GmbH' });
 }
 
 beforeEach(() => {
@@ -131,7 +131,7 @@ describe('checkout payment via PS-08', () => {
     const ps08 = stubPayments('processing');
     const agent = request.agent(appWith(ps08.hooks));
     await agent.post('/api/shop/cart/items').send({ product_id: someProductId(), quantity: 1 }).expect(201);
-    const res = await agent.post('/api/shop/checkout').send({ name: 'Buyer', email: 'b@example.at', address: 'Teststr. 1', payment: 'invoice' }).expect(201);
+    const res = await agent.post('/api/shop/checkout').send({ name: 'Buyer', email: 'b@example.at', address: 'Teststr. 1', buyer: 'business', company: 'Buyer GmbH', payment: 'invoice' }).expect(201);
     expect(res.body.payment).toBeNull();
     expect(ps08.calls.create).toHaveLength(0);
   });

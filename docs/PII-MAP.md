@@ -134,6 +134,16 @@ and hashes of what was destroyed and who did it. Lever: disposal once the
 retention period has passed (`POST /api/documents/:id/dispose`); erasing
 before then is a legal judgement and has no route.
 
+**Buyers in MOD-07.** An order keeps name, email, shipping address and, for a
+company, its name and VAT ID (`orders`) — business records with statutory
+retention, so there is no erase route. `withdrawals` keeps what a consumer
+declared (name, email, order, what for), including one that matched no order.
+With `PAYMENTS_URL` set PS-08 and, through it, Stripe get the order reference
+and the amount, and the address the customer returns to — which carries the
+token that opens the order's status page. What the customer types on the
+payment page goes to Stripe alone. With `NOTIFICATION_URL` set PS-03 holds the
+confirmation mail (address, items, the same link) under its own retention.
+
 **Exports and parameter values in MOD-08.** A report reads whatever its SQL
 selects, so a CSV or Excel export (`EXPORTS_DIR`) holds whatever personal data
 the source holds — as files, outside any module's erasure. The run history

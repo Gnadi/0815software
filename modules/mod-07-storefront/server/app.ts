@@ -8,7 +8,9 @@ import {
   ORDER_STATUSES,
   PAYMENT_STATUSES,
   type FieldError,
+  type Buyer,
   type OrderStatus,
+  type ShopConfig,
   type PaymentStatus,
 } from '../shared/types.js';
 import {
@@ -58,6 +60,9 @@ import { ordersCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { likeTerm } from './store.js';
 import { closeOpenPayments, orderPaymentsOf, reconcileOrder, refundOrderPayment, startOrderPayment, type StartedPayment } from './online-payments.js';
+import { currentSettings, missingSettings, saveSettings } from './shop-settings.js';
+import { handleWithdrawal, recordWithdrawal, withdrawalsPage } from './withdrawals.js';
+import { sendDueMails } from './mails.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
@@ -288,6 +293,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   /** The guest's own status page — also where the payment page sends them back. */
   const orderUrl = (ref: string) => `${publicBaseUrl}/order/${encodeURIComponent(ref)}?token=${encodeURIComponent(orderToken(auth.secret, ref))}`;
 
+  const mailContext = { platform, publicBaseUrl, orderUrl };
+  // Not awaited: PS-03 being slow is no reason for a buyer to wait, and what
+  // it did not take the next tick sends (server/mails.ts).
+  const mailSoon = (): void => {
+    void sendDueMails(db, mailContext).catch((err: unknown) => console.warn('[mod-07] sending the due mails failed:', err));
+  };
+
   // ── Public: checkout ─────────────────────────────────────────────────
   app.post('/api/shop/checkout', async (req, res) => {
     const input = body(req);
@@ -298,14 +310,34 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       errors.push({ field: 'email', message: 'email must look like an email address' });
     }
     const address = requireText(input.address, 'address', errors, 500);
+    // A company gives other rights up than a person does, so who orders is
+    // asked, never guessed from the form.
+    const buyer = input.buyer as Buyer;
+    if (currentSettings(db).settings.audience === 'business' && buyer !== 'business') {
+      errors.push({ field: 'buyer', message: 'This shop sells to businesses only — confirm that you order as one' });
+    } else if (buyer !== 'business' && buyer !== 'consumer') {
+      errors.push({ field: 'buyer', message: 'buyer must be business or consumer' });
+    }
+    const company = buyer === 'business' ? requireText(input.company, 'company', errors, 160) : null;
+    let vatId: string | null = null;
+    if (buyer === 'business' && typeof input.vat_id === 'string' && input.vat_id.trim() !== '') {
+      vatId = input.vat_id.replace(/[\s.-]/g, '').toUpperCase();
+      if (!/^[A-Z]{2}[A-Z0-9+*]{2,13}$/.test(vatId)) errors.push({ field: 'vat_id', message: 'vat_id must start with a country code, like ATU12345678' });
+    }
+    if (input.payment !== undefined && input.payment !== 'online' && input.payment !== 'invoice') {
+      errors.push({ field: 'payment', message: 'payment must be online or invoice' });
+    }
+    const expectedGrossCents = input.expected_gross_cents === undefined ? undefined : intIn(input.expected_gross_cents, 'expected_gross_cents', errors, 0, Number.MAX_SAFE_INTEGER);
     if (errors.length > 0) fail(errors);
 
     const cartId = cartIdOf(req);
     if (cartId === null) {
       fail([{ field: 'cart', message: 'The cart is empty' }]);
     }
-    const { orderId, ref } = checkout(db, cartId, { customerName, email, address });
+    const { orderId, ref } = checkout(db, cartId, { customerName, email, address, buyer, company, vatId, expectedGrossCents });
     res.setHeader('Set-Cookie', clearedCartCookie());
+
+    mailSoon();
 
     // The customer pays online through PS-08 when it is configured, unless they
     // chose to pay on invoice. A payments outage leaves the order
@@ -366,7 +398,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   // What the shop's pages need to know about this deployment.
   app.get('/api/shop/config', (_req, res) => {
-    res.json({ online_payments: platform.onlinePayments });
+    const config: ShopConfig = { online_payments: platform.onlinePayments, mail: platform.sendMail !== undefined, settings: currentSettings(db).settings };
+    res.json(config);
+  });
+
+  // ── Public: withdrawal (server/withdrawals.ts) ───────────────────────
+  app.post('/api/shop/withdrawals', (req, res) => {
+    const w = recordWithdrawal(db, body(req));
+    mailSoon();
+    // The receipt. Not whether an order matched: that would tell a stranger.
+    res.status(201).json({ received_at: w.received_at, name: w.name, email: w.email, order_ref: w.order_ref, scope: w.scope });
   });
 
   // ── Admin: login (public), then the session guard ────────────────────
@@ -752,6 +793,37 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const done = await refundOrderPayment(db, platform, id, req.params.publicId, actorOf());
     audit(done ? 'order.refunded' : 'order.refund_requested', `order:${ref}`, { metadata: { payment: req.params.publicId } });
     res.status(done ? 200 : 202).json({ payments: orderPaymentsOf(db, id) });
+  });
+
+  // ── Admin: withdrawals and shop settings ─────────────────────────────
+  app.get('/api/admin/withdrawals', (req, res) => {
+    const page = pageOr422(req, res);
+    if (!page) return;
+    res.json({ ...withdrawalsPage(db, page), ...page });
+  });
+
+  app.post('/api/admin/withdrawals/:id/handled', (req, res) => {
+    const w = handleWithdrawal(db, Number(req.params.id), actorOf());
+    audit('withdrawal.handled', `withdrawal:${w.id}`, { metadata: { order_ref: w.order_ref } });
+    res.json(w);
+  });
+
+  const settingsView = () => {
+    const stored = currentSettings(db);
+    return { ...stored, missing: missingSettings(stored.settings), mail: platform.sendMail !== undefined };
+  };
+
+  app.get('/api/admin/settings', (_req, res) => {
+    res.json(settingsView());
+  });
+
+  app.put('/api/admin/settings', (req, res) => {
+    const before = currentSettings(db).settings;
+    const after = saveSettings(db, body(req), actorOf()).settings;
+    // The texts themselves stay in shop_settings; the trail says which changed.
+    const changed = (Object.keys(after) as (keyof typeof after)[]).filter((field) => after[field] !== before[field]);
+    audit('settings.updated', 'shop:settings', { metadata: { changed, audience: after.audience } });
+    res.json(settingsView());
   });
 
   // ── Static client (production build) ─────────────────────────────────

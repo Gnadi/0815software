@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { GuestOrder } from '../../shared/types';
-import { shop } from '../api';
+import { WITHDRAW_BUTTON } from '../../shared/legal';
+import type { GuestOrder, ShopConfig } from '../../shared/types';
+import { ApiError, shop } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
 
@@ -14,16 +15,40 @@ export function OrderStatusView({
   token,
   initial,
   confirmation = false,
+  config,
   onBrowse,
 }: {
   orderRef: string;
   token: string;
   initial?: GuestOrder;
   confirmation?: boolean;
+  config: ShopConfig | null;
   onBrowse: () => void;
 }) {
   const [order, setOrder] = useState<GuestOrder | null>(initial ?? null);
   const [notFound, setNotFound] = useState(false);
+
+  const [paying, setPaying] = useState(false);
+  const [error, setError] = useState('');
+
+  async function pay() {
+    setPaying(true);
+    setError('');
+    try {
+      const { payment, order: next } = await shop.pay(orderRef, token);
+      if (payment?.checkout_url) {
+        window.location.assign(payment.checkout_url);
+        return;
+      }
+      setOrder(next);
+      if (payment?.status === 'processing') setError('Your payment is on its way. This page shows it once it has arrived.');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'The payment could not be started — please try again');
+      // It may have been paid meanwhile, in another tab.
+      void shop.orderStatus(orderRef, token).then(setOrder).catch(() => undefined);
+    }
+    setPaying(false);
+  }
 
   useEffect(() => {
     if (initial) return;
@@ -74,12 +99,21 @@ export function OrderStatusView({
         </div>
       </div>
 
+      {config?.online_payments && order.payment_status === 'unpaid' && order.status !== 'cancelled' && order.totals.gross_cents > 0 && (
+        <div className="cart__actions cart__actions--start">
+          <button className="btn btn--primary" onClick={() => void pay()} disabled={paying}>
+            {paying ? 'ONE MOMENT…' : `PAY ${fmtEur(order.totals.gross_cents)} ONLINE →`}
+          </button>
+        </div>
+      )}
+      {error && <div className="resource__error mono" role="alert">{error}</div>}
+
       {confirmation && (
         <div className="keepbox">
           <p className="keepbox__title mono">KEEP THIS LINK — IT IS YOUR ONLY KEY TO THIS ORDER</p>
           <p className="keepbox__link mono">{statusLink}</p>
           <p className="keepbox__hint">
-            There is no account. Anyone with this link can see the order status; without it, not
+            {config?.mail ? 'We also send it to you by email. ' : ''}There is no account. Anyone with this link can see the order status; without it, not
             even the order reference will get you in.
           </p>
         </div>
@@ -136,6 +170,9 @@ export function OrderStatusView({
 
       <div className="cart__actions">
         <button className="btn btn--ghost" onClick={onBrowse}>← BACK TO THE SHOP</button>
+        {order.buyer === 'consumer' && (
+          <a className="btn btn--ghost btn--legal" href={`/withdraw?order=${encodeURIComponent(order.ref)}`}>{WITHDRAW_BUTTON}</a>
+        )}
       </div>
     </section>
   );

@@ -64,7 +64,7 @@ export function OrdersAdmin({
       <div className="toolbar">
         <input
           className="field__input toolbar__search"
-          placeholder="Search ref / customer / email…"
+          placeholder="Search ref / company / customer / email…"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -125,7 +125,7 @@ export function OrdersAdmin({
               <tr key={order.id} onClick={() => onOpen(order.id)} style={{ cursor: 'pointer' }}>
                 <td className="mono">{order.ref}</td>
                 <td className="table__id mono">{fmtDateTime(order.created_at)}</td>
-                <td>{order.customer_name}</td>
+                <td>{order.company ?? order.customer_name}</td>
                 <td className="table__num mono">{order.item_count}</td>
                 <td className="table__num mono">{fmtEur(order.gross_cents)}</td>
                 <td><StatusBadge status={order.status} /></td>

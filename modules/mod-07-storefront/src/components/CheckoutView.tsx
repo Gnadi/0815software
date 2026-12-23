@@ -1,32 +1,63 @@
 import { useState, type FormEvent } from 'react';
-import type { Cart } from '../../shared/types';
+import { ORDER_BUTTON } from '../../shared/legal';
+import type { Buyer, Cart, ShopConfig } from '../../shared/types';
 import { ApiError, shop, type CheckoutResult } from '../api';
 import { fmtEur } from '../format';
+import { isLink, legalHref } from '../legal';
 
+/**
+ * The last page before a contract. What is bought, for how much and under
+ * which terms stands directly above the one button that orders it (§ 312j
+ * Abs. 2 and 3 BGB) — nothing between them but how it is paid.
+ */
 export function CheckoutView({
   cart,
+  config,
   onBack,
   onPlaced,
+  onCartChange,
   onCartInvalid,
 }: {
   cart: Cart;
+  config: ShopConfig;
   onBack: () => void;
   onPlaced: (result: CheckoutResult) => void;
+  /** The cart moved, but the order can still be placed: show it anew. */
+  onCartChange: () => void;
+  /** It cannot be placed as it is. */
   onCartInvalid: () => void;
 }) {
+  const s = config.settings;
+  const [buyer, setBuyer] = useState<Buyer | null>(null);
+  const [company, setCompany] = useState('');
+  const [vatId, setVatId] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
+  const [payment, setPayment] = useState<'online' | 'invoice'>(config.online_payments ? 'online' : 'invoice');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const asBusiness = s.audience === 'business' || buyer === 'business';
 
   async function submit(event: FormEvent) {
     event.preventDefault();
     setBusy(true);
     setError('');
     try {
-      onPlaced(await shop.checkout({ name, email, address }));
+      const result = await shop.checkout({
+        buyer,
+        ...(asBusiness ? { company, vat_id: vatId } : {}),
+        name,
+        email,
+        address,
+        payment,
+        expected_gross_cents: cart.totals.gross_cents,
+      });
+      // On to the payment page; it leads back to the order's own.
+      if (result.payment?.checkout_url) window.location.assign(result.payment.checkout_url);
+      else onPlaced(result);
     } catch (err) {
+      setBusy(false);
       if (err instanceof ApiError && err.items.length > 0) {
         // Stock moved under us — nothing was charged or decremented.
         setError(
@@ -37,9 +68,8 @@ export function CheckoutView({
         onCartInvalid();
         return;
       }
-      setError(err instanceof ApiError ? err.message : 'Checkout failed');
-    } finally {
-      setBusy(false);
+      if (err instanceof ApiError && err.status === 409) onCartChange();
+      setError(err instanceof ApiError ? [err.message, ...err.details.map((d) => d.message)].join(' — ') : 'Checkout failed — nothing was ordered');
     }
   }
 
@@ -50,54 +80,132 @@ export function CheckoutView({
         <div>
           <p className="resource__eyebrow mono">CHECKOUT</p>
           <h1 className="resource__title">Where should it go?</h1>
-          <p className="resource__desc">
-            {cart.item_count} item(s) · {fmtEur(cart.totals.gross_cents)} incl. VAT. Payment on
-            invoice — the order is placed as unpaid.
-          </p>
+          {s.audience === 'business' && <p className="resource__desc">We sell to businesses only.</p>}
         </div>
       </div>
 
-      <form className="checkout" onSubmit={(e) => void submit(e)}>
-        <label className="field">
-          <span className="field__label mono">FULL NAME <span className="field__req">*</span></span>
-          <input
-            className="field__input"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            autoComplete="name"
-            autoFocus
-          />
-        </label>
-        <label className="field">
-          <span className="field__label mono">EMAIL <span className="field__req">*</span></span>
-          <input
-            className="field__input"
-            type="email"
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            autoComplete="email"
-          />
-        </label>
-        <label className="field">
-          <span className="field__label mono">SHIPPING ADDRESS <span className="field__req">*</span></span>
-          <textarea
-            className="field__input"
-            rows={4}
-            value={address}
-            onChange={(e) => setAddress(e.target.value)}
-            autoComplete="street-address"
-            placeholder={'Street and number\nPostal code, city\nCountry'}
-          />
-        </label>
-        {error && <div className="resource__error mono">{error}</div>}
-        <div className="cart__actions">
-          <button className="btn btn--primary" type="submit" disabled={busy || cart.lines.length === 0}>
-            {busy ? 'PLACING ORDER…' : `PLACE ORDER · ${fmtEur(cart.totals.gross_cents)}`}
-          </button>
+      <form onSubmit={(e) => void submit(e)}>
+        <div className="checkout">
+          {s.audience === 'everyone' && (
+            <fieldset className="choice">
+              <legend className="field__label mono">I AM ORDERING <span className="field__req">*</span></legend>
+              <label className="choice__item">
+                <input type="radio" name="buyer" required checked={buyer === 'business'} onChange={() => setBuyer('business')} />
+                <span>For a company or as self-employed</span>
+              </label>
+              <label className="choice__item">
+                <input type="radio" name="buyer" required checked={buyer === 'consumer'} onChange={() => setBuyer('consumer')} />
+                <span>As a private person</span>
+              </label>
+            </fieldset>
+          )}
+          {asBusiness && (
+            <>
+              <label className="field">
+                <span className="field__label mono">COMPANY <span className="field__req">*</span></span>
+                <input className="field__input" value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="organization" required maxLength={160} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">VAT ID</span>
+                <input className="field__input" value={vatId} onChange={(e) => setVatId(e.target.value)} placeholder="ATU12345678" maxLength={30} />
+              </label>
+            </>
+          )}
+          <label className="field">
+            <span className="field__label mono">{asBusiness ? 'CONTACT PERSON' : 'FULL NAME'} <span className="field__req">*</span></span>
+            <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required maxLength={160} />
+          </label>
+          <label className="field">
+            <span className="field__label mono">EMAIL <span className="field__req">*</span></span>
+            <input className="field__input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required maxLength={160} />
+          </label>
+          <label className="field">
+            <span className="field__label mono">SHIPPING ADDRESS <span className="field__req">*</span></span>
+            <textarea
+              className="field__input"
+              rows={4}
+              value={address}
+              onChange={(e) => setAddress(e.target.value)}
+              autoComplete="street-address"
+              placeholder={'Street and number\nPostal code, city\nCountry'}
+              required
+              maxLength={500}
+            />
+          </label>
+          {s.audience === 'business' && (
+            <label className="choice__item">
+              <input type="checkbox" required checked={buyer === 'business'} onChange={(e) => setBuyer(e.target.checked ? 'business' : null)} />
+              <span>I order for a business, not as a consumer. <span className="field__req">*</span></span>
+            </label>
+          )}
+          {config.online_payments ? (
+            <fieldset className="choice">
+              <legend className="field__label mono">PAYMENT</legend>
+              <label className="choice__item">
+                <input type="radio" name="payment" checked={payment === 'online'} onChange={() => setPayment('online')} />
+                <span>Online, right after ordering</span>
+              </label>
+              <label className="choice__item">
+                <input type="radio" name="payment" checked={payment === 'invoice'} onChange={() => setPayment('invoice')} />
+                <span>On invoice</span>
+              </label>
+            </fieldset>
+          ) : (
+            <p className="checkout__line">Payment: on invoice.</p>
+          )}
         </div>
-        <p className="checkout__note mono">
-          NO PAYMENT IS TAKEN HERE — SEE THE README FOR WHERE A PSP WOULD HOOK IN.
-        </p>
+
+        <h2 className="section-title mono">YOUR ORDER</h2>
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th className="mono">PRODUCT</th>
+                <th className="mono">QTY</th>
+                <th className="mono">UNIT PRICE</th>
+                <th className="mono">LINE TOTAL</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cart.lines.map((line) => (
+                <tr key={line.product_id}>
+                  <td>
+                    {line.name} <span className="table__id mono">{line.sku}</span>
+                  </td>
+                  <td className="table__num mono">{line.quantity}</td>
+                  <td className="table__num mono">{fmtEur(line.unit_price_cents)}</td>
+                  <td className="table__num mono">{fmtEur(line.line_gross_cents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="totals">
+          <div className="totals__row mono"><span>NET</span><span>{fmtEur(cart.totals.net_cents)}</span></div>
+          {cart.totals.by_rate.map((r) => (
+            <div key={r.rate} className="totals__row mono"><span>{r.rate}% VAT</span><span>{fmtEur(r.vat_cents)}</span></div>
+          ))}
+          <div className="totals__row totals__row--gross mono"><span>TOTAL</span><span>{fmtEur(cart.totals.gross_cents)}</span></div>
+        </div>
+
+        <div className="checkout checkout__order">
+          {s.shipping_note !== '' && !isLink(s.shipping_note) && (
+            <p className="checkout__line checkout__line--text">{s.shipping_note}</p>
+          )}
+          <p className="checkout__line">
+            {s.terms !== '' && <>Our <a className="linklike" href={legalHref('terms', s)} target="_blank" rel="noreferrer">terms</a> apply. </>}
+            {isLink(s.shipping_note) && <><a className="linklike" href={s.shipping_note} target="_blank" rel="noreferrer">Shipping costs and delivery</a>. </>}
+            {buyer === 'consumer' && (
+              <>You may <a className="linklike" href={legalHref('withdrawal', s)} target="_blank" rel="noreferrer">withdraw from the contract</a>. </>
+            )}
+            How we use your data: <a className="linklike" href={legalHref('privacy', s)} target="_blank" rel="noreferrer">privacy</a>.
+          </p>
+          {error && <div className="resource__error mono" role="alert">{error}</div>}
+          <button className="btn btn--primary btn--legal" type="submit" disabled={busy || cart.lines.length === 0}>
+            {ORDER_BUTTON}
+          </button>
+          <p className="checkout__note mono">{busy ? 'PLACING YOUR ORDER…' : 'ORDERS WITH AN OBLIGATION TO PAY.'}</p>
+        </div>
       </form>
     </section>
   );

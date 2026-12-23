@@ -64,6 +64,8 @@ async function placeOrder(
     name: 'Test Buyer',
     email: 'buyer@example.at',
     address: 'Teststraße 1\n1010 Wien',
+    buyer: 'business',
+    company: 'Test GmbH',
     ...customer,
   });
   expect(res.status).toBe(201);
@@ -251,7 +253,7 @@ describe('checkout', () => {
   it('rejects an empty cart with 422', async () => {
     const res = await request(app)
       .post('/api/shop/checkout')
-      .send({ name: 'A B', email: 'a@b.co', address: 'Somewhere 1' });
+      .send({ name: 'A B', email: 'a@b.co', address: 'Somewhere 1', buyer: 'business', company: 'A B KG' });
     expect(res.status).toBe(422);
     expect(res.body.details[0].field).toBe('cart');
   });
@@ -313,6 +315,8 @@ describe('checkout', () => {
       name: 'Race Condition',
       email: 'race@example.at',
       address: 'Somewhere 2',
+      buyer: 'business',
+      company: 'Race OG',
     });
     expect(res.status).toBe(422);
     // Only the offending line is reported…
@@ -490,7 +494,7 @@ describe('admin management', () => {
     expect(res.headers['content-type']).toContain('text/csv');
     const lines = (res.text as string).trim().split('\r\n');
     expect(lines[0]).toBe(
-      'ref,created_at,status,payment_status,customer_name,email,item_count,net_cents,vat_cents,gross_cents',
+      'ref,created_at,status,payment_status,customer_name,email,item_count,net_cents,vat_cents,gross_cents,company,vat_id',
     );
     expect(lines.length).toBeGreaterThanOrEqual(7); // header + at least the 6 seeded orders
     expect(lines.some((l) => l.startsWith('ORD-2026-0001,'))).toBe(true);

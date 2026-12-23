@@ -278,6 +278,25 @@ textarea.field__input {
   color: var(--fg-mute);
 }
 
+.shop__legal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  margin-bottom: 14px;
+}
+
+.shop__legal a {
+  color: var(--fg-dim);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.shop__legal .shop__withdraw {
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 600;
+}
+
 /* ── Admin face: sidebar shell (same as MOD-02…06) ───────────────────── */
 .shell {
   display: grid;
@@ -661,6 +680,84 @@ textarea.field__input {
   font-size: 9px;
   letter-spacing: 0.8px;
   color: var(--fg-mute);
+}
+
+.checkout--wide {
+  max-width: 720px;
+}
+
+.checkout__order {
+  margin: 24px 0 0 auto;
+}
+
+.checkout__line {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
+.checkout__line--text {
+  white-space: pre-line;
+}
+
+/* Statutory button texts keep their own case: they are quoted, not styled. */
+.btn--legal {
+  text-transform: none;
+  font-size: 14px;
+  justify-content: center;
+}
+
+.choice {
+  display: grid;
+  gap: 10px;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+
+.choice__item {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  font-size: 14px;
+  color: var(--fg);
+}
+
+.legaltext {
+  max-width: 720px;
+  white-space: pre-line;
+  line-height: 1.6;
+  color: var(--fg-dim);
+}
+
+.imprint {
+  display: grid;
+  gap: 10px;
+  max-width: 720px;
+  margin-bottom: 18px;
+}
+
+.imprint__row {
+  display: grid;
+  grid-template-columns: 140px 1fr;
+  gap: 14px;
+}
+
+.imprint__row dt {
+  font-size: 10px;
+  letter-spacing: 0.8px;
+  color: var(--fg-mute);
+  padding-top: 3px;
+}
+
+.imprint__row dd {
+  margin: 0;
+  white-space: pre-line;
+}
+
+.cart__actions--start {
+  justify-content: flex-start;
+  margin: 0 0 24px;
 }
 
 /* ── Confirmation keep-this-link box ─────────────────────────────────── */

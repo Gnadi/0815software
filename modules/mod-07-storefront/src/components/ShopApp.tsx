@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Cart } from '../../shared/types';
+import { WITHDRAW_BUTTON } from '../../shared/legal';
+import { SHOP_SETTINGS_DEFAULT, type Cart, type ShopConfig } from '../../shared/types';
 import { shop, type CheckoutResult } from '../api';
 import { Catalogue } from './Catalogue';
 import { CartView } from './CartView';
 import { CheckoutView } from './CheckoutView';
 import { OrderStatusView } from './OrderStatusView';
+import { footerPages, LEGAL_PAGES, legalHref, type LegalPageName } from '../legal';
+import { LegalPage } from './LegalPage';
 import { ProductView } from './ProductView';
+import { WithdrawView } from './WithdrawView';
 
 export type ShopView =
   | { name: 'catalogue' }
@@ -13,7 +17,9 @@ export type ShopView =
   | { name: 'cart' }
   | { name: 'checkout' }
   | { name: 'confirmation'; result: CheckoutResult }
-  | { name: 'status'; ref: string; token: string };
+  | { name: 'status'; ref: string; token: string }
+  | { name: 'legal'; page: LegalPageName }
+  | { name: 'withdraw'; ref: string };
 
 const EMPTY_CART: Cart = {
   lines: [],
@@ -21,10 +27,14 @@ const EMPTY_CART: Cart = {
   item_count: 0,
 };
 
-export function ShopApp({ initialOrder }: { initialOrder?: { ref: string; token: string } }) {
-  const [view, setView] = useState<ShopView>(
-    initialOrder ? { name: 'status', ...initialOrder } : { name: 'catalogue' },
-  );
+const NO_CONFIG: ShopConfig = { online_payments: false, mail: false, settings: SHOP_SETTINGS_DEFAULT };
+
+export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?: ShopView }) {
+  const [view, setView] = useState<ShopView>(initialView);
+  // Null until the server has answered: the checkout and the legal pages must
+  // not show the defaults as if the seller had said so.
+  const [config, setConfig] = useState<ShopConfig | null>(null);
+  const [configFailed, setConfigFailed] = useState(false);
   const [cart, setCart] = useState<Cart>(EMPTY_CART);
 
   const refreshCart = useCallback(async () => {
@@ -35,12 +45,23 @@ export function ShopApp({ initialOrder }: { initialOrder?: { ref: string; token:
     void refreshCart();
   }, [refreshCart]);
 
+  useEffect(() => {
+    shop
+      .config()
+      .then(setConfig)
+      .catch(() => setConfigFailed(true));
+  }, []);
+
+  const settings = (config ?? NO_CONFIG).settings;
+  const browse = () => setView({ name: 'catalogue' });
+  const needsConfig = view.name === 'checkout' || view.name === 'legal' || view.name === 'withdraw';
+
   return (
     <div className="shop">
       <header className="shopbar">
         <button className="shopbar__brand mono" onClick={() => setView({ name: 'catalogue' })}>
           <span className="shopbar__num">MOD-07</span>
-          <span>STOREFRONT</span>
+          <span>{settings.seller_name || 'STOREFRONT'}</span>
         </button>
         <nav className="shopbar__nav mono">
           <button
@@ -81,9 +102,18 @@ export function ShopApp({ initialOrder }: { initialOrder?: { ref: string; token:
             onCheckout={() => setView({ name: 'checkout' })}
           />
         )}
-        {view.name === 'checkout' && (
+        {needsConfig && !config && (
+          <div className="boot mono" role={configFailed ? 'alert' : undefined}>
+            {configFailed ? 'THE SHOP DOES NOT ANSWER — PLEASE RELOAD THE PAGE' : 'LOADING…'}
+          </div>
+        )}
+        {view.name === 'legal' && config && <LegalPage page={view.page} settings={settings} onBrowse={browse} />}
+        {view.name === 'withdraw' && config && <WithdrawView config={config} orderRef={view.ref} onBrowse={browse} />}
+        {view.name === 'checkout' && config && (
           <CheckoutView
             cart={cart}
+            config={config}
+            onCartChange={() => void refreshCart()}
             onBack={() => setView({ name: 'cart' })}
             onPlaced={(result) => {
               setCart(EMPTY_CART);
@@ -101,6 +131,7 @@ export function ShopApp({ initialOrder }: { initialOrder?: { ref: string; token:
             token={view.result.token}
             initial={view.result.order}
             confirmation
+            config={config}
             onBrowse={() => setView({ name: 'catalogue' })}
           />
         )}
@@ -108,11 +139,24 @@ export function ShopApp({ initialOrder }: { initialOrder?: { ref: string; token:
           <OrderStatusView
             orderRef={view.ref}
             token={view.token}
+            config={config}
             onBrowse={() => setView({ name: 'catalogue' })}
           />
         )}
       </main>
       <footer className="shop__foot mono">
+        <nav className="shop__legal" aria-label="Legal">
+          {footerPages(settings).map((page) => (
+            <a key={page} href={legalHref(page, settings)}>
+              {LEGAL_PAGES[page].title.toUpperCase()}
+            </a>
+          ))}
+          {settings.audience === 'everyone' && (
+            <a className="shop__withdraw" href="/withdraw">
+              {WITHDRAW_BUTTON}
+            </a>
+          )}
+        </nav>
         0815SOFTWARE · MOD-07 STOREFRONT · MIT — NO SAAS FEES, NO REVENUE CUT
       </footer>
     </div>
