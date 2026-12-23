@@ -180,6 +180,36 @@ describe('row cap', () => {
     expect(res.body.rows.length).toBe(10_000);
     expect(res.body.truncated).toBe(true);
   });
+
+  // 12,000 rows of 1: a pivot over the first 10,000 would say 10,000.
+  const SERIES = (n: number) => `WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM s WHERE n < ${n}) SELECT 'x' || (n % 3) AS k, 1 AS v FROM s`;
+
+  it('pivots, exports and runs over every row beyond the display cap', async () => {
+    const id = await createReport('12,000 rows', SERIES(12_000));
+    const pivot = await request(app).post(`/api/reports/${id}/pivot`).set('Cookie', cookie).send({ row: 'k', col: null, measure: 'v', aggregation: 'sum' });
+    expect(pivot.status).toBe(200);
+    expect(pivot.body.grandTotal).toBe(12_000);
+    const csv = await request(app).get(`/api/reports/${id}/export.csv`).set('Cookie', cookie);
+    expect(csv.text.trim().split('\r\n')).toHaveLength(12_001);
+    const run = await request(app).post(`/api/reports/${id}/run-now`).set('Cookie', cookie).send({});
+    expect(run.body).toMatchObject({ status: 'ok', row_count: 12_000 });
+  });
+
+  it('refuses a pivot, chart, file or run it could only make from part of the rows', async () => {
+    const id = await createReport('100,001 rows', SERIES(100_001));
+    const pivot = await request(app).post(`/api/reports/${id}/pivot`).set('Cookie', cookie).send({ row: 'k', col: null, measure: 'v', aggregation: 'sum' });
+    expect(pivot.status).toBe(422);
+    expect(pivot.body.error).toContain('100,000 rows');
+    for (const format of ['csv', 'xlsx']) expect((await request(app).get(`/api/reports/${id}/export.${format}`).set('Cookie', cookie)).status).toBe(422);
+    const run = await request(app).post(`/api/reports/${id}/run-now`).set('Cookie', cookie).send({});
+    expect(run.body).toMatchObject({ status: 'error', row_count: null, file_path: null });
+    expect(run.body.error).toContain('100,000 rows');
+
+    const shorter = await createReport('10,001 rows', SERIES(10_001));
+    const chart = await request(app).post(`/api/reports/${shorter}/chart-preview`).set('Cookie', cookie).send({ kind: 'bar', x_column: 'k', y_column: 'v' });
+    expect(chart.status).toBe(422);
+    expect(chart.body.error).toContain('10,000 rows');
+  });
 });
 
 // ── Pivot correctness (hand-computed) ────────────────────────────────────

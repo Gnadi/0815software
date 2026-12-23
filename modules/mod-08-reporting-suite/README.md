@@ -204,9 +204,12 @@ read-only connection: a write that somehow reached SQLite fails with
 test that inserts a raw `DELETE` straight into the metadata table
 (bypassing the validator) and confirms running it is still a `422`.
 
-**Limits** (also in `server/query-policy.ts`): results are capped at
-**10,000 rows** (`truncated: true` is returned when the cap bites), and a
-single query has a **5,000 ms** wall-clock budget. Change the constants
+**Limits** (also in `server/query-policy.ts`): a result on screen is
+cut at **10,000 rows** and says so (`truncated: true`). Whatever adds rows up
+or hands them on — pivot, chart, CSV, Excel, run now, a schedule — takes the
+whole result or refuses: `422`, or a run with status `error`, beyond **100,000
+rows** (a chart: 10,000). A total over the first rows only would look like any
+other. A single query has a **5,000 ms** wall-clock budget. Change the constants
 in that file; a startup self-check keeps them sane.
 
 Run a report at `POST /api/reports/:id/run` → `{ columns, rows,
@@ -282,7 +285,8 @@ matter:
 - **Empty cells are `null`** (no source rows at that row×column), not `0`.
 - **Totals are honest.** Each margin is the aggregation over the real
   underlying rows, so an `avg` grand total is the mean of every row, not
-  an average of averages.
+  an average of averages. A result too long to be read whole is refused, never
+  pivoted in part.
 - **`count` counts records** and ignores the measure column (`'*'` is the
   idiomatic spelling); `sum/avg/min/max` skip null / non-numeric values.
 
@@ -542,7 +546,7 @@ value); `total` counts every row the filters match and ties sort by id
 (`test/pagination.test.ts`). Run history used to stop at the newest 200
 without saying so. Charts and schedules come whole — both are authored by
 hand, a schedule at most one per report — and a report's result rows keep
-their own cap (`QUERY_POLICY.maxRows`).
+their own caps (`QUERY_POLICY.maxRows`, `maxCompleteRows`).
 
 Validation failures return `422` with `{error, details?}`; missing
 resources return `404`.
@@ -560,7 +564,8 @@ resources return `404`.
 
 The tests prove: every SELECT-only rejection case (INSERT/UPDATE/DELETE/
 DROP/PRAGMA/ATTACH/multi-statement) at the validator and over the API; the
-read-only connection as backstop; the 10,000-row cap with truncation;
+read-only connection as backstop; the 10,000-row cap with truncation, and that
+pivots, charts, files and runs refuse a result they could only take in part;
 pivot correctness (sum/count/avg/min/max, empty cells, row/column/grand
 totals) against hand-computed values and the source db; chart SVG element
 counts for a known dataset, and for every new kind what a reader takes

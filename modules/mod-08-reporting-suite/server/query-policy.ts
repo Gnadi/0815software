@@ -33,8 +33,14 @@
  */
 
 export const QUERY_POLICY = {
-  /** Hard maximum rows returned to a caller / written to a CSV export. */
+  /** Rows shown on screen; a longer result comes cut, and says `truncated`. */
   maxRows: 10_000,
+  /**
+   * Rows of a result that is counted, summed or handed on — a pivot, a file, a
+   * scheduled run. There a cut result is not shorter but WRONG, and nobody sees
+   * it, so beyond this the query is refused (`runCompleteQuery`).
+   */
+  maxCompleteRows: 100_000,
   /** Wall-clock budget for a single query (ms), enforced via a progress
    *  handler on the read-only connection. */
   timeoutMs: 5_000,
@@ -572,6 +578,9 @@ export function checkReportSql(sql: unknown, options: PolicyOptions = {}): Query
 {
   if (QUERY_POLICY.maxRows < 1 || !Number.isInteger(QUERY_POLICY.maxRows)) {
     throw new Error('query-policy: maxRows must be a positive integer');
+  }
+  if (QUERY_POLICY.maxCompleteRows < QUERY_POLICY.maxRows || !Number.isInteger(QUERY_POLICY.maxCompleteRows)) {
+    throw new Error('query-policy: maxCompleteRows must be a whole number, at least maxRows');
   }
   if (QUERY_POLICY.timeoutMs < 1) {
     throw new Error('query-policy: timeoutMs must be positive');

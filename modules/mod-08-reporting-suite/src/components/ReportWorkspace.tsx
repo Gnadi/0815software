@@ -147,7 +147,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       {result && tab === 'preview' && (
         <>
           <div className="section-title mono">
-            {result.rows.length} ROWS · {result.elapsed_ms}MS{result.truncated ? ' · TRUNCATED' : ''}
+            {result.rows.length} ROWS · {result.elapsed_ms}MS{result.truncated ? ' · ONLY THE FIRST ROWS — A PIVOT OR A DOWNLOAD TAKES ALL OF THEM' : ''}
           </div>
           <ResultTable result={result} />
         </>

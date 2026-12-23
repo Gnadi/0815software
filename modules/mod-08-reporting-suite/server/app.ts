@@ -46,7 +46,7 @@ import { computePivot } from './pivot.js';
 import { checkReportSql, QUERY_POLICY, type PolicyOptions } from './query-policy.js';
 import { currentValues, executeRun, type RunContext } from './runs.js';
 import { nextDueAt } from './scheduler.js';
-import { describeSource, runReportQuery, sourcePolicy } from './source-db.js';
+import { describeSource, runCompleteQuery, runReportQuery, sourcePolicy } from './source-db.js';
 import { parseParamDefs, parseParamValues, resolveParams, validateParamDefs, validateParamValues } from './params.js';
 import { readSettings, writeSettings } from './settings.js';
 import { buildXlsx, pivotSheet, resultSheet } from './xlsx.js';
@@ -288,9 +288,14 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   app.use(express.json({ limit: '1mb' }));
   const runCtx: RunContext = { db, sourceDb, exportsDir, sourceViewsOnly, now };
 
-  /** A report's result for the given parameter values — the one path every read takes. */
-  const resultOf = (report: Report, values: unknown, field = 'params') =>
-    runReportQuery(sourceDb, report.sql, policy(), resolveParams(report.params, values, now(), readSettings(db).timezone, field));
+  const bindOf = (report: Report, values: unknown) => resolveParams(report.params, values, now(), readSettings(db).timezone, 'params');
+  /** A report's result as a person looks at it: cut at the display cap, and saying so. */
+  const resultOf = (report: Report, values: unknown) => runReportQuery(sourceDb, report.sql, policy(), bindOf(report, values));
+  /** The whole result, for a file or a pivot — refused rather than cut. */
+  const completeResultOf = (report: Report, values: unknown) => runCompleteQuery(sourceDb, report.sql, policy(), bindOf(report, values));
+  /** For a chart: whole too, but nobody can read more marks than the display cap. */
+  const chartResultOf = (report: Report, values: unknown) =>
+    runCompleteQuery(sourceDb, report.sql, policy(), bindOf(report, values), QUERY_POLICY.maxRows);
 
   const withParams = <T extends { params: string | null }>(run: T) => ({ ...run, params: run.params ? (JSON.parse(run.params) as Record<string, unknown>) : null });
   const runOf = (id: number) => withParams(db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as { params: string | null });
@@ -405,7 +410,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     try {
       // The chart's own saved values — the query string of an embed URL
       // changes nothing; the token vouches for one chart as it was saved.
-      const result = resultOf(report, currentValues(report, chart.param_values));
+      const result = chartResultOf(report, currentValues(report, chart.param_values));
       const svg = renderChartSvg(result, chartConfigOf(chart));
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
@@ -614,7 +619,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   app.get('/api/reports/:id/export.csv', (req, res) => {
     const report = getReport(db, Number(req.params.id));
     try {
-      const result = resultOf(report, queryParams(req.query as Record<string, unknown>));
+      const result = completeResultOf(report, queryParams(req.query as Record<string, unknown>));
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader(
         'Content-Disposition',
@@ -637,7 +642,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
         : null;
     let result;
     try {
-      result = resultOf(report, queryParams(q));
+      result = completeResultOf(report, queryParams(q));
     } catch (err) {
       queryFailure(res, err);
       return;
@@ -662,7 +667,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     const config = validatePivotConfig(body(req));
     let result;
     try {
-      result = resultOf(report, body(req).params);
+      result = completeResultOf(report, body(req).params);
     } catch (err) {
       queryFailure(res, err);
       return;
@@ -697,7 +702,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     const config = validateChartConfig(input, errors);
     if (errors.length > 0) fail(errors);
     try {
-      const result = resultOf(report, input.params);
+      const result = chartResultOf(report, input.params);
       const svg = renderChartSvg(result, config);
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.send(svg);
@@ -750,7 +755,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     const chart = getChart(db, Number(req.params.id));
     const report = getReport(db, chart.report_id);
     try {
-      const result = resultOf(report, currentValues(report, chart.param_values));
+      const result = chartResultOf(report, currentValues(report, chart.param_values));
       const svg = renderChartSvg(result, chartConfigOf(chart));
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.send(svg);

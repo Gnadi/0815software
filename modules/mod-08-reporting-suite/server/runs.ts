@@ -7,7 +7,7 @@ import { resultToCsv } from './csv.js';
 import { nowIso } from './errors.js';
 import { resolveParams } from './params.js';
 import { readSettings } from './settings.js';
-import { runReportQuery } from './source-db.js';
+import { runCompleteQuery } from './source-db.js';
 import { buildXlsx, resultSheet } from './xlsx.js';
 
 export interface RunContext {
@@ -61,6 +61,8 @@ function slug(name: string): string {
  * (whether it succeeded or failed) — with the values it bound, relative dates
  * resolved, so the history says which month a file covers. Returns the run id.
  *
+ * A result too long to be written whole is a failed run, never a shorter file.
+ *
  * The row count written to history is exactly the number of data rows in
  * the file, so a run's history row and its file can never disagree.
  */
@@ -81,10 +83,10 @@ export function executeRun(
   let bound: Record<string, string | number | null> | null = null;
   try {
     bound = resolveParams(report.params, currentValues(report, options.params), (ctx.now ?? Date.now)(), readSettings(ctx.db).timezone);
-    // No published set passed: runReportQuery reads it from this very
+    // No published set passed: the query reads it from this very
     // connection's catalog, so a scheduled run always sees the source's
     // current contract rather than one snapshotted when the app booted.
-    const result = runReportQuery(ctx.sourceDb, report.sql, { viewsOnly: ctx.sourceViewsOnly }, bound);
+    const result = runCompleteQuery(ctx.sourceDb, report.sql, { viewsOnly: ctx.sourceViewsOnly }, bound);
 
     mkdirSync(ctx.exportsDir, { recursive: true });
     const stamp = startedAt.replace(/[:.]/g, '-');

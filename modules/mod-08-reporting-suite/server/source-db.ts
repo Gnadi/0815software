@@ -118,6 +118,7 @@ export function runReportQuery(
   policy: PolicyOptions = {},
   /** Parameter values, bound by SQLite by name — never spliced into the SQL. */
   bind: Record<string, unknown> = {},
+  maxRows: number = QUERY_POLICY.maxRows,
 ): QueryResult {
   // A restricted policy that arrived without its published set gets one from
   // this very connection's catalog, so an execution path can never be checked
@@ -170,7 +171,7 @@ export function runReportQuery(
       if (Date.now() > deadline) {
         throw new QueryError(422, `Query exceeded the ${QUERY_POLICY.timeoutMs}ms time limit`);
       }
-      if (rows.length >= QUERY_POLICY.maxRows) {
+      if (rows.length >= maxRows) {
         truncated = true;
         break;
       }
@@ -185,4 +186,26 @@ export function runReportQuery(
   }
 
   return { columns, rows, truncated, elapsed_ms: Date.now() - started };
+}
+
+/**
+ * The WHOLE result, or a refusal: for everything that adds rows up or hands
+ * them on without a person looking at them. A pivot over the first 10,000 of
+ * 12,000 rows shows a total like any other, only smaller.
+ */
+export function runCompleteQuery(
+  db: Database.Database,
+  sql: string,
+  policy: PolicyOptions,
+  bind: Record<string, unknown>,
+  maxRows: number = QUERY_POLICY.maxCompleteRows,
+): QueryResult {
+  const result = runReportQuery(db, sql, policy, bind, maxRows);
+  if (result.truncated) {
+    throw new QueryError(
+      422,
+      `The report returns more than ${maxRows.toLocaleString('en-US')} rows, and the rest would be missing here without a trace — group or filter in the query, or narrow its parameters`,
+    );
+  }
+  return result;
 }
