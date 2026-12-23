@@ -20,7 +20,7 @@ import {
   type RemoteTool,
 } from './mcp-client.js';
 import { entraEndpoints, fillTemplate, graphScopes, GraphError, M365_ACTIONS, runGraphAction, WORKIQ_TEMPLATE, type ActionMapping } from './m365.js';
-import { browserAct, BROWSER_ACTIONS, type BrowserRule, type BrowserSeam } from './browser.js';
+import { browserAct, runSignedIn, BROWSER_ACTIONS, type BrowserRule, type BrowserSeam } from './browser.js';
 import { DEFAULT_SEARCH_PRICE_MICROCENTS, normalizeSite, SEARCH_PROVIDERS, WEB_ACTIONS, webRead, webRefusal, webSearch, type SearchProvider, type WebRule } from './web.js';
 
 /**
@@ -1033,7 +1033,7 @@ export async function call(deps: GatewayDeps, input: CallInput): Promise<{ resul
       const settings = settingsOf(row);
       // A run goes by the rule that was approved; the admin's try by the one being set up.
       const rule = input.test ? webRuleOf(settings) : pinned!.web!;
-      const companyData = input.company_data === true;
+      const companyData = input.company_data === true || (await runSignedIn(db, deps.browser ?? null, person, input.run_id ?? null));
       const refused = webRefusal(action!.name, rule, companyData);
       if (refused) fail(409, refused);
       if (action!.name === 'web_search') {

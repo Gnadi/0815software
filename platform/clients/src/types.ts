@@ -600,7 +600,11 @@ export interface BrowserSessionView {
   state: BrowserSessionState;
   url: string | null;
   host: string | null;
-  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null; sending?: { to: string | null; method: string; fields: { name: string; value: string }[] } | null } | null;
+  /** Holds a sign-in — remembered or its person's: what it shows is no longer public. */
+  signed_in?: boolean;
+  /** While its person operates it: sign-in websites on screen, and whether they may type there. */
+  sign_in_pages?: { host: string; allowed: boolean }[];
   created_at: string;
   closes_at: string;
   events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];

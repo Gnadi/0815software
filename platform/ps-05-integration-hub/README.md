@@ -150,7 +150,8 @@ most). No sign-in. The admin approves a **rule**, pinned in the version
 also reads company data may read the web at all. Such a run (the caller sends
 `company_data: true`) reads **only listed websites and never searches**: a
 query or an address the agent composes would otherwise be a way out for that
-data. Each redirect is judged again, host and rule, before it is followed;
+data. A run whose **browser is signed in** somewhere counts as one, whatever
+the caller sent: PS-05 asks PS-13, and no answer counts as yes. Each redirect is judged again, host and rule, before it is followed;
 private addresses never pass the egress guard. Changing the rule or the
 provider marks an approved connector `changed`; the key alone does not.
 

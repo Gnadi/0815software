@@ -1,4 +1,5 @@
 import type { PersonInput } from '../shared/types.js';
+import type { MayConnect } from './outbound.js';
 
 /**
  * The browser behind a session. The service decides — what may be opened,
@@ -21,6 +22,21 @@ export interface Target {
   pays: boolean;
   /** What it says, for a confirmation the person reads. */
   label: string;
+  /** What clicking it would send, and where — shown with the question, and compared again at the yes. */
+  sends: Sending;
+}
+
+/** The request behind a button or link, as the page has it now. */
+export interface Sending {
+  /** The page it is on. */
+  page: string;
+  /** The form's or link's address; null when only the page's script knows. */
+  to: string | null;
+  method: string;
+  /** The fields a person can see and what is in them; a password shows as dots. */
+  fields: { name: string; value: string }[];
+  /** A checksum over the full values, so a change past what is shown counts too. */
+  check: string;
 }
 
 /** What the page is, after anything was done — the signs of a sign-in (§ 4b). */
@@ -43,6 +59,12 @@ export interface Tab {
   select(ref: string, values: string[]): Promise<void>;
   back(): Promise<void>;
   state(): Promise<PageState>;
+  /**
+   * The page a person has on screen and every frame in it — a sign-in form is
+   * often a frame of another website. Asked before each thing they type, so
+   * it does not go through the agent's tool.
+   */
+  shown(): Promise<PageState[]>;
   /** The latest live picture (JPEG), only while someone watches; null when there is none yet. */
   frame(): Promise<Buffer | null>;
   /** A person's input while they operate it. */
@@ -70,12 +92,15 @@ export interface Engine {
   /**
    * A fresh browser with an empty profile (or a remembered storage state).
    * `allow` is asked for EVERY document the browser is about to load —
-   * typed, clicked, redirected — and the engine refuses what it rejects.
+   * typed, clicked, redirected — and the engine refuses what it rejects;
+   * `main` is false for a frame inside a page.
    */
   open(options: {
-    allow: (url: string) => boolean;
+    allow: (url: string, main?: boolean) => boolean;
     /** Asked for every other request a page makes (images, scripts, XHR); unset — all go. */
     reachable?: (url: string) => boolean;
+    /** Asked for every connection the browser makes, whatever in it makes it (server/outbound.ts); unset — all go. */
+    connect?: MayConnect;
     storageState?: string;
   }): Promise<Tab>;
 }

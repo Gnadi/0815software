@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SiteRule } from '../shared/types.js';
-import { isIdentityProvider, mayLogin, parseRule, resourceRefusal, visitRefusal } from '../server/sites.js';
+import { isIdentityProvider, mayLogin, parseRule, resourceRefusal, visitRefusal, mayConnect } from '../server/sites.js';
 
 const PUBLIC: SiteRule = { rule: 'public', allowed_sites: ['portal.example.at'], blocked_sites: ['evil.example'], login_sites: ['portal.example.at'], self_confirm_logins: false };
 
@@ -49,5 +49,18 @@ describe('where a session may go', () => {
     expect(parseRule({ rule: 'list', allowed_sites: ['https://Portal.Example.at/x', 'portal.example.at'] })).toEqual({ rule: 'list', allowed_sites: ['portal.example.at'], blocked_sites: [], login_sites: [], self_confirm_logins: false });
     expect(() => parseRule({ rule: 'list' })).toThrow(/at least one/);
     expect(() => parseRule({ rule: 'public', login_sites: ['not a site'] })).toThrow(/not a website/);
+  });
+
+  it('connects to the public internet and to a named preview, never inside the network whatever the name', () => {
+    expect(mayConnect('www.example.at', 443, '93.184.215.14')).toBe(true);
+    expect(mayConnect('www.example.at', 443, '2606:2800:21f:cb07:6820:80da:af6b:8b2c')).toBe(true);
+    // A public name that points inside: decided on the address.
+    for (const inside of ['127.0.0.1', '10.0.0.4', '172.18.0.7', '192.168.1.1', '169.254.169.254', '100.64.0.1', '0.0.0.0', '224.0.0.1', '::1', '::', 'fd00::5', 'fe80::1', '::ffff:10.0.0.4', '::ffff:a00:4', '64:ff9b::a00:4', '2002:a00:4::1'])
+      expect([inside, mayConnect('rebind.example.at', 443, inside)]).toEqual([inside, false]);
+    // A name of the stack's own network is refused even if it resolved outside.
+    expect(mayConnect('ps01', 4001, '93.184.215.14')).toBe(false);
+    const previews = ['http://preview.firma.intern:3000'];
+    expect(mayConnect('preview.firma.intern', 3000, '10.0.0.9', previews)).toBe(true);
+    expect(mayConnect('preview.firma.intern', 5432, '10.0.0.9', previews)).toBe(false);
   });
 });

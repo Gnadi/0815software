@@ -267,7 +267,9 @@ export interface Screen extends ScreenSummary {
   person: string;
   url: string | null;
   host: string | null;
-  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  waiting: { reason: 'login' | 'second_factor' | 'captcha' | 'stuck' | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null; sending?: { to: string | null; method: string; fields: { name: string; value: string }[] } | null } | null;
+  signed_in?: boolean;
+  sign_in_pages?: { host: string; allowed: boolean }[];
   closes_at: string;
   events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];
 }

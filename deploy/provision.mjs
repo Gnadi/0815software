@@ -1193,6 +1193,20 @@ export function renderCompose(plan, buildContext) {
     networks: ['platform'],
   };
 
+  // PS-13 shows whatever website an agent is sent to, so it gets a network of
+  // its own: should a page ever break out of Chromium and past the service's
+  // proxy, it finds those who drive the browser there, and not the services
+  // that hold the company's data. On it: whoever is told BROWSER_URL, what
+  // PS-13 itself is told to call, and what fronts or measures it.
+  const browser = plan.services.find(({ service }) => service.id === 'ps-13-browser');
+  if (browser) {
+    const url = internalUrlOf(browser.service);
+    const told = [...plan.services, ...plan.modules.map((m) => ({ name: m.subdomain, env: m.env }))].filter(({ env }) => env.BROWSER_URL === url).map(({ name }) => name);
+    const calls = plan.services.filter(({ service, name }) => name !== browser.name && Object.values(browser.env).includes(internalUrlOf(service))).map(({ name }) => name);
+    services[browser.name].networks = ['browser'];
+    for (const name of new Set([...told, ...calls, 'caddy', 'prometheus'])) services[name].networks = [...services[name].networks, 'browser'];
+  }
+
   const volumes = {};
   for (const { volume } of plan.services) volumes[volume] = {};
   for (const { volume } of plan.modules) volumes[volume] = {};
@@ -1212,7 +1226,7 @@ export function renderCompose(plan, buildContext) {
     {
       name: `0815-${plan.customer}`,
       services,
-      networks: plan.localModel ? { platform: {}, 'local-ai': {} } : { platform: {} },
+      networks: { platform: {}, ...(plan.localModel ? { 'local-ai': {} } : {}), ...(browser ? { browser: {} } : {}) },
       volumes,
     },
     {

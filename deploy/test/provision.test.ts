@@ -849,6 +849,23 @@ describe('the visible browser (PS-13)', () => {
     expect(compose).toMatch(/cap_drop:\n\s+- "ALL"/);
   });
 
+  it('keeps the browser off the network the other services are on', () => {
+    const plan = planStack(args('--modules', 'mod-18-ai-agents,mod-04-invoice-billing', '--all-services'));
+    const compose = renderCompose(plan, '..');
+    const networksOf = (name: string) => {
+      const block = new RegExp(`\\n  ${name}:\\n((?:    .*\\n|\\s*\\n)*)`).exec(compose)![1]!;
+      return [...(/\n    networks:\n((?:      - .*\n)*)/.exec(`\n${block}`)?.[1] ?? '').matchAll(/- "(.*)"/g)].map((m) => m[1]);
+    };
+    expect(networksOf('ps13')).toEqual(['browser']);
+    const agents = plan.modules.find((m: any) => m.mod.id === 'mod-18-ai-agents')!.subdomain;
+    const others = plan.modules.find((m: any) => m.mod.id === 'mod-04-invoice-billing')!.subdomain;
+    // Those who drive it, sign its admin in, front it and measure it — both networks.
+    for (const name of ['ps05', 'ps01', agents, 'caddy', 'prometheus']) expect([name, networksOf(name)]).toEqual([name, ['platform', 'browser']]);
+    for (const name of ['ps06', 'ps11', others]) expect([name, networksOf(name)]).toEqual([name, ['platform']]);
+    expect(compose).toMatch(/\n  browser: \{\}/);
+    expect(renderCompose(planStack(args('--modules', 'mod-04-invoice-billing')), '..')).not.toMatch(/\n  browser:/);
+  });
+
   it('grows the memory ceiling with the browsers it may run, so Chromium is not killed mid-run', () => {
     const plan = planStack(args('--modules', 'mod-18-ai-agents', '--all-services', '--browsers', '10'));
     expect(plan.services.find((s: any) => s.service.id === 'ps-13-browser')!.env.BROWSER_MAX_SESSIONS).toBe('10');

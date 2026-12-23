@@ -32,6 +32,13 @@ export type SessionState = 'working' | 'needs_person' | 'confirm' | 'taken_over'
 
 export type HelpReason = 'login' | 'second_factor' | 'captcha' | 'stuck';
 
+/** What a yes would send, for the person to read; never recorded. */
+export interface SendingView {
+  to: string | null;
+  method: string;
+  fields: { name: string; value: string }[];
+}
+
 export interface SessionView {
   id: number;
   ref: string;
@@ -40,8 +47,12 @@ export interface SessionView {
   /** Where the browser is now — from the browser, never from the agent. */
   url: string | null;
   host: string | null;
-  /** What it waits for, when it waits. */
-  waiting: { reason: HelpReason | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null } | null;
+  /** What it waits for, when it waits. `sending`: for a yes to a form or link, what goes where. */
+  waiting: { reason: HelpReason | 'confirm'; host: string | null; what: string | null; login_allowed: boolean | null; sending: SendingView | null } | null;
+  /** Signed in somewhere — remembered or by its person: from then on it holds what is behind that sign-in. */
+  signed_in: boolean;
+  /** While its person operates it: sign-in websites on screen, and whether they may type there. */
+  sign_in_pages: { host: string; allowed: boolean }[];
   created_at: string;
   closes_at: string;
   events: { type: string; detail: Record<string, unknown> | null; actor: string; at: string }[];

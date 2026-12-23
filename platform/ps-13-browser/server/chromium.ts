@@ -7,6 +7,7 @@ import type { PersonInput } from '../shared/types.js';
 import { Cdp } from './cdp.js';
 import type { Engine, PageState, Tab, Target } from './engine.js';
 import { MAX_FILE_BYTES, safeName } from './files.js';
+import { startOutbound, type Outbound } from './outbound.js';
 
 /**
  * The real engine: one Chromium per session, an empty profile in a temp
@@ -23,6 +24,9 @@ import { MAX_FILE_BYTES, safeName } from './files.js';
  *   each one until `allow` has said yes. It also takes the live picture and
  *   forwards the person's input, which must work while the agent's tool sits
  *   idle and must never pass through it.
+ *
+ * Neither sees what a shared or service worker or a WebSocket connects to;
+ * the browser's own proxy does (server/outbound.ts), for every connection.
  */
 
 export interface ChromiumOptions {
@@ -162,6 +166,32 @@ const INSPECT = `(el) => {
   // form does — on a button or a link alike.
   const changeWords = /(löschen|entfernen|kündigen|stornieren|widerrufen|zurückziehen|abbestellen|akzeptieren|zustimmen|einverstanden|unterschreiben|signieren|delete|remove|cancel|revoke|withdraw|unsubscribe|accept|agree|sign\b)/i;
   const link = el.closest('a');
+  // What it would send: only what a person can see. A hidden value is the
+  // page's own business (a token that changes by itself), and nothing the agent typed.
+  const box = form ? [...form.elements] : [...document.querySelectorAll('input, textarea, select')].filter((f) => !f.form);
+  const fields = [];
+  let check = 0x811c9dc5;
+  for (const f of box) {
+    const kind = (f.type || '').toLowerCase();
+    if (!('value' in f) || ['hidden', 'submit', 'button', 'image', 'reset', 'fieldset'].includes(kind) || f.tagName === 'BUTTON' || f.tagName === 'FIELDSET' || f.tagName === 'OUTPUT') continue;
+    if (f.getClientRects().length === 0) continue;
+    if ((kind === 'checkbox' || kind === 'radio') && !f.checked) continue;
+    const value = kind === 'file' ? [...(f.files || [])].map((x) => x.name).join(', ')
+      : f.tagName === 'SELECT' ? [...f.selectedOptions].map((o) => o.text.trim()).join(', ') : String(f.value);
+    if (value === '') continue;
+    const name = ((f.labels && f.labels[0] && f.labels[0].innerText) || f.getAttribute('aria-label') || f.getAttribute('placeholder') || f.getAttribute('name') || kind).trim().replace(/\\s+/g, ' ').slice(0, 60);
+    for (const ch of name + '=' + value + ';') check = Math.imul(check ^ ch.codePointAt(0), 0x01000193) >>> 0;
+    if (fields.length < 30) fields.push({ name, value: kind === 'password' ? '•••' : value.slice(0, 300) });
+  }
+  const at = (raw) => { try { return new URL(raw || '', document.baseURI).href.slice(0, 500); } catch { return null; } };
+  const own = submitsForm && el.hasAttribute('formaction') ? el.getAttribute('formaction') : null;
+  const sends = {
+    page: location.origin + location.pathname,
+    to: link ? at(link.getAttribute('href')) : form ? at(own ?? form.getAttribute('action')) : null,
+    method: link ? 'get' : ((submitsForm && el.getAttribute('formmethod')) || (form && form.getAttribute('method')) || 'get').toLowerCase(),
+    fields: link ? [] : fields,
+    check: link ? '' : check.toString(16),
+  };
   const href = link ? (link.getAttribute('href') || '') : '';
   return {
     secret,
@@ -170,12 +200,19 @@ const INSPECT = `(el) => {
     upload: (el.tagName === 'INPUT' && type === 'file') || !!(el.querySelector && el.querySelector('input[type=file]')) || (el.tagName === 'LABEL' && !!el.control && el.control.type === 'file'),
     pays: /(kaufen|bezahlen|zahlungspflichtig|kostenpflichtig|bestellen|buchen|\\bpay\\b|\\bbuy\\b|purchase|checkout|place order|order now|book now)/i.test(label),
     label,
+    sends,
   };
 }`;
 
 /** Runs in the page: the signs of a sign-in, a second factor, a captcha. */
 const PAGE_STATE = `() => {
-  const seen = (sel) => [...document.querySelectorAll(sel)].some((e) => e.getClientRects().length > 0);
+  // Frames of the same website are part of what the page shows; another
+  // website's frame is out of a script's reach and asked by itself (shown).
+  const docs = [document];
+  for (const d of docs) for (const f of d.querySelectorAll('iframe, frame')) {
+    try { if (f.contentDocument && docs.length < 50) docs.push(f.contentDocument); } catch { /* another website's */ }
+  }
+  const seen = (sel) => docs.some((d) => [...d.querySelectorAll(sel)].some((e) => e.getClientRects().length > 0));
   const nav = performance.getEntriesByType('navigation')[0];
   return {
     url: location.href,
@@ -219,11 +256,19 @@ async function waitForFile(path: string, timeoutMs: number, exited: () => boolea
 export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
   const actionTimeout = opts.actionTimeoutMs ?? 45_000;
   return {
-    async open({ allow, reachable, storageState }) {
+    async open({ allow, reachable, connect, storageState }) {
       const executable = opts.executablePath ?? defaultChromium();
       const profile = mkdtempSync(join(tmpdir(), 'ps13-'));
+      const outbound: Outbound = await startOutbound(connect ?? (() => true));
       const args = [
         '--headless=new',
+        // Everything through our own proxy, the loopback address included —
+        // Chromium leaves that out unless told — and no name resolved, no
+        // datagram sent past it.
+        `--proxy-server=http://127.0.0.1:${outbound.port}`,
+        '--proxy-bypass-list=<-loopback>',
+        '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
         `--user-data-dir=${join(profile, 'profile')}`,
         '--remote-debugging-port=0',
         `--window-size=${VIEWPORT.width},${VIEWPORT.height}`,
@@ -250,6 +295,7 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
         mcp?.kill();
         cdp?.close();
         chrome.kill('SIGKILL');
+        outbound.close();
         // Chromium's helpers can still be writing a moment after the kill
         // (a cancelled download, the profile): retry, and never let closing fail.
         try {
@@ -267,6 +313,10 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
 
         // Pages in the order they appeared; the newest open one is the one on screen.
         const pages: string[] = [];
+        /** Each page's own frame: its target's id. A request of any other frame is not the page's. */
+        const mainFrames = new Set<string>();
+        /** Frames in a process of their own (another website's), and what they hang in. */
+        const frames = new Map<string, string | undefined>();
         const guard = async (sessionId: string, type: string) => {
           if (type === 'page' || type === 'iframe') {
             // Every request, not only documents: a page's own fetches must not reach the stack's network.
@@ -281,13 +331,16 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
           // Only now may it load anything: the guard is in place first.
           await c.send('Runtime.runIfWaitingForDebugger', {}, sessionId).catch(() => undefined);
         };
-        c.on('Target.attachedToTarget', (p) => {
-          const info = p.targetInfo as { type: string };
+        c.on('Target.attachedToTarget', (p, parent) => {
+          const info = p.targetInfo as { type: string; targetId: string };
+          if (info.type === 'page') mainFrames.add(info.targetId);
+          if (info.type === 'iframe') frames.set(p.sessionId as string, parent);
           void guard(p.sessionId as string, info.type).catch(() => undefined);
         });
         c.on('Target.detachedFromTarget', (p) => {
           const i = pages.indexOf(p.sessionId as string);
           if (i >= 0) pages.splice(i, 1);
+          frames.delete(p.sessionId as string);
         });
         c.on('Fetch.requestPaused', (p, sessionId) => {
           const url = (p.request as { url: string }).url;
@@ -295,7 +348,7 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
           const document = p.resourceType === 'Document';
           const ok = (() => {
             try {
-              return document ? allow(url) : (reachable?.(url) ?? true);
+              return document ? allow(url, mainFrames.has(p.frameId as string)) : (reachable?.(url) ?? true);
             } catch {
               return false;
             }
@@ -397,6 +450,19 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
           },
           async state() {
             return evaluate<PageState>(PAGE_STATE);
+          },
+          async shown() {
+            const top = page();
+            const within = (id: string): boolean => {
+              for (let at = frames.get(id), n = 0; at !== undefined && n < 20; at = frames.get(at), n++) if (at === top) return true;
+              return false;
+            };
+            const ask = async (id: string) => (await c.send<{ result: { value?: PageState } }>('Runtime.evaluate', { expression: `(${PAGE_STATE})()`, returnByValue: true }, id)).result.value;
+            const main = await ask(top);
+            if (!main) throw new Error('the page did not answer');
+            // A frame that goes away while it is asked shows nothing any more.
+            const inner = await Promise.all([...frames.keys()].filter(within).map((id) => ask(id).catch(() => undefined)));
+            return [main, ...inner.filter((s): s is PageState => !!s)];
           },
           async frame() {
             const shot = await c.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 60 }, page());

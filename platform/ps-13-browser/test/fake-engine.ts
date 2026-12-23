@@ -1,4 +1,5 @@
 import type { Engine, PageState, Tab, Target } from '../server/engine.js';
+import type { MayConnect } from '../server/outbound.js';
 import type { PersonInput } from '../shared/types.js';
 
 /** A page of the scripted web: what it looks like and what its elements are. */
@@ -8,9 +9,11 @@ export interface FakePage {
   password?: boolean;
   oneTimeCode?: boolean;
   captcha?: boolean;
+  /** Other websites' frames in it. */
+  frames?: string[];
   /** Signing in here sets this cookie (name=value), as a real site would. */
   cookie?: string;
-  elements?: Record<string, Partial<Target> & { goes?: string; breaks?: boolean; file?: { name: string; content: Buffer } }>;
+  elements?: Record<string, Partial<Omit<Target, 'sends'>> & { sends?: Partial<Target['sends']>; goes?: string; breaks?: boolean; file?: { name: string; content: Buffer } }>;
 }
 
 /**
@@ -20,10 +23,10 @@ export interface FakePage {
  */
 export function fakeEngine(web: Record<string, FakePage>) {
   const log: string[] = [];
-  const opened: { allow: (url: string) => boolean; storageState?: string }[] = [];
+  const opened: { allow: (url: string, main?: boolean) => boolean; connect?: MayConnect; storageState?: string }[] = [];
   const engine: Engine = {
-    async open({ allow, storageState }) {
-      opened.push({ allow, storageState });
+    async open({ allow, connect, storageState }) {
+      opened.push({ allow, connect, storageState });
       const cookies: { name: string; value: string; domain: string; expires: number }[] = storageState ? JSON.parse(storageState).cookies : [];
       let url = 'about:blank';
       const history: string[] = [];
@@ -52,7 +55,7 @@ export function fakeEngine(web: Record<string, FakePage>) {
         },
         async inspect(ref) {
           const e = element(ref);
-          return { secret: e.secret ?? null, submits: e.submits ?? false, download: e.download ?? false, upload: e.upload ?? false, pays: e.pays ?? false, label: e.label ?? ref };
+          return { secret: e.secret ?? null, submits: e.submits ?? false, download: e.download ?? false, upload: e.upload ?? false, pays: e.pays ?? false, label: e.label ?? ref, sends: { page: url, to: null, method: 'get', fields: [], check: '', ...e.sends } };
         },
         async click(ref) {
           log.push(`click ${ref}`);
@@ -76,6 +79,9 @@ export function fakeEngine(web: Record<string, FakePage>) {
         async state(): Promise<PageState> {
           const p = page();
           return { url, status: p.status ?? 200, password: !!p.password, oneTimeCode: !!p.oneTimeCode, captcha: !!p.captcha };
+        },
+        async shown() {
+          return [await tab.state(), ...(page().frames ?? []).map((f) => ({ url: f, status: 200, password: !!web[f]?.password, oneTimeCode: !!web[f]?.oneTimeCode, captcha: false }))];
         },
         async frame() {
           return Buffer.from('jpeg');

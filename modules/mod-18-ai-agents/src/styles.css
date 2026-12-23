@@ -816,6 +816,12 @@ select.field__input {
 }
 
 /* ── MOD-18 ───────────────────────────────────────────────────────── */
+.screen__address { overflow-wrap: anywhere; }
+.screen__sending { display: grid; gap: 6px; margin: 0 0 14px; }
+.screen__sending div { display: grid; grid-template-columns: minmax(120px, 1fr) 3fr; gap: 12px; }
+.screen__sending dt { color: inherit; opacity: 0.75; }
+.screen__sending dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+
 .notice {
   border: 1px solid var(--line, #ccc);
   padding: 10px 14px;

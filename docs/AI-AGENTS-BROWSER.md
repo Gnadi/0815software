@@ -37,9 +37,7 @@ Bildschirmfoto festgehalten, das Prüfprotokoll im Bericht entsteht aus diesen
 Einträgen (ausgelassene Schritte stehen als „nicht geprüft“ da).
 **Offen:** Test gegen echte
 Portale; Bildschirmfotos *für das Modell* (Bildmodelle) — bisher gehen sie
-nur in den Bericht; `browser_scroll`; eine öffentliche Adresse,
-die auf ein internes Netz zeigt, fängt erst eine Firewall am Host ab
-(PS-13-README). — **Fassung 6.** Stand
+nur in den Bericht; `browser_scroll`. — **Fassung 6.** Stand
 10.12.2026. Gehört zu [`AI-AGENTS-PLAN.md`](./AI-AGENTS-PLAN.md) (dort § 12
 und Phase 4). Entscheidungen der Fachseite in § 6: **Playwright MCP**;
 zwei Einsatzzwecke — **Recherche** und **prüfen, ob eine entwickelte
@@ -179,9 +177,15 @@ Container — nicht im Modul:
 - Ein Browser-Engine lässt sich nicht aus Node-Bordmitteln bauen; als
   eigener Container bleibt jedes Modul bei `express` + `better-sqlite3`
   (CLAUDE.md Regel 6 — der Grund ist damit aufgeschrieben).
-- **Abschottung**: der Container erreicht nur das Internet, **nie** das
-  Firmennetz oder die anderen 0815-Dienste (SSRF), und hat keine
-  Zugangsdaten außer seinem eigenen Dienst-Token.
+- **Abschottung**: der Browser erreicht nur das Internet, **nie** das
+  Firmennetz oder die anderen 0815-Dienste (SSRF): jede Verbindung geht über
+  einen eigenen Proxy der Sitzung, der nach der aufgelösten Adresse
+  entscheidet, und der Container liegt in einem eigenen Docker-Netz. Er hat
+  keine Zugangsdaten außer seinem eigenen Dienst-Token.
+- **Angemeldet heißt vertraulich**: Sobald ein Browser eine Anmeldung hält
+  (gemerkt oder von der Person), öffnet er eine fremde Website erst nach
+  einem Ja der Person zur ganzen Adresse, und der Web-Konnektor desselben
+  Laufs gilt als Lauf mit Firmendaten (PS-05).
 - Ressourcen: eine Sitzung je Lauf, frisches Profil, nach dem Lauf
   gelöscht; Höchstzahl gleichzeitiger Sitzungen und Höchstdauer
   einstellbar.

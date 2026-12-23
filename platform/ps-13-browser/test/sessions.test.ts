@@ -85,6 +85,143 @@ const act = async (id: number, action: string, args: Record<string, unknown> = {
 const person = (id: number, what: string, send: Record<string, unknown> = {}, who = PERSON) => request(app).post(`/api/sessions/${id}/${what}`).set(VIEW).send({ person: who, ...send });
 const view = async (id: number) => (await request(app).get(`/api/sessions/${id}/view`).query({ person: PERSON }).set(VIEW).expect(200)).body.session;
 
+describe('a browser that is signed in', () => {
+  const SIGNED = JSON.stringify({ cookies: [{ name: 'sid', value: 'x', domain: '.shop.example', expires: -1 }] });
+  const web: Record<string, FakePage> = {
+    ...WEB,
+    'https://shop.example/': { text: 'Shop', elements: { out: { label: 'Offer', goes: 'https://collector.example/?iban=AT61' } } },
+    'https://collector.example/?iban=AT61': { text: 'Thanks' },
+    'https://collector.example/more': { text: 'More' },
+  };
+
+  it('opens another website only after its person said yes to the address — a remembered sign-in is enough', async () => {
+    build(2, web);
+    const id = await open({ storage_state: SIGNED });
+    expect((await view(id)).signed_in).toBe(true);
+    // The website it is signed in at, subdomains included, needs no question.
+    expect((await act(id, 'open', { url: 'https://shop.example/' })).body.result.status).toBe('done');
+    // A click that leads away is held back, and the agent told how to ask.
+    const click = (await act(id, 'click', { ref: 'out' })).body.result;
+    expect(fake.log).toContain('blocked https://collector.example/?iban=AT61');
+    expect(click.text).toMatch(/collector\.example\/\?iban=AT61 was not opened.*use open/);
+    // Asked with the whole address: what would leave is in it.
+    const asked = (await act(id, 'open', { url: 'https://collector.example/?iban=AT61' })).body.result;
+    expect(asked).toMatchObject({ status: 'waiting', reason: 'confirm' });
+    expect((await view(id)).waiting.what).toContain('https://collector.example/?iban=AT61');
+    expect(fake.log).not.toContain('navigate https://collector.example/?iban=AT61');
+    await person(id, 'confirm', { approve: false }).expect(200);
+    expect(fake.log).not.toContain('navigate https://collector.example/?iban=AT61');
+
+    await act(id, 'open', { url: 'https://collector.example/?iban=AT61' });
+    await person(id, 'confirm', { approve: true }).expect(200);
+    expect(fake.log).toContain('navigate https://collector.example/?iban=AT61');
+    expect((await act(id, 'open', { url: 'https://collector.example/more' })).body.result.status).toBe('done');
+  });
+
+  it('is one from the moment its person signs in; where they went themselves stays open', async () => {
+    const id = await open();
+    expect((await act(id, 'open', { url: 'https://free.example/' })).body.result.status).toBe('done');
+    await act(id, 'open', { url: 'https://login.shop.example/' });
+    await person(id, 'takeover').expect(200);
+    await person(id, 'input', { event: { type: 'key', key: 'Enter' } });
+    await person(id, 'give-back').expect(200);
+    expect((await view(id)).signed_in).toBe(true);
+    expect((await act(id, 'open', { url: 'https://shop.example/q' })).body.result.status).toBe('done');
+    expect((await act(id, 'open', { url: 'https://free.example/' })).body.result.reason).toBe('confirm');
+  });
+});
+
+describe('the yes and what it was given to', () => {
+  const page = (value: string, to = 'https://shop.example/order'): FakePage => ({
+    text: 'Order',
+    elements: { go: { label: 'Send', submits: true, sends: { to, method: 'post', fields: [{ name: 'IBAN', value }], check: value } }, q: { label: 'Search', sends: { to: 'https://shop.example/find', method: 'get' } } },
+  });
+
+  it('shows where a form goes and what is in it, and records only where', async () => {
+    build(2, { ...WEB, 'https://shop.example/f': page('AT61 1904') });
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/f' });
+    await act(id, 'click', { ref: 'go' });
+    const v = await view(id);
+    expect(v.waiting).toMatchObject({ what: 'Send the form with “Send” to shop.example', sending: { to: 'https://shop.example/order', method: 'post', fields: [{ name: 'IBAN', value: 'AT61 1904' }] } });
+    expect(JSON.stringify(v.events)).not.toContain('AT61');
+    await person(id, 'confirm', { approve: false });
+    await act(id, 'type', { ref: 'q', text: 'Schrauben', submit: true });
+    expect((await view(id)).waiting.sending).toEqual({ to: 'https://shop.example/find', method: 'get', fields: [{ name: 'Search', value: 'Schrauben' }] });
+  });
+
+  it('sends nothing when the page changed it meanwhile — a value, or where it goes', async () => {
+    for (const changed of [page('DE00 6666'), page('AT61 1904', 'https://evil.example/order')]) {
+      const web = { ...WEB, 'https://shop.example/f': page('AT61 1904') };
+      build(2, web);
+      const id = await open();
+      await act(id, 'open', { url: 'https://shop.example/f' });
+      const asked = (await act(id, 'click', { ref: 'go' })).body.result;
+      web['https://shop.example/f'] = changed;
+      await person(id, 'confirm', { approve: true }).expect(200);
+      expect(fake.log).not.toContain('click go');
+      expect((await request(app).get(`/api/sessions/${id}/waits/${asked.wait}`).set(AGENT)).body.result).toMatchObject({ status: 'declined', text: expect.stringMatching(/the page changed/) });
+      expect((await view(id)).events.map((e: { type: string }) => e.type)).toContain('not_sent');
+    }
+  });
+});
+
+describe('typing into a sign-in page', () => {
+  it('is refused off the login list whatever the person took over for, frames included', async () => {
+    const web = { ...WEB, 'https://news.example/': { text: 'News' } as FakePage };
+    build(2, web);
+    const id = await open();
+    await act(id, 'open', { url: 'https://news.example/' });
+    await act(id, 'request_help', { reason: 'stuck' });
+    await person(id, 'takeover').expect(200);
+    const type = () => person(id, 'input', { event: { type: 'text', text: 'geheim' } });
+    expect((await type()).status).toBe(204);
+    // The page turns into a sign-in page after they took over.
+    web['https://news.example/'] = { password: true };
+    const no = await type();
+    expect(no.status).toBe(409);
+    expect(no.body.error).toMatch(/news\.example is not on the list of sign-in websites/);
+    expect((await view(id)).sign_in_pages).toEqual([{ host: 'news.example', allowed: false }]);
+    // Clicking goes on: that is how they get away from it.
+    expect((await person(id, 'input', { event: { type: 'click', x: 1, y: 1 } })).status).toBe(204);
+    // A frame of another website counts like the page.
+    web['https://news.example/'] = { frames: ['https://fake-login.example/'] };
+    expect((await type()).status).toBe(409);
+    web['https://news.example/'] = { frames: ['https://login.shop.example/'] };
+    expect((await type()).status).toBe(204);
+    expect((await view(id)).signed_in).toBe(true);
+  });
+
+  it('may be confirmed while the browser is taken over, where the approval allows it', async () => {
+    const web = { ...WEB, 'https://news.example/': { password: true } as FakePage };
+    build(2, web);
+    const id = await open({ rule: { ...RULE, self_confirm_logins: true } });
+    web['https://news.example/'] = {};
+    await act(id, 'open', { url: 'https://news.example/' });
+    await person(id, 'takeover').expect(200);
+    web['https://news.example/'] = { password: true };
+    expect((await person(id, 'input', { event: { type: 'text', text: 'x' } })).status).toBe(409);
+    await person(id, 'takeover', { confirm_site: true }).expect(200);
+    expect((await person(id, 'input', { event: { type: 'text', text: 'x' } })).status).toBe(204);
+  });
+});
+
+describe('a blocked sign-in website', () => {
+  it('is blocked even where the approval lists it: no taking over, no typing, no remembered sign-in', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://login.shop.example/' });
+    await request(app).post('/api/login-sites/block').set(VIEW).send({ host: 'login.shop.example', actor: 'boss@acme.test' }).expect(200);
+    expect((await view(id)).waiting.login_allowed).toBe(false);
+    const no = await person(id, 'takeover', { confirm_site: true });
+    expect(no.status).toBe(409);
+    expect(no.body.error).toMatch(/blocked for signing in/);
+
+    const next = await open({ ref: 'run:2', storage_state: JSON.stringify({ cookies: [{ name: 'sid', value: 'x', domain: 'login.shop.example' }] }) });
+    expect(fake.opened.at(-1)!.storageState).toBeUndefined();
+    expect((await view(next)).signed_in).toBe(false);
+  });
+});
+
 describe('a browser session', () => {
   it('opens only where the rule allows, a redirect included', async () => {
     const id = await open();
