@@ -25,6 +25,10 @@
     "@vercel/routing-utils": {
       "path-to-regexp": "6.3.0"
     },
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0"
+    },
     "tar": "^8.1.3"
   }
 }
