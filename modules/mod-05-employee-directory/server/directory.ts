@@ -172,11 +172,21 @@ export function deleteDepartment(db: Database.Database, id: number): void {
 
 // ── Employees ──────────────────────────────────────────────────────────
 
-const EMPLOYEE_ROW_SQL = `
-  SELECT e.*, d.name AS department_name, d.code AS department_code,
+/**
+ * Whether somebody still works here, read from their last day: active up to
+ * and including it. The one place that says so — a stored status would need a
+ * job at midnight, and would be wrong on the night the job did not run.
+ * `today` is a "YYYY-MM-DD" of ours, never input.
+ */
+export const statusSql = (alias: string, today = todayIso()): string => `CASE WHEN ${alias}.last_day < '${today}' THEN 'offboarded' ELSE 'active' END`;
+const activeSql = (alias: string, today = todayIso()): string => `(${alias}.last_day IS NULL OR ${alias}.last_day >= '${today}')`;
+
+const employeeRowSql = (today = todayIso()): string => `
+  SELECT e.*, ${statusSql('e', today)} AS status, d.name AS department_name, d.code AS department_code,
          m.name AS manager_name,
+         CASE WHEN m.id IS NOT NULL THEN ${statusSql('m', today)} END AS manager_status,
          (SELECT COUNT(*) FROM employees r
-           WHERE r.manager_id = e.id AND r.status = 'active') AS direct_reports
+           WHERE r.manager_id = e.id AND ${activeSql('r', today)}) AS direct_reports
   FROM employees e
   JOIN departments d ON d.id = e.department_id
   LEFT JOIN employees m ON m.id = e.manager_id`;
@@ -188,7 +198,7 @@ export interface EmployeeFilters {
   status?: EmployeeStatus;
 }
 
-function employeeWhere(filters: EmployeeFilters): { where: string; params: Record<string, unknown> } {
+function employeeWhere(filters: EmployeeFilters, today = todayIso()): { where: string; params: Record<string, unknown> } {
   const where: string[] = [];
   const params: Record<string, unknown> = {};
   if (filters.search) {
@@ -204,16 +214,16 @@ function employeeWhere(filters: EmployeeFilters): { where: string; params: Recor
     params.location = filters.location;
   }
   if (filters.status) {
-    where.push('e.status = @status');
+    where.push(`${statusSql('e', today)} = @status`);
     params.status = filters.status;
   }
   return { where: where.length ? ` WHERE ${where.join(' AND ')}` : '', params };
 }
 
 /** Every matching employee — for the CSV export, the summary and the manager picker. */
-export function listEmployees(db: Database.Database, filters: EmployeeFilters): EmployeeRow[] {
-  const { where, params } = employeeWhere(filters);
-  return db.prepare(`${EMPLOYEE_ROW_SQL}${where} ORDER BY e.name, e.id`).all(params) as EmployeeRow[];
+export function listEmployees(db: Database.Database, filters: EmployeeFilters, today = todayIso()): EmployeeRow[] {
+  const { where, params } = employeeWhere(filters, today);
+  return db.prepare(`${employeeRowSql(today)}${where} ORDER BY e.name, e.id`).all(params) as EmployeeRow[];
 }
 
 /** One page of the directory; the id tiebreaker keeps two people of one name on stable pages. */
@@ -225,14 +235,14 @@ export function listEmployeesPage(
   const { where, params } = employeeWhere(filters);
   const { total } = db.prepare(`SELECT COUNT(*) AS total FROM employees e${where}`).get(params) as { total: number };
   const employees = db
-    .prepare(`${EMPLOYEE_ROW_SQL}${where} ORDER BY e.name, e.id LIMIT @limit OFFSET @offset`)
+    .prepare(`${employeeRowSql()}${where} ORDER BY e.name, e.id LIMIT @limit OFFSET @offset`)
     .all({ ...params, ...page }) as EmployeeRow[];
   return { employees, total };
 }
 
 export function getEmployeeRow(db: Database.Database, id: number): EmployeeRow {
   return requireRow(
-    db.prepare(`${EMPLOYEE_ROW_SQL} WHERE e.id = ?`).get(id) as EmployeeRow | undefined,
+    db.prepare(`${employeeRowSql()} WHERE e.id = ?`).get(id) as EmployeeRow | undefined,
     'Employee',
   );
 }
@@ -249,7 +259,7 @@ export function listLocations(db: Database.Database): string[] {
 
 /** The chain from an employee's immediate manager up to the root. */
 export function managerChain(db: Database.Database, employeeId: number): PersonRef[] {
-  const step = db.prepare('SELECT id, name, job_title, status, manager_id FROM employees WHERE id = ?');
+  const step = db.prepare(`SELECT e.id, e.name, e.job_title, ${statusSql('e')} AS status, e.manager_id FROM employees e WHERE e.id = ?`);
   const chain: PersonRef[] = [];
   const seen = new Set<number>([employeeId]);
   let cursor = (step.get(employeeId) as { manager_id: number | null } | undefined)?.manager_id ?? null;
@@ -281,13 +291,14 @@ function onboardingFlags(db: Database.Database, employeeId: number): OnboardingF
 export function employeeDetail(db: Database.Database, id: number): EmployeeDetail {
   const row = getEmployeeRow(db, id);
   const reports = db
-    .prepare('SELECT id, name, job_title, status FROM employees WHERE manager_id = ? ORDER BY name')
+    .prepare(`SELECT e.id, e.name, e.job_title, ${statusSql('e')} AS status FROM employees e WHERE e.manager_id = ? ORDER BY e.name`)
     .all(id) as PersonRef[];
   return {
     ...row,
     manager_chain: managerChain(db, id),
     reports,
     onboarding: onboardingFlags(db, id),
+    today: todayIso(),
   };
 }
 
@@ -329,7 +340,7 @@ function assertManagerAssignable(
     throw new DomainError(422, 'Validation failed', [{ field: 'manager_id', message }]);
   };
   const manager = db
-    .prepare('SELECT id, status FROM employees WHERE id = ?')
+    .prepare(`SELECT e.id, ${statusSql('e')} AS status FROM employees e WHERE e.id = ?`)
     .get(managerId) as { id: number; status: EmployeeStatus } | undefined;
   if (!manager) fail('Manager not found');
   if (manager!.status !== 'active') fail('An offboarded employee cannot be a manager');
@@ -390,15 +401,21 @@ export function createEmployee(
 export const ERASED_DOMAIN = 'erased.invalid';
 export const isErased = (email: string): boolean => email.endsWith(`@${ERASED_DOMAIN}`);
 
-function assertNotErased(row: { email: string }): void {
+export function assertNotErased(row: { email: string }): void {
   if (isErased(row.email)) throw new DomainError(409, 'This person has been erased — somebody who comes back is a new record');
 }
 
 export function updateEmployee(db: Database.Database, id: number, input: EmployeeInput): void {
   db.transaction(() => {
-    assertNotErased(getEmployeeRow(db, id));
+    const before = getEmployeeRow(db, id);
+    assertNotErased(before);
     getDepartment(db, input.departmentId);
-    if (input.managerId !== null) assertManagerAssignable(db, id, input.managerId);
+    // One who has left meanwhile stays until HR names another: a corrected
+    // phone number must not be refused over them.
+    if (input.managerId !== null && input.managerId !== before.manager_id) assertManagerAssignable(db, id, input.managerId);
+    if (before.last_day !== null && input.startDate !== before.start_date && input.startDate > before.last_day) {
+      throw new DomainError(422, 'Validation failed', [{ field: 'start_date', message: `Their last day is ${before.last_day} — the start cannot be after it` }]);
+    }
     assertEmailFree(db, input.email, id);
     db.prepare(
       `UPDATE employees SET name = ?, email = ?, job_title = ?, department_id = ?,
@@ -417,65 +434,28 @@ export function updateEmployee(db: Database.Database, id: number, input: Employe
   })();
 }
 
-/**
- * Soft state change, never a delete: the record and its manager link
- * stay for history, but the employee leaves the org chart. Refused
- * while the employee still has ACTIVE reports — reassign them first,
- * so the chart never orphans a subtree.
- */
-export function offboardEmployee(db: Database.Database, id: number, at?: string): void {
-  db.transaction(() => {
-    const row = getEmployeeRow(db, id);
-    if (row.status === 'offboarded') throw new DomainError(409, 'Employee is already offboarded');
-    if (row.direct_reports > 0) {
-      throw new DomainError(
-        409,
-        `Employee still has ${row.direct_reports} active direct report(s) — reassign them first`,
-      );
-    }
-    db.prepare("UPDATE employees SET status = 'offboarded', offboarded_at = ? WHERE id = ?").run(
-      at ?? nowIso(),
-      id,
-    );
-  })();
-}
-
-/** Undo an offboarding. A manager who left in the meantime is cleared. */
-export function reactivateEmployee(db: Database.Database, id: number): void {
-  db.transaction(() => {
-    const row = getEmployeeRow(db, id);
-    if (row.status === 'active') throw new DomainError(409, 'Employee is already active');
-    assertNotErased(row);
-    const managerActive =
-      row.manager_id !== null &&
-      (db.prepare('SELECT status FROM employees WHERE id = ?').get(row.manager_id) as { status: string })
-        .status === 'active';
-    db.prepare(
-      "UPDATE employees SET status = 'active', offboarded_at = NULL, manager_id = ? WHERE id = ?",
-    ).run(managerActive ? row.manager_id : null, id);
-  })();
-}
-
 // ── Org chart ──────────────────────────────────────────────────────────
 
 /**
  * The forest of ACTIVE employees. Roots are active employees without a
- * manager (or, defensively, whose manager is not active). Children are
- * sorted by name.
+ * manager, or whose manager's last day has passed before HR named another:
+ * they carry that name (`manager_left`) rather than a reporting line nobody
+ * decided. Children are sorted by name.
  */
 export function orgChart(db: Database.Database): OrgNode[] {
   const rows = db
     .prepare(
-      `SELECT e.id, e.name, e.job_title, e.manager_id,
+      `SELECT e.id, e.name, e.job_title, e.manager_id, m.name AS manager_name,
               e.department_id, d.code AS department_code, d.name AS department_name
-       FROM employees e JOIN departments d ON d.id = e.department_id
-       WHERE e.status = 'active' ORDER BY e.name`,
+       FROM employees e JOIN departments d ON d.id = e.department_id LEFT JOIN employees m ON m.id = e.manager_id
+       WHERE ${activeSql('e')} ORDER BY e.name`,
     )
     .all() as {
     id: number;
     name: string;
     job_title: string;
     manager_id: number | null;
+    manager_name: string | null;
     department_id: number;
     department_code: string;
     department_name: string;
@@ -490,6 +470,7 @@ export function orgChart(db: Database.Database): OrgNode[] {
       department_id: row.department_id,
       department_code: row.department_code,
       department_name: row.department_name,
+      manager_left: null,
       report_count: 0,
       reports: [],
     });
@@ -502,6 +483,7 @@ export function orgChart(db: Database.Database): OrgNode[] {
       parent.reports.push(node);
       parent.report_count += 1;
     } else {
+      node.manager_left = row.manager_name;
       roots.push(node);
     }
   }
@@ -522,7 +504,7 @@ export function onboardingLists(db: Database.Database, today = todayIso()): Onbo
     .prepare(
       `SELECT e.id, e.name, e.job_title, e.start_date, d.code AS department_code
        FROM employees e JOIN departments d ON d.id = e.department_id
-       WHERE e.status = 'active' AND e.start_date BETWEEN ? AND ?
+       WHERE ${activeSql('e', today)} AND e.start_date BETWEEN ? AND ?
        ORDER BY e.start_date, e.name`,
     )
     .all(from, to) as { id: number; name: string; job_title: string; start_date: string; department_code: string }[];

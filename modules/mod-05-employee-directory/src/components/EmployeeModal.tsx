@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DepartmentRow, Employee } from '../../shared/types';
+import type { DepartmentRow, EmployeeRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Modal } from './Modal';
 
 interface Props {
   /** null = create a new employee. */
-  initial: Employee | null;
+  initial: EmployeeRow | null;
   onClose: () => void;
   onSaved: (id: number) => void;
   onAuthLost: () => void;
@@ -112,6 +112,9 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
             <span className="field__label mono">MANAGER</span>
             <select className="field__input" value={values.manager_id} onChange={set('manager_id')}>
               <option value="">— none (org chart root) —</option>
+              {initial?.manager_status === 'offboarded' && (
+                <option value={initial.manager_id!}>{initial.manager_name} · has left</option>
+              )}
               {managers.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} · {m.job_title}

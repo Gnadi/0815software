@@ -21,12 +21,12 @@ beforeAll(() => {
   const db = openDb(':memory:');
   db.prepare("INSERT INTO departments (name, code, created_at) VALUES ('Ops', 'OPS', '2026-01-01')").run();
   const person = db.prepare(
-    `INSERT INTO employees (name, email, job_title, department_id, start_date, status, offboarded_at, created_at)
-     VALUES (?, ?, 'Clerk', 1, '2026-01-01', ?, ?, '2026-01-01')`,
+    `INSERT INTO employees (name, email, job_title, department_id, start_date, last_day, created_at)
+     VALUES (?, ?, 'Clerk', 1, '2026-01-01', ?, '2026-01-01')`,
   );
   for (let i = 1; i <= 130; i += 1) {
     const off = i % 5 === 0;
-    person.run(`Person ${String(Math.ceil(i / 2)).padStart(3, '0')}`, `p${i}@example.com`, off ? 'offboarded' : 'active', off ? '2026-02-01' : null);
+    person.run(`Person ${String(Math.ceil(i / 2)).padStart(3, '0')}`, `p${i}@example.com`, off ? '2026-02-01' : null);
   }
   db.prepare("INSERT INTO employee_private (employee_id, address, updated_at, updated_by) VALUES (2, 'Old Street 1', '2026-01-01', 'hr')").run();
   const ask = db.prepare(

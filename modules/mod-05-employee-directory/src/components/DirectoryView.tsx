@@ -147,12 +147,16 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
                 <td>
                   <span className="badge badge--dept mono">{emp.department_code}</span>
                 </td>
-                <td>{emp.manager_name ?? '—'}</td>
+                <td>
+                  {emp.manager_name ?? '—'}
+                  {emp.status === 'active' && emp.manager_status === 'offboarded' && <span className="table__id mono"> · LEFT</span>}
+                </td>
                 <td>{emp.location ?? '—'}</td>
                 <td className="mono table__id">{fmtDate(emp.start_date)}</td>
                 <td className="mono table__id">{emp.direct_reports > 0 ? emp.direct_reports : '—'}</td>
                 <td>
                   <span className={`badge badge--${emp.status} mono`}>{emp.status.toUpperCase()}</span>
+                  {emp.status === 'active' && emp.last_day && <span className="table__until mono">until <span>{fmtDate(emp.last_day)}</span></span>}
                 </td>
               </tr>
             ))}

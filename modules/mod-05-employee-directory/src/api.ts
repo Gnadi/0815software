@@ -106,7 +106,10 @@ export const api = {
     request<EmployeeDetail>('/api/employees', post(values)),
   updateEmployee: (id: number, values: Record<string, unknown>) =>
     request<EmployeeDetail>(`/api/employees/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
-  offboard: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/offboard`, post()),
+  offboard: (id: number, lastDay: string) => request<EmployeeDetail>(`/api/employees/${id}/offboard`, post({ last_day: lastDay })),
+  correctLastDay: (id: number, lastDay: string) =>
+    request<EmployeeDetail>(`/api/employees/${id}/last-day`, { method: 'PUT', body: JSON.stringify({ last_day: lastDay }) }),
+  tellTimeTracking: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/last-day/tell`, post()),
   reactivate: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/reactivate`, post()),
   erase: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/erase`, post()),
   setOnboarding: (id: number, patch: Partial<OnboardingFlags>) =>

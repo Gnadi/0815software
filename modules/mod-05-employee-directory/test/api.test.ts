@@ -15,6 +15,8 @@ import type {
   OrgNode,
 } from '../shared/types.js';
 
+/** Somebody whose last day it was has left: offboarded from today on. */
+const YESTERDAY = addDays(todayIso(), -1);
 const auth: AuthConfig = {
   username: 'admin',
   password: 'test-password',
@@ -184,7 +186,7 @@ describe('the manager graph stays a forest — cycles are rejected with 422', ()
     expect(missing.status).toBe(422);
 
     const gone = await createEmployee();
-    await request(app).post(`/api/employees/${gone.id}/offboard`).set('Cookie', cookie);
+    await request(app).post(`/api/employees/${gone.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
     const offboarded = await setManager(a.id, gone.id);
     expect(offboarded.status).toBe(422);
     expect(offboarded.body.details[0].message).toContain('offboarded');
@@ -388,10 +390,10 @@ describe('offboarding is a soft state, never a delete', () => {
     const emp = await createEmployee({ name: 'Leaving Soon', email: 'leaving.soon@0815software.example' });
     expect(flatten(await orgChart()).map((n) => n.id)).toContain(emp.id);
 
-    const res = await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie);
+    const res = await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
     expect(res.status).toBe(200);
     expect(res.body.status).toBe('offboarded');
-    expect(res.body.offboarded_at).toBeTruthy();
+    expect(res.body.last_day).toBe(YESTERDAY);
 
     // Gone from the chart…
     expect(flatten(await orgChart()).map((n) => n.id)).not.toContain(emp.id);
@@ -404,7 +406,7 @@ describe('offboarding is a soft state, never a delete', () => {
     expect(del.status).toBe(404); // no such route
 
     // Offboarding twice is a conflict.
-    const again = await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie);
+    const again = await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
     expect(again.status).toBe(409);
   });
 
@@ -412,21 +414,21 @@ describe('offboarding is a soft state, never a delete', () => {
     const boss = await createEmployee();
     const report = await createEmployee({ manager_id: boss.id });
 
-    const refused = await request(app).post(`/api/employees/${boss.id}/offboard`).set('Cookie', cookie);
+    const refused = await request(app).post(`/api/employees/${boss.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
     expect(refused.status).toBe(409);
     expect(refused.body.error).toContain('reassign');
 
     // After reassigning the report, offboarding works.
     await setManager(report.id, null);
-    const ok = await request(app).post(`/api/employees/${boss.id}/offboard`).set('Cookie', cookie);
+    const ok = await request(app).post(`/api/employees/${boss.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
     expect(ok.status).toBe(200);
   });
 
   it('reactivation restores the employee; a manager who left meanwhile is cleared', async () => {
     const boss = await createEmployee();
     const emp = await createEmployee({ manager_id: boss.id });
-    await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie);
-    await request(app).post(`/api/employees/${boss.id}/offboard`).set('Cookie', cookie);
+    await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
+    await request(app).post(`/api/employees/${boss.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
 
     const res = await request(app).post(`/api/employees/${emp.id}/reactivate`).set('Cookie', cookie);
     expect(res.status).toBe(200);
@@ -472,7 +474,7 @@ describe('onboarding window is relative to today', () => {
 
   it('excludes offboarded employees even inside the window', async () => {
     const emp = await createEmployee({ start_date: addDays(todayIso(), -3) });
-    await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie);
+    await request(app).post(`/api/employees/${emp.id}/offboard`).set('Cookie', cookie).send({ last_day: YESTERDAY });
     const { upcoming, recent } = await lists();
     expect([...upcoming, ...recent].map((e) => e.id)).not.toContain(emp.id);
   });

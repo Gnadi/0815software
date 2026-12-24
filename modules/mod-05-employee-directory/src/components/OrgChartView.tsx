@@ -52,6 +52,7 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
           </button>
           <span className="tree__title">{node.job_title}</span>
           <span className="badge badge--dept mono">{node.department_code}</span>
+          {node.manager_left !== null && <span className="badge badge--warn mono">MANAGER LEFT: {node.manager_left}</span>}
           {node.report_count > 0 && (
             <span className="tree__count mono">
               {node.report_count} {node.report_count === 1 ? 'REPORT' : 'REPORTS'}
@@ -70,7 +71,8 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">§ DIR.03 · HIERARCHY</div>
           <h1 className="resource__title">Org chart</h1>
           <p className="resource__desc">
-            Active employees only — the manager graph is a forest, enforced server-side.
+            Active employees only — the manager graph is a forest, enforced server-side. Somebody whose manager has left
+            stands at the top until another is named.
           </p>
         </div>
         <div className="resource__actions">

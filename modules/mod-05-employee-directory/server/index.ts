@@ -11,6 +11,7 @@ import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
+import { startTellingTimeTracking } from './time-tracking.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -35,11 +36,13 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
-const app = createApp({ mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
+const platform = buildPlatform(config.platform);
+const app = createApp({ mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
 
 const server = app.listen(config.port, () => {
   console.log(`[mod-05] employee directory API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-05] serving client from ${staticDir}`);
+  startTellingTimeTracking(db, platform);
   if (config.auth.password === 'admin') {
     console.warn('[mod-05] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }

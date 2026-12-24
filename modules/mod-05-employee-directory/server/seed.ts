@@ -3,17 +3,18 @@ import {
   addDays,
   createDepartment,
   createEmployee,
-  offboardEmployee,
   setOnboardingFlags,
+  statusSql,
   todayIso,
 } from './directory.js';
+import { offboardEmployee } from './leaving.js';
 
 /**
  * Example dataset: 5 departments (Platform nested under Engineering)
  * and 21 employees in a three-level hierarchy with TWO roots (the two
  * managing directors), a couple of upcoming starters, one recent
- * starter mid-checklist, and one offboarded former employee who keeps
- * his record but is absent from the org chart.
+ * starter mid-checklist, one who leaves in six weeks, and one offboarded
+ * former employee whose record is kept but absent from the org chart.
  *
  * Everything goes THROUGH the domain functions (createDepartment,
  * createEmployee, offboardEmployee), so the seeded database satisfies
@@ -72,7 +73,7 @@ export function seed(db: Database.Database): void {
     const sabine = E('Sabine Hofer', 'sabine.hofer', 'Head of Sales', SLS, johanna, '+43 1 890 08 17', 'Vienna HQ', '2020-02-03');
     E('Thomas Egger', 'thomas.egger', 'Account Executive', SLS, sabine, '+43 316 90 08 15', 'Graz', '2022-01-10');
     E('Julia Pichler', 'julia.pichler', 'Account Executive', SLS, sabine, null, 'Vienna HQ', '2023-05-08');
-    E('David Moser', 'david.moser', 'Sales Development Rep', SLS, sabine, null, 'Graz', '2024-09-02');
+    const david = E('David Moser', 'david.moser', 'Sales Development Rep', SLS, sabine, null, 'Graz', '2024-09-02');
     const anna = E('Anna Fuchs', 'anna.fuchs', 'Finance & HR Manager', GNA, johanna, '+43 1 890 08 18', 'Vienna HQ', '2021-01-11');
     E('Lukas Schmid', 'lukas.schmid', 'Office Administrator', GNA, anna, null, 'Vienna HQ', '2023-10-02');
 
@@ -95,14 +96,16 @@ export function seed(db: Database.Database): void {
 
     // ── One offboarded former employee (keeps history, off the chart) ──
     const martin = E('Martin Lang', 'martin.lang', 'Software Engineer', ENG, markus, null, 'Vienna HQ', '2021-05-03');
-    offboardEmployee(db, martin, '2025-11-28T17:00:00Z');
+    offboardEmployee(db, martin, '2025-11-28', 'anna.fuchs@0815software.example');
+    // ── One who has given notice: still on the chart until then ────────
+    offboardEmployee(db, david, addDays(today, 42), 'anna.fuchs@0815software.example');
   })();
 
   const stats = db
     .prepare(
       `SELECT (SELECT COUNT(*) FROM departments) AS departments,
               (SELECT COUNT(*) FROM employees) AS employees,
-              (SELECT COUNT(*) FROM employees WHERE status = 'active') AS active`,
+              (SELECT COUNT(*) FROM employees e WHERE ${statusSql('e')} = 'active') AS active`,
     )
     .get() as { departments: number; employees: number; active: number };
   console.log(

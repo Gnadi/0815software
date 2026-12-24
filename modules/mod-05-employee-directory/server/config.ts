@@ -18,7 +18,8 @@ export interface ServerConfig {
   shellOrigins: string[];
   /**
    * The IANA zone business dates are days in (server/business-date.ts):
-   * the day onboarding windows and days-until-start count from.
+   * the day onboarding windows and days-until-start count from, and the one
+   * a last working day has to be past.
    * BUSINESS_TIMEZONE, Europe/Berlin when unset.
    */
   businessTimeZone: string;
@@ -126,6 +127,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     platform: {
       auditUrl: env.AUDIT_URL || undefined,
       serviceToken: env.PLATFORM_SERVICE_TOKEN || undefined,
+      // MOD-11 Time Tracking — when set, it is told somebody's last working day.
+      timeTrackingUrl: env.TIME_TRACKING_URL || undefined,
+      peerToken: env.PEER_TOKEN || undefined,
     },
   };
 }

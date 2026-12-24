@@ -358,14 +358,25 @@ export function updateEmployee(db: Database.Database, id: number, input: Employe
   db.prepare('UPDATE employees SET name = ?, email = ?, left_on = ? WHERE id = ?').run(input.name, input.email, leftOn, id);
 }
 
+/** What lies after somebody's last day. Of its own kind so that the directory can be told in figures (directory-peer.ts). */
+export class BookedAfterError extends DomainError {
+  constructor(
+    readonly what: 'hours' | 'leave',
+    readonly last: string,
+    message: string,
+  ) {
+    super(409, message);
+  }
+}
+
 /** Hours or leave after the last day contradict it: one of the two is wrong, and only a person knows which. */
 function assertNothingAfter(db: Database.Database, id: number, leftOn: string): void {
   const worked = (db.prepare('SELECT MAX(entry_date) AS last FROM time_entries WHERE employee_id = ? AND entry_date > ?').get(id, leftOn) as { last: string | null }).last;
-  if (worked) throw new DomainError(409, `Hours are recorded up to ${worked} — correct them first, or give that day as the last one`);
+  if (worked) throw new BookedAfterError('hours', worked, `Hours are recorded up to ${worked} — correct them first, or give that day as the last one`);
   const away = (
     db.prepare("SELECT MAX(end_date) AS last FROM leave_requests WHERE employee_id = ? AND status IN ('requested', 'approved') AND end_date > ?").get(id, leftOn) as { last: string | null }
   ).last;
-  if (away) throw new DomainError(409, `Leave is entered up to ${away} — withdraw or correct it first`);
+  if (away) throw new BookedAfterError('leave', away, `Leave is entered up to ${away} — withdraw or correct it first`);
 }
 
 /** Nothing is recorded for somebody after their last day. */
