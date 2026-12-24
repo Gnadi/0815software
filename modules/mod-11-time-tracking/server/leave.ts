@@ -1,3 +1,4 @@
+import { isCalendarDay } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { addDays as addDaysIso, isoWeekday, publicHolidays } from '../shared/holidays.js';
@@ -74,8 +75,6 @@ export function leaveSettingsStamp(db: Database.Database): { updated_at: string 
   return { updated_at: row?.updated_at ?? null, updated_by: row?.updated_by ?? null };
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-const validDate = (v: unknown): v is string => typeof v === 'string' && DATE_RE.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
 
 export function validateLeaveSettings(input: Record<string, unknown>): LeaveSettings {
   const errors: FieldError[] = [];
@@ -87,9 +86,9 @@ export function validateLeaveSettings(input: Record<string, unknown>): LeaveSett
   else {
     raw.forEach((h: { date?: unknown; name?: unknown }, i) => {
       const name = typeof h?.name === 'string' ? h.name.trim() : '';
-      if (!validDate(h?.date)) errors.push({ field: `extra_holidays[${i}].date`, message: 'date must be YYYY-MM-DD' });
+      if (!isCalendarDay(h?.date)) errors.push({ field: `extra_holidays[${i}].date`, message: 'date must be YYYY-MM-DD' });
       if (name === '' || name.length > 80) errors.push({ field: `extra_holidays[${i}].name`, message: 'name is required (max 80 characters)' });
-      if (validDate(h?.date) && name) extra.push({ date: h.date as string, name });
+      if (isCalendarDay(h?.date) && name) extra.push({ date: h.date as string, name });
     });
   }
   // Limits in whole minutes; null switches a cap or floor off.

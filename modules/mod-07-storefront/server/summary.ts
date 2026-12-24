@@ -1,3 +1,4 @@
+import { businessDate } from './business-date.js';
 import type Database from 'better-sqlite3';
 import { fmtEur } from '../shared/money.js';
 import {
@@ -62,8 +63,8 @@ export function moduleSummary(
   const applied = appliedFilters(context, SUPPORTED);
 
   let orders = listOrders(db);
-  if (context.from !== undefined) orders = orders.filter((o) => o.created_at.slice(0, 10) >= context.from!);
-  if (context.to !== undefined) orders = orders.filter((o) => o.created_at.slice(0, 10) <= context.to!);
+  if (context.from !== undefined) orders = orders.filter((o) => businessDate(new Date(o.created_at)) >= context.from!);
+  if (context.to !== undefined) orders = orders.filter((o) => businessDate(new Date(o.created_at)) <= context.to!);
 
   const live = orders.filter((o) => o.status !== 'cancelled');
   const unpaid = live.filter((o) => o.payment_status === 'unpaid');

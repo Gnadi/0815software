@@ -560,3 +560,25 @@ describe('the office addresses in the settings', () => {
     expect(validateExpenseSettings({ notify_on_submit: [' Office@0815software.example '] }).notify_on_submit).toEqual(['office@0815software.example']);
   });
 });
+
+describe('days and references', () => {
+  it('an approval half an hour into November is in November\'s export, not October\'s', async () => {
+    const { detail } = await annasClaim();
+    await post(BOSS, `/api/expenses/claims/${detail.claim.id}/approve`).expect(200);
+    db.prepare("UPDATE expense_claims SET decided_at = '2026-10-31T23:30:00Z' WHERE id = ?").run(detail.claim.id);
+    const rows = async (query: string) => (await get(BOSS, `/api/expenses/export.csv?${query}`).expect(200)).text.trimEnd().split('\r\n').slice(1);
+    expect(await rows('from=2026-10-01&to=2026-10-31')).toEqual([]);
+    expect((await rows('from=2026-11-01&to=2026-11-30'))[0]).toContain(';2026-11-01;');
+    await get(BOSS, '/api/expenses/export.csv?from=2026-02-30').expect(422);
+  });
+
+  it('a project with a trip and a person with a task stay, with the reason', async () => {
+    const project = (await post(BOSS, '/api/projects', { name: 'Linz', client: 'Donaufracht', billable_default: true }).expect(201)).body.id as number;
+    await post(ANNA, '/api/expenses/trips', { ...TRIP, project_id: project }).expect(201);
+    const remove = (path: string) => request(app).delete(path).set('Cookie', BOSS);
+    expect((await remove(`/api/projects/${project}`).expect(409)).body.error).toContain('archive it instead');
+    const person = (await post(BOSS, '/api/employees', { name: 'Neu', email: 'neu@0815software.example' }).expect(201)).body.id as number;
+    db.prepare('UPDATE tasks SET assignee_id = ? WHERE id = (SELECT MIN(id) FROM tasks)').run(person);
+    expect((await remove(`/api/employees/${person}`).expect(409)).body.error).toContain('assigned to tasks');
+  });
+});

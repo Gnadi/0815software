@@ -211,3 +211,11 @@ describe('through the API', () => {
     await request(app).post(`/api/recurring/${unused.body.id}/generate`).set('Cookie', as('edit')).expect(404);
   });
 });
+
+describe('a customer with a recurring invoice', () => {
+  it('is not deleted, and the answer says why', async () => {
+    template();
+    const res = await request(app).delete(`/api/customers/${customerId}`).set('Cookie', as('manage')).expect(409);
+    expect(res.body.error).toContain('recurring invoices');
+  });
+});

@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
-import { requestError } from './request-errors.js';
+import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { ACTIVITY_TYPES, type ActivityType, type FieldError } from '../shared/types.js';
 import {
@@ -110,11 +110,9 @@ function optEmail(raw: unknown, field: string, errors: FieldError[]): string | n
   return text;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function optDate(raw: unknown, field: string, errors: FieldError[]): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return null;
   }

@@ -1,7 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
-import { requestError } from './request-errors.js';
+import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { weekStartOf } from '../shared/time.js';
 import type { FieldError } from '../shared/types.js';
@@ -176,12 +176,8 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
   return raw;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function reqDate(raw: unknown, field: string, errors: FieldError[]): string {
-  // Date.parse rolls 30 February over to March; the day has to come back as typed.
-  const at = typeof raw === 'string' && DATE_RE.test(raw) ? Date.parse(`${raw}T00:00:00Z`) : NaN;
-  if (typeof raw !== 'string' || Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== raw) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return '';
   }
@@ -1273,7 +1269,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.get('/api/expenses/rates/in-force', (req, res) => {
-    const date = typeof req.query.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.date) ? req.query.date : localDateOf(Date.now(), readTimerSettings(db).timezone);
+    const date = isCalendarDay(req.query.date) ? req.query.date : localDateOf(Date.now(), readTimerSettings(db).timezone);
     res.json(ratesInForce(db, date));
   });
 
@@ -1466,7 +1462,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const status = req.query.status === 'paid' ? 'paid' : 'approved';
     const date = (v: unknown, field: string): string | undefined => {
       if (v === undefined || v === '') return undefined;
-      if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new DomainError(422, 'Validation failed', [{ field, message: `${field} must be a date in YYYY-MM-DD format` }]);
+      if (!isCalendarDay(v)) throw new DomainError(422, 'Validation failed', [{ field, message: `${field} must be a date in YYYY-MM-DD format` }]);
       return v;
     };
     const from = date(req.query.from, 'from');

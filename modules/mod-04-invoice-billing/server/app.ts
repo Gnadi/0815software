@@ -907,6 +907,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (used.n > 0) {
       throw new DomainError(409, 'Customer has invoices and cannot be deleted');
     }
+    if (db.prepare('SELECT 1 FROM recurring_invoices WHERE customer_id = ?').get(req.params.id)) {
+      throw new DomainError(409, 'Customer has recurring invoices and cannot be deleted — delete those first');
+    }
     db.prepare('DELETE FROM customers WHERE id = ?').run(req.params.id);
     res.json({ ok: true });
   });

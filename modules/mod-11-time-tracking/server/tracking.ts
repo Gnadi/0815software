@@ -214,6 +214,9 @@ export function deleteProject(db: Database.Database, id: number): void {
     .get(id) as { n: number };
   if (moved.n > 0) throw new DomainError(409, 'Project has a history on the board and cannot be deleted — archive it instead');
   if (db.prepare('SELECT 1 FROM timers WHERE project_id = ?').get(id)) throw new DomainError(409, 'A timer is running on this project — stop or discard it first');
+  if (db.prepare('SELECT 1 FROM expense_trips WHERE project_id = ? UNION ALL SELECT 1 FROM expense_receipts WHERE project_id = ?').get(id, id)) {
+    throw new DomainError(409, 'Trips or expenses are booked on this project — archive it instead');
+  }
   db.prepare('DELETE FROM projects WHERE id = ?').run(id); // cascades to tasks (all unused)
 }
 
@@ -399,6 +402,7 @@ export function deleteEmployee(db: Database.Database, id: number): void {
       .get(id, id, id, id, id) as { n: number }
   ).n;
   if (expenses > 0) throw new DomainError(409, 'Employee has expense records and cannot be deleted');
+  if (db.prepare('SELECT 1 FROM tasks WHERE assignee_id = ?').get(id)) throw new DomainError(409, 'Employee is still assigned to tasks — give those to somebody else first');
   db.prepare('DELETE FROM employees WHERE id = ?').run(id);
 }
 

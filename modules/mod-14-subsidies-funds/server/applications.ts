@@ -295,7 +295,7 @@ export function createApplication(db: Database.Database, input: ApplicationInput
   const program = getProgramRow(db, input.programId);
   assertWithinCap(program, input);
   const createdAt = input.createdAt ?? nowIso();
-  const year = Number(createdAt.slice(0, 4));
+  const year = Number(businessDate(new Date(createdAt)).slice(0, 4));
   return db.transaction(() => {
     const counter = db
       .prepare(

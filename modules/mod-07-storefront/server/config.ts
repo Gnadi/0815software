@@ -1,3 +1,4 @@
+import { DEFAULT_BUSINESS_TIMEZONE, timeZoneProblem } from './business-date.js';
 import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { AuthConfig } from './auth.js';
 import type { PlatformConfig } from './platform.js';
@@ -6,6 +7,8 @@ export interface ServerConfig {
   /** ORDER_NOTIFY_RECIPIENTS: who is told of a new shop order. */
   orderNotifyRecipients: string[];
   port: number;
+  /** BUSINESS_TIMEZONE: the zone days are read in — order number year, "today" of a refund. */
+  businessTimeZone: string;
   databasePath: string;
   auth: AuthConfig;
   platform: PlatformConfig;
@@ -54,6 +57,14 @@ function numberFromEnv(
   return value;
 }
 
+/** Refuse a zone Intl does not know: a typo would date everything in UTC, wrong only around midnight. */
+function timeZoneFromEnv(raw: string | undefined): string {
+  if (raw === undefined || raw.trim() === '') return DEFAULT_BUSINESS_TIMEZONE;
+  const problem = timeZoneProblem(raw.trim());
+  if (problem !== null) throw new Error(`BUSINESS_TIMEZONE: ${problem}`);
+  return raw.trim();
+}
+
 /** An origin without a trailing slash; a typo here would strand every paying customer, so it stops the boot. */
 function originFromEnv(name: string, raw: string | undefined, fallback: string): string {
   const value = raw?.trim() || fallback;
@@ -66,6 +77,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
   const port = numberFromEnv('PORT', env.PORT, 3007, 1, 65535);
   return {
     port,
+    businessTimeZone: timeZoneFromEnv(env.BUSINESS_TIMEZONE),
     publicBaseUrl: originFromEnv('PUBLIC_BASE_URL', env.PUBLIC_BASE_URL, `http://localhost:${port}`),
     databasePath: env.DATABASE_PATH ?? './data.db',
     auth: {

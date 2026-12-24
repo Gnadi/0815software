@@ -1,3 +1,4 @@
+import { businessDate } from './business-date.js';
 import { fmtEur } from '../shared/money.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
@@ -793,7 +794,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     } else {
       undoPayment(db, id, {
         kind,
-        date: b.date === undefined ? nowIso().slice(0, 10) : String(b.date),
+        date: b.date === undefined ? businessDate() : String(b.date),
         reference: typeof b.reference === 'string' ? b.reference : '',
         actor: actorOf(),
         amount,
@@ -833,7 +834,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const input = body(req);
     const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
     if (!subject.includes('@') || subject.length > 160) fail([{ field: 'subject', message: 'subject is the email address the person ordered with' }]);
-    const report = eraseBuyer(db, subject, { today: nowIso().slice(0, 10), country: sellerCountry(), dryRun: input.dry_run === true });
+    const report = eraseBuyer(db, subject, { today: businessDate(), country: sellerCountry(), dryRun: input.dry_run === true });
     // Which rows, never whom: the trail must not keep what was just erased.
     if (input.dry_run !== true) audit('customer.erased', 'shop:customer', { metadata: { erased: report.erased, kept: report.kept.length } });
     res.json(report);

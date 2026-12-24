@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import { setBusinessTimeZone } from './business-date.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
@@ -23,6 +24,7 @@ assertProductionConfig([
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+setBusinessTimeZone(config.businessTimeZone);
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the shop is

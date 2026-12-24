@@ -237,6 +237,15 @@ describe('releasing a held bill', () => {
     await pay([held.id]).expect(201);
   });
 
+  it('a checked bill can still be deleted, a released one only cancelled', async () => {
+    const del = (id: number) => request(app).delete(`/api/bills/${id}`).set('Cookie', ADMIN);
+    const typo = (await addBill({ reference: 'R-8', po_number: 'PO-2026-0007', net_cents: 60_000 }).expect(201)).body as BillRow;
+    await del(typo.id).expect(200);
+    const held = (await addBill({ reference: 'R-9', po_number: 'PO-2026-0007', net_cents: 110_000 }).expect(201)).body as BillRow;
+    await request(app).post(`/api/bills/${held.id}/release-match`).set('Cookie', ADMIN).send({ reason: 'ok' }).expect(200);
+    expect((await del(held.id).expect(409)).body.error).toContain('cancel it instead');
+  });
+
   it('nothing to release on a matched bill; check again after the goods arrived', async () => {
     const matched = (await addBill({ reference: 'R-1', po_number: 'PO-2026-0007', net_cents: 10 }).expect(201)).body as BillRow;
     await request(app).post(`/api/bills/${matched.id}/release-match`).set('Cookie', ADMIN).send({ reason: 'x' }).expect(409);

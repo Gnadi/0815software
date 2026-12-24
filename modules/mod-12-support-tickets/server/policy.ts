@@ -1,3 +1,4 @@
+import { isCalendarDay } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { PRIORITIES, type FieldError, type HelpdeskSettings, type SlaPolicy, type SlaPolicyVersion } from '../shared/types.js';
 import { DEFAULT_POLICY } from './sla-config.js';
@@ -52,7 +53,6 @@ export function currentPolicy(db: Database.Database): SlaPolicyVersion {
 }
 
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$|^24:00$/;
-const DATE = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
 
 function validTimezone(tz: string): boolean {
   try {
@@ -115,7 +115,7 @@ export function validatePolicy(raw: unknown): SlaPolicy {
     const hol = (h ?? {}) as Record<string, unknown>;
     const date = typeof hol.date === 'string' ? hol.date : '';
     const name = typeof hol.name === 'string' ? hol.name.trim() : '';
-    if (!DATE.test(date) || Number.isNaN(Date.parse(`${date}T00:00:00Z`))) errors.push({ field: `holidays.${i}.date`, message: 'must be a date, YYYY-MM-DD' });
+    if (!isCalendarDay(date)) errors.push({ field: `holidays.${i}.date`, message: 'must be a date, YYYY-MM-DD' });
     else if (seen.has(date)) errors.push({ field: `holidays.${i}.date`, message: `${date} is listed twice` });
     seen.add(date);
     if (name.length > 120) errors.push({ field: `holidays.${i}.name`, message: 'at most 120 characters' });

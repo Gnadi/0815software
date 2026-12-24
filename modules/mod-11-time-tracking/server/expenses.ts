@@ -1733,13 +1733,16 @@ export function payrollCsv(db: Database.Database, filter: { status: 'approved' |
   const rows = db
     .prepare(
       `SELECT * FROM expense_claims WHERE status = ? AND payout_mode = 'payroll'
-         AND (? IS NULL OR substr(decided_at, 1, 10) >= ?) AND (? IS NULL OR substr(decided_at, 1, 10) <= ?)
        ORDER BY decided_at, id`,
     )
-    .all(filter.status, filter.from ?? null, filter.from ?? null, filter.to ?? null, filter.to ?? null) as ClaimStored[];
+    .all(filter.status) as ClaimStored[];
   const header = ['Claim', 'Employee', 'Email', 'Title', 'Submitted', 'Approved', 'Approved by', 'Per diem', 'Night allowance', 'Mileage', 'Receipts', 'Total', 'Status', 'Paid reference'];
   const lines = [header.map((h) => escapeCell(h, ';')).join(';')];
   for (const r of rows) {
+    // Days where the office is: approved half an hour into November is November's.
+    const day = (at: string | null): string => (at === null ? '' : localDateOf(Date.parse(at), r.timezone));
+    const approved = day(r.decided_at);
+    if ((filter.from !== undefined && approved < filter.from) || (filter.to !== undefined && approved > filter.to)) continue;
     const person = employeeRow(db, r.employee_id);
     const t = totalsOf(itemsOf(db, r));
     lines.push(
@@ -1748,8 +1751,8 @@ export function payrollCsv(db: Database.Database, filter: { status: 'approved' |
         person.name,
         person.email ?? '',
         r.title,
-        r.submitted_at.slice(0, 10),
-        (r.decided_at ?? '').slice(0, 10),
+        day(r.submitted_at),
+        approved,
         r.decided_by ?? '',
         euro(t.per_diem_cents),
         euro(t.nights_cents),

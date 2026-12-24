@@ -27,6 +27,12 @@ export function requestError(err: unknown): RequestError | null {
     if (/^(entity|encoding|charset|request)\./.test(e.type)) return { status: e.status, body: { error: `The request cannot be read: ${String(e.message)}` } };
   }
 
+  // Deleting what other records name, or naming one that is gone. The routes say
+  // it better where they check; this is for the table nobody thought of there.
+  if (e.name === 'SqliteError' && (err as { code?: unknown }).code === 'SQLITE_CONSTRAINT_FOREIGNKEY') {
+    return { status: 409, body: { error: 'Other records refer to this one, or it refers to one that no longer exists — nothing was changed' } };
+  }
+
   // A platform service said no (ServiceError in @0815software/platform-clients).
   // By name: a package standing alone may hold a copy of the class of its own.
   if (e.name === 'ServiceError' && typeof e.status === 'number') {
@@ -50,4 +56,11 @@ export function requestError(err: unknown): RequestError | null {
 export function rowsOf(raw: unknown): Record<string, unknown>[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((row: unknown) => (typeof row === 'object' && row !== null && !Array.isArray(row) ? (row as Record<string, unknown>) : {}));
+}
+
+/** A day that exists, as YYYY-MM-DD. `Date.parse` turns 2026-02-30 into 2 March instead of refusing it. */
+export function isCalendarDay(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const at = Date.parse(`${raw}T00:00:00Z`);
+  return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === raw;
 }

@@ -282,6 +282,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `ADMIN_USERNAME`    | `admin`                | Admin login user                         |
 | `ADMIN_PASSWORD`    | `admin`                | Admin login password — **change in prod**|
 | `SESSION_SECRET`    | `dev-secret-change-me` | HMAC key for session cookie, cart cookie AND order-lookup tokens |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone days are read in (order number year, day of a refund); an unknown zone stops the start |
 | `SESSION_TTL_HOURS` | `12`                   | Admin session lifetime                   |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS                  |
 | `PUBLIC_BASE_URL`   | `http://localhost:<PORT>` | Where customers reach the shop: the way back from the payment page, and the links in mails |

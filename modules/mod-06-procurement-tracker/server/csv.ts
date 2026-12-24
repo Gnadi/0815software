@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import { computeTotalCents, lineNetCents } from '../shared/money.js';
 import type { DateFormat, ExportColumn, ExportProfile, MoneyFormat } from './export-profiles.js';
 
@@ -42,7 +43,8 @@ function formatMoney(cents: number, format: MoneyFormat): string {
 }
 
 function formatDate(iso: string, format: DateFormat): string {
-  const date = iso.slice(0, 10); // YYYY-MM-DD from a date or datetime
+  // An instant is dated in the office's time zone, like the PO number; a date stays as it is.
+  const date = iso.length === 10 ? iso : businessDate(new Date(iso));
   const [y, m, d] = date.split('-') as [string, string, string];
   switch (format) {
     case 'iso':

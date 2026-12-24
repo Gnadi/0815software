@@ -1,3 +1,4 @@
+import { isCalendarDay } from './request-errors.js';
 import { randomBytes } from 'node:crypto';
 import { documentsOfBills } from './bill-documents.js';
 import type Database from 'better-sqlite3';
@@ -623,7 +624,11 @@ export function deleteBill(db: Database.Database, id: number): void {
   if (bill.documents.length > 0) {
     throw new DomainError(409, 'This bill keeps the invoice as it arrived, which has to stay — cancel it instead of deleting it');
   }
+  if (db.prepare('SELECT 1 FROM bill_match_releases WHERE bill_id = ?').get(id)) {
+    throw new DomainError(409, 'This bill was released although it did not match its order, which has to stay on record — cancel it instead of deleting it');
+  }
   db.transaction(() => {
+    db.prepare('DELETE FROM bill_match_checks WHERE bill_id = ?').run(id);
     db.prepare('DELETE FROM bill_lines WHERE bill_id = ?').run(id);
     db.prepare('DELETE FROM bills WHERE id = ?').run(id);
   })();
@@ -834,7 +839,7 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
   if (ids.length === 0) throw new DomainError(422, 'Select at least one bill to pay');
 
   const executionDate = input.executionDate ?? today;
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(executionDate) || Number.isNaN(Date.parse(`${executionDate}T00:00:00Z`))) {
+  if (!isCalendarDay(executionDate)) {
     throw new DomainError(422, 'Execution date must be a date in YYYY-MM-DD format', [
       { field: 'execution_date', message: 'must be a date in YYYY-MM-DD format' },
     ]);

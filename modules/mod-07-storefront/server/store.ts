@@ -1,3 +1,5 @@
+import { businessDate } from './business-date.js';
+import { isCalendarDay } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { computeTotals, fmtEur, lineGrossCents, shippingCents } from '../shared/money.js';
 import {
@@ -313,7 +315,7 @@ export function checkout(
     for (const row of rows) decrement.run(row.quantity, row.product_id);
 
     const placedAt = input.placedAt ?? nowIso();
-    const year = Number(placedAt.slice(0, 4));
+    const year = Number(businessDate(new Date(placedAt)).slice(0, 4));
     const counter = db
       .prepare(
         `INSERT INTO order_counters (year, last_seq) VALUES (?, 1)
@@ -665,11 +667,11 @@ export function undoPayment(
     if (!order.paid_at) throw new DomainError(409, `Order ${order.ref} is not marked paid`);
     const at = input.at ?? nowIso();
     const errors: FieldError[] = [];
-    const day = new Date(`${input.date}T00:00:00Z`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.date) || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== input.date) {
+    const paidOn = businessDate(new Date(order.paid_at));
+    if (!isCalendarDay(input.date)) {
       errors.push({ field: 'date', message: 'date must be a day (YYYY-MM-DD)' });
-    } else if (input.date > at.slice(0, 10) || input.date < order.paid_at.slice(0, 10)) {
-      errors.push({ field: 'date', message: `date must lie between the payment (${order.paid_at.slice(0, 10)}) and today` });
+    } else if (input.date > businessDate(new Date(at)) || input.date < paidOn) {
+      errors.push({ field: 'date', message: `date must lie between the payment (${paidOn}) and today` });
     }
     if (input.reference.trim() === '' || input.reference.length > 200) {
       errors.push({ field: 'reference', message: 'reference is required (max 200 characters)' });
@@ -714,5 +716,5 @@ export function followPartialRefunds(db: Database.Database, id: number, total: n
   const more = total - order.refunded_cents;
   if (more === 0 || !order.paid_at) return;
   const at = nowIso();
-  recordRefund(db, order, { kind: more > 0 ? 'partial' : 'returned', amount: Math.abs(more), date: at.slice(0, 10), reference, actor, at });
+  recordRefund(db, order, { kind: more > 0 ? 'partial' : 'returned', amount: Math.abs(more), date: businessDate(new Date(at)), reference, actor, at });
 }

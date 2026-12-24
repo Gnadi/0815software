@@ -46,9 +46,12 @@ describe('the business date', () => {
     expect(after.receipts[0]!.received_on).toBe('2026-01-02');
   });
 
-  it('numbers a PO in the year of the business date, on New Year\'s night too', async () => {
-    const { po } = await orderedPoAt('2026-12-31T23:30:00Z'); // 00:30 on 1 Jan 2027 in Vienna
+  it('numbers a PO in the year of the business date, on New Year\'s night too, and exports that day', async () => {
+    const { app, cookie, po } = await orderedPoAt('2026-12-31T23:30:00Z'); // 00:30 on 1 Jan 2027 in Vienna
     expect(po.number).toMatch(/^PO-2027-/);
+    const csv = (await request(app).get('/api/export/pos.csv?profile=GENERIC').set('Cookie', cookie).expect(200)).text;
+    expect(csv).toContain('2027-01-01');
+    expect(csv).not.toContain('2026-12-31');
   });
 
   it('comes from BUSINESS_TIMEZONE, Europe/Berlin when unset, and a zone Intl does not know stops the start', () => {

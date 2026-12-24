@@ -1,3 +1,4 @@
+import { isCalendarDay } from './request-errors.js';
 import type { FieldDef, ResourceDef } from '../shared/resources.js';
 
 export interface ValidationError {
@@ -59,7 +60,7 @@ function validateField(field: FieldDef, raw: unknown): { error?: string; value: 
       return { error: 'must be a boolean', value: null };
     }
     case 'date': {
-      if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(raw))) {
+      if (!isCalendarDay(raw)) {
         return { error: 'must be a date in YYYY-MM-DD format', value: null };
       }
       return { value: raw };

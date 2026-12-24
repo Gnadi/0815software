@@ -1,3 +1,4 @@
+import { businessDate } from './business-date.js';
 import type Database from 'better-sqlite3';
 import { DomainError, followPartialRefunds, guestOrder, markPaid, nowIso, refundedCents, undoPayment } from './store.js';
 import { fmtEur } from '../shared/money.js';
@@ -130,7 +131,7 @@ function apply(db: Database.Database, row: OrderPayment, intent: PaymentResult, 
     if (intent.status === 'refunded' && order.payment_ref === row.public_id) {
       undoPayment(db, row.order_id, {
         kind: 'refund',
-        date: nowIso().slice(0, 10),
+        date: businessDate(),
         reference: row.public_id,
         actor: row.refund_by ?? REFUND_ACTOR,
       });

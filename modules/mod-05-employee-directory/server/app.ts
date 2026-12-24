@@ -1,6 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
-import { requestError } from './request-errors.js';
+import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { EMPLOYEE_STATUSES, type EmployeeStatus, type FieldError } from '../shared/types.js';
 import {
@@ -95,10 +95,8 @@ function optId(raw: unknown, field: string, errors: FieldError[]): number | null
   return n;
 }
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 function reqDate(raw: unknown, field: string, errors: FieldError[]): string {
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  if (!isCalendarDay(raw)) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return '';
   }
