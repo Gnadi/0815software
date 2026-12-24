@@ -420,8 +420,16 @@ Agenten wiederfindet.
   „darf Personendaten erhalten“ — geprüft im Modul.
 - Inhalt von Läufen und Interviews wird nach `RUN_RETENTION_DAYS`
   (Standard 90) gelöscht; wer, wann, Tokens, Kosten bleiben.
-- Ein Vorschlag, der an Dritte geht (Mail an Kunden), trägt den Hinweis
-  „mit KI erstellt“ und der Text ist vor dem Versand änderbar (AI Act Art. 50).
+- Was an Dritte geht (Mail an Kunden), geht nie von selbst: ein Mensch sieht den
+  genauen Text, kann ihn ändern und gibt ihn unter eigenem Namen frei. Einen
+  Hinweis „mit KI erstellt“ setzt das Modul **nicht** — anders als hier zuerst
+  geplant. Art. 50 AI Act verlangt ihn, wo jemand direkt mit einem KI-System
+  spricht (Abs. 1) und bei Texten, die die Öffentlichkeit über Angelegenheiten von
+  öffentlichem Interesse informieren und die niemand geprüft hat (Abs. 4); eine
+  geprüfte und freigegebene Mail ist nach unserer Lesart beides nicht. Das ist
+  keine Rechtsberatung: Wer den Hinweis will oder zugesagt hat, schreibt ihn in
+  das Ziel des Agenten („schließe jede Mail mit …“) und sieht ihn dann im
+  Vorschlag, oder beim Freigeben in den Text.
 - `docs/PII-MAP.md`: Abschnitt MOD-18 und die neuen PS-05-Daten.
 
 ### Invarianten (im README, je mit Test)

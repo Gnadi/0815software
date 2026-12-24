@@ -18,7 +18,8 @@ import type { ProposalDetail, ProposalStatus } from '../shared/types.js';
  * Only the run's person decides, in this module, with their rights at that
  * moment (a published agent never borrows its author's): they see exactly
  * what would be sent, may change it first — text that goes to someone else
- * is theirs to correct before it does (AI Act Art. 50) — and approve or
+ * is theirs to correct before it does; it goes out as theirs, and
+ * carries no "written with AI" of ours (the plan says why) — and approve or
  * reject. Approving runs the action once, through the same host a run uses;
  * PS-05 lets a writing connector action through only when it names the
  * person who approved it, and that is the run's person.

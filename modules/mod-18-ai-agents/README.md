@@ -433,6 +433,10 @@ PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindunge
 
 ## Out of scope
 
+- **A "written with AI" line in what a proposal sends** — a person reads,
+  changes and approves every mail, and it goes out as theirs. Who wants the line
+  puts it into the agent's goal, or into the text when approving
+  ([why](../../docs/AI-AGENTS-PLAN.md#datenschutz-und-transparenz)).
 - **No decisions about people at work.** Agents do not screen applicants,
   rate staff or propose dismissals — high-risk AI under the AI Act, refused
   at validation.
