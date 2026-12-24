@@ -86,7 +86,7 @@ export function openDb(path: string): Database.Database {
       id          INTEGER PRIMARY KEY AUTOINCREMENT,
       employee_id INTEGER NOT NULL REFERENCES employees(id),
       week_start  TEXT NOT NULL,
-      action      TEXT NOT NULL CHECK (action IN ('submit', 'approve', 'reject')),
+      action      TEXT NOT NULL CHECK (action IN ('submit', 'withdraw', 'approve', 'reject')),
       from_status TEXT NOT NULL,
       to_status   TEXT NOT NULL,
       actor       TEXT NOT NULL,
@@ -515,6 +515,49 @@ export function openDb(path: string): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_expense_bank_employee ON expense_bank_accounts (employee_id, id);
   `);
   installExpensePresets(db);
+
+  // A change to somebody's hours, as they were and as they became (rule 4):
+  // the entry itself only shows the last of them, and nothing once deleted.
+  // No foreign key on the entry for that reason; the person's go with them.
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS time_entry_events (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      entry_id    INTEGER NOT NULL,
+      employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+      action      TEXT NOT NULL CHECK (action IN ('create', 'update', 'delete')),
+      before      TEXT,
+      after       TEXT,
+      actor       TEXT NOT NULL,
+      created_at  TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_entry_events_entry ON time_entry_events (entry_id, id);
+    CREATE INDEX IF NOT EXISTS idx_entry_events_person ON time_entry_events (employee_id, id);
+  `);
+
+  // 'withdraw' came later than the CHECK on timesheet_events.action, which
+  // SQLite cannot alter: rebuilt once, rows and ids unchanged.
+  const weekEvents = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'timesheet_events'").get() as { sql: string };
+  if (!weekEvents.sql.includes("'withdraw'")) {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE timesheet_events_next (
+          id          INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_id INTEGER NOT NULL REFERENCES employees(id),
+          week_start  TEXT NOT NULL,
+          action      TEXT NOT NULL CHECK (action IN ('submit', 'withdraw', 'approve', 'reject')),
+          from_status TEXT NOT NULL,
+          to_status   TEXT NOT NULL,
+          actor       TEXT NOT NULL,
+          note        TEXT,
+          created_at  TEXT NOT NULL
+        );
+        INSERT INTO timesheet_events_next SELECT id, employee_id, week_start, action, from_status, to_status, actor, note, created_at FROM timesheet_events;
+        DROP TABLE timesheet_events;
+        ALTER TABLE timesheet_events_next RENAME TO timesheet_events;
+        CREATE INDEX IF NOT EXISTS idx_events_week ON timesheet_events (employee_id, week_start);
+      `);
+    })();
+  }
 
   return db;
 }

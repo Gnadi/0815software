@@ -113,7 +113,9 @@ phase 2).
    asked before each run; someone who left has their executions paused. A run
    and its steps are its person's alone — `manage` does not read them.
    Others' executions stop when the owner makes the agent private or the
-   admin withdraws it. *(api: "runs with the person's rights now…", "a run is
+   admin withdraws it. An admin's change to
+   somebody's agent waits for its owner to adopt it, like everyone else.
+   *(api: "runs with the person's rights now…", "a run is
    its person's alone…", "the admin withdraws a published agent…";
    connectors: "runs an action as the run's person, through a delegation
    naming only that module")*

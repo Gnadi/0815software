@@ -60,7 +60,7 @@ describe('the business date', () => {
     const db = openDb(':memory:');
     const anna = createEmployee(db, { name: 'Anna', email: 'anna@example.com' });
     const project = createProject(db, { name: 'Website', client: 'ACME', billableDefault: true, rateCents: 9000, active: true });
-    createEntry(db, { employeeId: anna, projectId: project, taskId: null, entryDate: '2026-01-02', minutes: 60, billable: null, note: null });
+    createEntry(db, { employeeId: anna, projectId: project, taskId: null, entryDate: '2026-01-02', minutes: 60, billable: null, note: null }, 'ada@example');
     expect(collectInbox(db, 'anna@example.com', 'edit', Date.now()).items.map((i) => i.id)).toEqual(['my-week-2025-12-29']);
   });
 

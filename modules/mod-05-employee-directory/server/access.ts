@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Self-service: one's own record, whatever the level — keeping one's own
   // phone number or emergency contact current is not editing the directory.
   // The paths carry no id; server/profile.ts acts on the signed-in person only.

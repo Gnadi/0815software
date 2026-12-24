@@ -72,11 +72,11 @@ export function recordGoodsReceipt(db: Database.Database, input: GoodsReceiptInp
       .prepare('INSERT INTO goods_receipts (source, reference, warehouse_id, actor, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(input.source, input.reference, warehouse!.id, input.actor, at);
     const insert = db.prepare(
-      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, created_at)
-       VALUES (?, ?, 'receipt', ?, ?, ?, ?)`,
+      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+       VALUES (?, ?, 'receipt', ?, ?, ?, ?, ?)`,
     );
     for (const [productId, quantity] of byProduct) {
-      insert.run(productId, warehouse!.id, quantity, input.reference, `${input.source} · ${input.actor}`, at);
+      insert.run(productId, warehouse!.id, quantity, input.reference, `${input.source} · ${input.actor}`, input.actor, at);
     }
     return { receipt: receiptById(db, Number(info.lastInsertRowid)), replayed: false };
   })();

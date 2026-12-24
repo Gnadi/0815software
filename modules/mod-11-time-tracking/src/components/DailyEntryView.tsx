@@ -151,7 +151,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
           <p className="resource__desc">
             Pick a person and a day, then add rows fast. Durations accept <span className="mono">90</span>,{' '}
             <span className="mono">1:30</span> or <span className="mono">1.5</span>. Your in-progress row
-            survives a reload (saved locally). Entries in an approved week are locked.
+            survives a reload (saved locally). Entries in a submitted or approved week are locked.
           </p>
         </div>
       </div>
@@ -202,7 +202,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
 
       {sheet?.locked && (
         <div className="lockbar mono">
-          ⚿ THIS WEEK IS APPROVED — ENTRIES ARE LOCKED. Reject the week from Timesheets to edit again.
+          ⚿ THIS WEEK IS SUBMITTED OR APPROVED — ENTRIES ARE LOCKED. While it is only submitted, withdraw it under Timesheets to edit again.
         </div>
       )}
 
@@ -243,7 +243,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       className="rowbtn rowbtn--danger"
                       onClick={() => void deleteRow(entry.id)}
                       disabled={entry.locked}
-                      title={entry.locked ? 'Approved week — locked' : ''}
+                      title={entry.locked ? 'Submitted or approved week — locked' : ''}
                     >
                       DEL
                     </button>

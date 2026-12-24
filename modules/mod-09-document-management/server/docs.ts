@@ -620,8 +620,10 @@ export function listTags(db: Database.Database, user: AuthUser): string[] {
  */
 export function softDeleteDocument(db: Database.Database, user: AuthUser, documentId: number): void {
   requireDocumentAccess(db, user, documentId, 'owner');
-  db.prepare('UPDATE documents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(
+  // By whom, too: the bytes are kept, so the question can still come up.
+  db.prepare('UPDATE documents SET deleted_at = ?, deleted_by = ? WHERE id = ? AND deleted_at IS NULL').run(
     nowIso(),
+    user.id,
     documentId,
   );
   // Out of search with the rest of the reads; the text stays with the bytes.

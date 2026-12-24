@@ -17,6 +17,7 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
@@ -369,6 +370,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
 
   app.post('/api/logout', (_req, res) => {
     endSession(sessions, res);

@@ -57,6 +57,8 @@ export interface StageEvent {
   to_stage: string;
   kind: StageEventKind;
   note: string | null;
+  /** Who moved it; null on history from before this was kept. */
+  actor: string | null;
   created_at: string;
 }
 

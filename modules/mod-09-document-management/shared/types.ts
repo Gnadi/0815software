@@ -214,6 +214,8 @@ export interface DueDocument {
   matter_key: string;
   title: string;
   deleted: boolean;
+  /** Null when it is not deleted, or was before this was kept. */
+  deleted_by_name: string | null;
   class_name: string;
   years: number;
   basis: string;

@@ -87,12 +87,17 @@ export function listReports(
   };
 }
 
-/** The report before this one in the same agent's series for the same owner — for "what changed". */
-export function previousInSeries(db: Database.Database, report: Report): Report | null {
+/**
+ * The report before this one in the same agent's series for the same owner —
+ * for "what changed". Only if `actor` may read that one as well: its lines are
+ * what "removed" shows, and sharing one report is not sharing the last.
+ */
+export function previousInSeries(db: Database.Database, report: Report, actor: string): Report | null {
   const row = db
     .prepare('SELECT * FROM reports WHERE agent_id = ? AND owner = ? AND id < ? ORDER BY id DESC LIMIT 1')
     .get(report.agent_id, report.owner, report.id) as ReportRow | undefined;
-  return row ? toReport(db, row) : null;
+  const previous = row ? toReport(db, row) : null;
+  return previous && maySeeReport(previous, actor) ? previous : null;
 }
 
 /**

@@ -248,7 +248,7 @@ export function stopTimer(db: Database.Database, employeeId: number, actor: stri
       minutes,
       billable: row.billable === null ? null : row.billable === 1,
       note: row.note,
-    });
+    }, actor);
     db.prepare('UPDATE time_entries SET timer_started_at = ?, timer_stopped_at = ?, timer_capped = ? WHERE id = ?').run(
       row.started_at,
       new Date(end).toISOString().replace(/\.\d{3}Z$/, 'Z'),

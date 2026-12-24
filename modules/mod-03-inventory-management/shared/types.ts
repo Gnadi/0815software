@@ -59,6 +59,8 @@ export interface Movement {
   quantity: number;
   reference: string | null;
   note: string | null;
+  /** Who booked it; null on lines from before this was kept. */
+  actor: string | null;
   created_at: string;
 }
 

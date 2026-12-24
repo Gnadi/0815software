@@ -100,7 +100,7 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
                   {d.deleted ? d.title : <button className="linklike" onClick={() => onOpenDocument(d.id)}>{d.title}</button>}
                   <div className="detail__hint">
                     {d.matter_key}
-                    {d.deleted && ' · deleted, bytes still kept'}
+                    {d.deleted && ` · deleted${d.deleted_by_name ? ` by ${d.deleted_by_name}` : ''}, bytes still kept`}
                   </div>
                 </td>
                 <td className="table__wrap">

@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Filling a canned response for a ticket only reads.
   { method: 'POST', path: '/api/tickets/:ref/canned/:id/render', access: 'view' },
   // How the desk runs is a manager's: the SLA policy, the settings (ratings,

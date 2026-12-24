@@ -406,7 +406,9 @@ describe('server/access.ts', () => {
     const app = readdirSync(serverDir)
       .filter((f) => f.endsWith('.ts'))
       .map((f) => readFileSync(new URL(f, serverDir), 'utf8'))
-      .join('\n');
+      .join('\n')
+      // server/change-log.ts serves other prefixes too; here it is /api.
+      .replaceAll('`${base}/change-log`', "'/api/change-log'");
     // A shell mounts its account routes from server/account.ts, under /api.
     const accountFile = new URL('../server/account.ts', import.meta.url);
     // The session routes every module shares are mounted from server/auth.ts.

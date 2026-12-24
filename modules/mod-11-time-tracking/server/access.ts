@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Approval locks a week for payroll and billing.
   { method: 'POST', path: '/api/timesheets/approve', access: 'manage' },
   // The other half of approving.

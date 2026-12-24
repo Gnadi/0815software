@@ -33,6 +33,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // `view`: use the company's published agents for oneself — one's own
   // execution, schedule and runs (docs/AI-AGENTS-PLAN.md § 11). Whose
   // execution, run or report it is, server/ownership.ts and the domain decide.

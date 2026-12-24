@@ -17,6 +17,7 @@ import type {
   TimesheetEvent,
   TimesheetRow,
   TimesheetStatus,
+  TimeEntryChange,
 } from '../shared/types.js';
 
 /** Error with an HTTP status and optional per-field details. */
@@ -319,14 +320,33 @@ export interface EmployeeInput {
 }
 
 export function createEmployee(db: Database.Database, input: EmployeeInput): number {
+  assertEmailFree(db, input.email, null);
   const info = db
     .prepare('INSERT INTO employees (name, email, created_at) VALUES (?, ?, ?)')
     .run(input.name, input.email, nowIso());
   return Number(info.lastInsertRowid);
 }
 
-export function updateEmployee(db: Database.Database, id: number, input: EmployeeInput): void {
-  getEmployee(db, id);
+/** One address, one person: who somebody is here, and whose hours are theirs, hangs on it. */
+function assertEmailFree(db: Database.Database, email: string | null, except: number | null): void {
+  if (email === null) return;
+  const taken = db.prepare('SELECT name FROM employees WHERE lower(email) = lower(?) AND id IS NOT ?').get(email, except) as { name: string } | undefined;
+  if (taken) throw new DomainError(422, 'Validation failed', [{ field: 'email', message: `${taken.name} already has this address` }]);
+}
+
+/**
+ * The address says which login a record belongs to, and so whose week, leave
+ * and claims somebody may not decide. Hence nobody changes their own: with it
+ * blanked for a minute, a manager would be approving a stranger.
+ */
+export function updateEmployee(db: Database.Database, id: number, input: EmployeeInput, actor: string): void {
+  const before = getEmployee(db, id);
+  if ((before.email ?? '').toLowerCase() !== (input.email ?? '').toLowerCase()) {
+    if (before.email?.toLowerCase() === actor.toLowerCase()) {
+      throw new DomainError(403, 'Nobody changes the address of their own record — somebody else with manage access has to');
+    }
+    assertEmailFree(db, input.email, id);
+  }
   db.prepare('UPDATE employees SET name = ?, email = ? WHERE id = ?').run(input.name, input.email, id);
 }
 
@@ -376,12 +396,16 @@ export function timesheetStatus(
 }
 
 function assertWeekEditable(db: Database.Database, employeeId: number, weekStart: string): void {
-  if (timesheetStatus(db, employeeId, weekStart) === 'approved') {
-    throw new DomainError(
-      409,
-      `The week of ${weekStart} is approved and locked — reopen it before changing its entries`,
-    );
-  }
+  const status = timesheetStatus(db, employeeId, weekStart);
+  if (status === 'draft') return;
+  // A submitted week is being looked at: changing it now would have somebody
+  // approve hours they never saw.
+  throw new DomainError(
+    409,
+    status === 'approved'
+      ? `The week of ${weekStart} is approved and locked`
+      : `The week of ${weekStart} is submitted — withdraw it before changing its entries`,
+  );
 }
 
 // ── Time entries ─────────────────────────────────────────────────────
@@ -443,7 +467,7 @@ function toEntry(row: EntryJoined): TimeEntry {
     rate_cents: row.rate_cents,
     week_start: weekStartOf(row.entry_date),
     timesheet_status: row.timesheet_status,
-    locked: row.timesheet_status === 'approved',
+    locked: row.timesheet_status === 'approved' || row.timesheet_status === 'submitted',
     created_at: row.created_at,
     timer: row.timer_started_at && row.timer_stopped_at ? { started_at: row.timer_started_at, stopped_at: row.timer_stopped_at, capped: row.timer_capped === 1 } : null,
   };
@@ -510,7 +534,23 @@ function assertDailyCap(
   }
 }
 
-export function createEntry(db: Database.Database, input: EntryInput): number {
+/** The entry as it is now, for the history. */
+const entryNow = (db: Database.Database, id: number): string => JSON.stringify(db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id));
+
+function recordChange(db: Database.Database, change: { entryId: number; employeeId: number; action: TimeEntryChange['action']; before: string | null; after: string | null; actor: string }): void {
+  db.prepare('INSERT INTO time_entry_events (entry_id, employee_id, action, before, after, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+    change.entryId, change.employeeId, change.action, change.before, change.after, change.actor, nowIso(),
+  );
+}
+
+/** What happened to one entry, oldest first — also after it is gone. */
+export function entryChanges(db: Database.Database, entryId: number): TimeEntryChange[] {
+  const rows = db.prepare('SELECT * FROM time_entry_events WHERE entry_id = ? ORDER BY id').all(entryId) as (Omit<TimeEntryChange, 'before' | 'after'> & { before: string | null; after: string | null })[];
+  const read = (json: string | null) => (json === null ? null : (JSON.parse(json) as Record<string, unknown>));
+  return rows.map((r) => ({ ...r, before: read(r.before), after: read(r.after) }));
+}
+
+export function createEntry(db: Database.Database, input: EntryInput, actor: string): number {
   const { billable } = resolveRefs(db, input);
   return db.transaction(() => {
     assertWeekEditable(db, input.employeeId, weekStartOf(input.entryDate));
@@ -530,12 +570,14 @@ export function createEntry(db: Database.Database, input: EntryInput): number {
         input.note,
         input.createdAt ?? nowIso(),
       );
-    return Number(info.lastInsertRowid);
+    const id = Number(info.lastInsertRowid);
+    recordChange(db, { entryId: id, employeeId: input.employeeId, action: 'create', before: null, after: entryNow(db, id), actor });
+    return id;
   })();
 }
 
-/** Replace an entry. Refused (409) if either the old or new week is approved. */
-export function updateEntry(db: Database.Database, id: number, input: EntryInput): void {
+/** Replace an entry. Refused (409) if either the old or new week is submitted or approved. */
+export function updateEntry(db: Database.Database, id: number, input: EntryInput, actor: string): void {
   const existing = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as
     | EntryStored
     | undefined;
@@ -547,6 +589,7 @@ export function updateEntry(db: Database.Database, id: number, input: EntryInput
     assertWeekEditable(db, existing!.employee_id, weekStartOf(existing!.entry_date));
     assertWeekEditable(db, input.employeeId, weekStartOf(input.entryDate));
     assertDailyCap(db, input.employeeId, input.entryDate, input.minutes, id);
+    const before = entryNow(db, id);
     db.prepare(
       `UPDATE time_entries
        SET employee_id = ?, project_id = ?, task_id = ?, entry_date = ?, minutes = ?, billable = ?, note = ?
@@ -561,16 +604,23 @@ export function updateEntry(db: Database.Database, id: number, input: EntryInput
       input.note,
       id,
     );
+    // Filed under whom it was taken from; moved to somebody else, under them too.
+    const change = { entryId: id, action: 'update' as const, before, after: entryNow(db, id), actor };
+    recordChange(db, { ...change, employeeId: existing!.employee_id });
+    if (input.employeeId !== existing!.employee_id) recordChange(db, { ...change, employeeId: input.employeeId });
   })();
 }
 
-export function deleteEntry(db: Database.Database, id: number): void {
+export function deleteEntry(db: Database.Database, id: number, actor: string): void {
   const existing = db.prepare('SELECT * FROM time_entries WHERE id = ?').get(id) as
     | EntryStored
     | undefined;
   requireRow(existing, 'Time entry');
   assertWeekEditable(db, existing!.employee_id, weekStartOf(existing!.entry_date));
-  db.prepare('DELETE FROM time_entries WHERE id = ?').run(id);
+  db.transaction(() => {
+    recordChange(db, { entryId: id, employeeId: existing!.employee_id, action: 'delete', before: entryNow(db, id), after: null, actor });
+    db.prepare('DELETE FROM time_entries WHERE id = ?').run(id);
+  })();
 }
 
 function entriesWhere(db: Database.Database, sql: string, params: unknown[]): TimeEntry[] {
@@ -595,7 +645,7 @@ export function daySheet(db: Database.Database, employeeId: number, date: string
     date,
     week_start: weekStart,
     timesheet_status: status,
-    locked: status === 'approved',
+    locked: status !== 'draft',
     entries,
     total_minutes: totalMinutes,
     billable_minutes: billableMinutes,
@@ -797,6 +847,15 @@ export function submitTimesheet(
     ]);
   }
   transition(db, employeeId, weekStart, 'submit', 'draft', 'submitted', actor, null);
+  return timesheetDetail(db, employeeId, weekStart);
+}
+
+/** Take a submitted week back: `draft` again, by the person or whoever records for them. */
+export function withdrawTimesheet(db: Database.Database, employeeId: number, weekStart: string, actor: string): TimesheetDetail {
+  getEmployee(db, employeeId);
+  const status = timesheetStatus(db, employeeId, weekStart);
+  if (status !== 'submitted') throw new DomainError(409, `Only a submitted week can be withdrawn (current status: ${status})`);
+  transition(db, employeeId, weekStart, 'withdraw', 'submitted', 'draft', actor, null);
   return timesheetDetail(db, employeeId, weekStart);
 }
 

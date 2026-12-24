@@ -330,6 +330,15 @@ describe('reports', () => {
     await request(app).get(`/api/reports/${id}`).set('Cookie', as('view')).expect(404);
   });
 
+  it("an admin's change waits for the owner before it runs with the owner's rights", async () => {
+    const { agent, execution } = await newAgent('ada@example');
+    await request(app).put(`/api/agents/${agent.id}`).set('Cookie', as('manage', 'boss@example')).send(definition({ goal: 'Lies das Postfach.' })).expect(200);
+    const mine = async () => ((await request(app).get('/api/executions').set('Cookie', as('edit'))).body.executions as { id: number }[]).find((e) => e.id === execution.id);
+    expect(await mine()).toMatchObject({ version: 1, newer_version: 2 });
+    await request(app).patch(`/api/executions/${execution.id}`).set('Cookie', as('edit')).send({ adopt_version: true }).expect(200);
+    expect(await mine()).toMatchObject({ version: 2, newer_version: null });
+  });
+
   it('shows what changed since the previous report of the series, and finds by words', async () => {
     let turn = 0;
     build({ gateway: fakeModel(() => ({ text: turn++ === 0 ? 'Offen: 3\nLager: ok' : 'Offen: 5\nLager: ok' })) });
@@ -338,6 +347,12 @@ describe('reports', () => {
     const second = await runNow(execution.id);
     const res = (await request(app).get(`/api/reports/${second.report_id}`).set('Cookie', as('view')).expect(200)).body;
     expect(res.previous.changes).toEqual({ added: ['Offen: 5'], removed: ['Offen: 3'] });
+    // Sharing this one does not share the one before it, whose lines "removed" would show.
+    await request(app).post(`/api/reports/${second.report_id}/share`).set('Cookie', as('view')).send({ visibility: 'people', shared_with: ['bob@example'] }).expect(200);
+    const bobs = () => request(app).get(`/api/reports/${second.report_id}`).set('Cookie', as('view', 'bob@example')).expect(200);
+    expect((await bobs()).body.previous).toBeNull();
+    await request(app).post(`/api/reports/${res.previous.id}/share`).set('Cookie', as('view')).send({ visibility: 'people', shared_with: ['bob@example'] }).expect(200);
+    expect((await bobs()).body.previous.changes.removed).toEqual(['Offen: 3']);
     expect((await request(app).get('/api/reports?q=Offen%3A%205').set('Cookie', as('view')).expect(200)).body.total).toBe(1);
     expect((await request(app).get('/api/reports?q=%25').set('Cookie', as('view')).expect(200)).body.total).toBe(0);
     expect((await request(app).get('/api/reports/latest').set('Cookie', as('view')).expect(200)).body.report.id).toBe(second.report_id);

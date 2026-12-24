@@ -18,6 +18,7 @@ import {
   crossSiteWrite,
   type SessionConfig,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import {
   addMember,
@@ -355,6 +356,8 @@ export function createApp({
     }
     res.status(401).json({ error: 'Authentication required' });
   });
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => me(res).username, mayRead: (res) => me(res).role === 'admin' });
 
   app.post('/api/logout', (_req, res) => {
     // Revoked, not only cleared: a copy of this cookie is worth nothing afterwards.

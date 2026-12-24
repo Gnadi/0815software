@@ -109,7 +109,7 @@ export function seed(db: Database.Database): void {
         minutes,
         billable,
         note,
-      });
+      }, 'admin');
     };
 
     // Prior week — will be APPROVED (locked) below.

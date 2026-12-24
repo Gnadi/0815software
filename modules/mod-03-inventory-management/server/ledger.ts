@@ -177,6 +177,8 @@ export interface MovementInput {
   quantity: number;
   reference?: string | null;
   note?: string | null;
+  /** Who books it. */
+  actor: string;
   createdAt?: string;
 }
 
@@ -187,8 +189,8 @@ function insertMovement(
 ): number {
   const info = db
     .prepare(
-      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       input.productId,
@@ -197,6 +199,7 @@ function insertMovement(
       input.quantity,
       input.reference ?? null,
       input.note ?? null,
+      input.actor,
       input.createdAt ?? nowIso(),
     );
   return Number(info.lastInsertRowid);
@@ -245,6 +248,8 @@ export interface TransferInput {
   quantity: number;
   reference?: string | null;
   note?: string | null;
+  /** Who books it. */
+  actor: string;
   createdAt?: string;
 }
 
@@ -282,7 +287,7 @@ export function transfer(
     };
     const reference = input.reference?.trim() || `TRF-${String(next.n).padStart(4, '0')}`;
     const createdAt = input.createdAt ?? nowIso();
-    const common = { reference, note: input.note, createdAt };
+    const common = { reference, note: input.note, actor: input.actor, createdAt };
     const outId = insertMovement(db, 'transfer_out', {
       productId: input.productId,
       warehouseId: input.fromWarehouseId,

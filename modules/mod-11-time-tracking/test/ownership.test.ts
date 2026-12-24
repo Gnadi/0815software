@@ -74,9 +74,62 @@ describe('an editor records only their own time', () => {
     await request(app).post('/api/timesheets/submit').set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(200);
     for (const path of ['/api/timesheets/approve', '/api/timesheets/reject']) {
       const own = await request(app).post(path).set('Cookie', annaManages).send({ employee_id: anna, week_start: WEEK }).expect(403);
-      expect(own.body.error).toBe('Nobody decides their own timesheet');
+      expect(own.body.error).toMatch(/^Nobody decides their own timesheet/);
     }
     await request(app).post('/api/timesheets/approve').set('Cookie', as('manage', 'bob@0815software.example')).send({ employee_id: anna, week_start: WEEK }).expect(200);
+  });
+
+  it('a manager gives themselves neither leave days, flexitime nor other contract hours', async () => {
+    const annaManages = as('manage', 'anna@0815software.example');
+    const bobManages = as('manage', 'bob@0815software.example');
+    const writes: [string, Record<string, unknown>][] = [
+      [`/api/employees/${anna}/entitlements`, { year: 2026, kind: 'adjustment', days: 5 }],
+      [`/api/employees/${anna}/flex-entries`, { kind: 'adjustment', minutes: 600, effective_date: '2026-05-04', note: 'x' }],
+      [`/api/employees/${anna}/schedules`, { valid_from: '2026-05-04', weekly_minutes: 600, work_days: '12' }],
+    ];
+    for (const [path, body] of writes) {
+      const own = await request(app).post(path).set('Cookie', annaManages).send(body).expect(403);
+      expect(own.body.error).toMatch(/^Nobody (books|sets) their own/);
+      const other = await request(app).post(path).set('Cookie', bobManages).send(body);
+      expect(other.status, `${path}: ${JSON.stringify(other.body)}`).toBe(201);
+    }
+  });
+
+  it('nobody shakes off their own record by changing its address', async () => {
+    const annaManages = as('manage', 'ANNA@0815software.example');
+    const put = (cookie: string, email: string | null) => request(app).put(`/api/employees/${anna}`).set('Cookie', cookie).send({ name: 'Anna Berger', email });
+    await put(annaManages, null).expect(403);
+    await put(annaManages, 'other@example.com').expect(403);
+    await put(annaManages, 'anna@0815software.example').expect(200); // the name is hers to correct
+    // Nor is an address given to two people: the second would see the first one's hours.
+    await put(as('manage', 'admin'), 'bob@0815software.example').expect(422);
+    await put(as('manage', 'admin'), 'anna.b@example.com').expect(200);
+  });
+
+  it('a submitted week is locked until it is withdrawn, and every change says who made it', async () => {
+    const editor = annaEdits();
+    const id = (await request(app).post('/api/entries').set('Cookie', editor).send(entry(anna)).expect(201)).body.id as number;
+    await request(app).post('/api/timesheets/submit').set('Cookie', editor).send({ employee_id: anna, week_start: WEEK }).expect(200);
+    for (const cookie of [editor, as('manage', 'bob@0815software.example')]) {
+      await request(app).put(`/api/entries/${id}`).set('Cookie', cookie).send({ ...entry(anna), minutes: 1 }).expect(409);
+      await request(app).delete(`/api/entries/${id}`).set('Cookie', cookie).expect(409);
+      await request(app).post('/api/entries').set('Cookie', cookie).send(entry(anna)).expect(409);
+    }
+    const back = await request(app).post('/api/timesheets/withdraw').set('Cookie', editor).send({ employee_id: anna, week_start: WEEK }).expect(200);
+    expect(back.body.status).toBe('draft');
+    expect(back.body.events.find((e: { action: string }) => e.action === 'withdraw')).toMatchObject({ action: 'withdraw', actor: 'Anna@0815software.example' });
+    await request(app).put(`/api/entries/${id}`).set('Cookie', as('manage', 'bob@0815software.example')).send({ ...entry(anna), minutes: 17 }).expect(200);
+    await request(app).delete(`/api/entries/${id}`).set('Cookie', editor).expect(200);
+    const { changes } = (await request(app).get(`/api/entries/${id}/changes`).set('Cookie', editor).expect(200)).body;
+    expect(changes.map((c: { action: string; actor: string }) => [c.action, c.actor])).toEqual([
+      ['create', 'Anna@0815software.example'],
+      ['update', 'bob@0815software.example'],
+      ['delete', 'Anna@0815software.example'],
+    ]);
+    expect(changes[1].after.minutes).toBe(17);
+    expect(changes[2]).toMatchObject({ before: { minutes: 17 }, after: null });
+    // A colleague at `edit` does not read them.
+    await request(app).get(`/api/entries/${id}/changes`).set('Cookie', as('edit', 'bob@0815software.example')).expect(403);
   });
 
   it('is told, not guessed, when no employee carries their email', async () => {

@@ -139,6 +139,8 @@ export const api = {
     request<TimesheetDetail>(`/api/timesheets/${employeeId}/${weekStart}`),
   submitWeek: (employeeId: number, weekStart: string) =>
     request<TimesheetDetail>('/api/timesheets/submit', post({ employee_id: employeeId, week_start: weekStart })),
+  withdrawWeek: (employeeId: number, weekStart: string) =>
+    request<TimesheetDetail>('/api/timesheets/withdraw', post({ employee_id: employeeId, week_start: weekStart })),
   approveWeek: (employeeId: number, weekStart: string, note: string | null) =>
     request<TimesheetDetail>('/api/timesheets/approve', post({ employee_id: employeeId, week_start: weekStart, note })),
   rejectWeek: (employeeId: number, weekStart: string, note: string | null) =>

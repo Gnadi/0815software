@@ -97,11 +97,11 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
       .prepare('INSERT INTO goods_issues (source, reference, warehouse_id, actor, created_at, order_reference) VALUES (?, ?, ?, ?, ?, ?)')
       .run(input.source, input.reference, warehouse!.id, input.actor, at, input.orderReference ?? null);
     const insert = db.prepare(
-      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, created_at)
-       VALUES (?, ?, 'goods_issue', ?, ?, ?, ?)`,
+      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+       VALUES (?, ?, 'goods_issue', ?, ?, ?, ?, ?)`,
     );
     for (const [productId, line] of byProduct) {
-      insert.run(productId, warehouse!.id, -line.quantity, input.reference, `${input.source} · ${input.actor}`, at);
+      insert.run(productId, warehouse!.id, -line.quantity, input.reference, `${input.source} · ${input.actor}`, input.actor, at);
     }
     return { issue: issueById(db, Number(info.lastInsertRowid)), replayed: false };
   })();

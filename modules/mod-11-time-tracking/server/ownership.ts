@@ -29,6 +29,24 @@ export function employeeOf(db: Database.Database, actor: string): number | null 
   return row?.id ?? null;
 }
 
+/**
+ * Is this record the signed-in person's own? Asked of the record rather than
+ * through `employeeOf`: of two records with one address, that names only one.
+ */
+export function isSelf(db: Database.Database, actor: string, employeeId: number): boolean {
+  return db.prepare('SELECT 1 FROM employees WHERE id = ? AND lower(email) = lower(?)').get(employeeId, actor) !== undefined;
+}
+
+/**
+ * Refuse when `actor` would decide about, or book for, themselves: a week, an
+ * absence, a claim, days on their leave account, hours on their flexitime one,
+ * their contract hours. `manage` is trust in how one treats others; what it
+ * gives oneself is somebody else's to give.
+ */
+export function assertNotSelf(db: Database.Database, actor: string, employeeId: number, what: string): void {
+  if (isSelf(db, actor, employeeId)) throw new DomainError(403, `Nobody ${what} — somebody else with manage access has to`);
+}
+
 /** Refuse unless `actor` at `access` may record time for `employeeId`. */
 export function assertMayRecordFor(
   db: Database.Database,

@@ -207,6 +207,7 @@ export function openDb(path: string): Database.Database {
   add('documents', documentColumns, 'legal_hold_reason', 'TEXT');
   add('documents', documentColumns, 'legal_hold_by', 'INTEGER REFERENCES users(id)');
   add('documents', documentColumns, 'legal_hold_at', 'TEXT');
+  add('documents', documentColumns, 'deleted_by', 'INTEGER REFERENCES users(id)');
   add('users', columns('users'), 'disabled_at', 'TEXT');
   add('matters', columns('matters'), 'retention_class_id', 'INTEGER REFERENCES retention_classes(id)');
 

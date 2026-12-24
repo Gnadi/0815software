@@ -29,6 +29,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/sessions/sign-out-everywhere', access: 'view' },
   { method: 'GET', path: '/api/sessions', access: 'manage' },
   { method: 'POST', path: '/api/sessions/revoke', access: 'manage' },
+  // Who changed what (server/change-log.ts) shows colleagues' work.
+  { method: 'GET', path: '/api/change-log', access: 'manage' },
   // Which warehouses the company has is set up once, by whoever runs the stock.
   { method: 'POST', path: '/api/warehouses', access: 'manage' },
   { method: 'PUT', path: '/api/warehouses/:id', access: 'manage' },

@@ -18,6 +18,7 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
@@ -469,6 +470,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -634,7 +637,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
 
-    const movementInput = { productId, warehouseId, quantity: qty, reference, note };
+    const movementInput = { productId, warehouseId, quantity: qty, reference, note, actor: actorOf(res, auth) };
     const movementId =
       type === 'receipt' ? recordReceipt(db, movementInput) : recordAdjustment(db, movementInput);
     void platform.audit({ actor: actorOf(res, auth), action: `stock.${type}`, resource: `product:${productId}`, metadata: { warehouse_id: warehouseId, quantity: qty } });
@@ -652,7 +655,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
 
-    const result = transfer(db, { productId, fromWarehouseId, toWarehouseId, quantity: qty, reference, note });
+    const result = transfer(db, { productId, fromWarehouseId, toWarehouseId, quantity: qty, reference, note, actor: actorOf(res, auth) });
     void platform.audit({ actor: actorOf(res, auth), action: 'stock.transfer', resource: `product:${productId}`, metadata: { from_warehouse_id: fromWarehouseId, to_warehouse_id: toWarehouseId, quantity: qty } });
     res.status(201).json({ ok: true, ...result });
   });
@@ -705,7 +708,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       }));
     if (errors.length > 0) fail(errors);
 
-    receivePurchaseOrder(db, Number(req.params.id), { warehouseId, lines });
+    receivePurchaseOrder(db, Number(req.params.id), { warehouseId, lines, actor: actorOf(res, auth) });
     void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.received', resource: `purchase_order:${req.params.id}`, metadata: { warehouse_id: warehouseId, lines } });
     res.json(purchaseOrderDetail(db, Number(req.params.id)));
   });

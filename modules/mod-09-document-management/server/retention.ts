@@ -253,6 +253,7 @@ interface DueRow extends DocRetentionRow {
   matter_key: string;
   title: string;
   deleted_at: string | null;
+  deleted_by_name: string | null;
   version_count: number;
   size_bytes: number;
 }
@@ -263,7 +264,7 @@ export function listDue(db: Database.Database, now: number): DueDocument[] {
     .prepare(
       `SELECT d.id, d.created_at, d.document_date, d.retention_class_id, d.legal_hold_reason, d.legal_hold_at,
               NULL AS hold_by_name, rc.name AS class_name, rc.years, rc.basis,
-              d.matter_id, m.key AS matter_key, d.title, d.deleted_at,
+              d.matter_id, m.key AS matter_key, d.title, d.deleted_at, (SELECT name FROM users WHERE id = d.deleted_by) AS deleted_by_name,
               (SELECT COUNT(*) FROM document_versions v WHERE v.document_id = d.id) AS version_count,
               (SELECT COALESCE(SUM(size_bytes), 0) FROM document_versions v WHERE v.document_id = d.id) AS size_bytes
        FROM documents d JOIN retention_classes rc ON rc.id = d.retention_class_id JOIN matters m ON m.id = d.matter_id
@@ -280,6 +281,7 @@ export function listDue(db: Database.Database, now: number): DueDocument[] {
       matter_key: r.matter_key,
       title: r.title,
       deleted: r.deleted_at !== null,
+      deleted_by_name: r.deleted_by_name,
       class_name: r.class_name!,
       years: r.years!,
       basis: r.basis ?? '',

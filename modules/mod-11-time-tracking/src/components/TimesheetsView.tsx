@@ -70,16 +70,18 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
     }
   }
 
-  async function act(action: 'submit' | 'approve' | 'reject', week: string) {
+  async function act(action: 'submit' | 'withdraw' | 'approve' | 'reject', week: string) {
     if (employeeId === null) return;
     setError('');
     try {
       let detail: TimesheetDetail;
       if (action === 'submit') detail = await api.submitWeek(employeeId, week);
+      else if (action === 'withdraw') detail = await api.withdrawWeek(employeeId, week);
       else if (action === 'approve') detail = await api.approveWeek(employeeId, week, null);
       else {
-        const note = prompt('Rejection note (optional):') ?? null;
-        detail = await api.rejectWeek(employeeId, week, note);
+        const note = prompt('Rejection note (optional):');
+        if (note === null) return; // cancelled: not a rejection without a reason
+        detail = await api.rejectWeek(employeeId, week, note.trim() || null);
       }
       setOpen(detail);
       await loadWeeks();
@@ -96,8 +98,8 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
           <h1 className="resource__title">Timesheets</h1>
           <p className="resource__desc">
             Entries roll up into a per-week timesheet: <span className="mono">draft → submitted →
-            approved</span>. Approving locks the week's entries; rejecting sends it back to draft and
-            records the reason. Every transition is written to an append-only history.
+            approved</span>. A submitted week's entries are locked; withdrawing or rejecting it sends it
+            back to draft, a rejection with its reason. Every transition is written to an append-only history.
           </p>
         </div>
       </div>
@@ -166,6 +168,11 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
                     )}
                     {w.status === 'submitted' && (
                       <>
+                        <Can>
+                          <button className="rowbtn" onClick={() => void act('withdraw', w.week_start)}>
+                            WITHDRAW
+                          </button>
+                        </Can>
                         <Can level="manage">
                           <button className="rowbtn" onClick={() => void act('approve', w.week_start)}>
                             APPROVE

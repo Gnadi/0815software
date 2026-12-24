@@ -161,6 +161,11 @@ export function openDb(path: string): Database.Database {
     db.pragma('foreign_keys = ON');
   }
 
+  // Who booked it (rule 4). Nobody wrote it down before this column, so older
+  // lines stay NULL rather than naming someone.
+  const movementColumns = (db.prepare('PRAGMA table_info(movements)').all() as { name: string }[]).map((c) => c.name);
+  if (!movementColumns.includes('actor')) db.exec('ALTER TABLE movements ADD COLUMN actor TEXT');
+
   // Stock levels are SUM(quantity) per product and warehouse (ledger.ts).
   // With quantity in the index that sum never touches the table — about five
   // times faster on a large ledger. It serves every lookup the old two-column

@@ -24,6 +24,7 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
@@ -434,6 +435,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -572,7 +575,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.post('/api/deals', (req, res) => {
-    const id = createDeal(db, validateDeal(body(req)));
+    const id = createDeal(db, validateDeal(body(req)), actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.created', resource: `deal:${id}` });
     // A new deal is looked after by whoever opened it, until it is handed on.
     const writer = actorOf(res, auth);
@@ -617,7 +620,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const stage = requiredText(input.stage, 'stage', errors, 40);
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
-    moveStage(db, id, stage, note);
+    moveStage(db, id, stage, note, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.stage_changed', resource: `deal:${id}`, after: { stage } });
     res.json(dealDetail(db, id));
   });
@@ -633,7 +636,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       : requiredText(stageRaw, 'stage', errors, 40);
     const note = optText(input.note, 'note', errors, 500);
     if (errors.length > 0) fail(errors);
-    reopenDeal(db, id, stage, note);
+    reopenDeal(db, id, stage, note, actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.reopened', resource: `deal:${id}`, after: { stage } });
     res.json(dealDetail(db, id));
   });

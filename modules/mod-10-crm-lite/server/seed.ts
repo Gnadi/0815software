@@ -108,9 +108,9 @@ export function seed(db: Database.Database): void {
         valueCents,
         note: null,
         createdAt,
-      });
+      }, 'admin');
       for (const [to, at, note] of path) {
-        moveStage(db, id, to, note ?? null, at);
+        moveStage(db, id, to, note ?? null, 'admin', at);
       }
       return id;
     };
@@ -151,11 +151,11 @@ export function seed(db: Database.Database): void {
       valueCents: 1_500_000_00,
       note: 'Revived after budget was re-approved.',
       createdAt: '2026-03-20T09:00:00Z',
-    });
-    moveStage(db, d8, 'qualified', null, '2026-03-28T09:00:00Z');
-    moveStage(db, d8, 'proposal', null, '2026-04-10T09:00:00Z');
-    moveStage(db, d8, 'lost', 'Budget frozen for Q2.', '2026-04-20T09:00:00Z');
-    reopenDeal(db, d8, 'negotiation', 'Budget re-approved — back in play.', '2026-06-25T09:00:00Z');
+    }, 'admin');
+    moveStage(db, d8, 'qualified', null, 'admin', '2026-03-28T09:00:00Z');
+    moveStage(db, d8, 'proposal', null, 'admin', '2026-04-10T09:00:00Z');
+    moveStage(db, d8, 'lost', 'Budget frozen for Q2.', 'admin', '2026-04-20T09:00:00Z');
+    reopenDeal(db, d8, 'negotiation', 'Budget re-approved — back in play.', 'admin', '2026-06-25T09:00:00Z');
 
     // won ×2 (close dates drive the win-rate metric)
     deal('Annual PV maintenance contract', helios, heliosCTO, 2_000_000_00, '2026-04-01T09:00:00Z', [

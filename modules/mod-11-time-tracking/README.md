@@ -25,13 +25,17 @@ suite proves each of them:
    (employee, date)'s entries is capped at 1440 minutes; the check runs
    in a transaction across every entry, so it holds no matter how the
    minutes are split up.
-3. **Approved weeks are locked.** Entries roll up into a per-(employee,
-   week) timesheet with a `draft → submitted → approved` lifecycle. Once
-   a week is approved, any insert/edit/delete touching it is a 409;
-   rejecting a submitted week returns it to draft and records the reason.
-   Every transition writes an append-only status event (who / when /
-   note). Nobody approves or rejects their own week (403, as for leave
-   and claims; `test/ownership.test.ts`).
+3. **Submitted and approved weeks are locked.** Entries roll up into a
+   per-(employee, week) timesheet with a `draft → submitted → approved`
+   lifecycle. From submitting on, any insert/edit/delete touching the week
+   is a 409, so what is approved is what was handed in; withdrawing or
+   rejecting a submitted week returns it to draft. Every transition writes
+   an append-only status event (who / when / note), every change to an
+   entry a `time_entry_events` row (before / after / who). Nobody decides
+   about themselves: not their week, leave or claim, and no manager books
+   their own leave days, flexitime or contract hours, or changes the address
+   on their own record that says it is theirs (403;
+   `test/ownership.test.ts`).
 4. **Leave days and balances are derived, never stored.** What a request
    costs is counted from its dates, the person's work days and the
    holiday calendar; the vacation balance is the entitlement ledger minus
@@ -159,14 +163,15 @@ week rollups are all derived by query from the entries.
   Monday–Sunday window (`week_start` is the Monday). Submitting requires
   at least one entry. Only a draft can be submitted, only a submitted
   week can be approved or rejected — anything else is a `409`.
-- **Approval locks the week.** While a week is `approved`, inserting,
-  editing or deleting any entry in it (or moving an entry into/out of it)
-  is a `409`. **Rejecting** a submitted week sets it back to `draft` and
+- **Submitting locks the week.** While a week is `submitted` or
+  `approved`, inserting, editing or deleting any entry in it (or moving an entry into/out of it)
+  is a `409`. **Withdrawing** a submitted week (the person, or a manager)
+  makes it a `draft` again; **rejecting** it sets it back to `draft` and
   appends a `reject` event with the reviewer's note — so the entries are
   editable again and the rejection is on record. (Approved is terminal
   in this build: to change an approved week, reject is not available —
   reopen support is intentionally out of scope; see below.)
-- **Audit trail**: every submit/approve/reject writes a
+- **Audit trail**: every submit/withdraw/approve/reject writes a
   `timesheet_events` row (`actor` = the admin username, timestamp, and
   optional note). These rows are never updated or deleted.
 
@@ -355,12 +360,14 @@ GET    /api/day                          ?employee_id=&date= → day grid + tota
 POST   /api/entries                      {employee_id, project_id, task_id?, entry_date,
                                           minutes, billable?, note?}   422 on bad minutes / over-cap
 GET    /api/entries/:id
-PUT    /api/entries/:id                   409 if the (old or new) week is approved
-DELETE /api/entries/:id                   409 if the week is approved
+GET    /api/entries/:id/changes           what it was before and after each change, and by whom
+PUT    /api/entries/:id                   409 if the (old or new) week is submitted or approved
+DELETE /api/entries/:id                   409 if the week is submitted or approved
 
 GET    /api/timesheets                    ?employee_id= → week rows with status + totals
 GET    /api/timesheets/:employeeId/:weekStart   week detail (entries, rollup, events)
 POST   /api/timesheets/submit             {employee_id, week_start}  draft → submitted
+POST   /api/timesheets/withdraw           {employee_id, week_start}  submitted → draft, by the person or a manager
 POST   /api/timesheets/approve            {employee_id, week_start, note?}  submitted → approved
 POST   /api/timesheets/reject             {employee_id, week_start, note?}  submitted → draft
 

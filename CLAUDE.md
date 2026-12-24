@@ -36,7 +36,9 @@ into its code or database.
    cents. History is append-only. Each module README names its invariants and
    the tests that pin them — keep that section true.
 4. **Every write names the person.** `actorOf(res, auth)` goes on audit events
-   and history rows; never a service account.
+   and history rows; never a service account. `server/change-log.ts`, mounted
+   right behind the session gate, records every write that went through — it is
+   the floor, not a replacement for a domain history.
 5. **Fail closed, loudly.** Production refuses to boot with default or blank
    secrets (`server/guard.ts`); bad config throws at start-up rather than
    falling back silently (`numberFromEnv` in `config.ts`).
@@ -55,9 +57,9 @@ number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`guard.ts`, `mcp.ts`, `shared/summary.ts`, `src/access.tsx`,
+`guard.ts`, `mcp.ts`, `change-log.ts`, `shared/summary.ts`, `src/access.tsx`,
 `src/components/AiApps.tsx`, `src/components/Modal.tsx`, and the tests `access`, `handoff`, `sign-out`,
-`transport-hardening`, `config-env`, `upgrade`, `mcp`. The one
+`transport-hardening`, `config-env`, `upgrade`, `mcp`, `change-log`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
 module needs beyond a copy-in goes in a file of its own, never into the copy:

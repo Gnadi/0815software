@@ -20,8 +20,20 @@ export const TIMESHEET_STATUSES = ['draft', 'submitted', 'approved'] as const;
 export type TimesheetStatus = (typeof TIMESHEET_STATUSES)[number];
 
 /** Append-only status-event actions written on every transition. */
-export const TIMESHEET_ACTIONS = ['submit', 'approve', 'reject'] as const;
+export const TIMESHEET_ACTIONS = ['submit', 'withdraw', 'approve', 'reject'] as const;
 export type TimesheetAction = (typeof TIMESHEET_ACTIONS)[number];
+
+/** One change to a time entry: the row before and after it, and who made it. */
+export interface TimeEntryChange {
+  id: number;
+  entry_id: number;
+  employee_id: number;
+  action: 'create' | 'update' | 'delete';
+  before: Record<string, unknown> | null;
+  after: Record<string, unknown> | null;
+  actor: string;
+  created_at: string;
+}
 
 export interface Project {
   id: number;

@@ -121,6 +121,8 @@ export function deleteDraft(db: Database.Database, id: number): void {
 export interface ReceiveInput {
   warehouseId: number;
   lines: { lineId: number; quantity: number }[];
+  /** Who receives it. */
+  actor: string;
   createdAt?: string;
 }
 
@@ -163,9 +165,9 @@ export function receivePurchaseOrder(
         ]);
       }
       db.prepare(
-        `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, created_at)
-         VALUES (?, ?, 'po_receipt', ?, ?, NULL, ?)`,
-      ).run(line.product_id, input.warehouseId, item.quantity, po.po_number, createdAt);
+        `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+         VALUES (?, ?, 'po_receipt', ?, ?, NULL, ?, ?)`,
+      ).run(line.product_id, input.warehouseId, item.quantity, po.po_number, input.actor, createdAt);
       db.prepare('UPDATE purchase_order_lines SET qty_received = qty_received + ? WHERE id = ?').run(
         item.quantity,
         line.id,

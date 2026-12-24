@@ -43,7 +43,7 @@ import type { ExpenseClaimTransfer, ExpenseTransferLine } from '../shared/expens
 import { EXPENSE_TRANSFER_VERSION } from '../shared/expense-transfer.js';
 import { escapeCell } from './csv.js';
 import { mayActFor, mayDecide, type Viewer } from './leave.js';
-import { employeeOf } from './ownership.js';
+import { employeeOf, isSelf } from './ownership.js';
 import { readTimerSettings, validTimezone } from './timer.js';
 import { DomainError, nowIso } from './tracking.js';
 
@@ -1521,7 +1521,7 @@ export function decideClaim(db: Database.Database, id: number, decision: 'approv
   return db.transaction(() => {
     const row = claimRow(db, id);
     assertMaySee(db, viewer, row.employee_id, 'Claim');
-    if (employeeOf(db, viewer.actor) === row.employee_id) throw new DomainError(403, 'Nobody decides their own claim');
+    if (isSelf(db, viewer.actor, row.employee_id)) throw new DomainError(403, 'Nobody decides their own claim');
     if (!mayDecide(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(403, 'Claims are decided by someone with manage access');
     if (row.status !== 'submitted') throw new DomainError(409, `This claim is already ${row.status}`);
     const payout = decision === 'approved' ? readExpenseSettings(db).payout_mode : null;

@@ -33,6 +33,7 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import { createEmbedToken, verifyEmbedToken } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -519,6 +520,8 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth), readOnly: ['POST /api/reports/:id/run', 'POST /api/reports/:id/pivot', 'POST /api/reports/:id/chart-preview', 'POST /api/preview'] });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: MCP_COOKIE, policy: mcpPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });

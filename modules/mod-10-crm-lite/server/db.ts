@@ -117,6 +117,8 @@ export function openDb(path: string): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_deal_assignments_deal ON deal_assignments (deal_id, id);
   `);
+  // Who moved the deal (rule 4); NULL on history from before this was kept.
+  if (!columns('deal_stage_events').includes('actor')) db.exec('ALTER TABLE deal_stage_events ADD COLUMN actor TEXT');
   if (!columns('companies').includes('party_id')) {
     db.exec('ALTER TABLE companies ADD COLUMN party_id INTEGER');
     db.exec('CREATE INDEX IF NOT EXISTS idx_companies_party ON companies (party_id)');

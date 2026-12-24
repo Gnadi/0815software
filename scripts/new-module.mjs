@@ -74,8 +74,10 @@ export const COPY_IN = [
   // AI assistants over MCP (docs/MCP-CONTRACT.md): the protocol, its screen
   // and its suite; the tools are the module's own server/mcp-tools.ts.
   'server/mcp.ts',
+  'server/change-log.ts',
   'src/components/AiApps.tsx',
   'test/mcp.test.ts',
+  'test/change-log.test.ts',
   'shared/summary.ts',
   'src/styles.css',
   'src/mobile.css',
@@ -116,6 +118,7 @@ export const GUARDED = [
   'server/hardening.ts',
   'server/guard.ts',
   'server/mcp.ts',
+  'server/change-log.ts',
   'shared/summary.ts',
   'src/access.tsx',
   'src/components/AiApps.tsx',
@@ -127,6 +130,7 @@ export const GUARDED = [
   'test/config-env.test.ts',
   'test/upgrade.test.ts',
   'test/mcp.test.ts',
+  'test/change-log.test.ts',
 ];
 
 /**

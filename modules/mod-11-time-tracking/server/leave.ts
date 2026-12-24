@@ -14,7 +14,7 @@ import type {
   ShownLeaveType,
 } from '../shared/types.js';
 import { DomainError, nowIso, todayIso } from './tracking.js';
-import { employeeOf } from './ownership.js';
+import { employeeOf, isSelf } from './ownership.js';
 import { listSchedules, worksOn } from './schedules.js';
 
 /**
@@ -217,7 +217,7 @@ export function mayActFor(db: Database.Database, actor: string, access: AccessLe
  * approves their own leave, whatever their level.
  */
 export function mayDecide(db: Database.Database, actor: string, access: AccessLevel, employeeId: number): boolean {
-  return access === 'manage' && employeeOf(db, actor) !== employeeId;
+  return access === 'manage' && !isSelf(db, actor, employeeId);
 }
 
 /** May `actor` see what kind of absence it is, its notes and how it came about? */

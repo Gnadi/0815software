@@ -24,6 +24,7 @@ import {
   type AuthConfig,
   usesDefaultCredentials,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import {
   cartCookie,
   CART_COOKIE,
@@ -478,6 +479,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Who an admin write names (rule 4). The shop has one staff login, so the
   // person is its username — the session proves nothing more specific.
   const actorOf = (): string => auth.username;
+  mountChangeLog(app, { db, actorOf, base: '/api/admin' });
   // Fire-and-forget on purpose: the hook never throws, and the write it
   // describes is already committed whatever PS-07 answers.
   const audit = (action: string, resource: string, detail: { before?: unknown; after?: unknown; metadata?: Record<string, unknown> } = {}): void => {

@@ -89,34 +89,34 @@ export function seed(db: Database.Database): void {
       ['PK-6003', MUC, 80, 'DN-2026-0328', '2026-05-20T10:35:00Z'],
     ];
     for (const [sku, warehouseId, quantity, reference, createdAt] of receipts) {
-      recordReceipt(db, { productId: prod(sku), warehouseId, quantity, reference, createdAt });
+      recordReceipt(db, { actor: 'admin', productId: prod(sku), warehouseId, quantity, reference, createdAt });
     }
 
     // ── Inter-warehouse transfers (paired legs, conserving totals) ─────
     transfer(db, {
-      productId: prod('HW-1002'), fromWarehouseId: MUC, toWarehouseId: HH, quantity: 10,
+      actor: 'admin', productId: prod('HW-1002'), fromWarehouseId: MUC, toWarehouseId: HH, quantity: 10,
       note: 'Rebalance for Hamburg pilot customers', createdAt: '2026-06-02T08:15:00Z',
     });
     transfer(db, {
-      productId: prod('AC-4001'), fromWarehouseId: MUC, toWarehouseId: B, quantity: 30,
+      actor: 'admin', productId: prod('AC-4001'), fromWarehouseId: MUC, toWarehouseId: B, quantity: 30,
       note: 'Overflow — Munich racks full', createdAt: '2026-06-05T16:20:00Z',
     });
     transfer(db, {
-      productId: prod('PK-6001'), fromWarehouseId: MUC, toWarehouseId: B, quantity: 100,
+      actor: 'admin', productId: prod('PK-6001'), fromWarehouseId: MUC, toWarehouseId: B, quantity: 100,
       note: 'Overflow — Munich racks full', createdAt: '2026-06-05T16:24:00Z',
     });
 
     // ── Stocktake adjustments (note is mandatory) ──────────────────────
     recordAdjustment(db, {
-      productId: prod('AC-4003'), warehouseId: MUC, quantity: -2,
+      actor: 'admin', productId: prod('AC-4003'), warehouseId: MUC, quantity: -2,
       note: 'Stocktake 2026-06: two cases crushed in rack 14', createdAt: '2026-06-15T07:50:00Z',
     });
     recordAdjustment(db, {
-      productId: prod('PK-6002'), warehouseId: MUC, quantity: -10,
+      actor: 'admin', productId: prod('PK-6002'), warehouseId: MUC, quantity: -10,
       note: 'Stocktake 2026-06: pallet wrap water damage, scrapped', createdAt: '2026-06-15T08:05:00Z',
     });
     recordAdjustment(db, {
-      productId: prod('HW-1001'), warehouseId: MUC, quantity: 1,
+      actor: 'admin', productId: prod('HW-1001'), warehouseId: MUC, quantity: 1,
       note: 'Stocktake 2026-06: unit found mis-shelved in returns area', createdAt: '2026-06-15T08:20:00Z',
     });
 
@@ -135,7 +135,7 @@ export function seed(db: Database.Database): void {
       .prepare('SELECT id FROM purchase_order_lines WHERE po_id = ? ORDER BY id')
       .all(po1) as { id: number }[];
     receivePurchaseOrder(db, po1, {
-      warehouseId: MUC,
+      actor: 'admin', warehouseId: MUC,
       lines: [
         { lineId: lines1[0]!.id, quantity: 80 },
         { lineId: lines1[1]!.id, quantity: 20 },
@@ -157,7 +157,7 @@ export function seed(db: Database.Database): void {
       .prepare('SELECT id FROM purchase_order_lines WHERE po_id = ? ORDER BY id')
       .all(po2) as { id: number }[];
     receivePurchaseOrder(db, po2, {
-      warehouseId: HH,
+      actor: 'admin', warehouseId: HH,
       lines: [{ lineId: lines2[0]!.id, quantity: 4 }],
       createdAt: '2026-07-09T09:25:00Z',
     });

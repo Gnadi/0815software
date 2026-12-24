@@ -94,7 +94,8 @@ describe('upgrading a database from before goods issues', () => {
     try {
       const fresh = openDb(path);
       seed(fresh);
-      const rows = fresh.prepare('SELECT * FROM movements ORDER BY id').all();
+      // Nobody was written down back then, so nobody is named afterwards.
+      const rows = (fresh.prepare('SELECT * FROM movements ORDER BY id').all() as object[]).map((r) => ({ ...r, actor: null }));
       // Put the old CHECK back, as a database of the previous release has it.
       fresh.pragma('foreign_keys = OFF');
       fresh.exec(`
@@ -103,7 +104,7 @@ describe('upgrading a database from before goods issues', () => {
           warehouse_id INTEGER NOT NULL REFERENCES warehouses(id),
           type TEXT NOT NULL CHECK (type IN ('receipt', 'transfer_out', 'transfer_in', 'adjustment', 'po_receipt')),
           quantity REAL NOT NULL CHECK (quantity != 0), reference TEXT, note TEXT, created_at TEXT NOT NULL);
-        INSERT INTO movements_old SELECT * FROM movements;
+        INSERT INTO movements_old SELECT id, product_id, warehouse_id, type, quantity, reference, note, created_at FROM movements;
         DROP TABLE movements;
         ALTER TABLE movements_old RENAME TO movements;
         CREATE INDEX idx_movements_product ON movements (product_id, warehouse_id);

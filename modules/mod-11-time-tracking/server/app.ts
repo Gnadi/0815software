@@ -19,6 +19,7 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
@@ -27,7 +28,7 @@ import { importTransfer } from './transfer-import.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
-import { assertMayRecordFor, assertMaySee, employeeOf } from './ownership.js';
+import { assertMayRecordFor, assertMaySee, assertNotSelf, employeeOf } from './ownership.js';
 import { discardTimer, readTimerSettings, runningTimer, runningTimers, startTimer, stopTimer, timerSettingsStamp, updateTimer, validateTimerSettings, writeTimerSettings, type TimerInput } from './timer.js';
 import { dueReminders, listReminders, runReminders } from './reminders.js';
 import { myOverview } from './my-area.js';
@@ -123,7 +124,9 @@ import {
   listTimesheets,
   rangeSummary,
   rejectTimesheet,
+  entryChanges,
   submitTimesheet,
+  withdrawTimesheet,
   timesheetDetail,
   todayIso,
   updateEmployee,
@@ -509,6 +512,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.use('/api', requireAuth(sessions, { allowedOrigins: [...shellOrigins, ...(hardening?.corsOrigins ?? [])] }));
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
+  // Who changed what, for every write below (server/change-log.ts).
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth) });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.audit(e) });
@@ -731,7 +736,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   app.put('/api/employees/:id', (req, res) => {
-    updateEmployee(db, Number(req.params.id), validateEmployee(body(req)));
+    updateEmployee(db, Number(req.params.id), validateEmployee(body(req)), actorOf(res, auth));
     res.json(getEmployee(db, Number(req.params.id)));
   });
 
@@ -853,6 +858,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
+    assertNotSelf(db, actor, Number(req.params.id), 'books their own leave days');
     const entry = addEntitlement(db, Number(req.params.id), { year, kind: kind as 'allowance', days, note }, actor);
     void platform.audit({ actor, action: 'leave.entitlement', resource: `employee:${req.params.id}`, metadata: { year, kind, days } });
     res.status(201).json(entry);
@@ -905,6 +911,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const note = optText(input.note, 'note', errors, 300);
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
+    assertNotSelf(db, actor, Number(req.params.id), 'sets their own contract hours');
     const schedule = addSchedule(db, Number(req.params.id), { validFrom, weeklyMinutes, workDays: [...raw].sort().join(''), note }, actor);
     void platform.audit({ actor, action: 'worktime.schedule', resource: `employee:${req.params.id}`, metadata: { valid_from: validFrom, weekly_minutes: weeklyMinutes } });
     res.status(201).json(schedule);
@@ -952,6 +959,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (kind === 'adjustment' && !note) errors.push({ field: 'note', message: 'A correction says why' });
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
+    assertNotSelf(db, actor, Number(req.params.id), 'books their own flexitime');
     const entry = addFlexEntry(db, Number(req.params.id), { kind, minutes, effectiveDate, note }, actor, viewerOf(res));
     void platform.audit({ actor, action: `worktime.${kind}`, resource: `employee:${req.params.id}`, metadata: { minutes: entry.minutes, effective_date: effectiveDate } });
     res.status(201).json(entry);
@@ -977,7 +985,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.post('/api/entries', (req, res) => {
     const input = validateEntry(body(req));
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), input.employeeId);
-    const id = createEntry(db, input);
+    const id = createEntry(db, input, actorOf(res, auth));
     res.status(201).json(getEntry(db, id));
   });
 
@@ -987,18 +995,26 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     res.json(entry);
   });
 
+  app.get('/api/entries/:id/changes', (req, res) => {
+    const changes = entryChanges(db, Number(req.params.id));
+    if (changes.length === 0) throw new DomainError(404, 'No changes are recorded for this entry');
+    // Moved from one person to another, it is a manager's to read: each would see the other's hours.
+    for (const person of new Set(changes.map((c) => c.employee_id))) mayRead(res, person);
+    res.json({ changes });
+  });
+
   app.put('/api/entries/:id', (req, res) => {
     const input = validateEntry(body(req));
     // Both the person the entry is for now and the one it would move to.
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), getEntry(db, Number(req.params.id)).employee_id);
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), input.employeeId);
-    updateEntry(db, Number(req.params.id), input);
+    updateEntry(db, Number(req.params.id), input, actorOf(res, auth));
     res.json(getEntry(db, Number(req.params.id)));
   });
 
   app.delete('/api/entries/:id', (req, res) => {
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), getEntry(db, Number(req.params.id)).employee_id);
-    deleteEntry(db, Number(req.params.id));
+    deleteEntry(db, Number(req.params.id), actorOf(res, auth));
     res.json({ ok: true });
   });
 
@@ -1128,7 +1144,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       if (errors.length > 0) fail(errors);
       // As with leave and expense claims: a manager's own week is decided by
       // somebody else, or the approval vouches for nothing.
-      if (employeeOf(db, actorOf(res, auth)) === employeeId) throw new DomainError(403, 'Nobody decides their own timesheet');
+      assertNotSelf(db, actorOf(res, auth), employeeId, 'decides their own timesheet');
       res.json(fn(db, employeeId, weekStartOf(weekStart), actorOf(res, auth), note));
     };
   }
@@ -1142,6 +1158,15 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const submitted = submitTimesheet(db, employeeId, weekStartOf(weekStart), actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'timesheet.submitted', resource: `employee:${employeeId}`, metadata: { week_start: weekStartOf(weekStart) } });
     res.json(submitted);
+  });
+  app.post('/api/timesheets/withdraw', (req, res) => {
+    const errors: FieldError[] = [];
+    const employeeId = reqId(body(req).employee_id, 'employee_id', errors);
+    const weekStart = reqDate(body(req).week_start, 'week_start', errors);
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    assertMayRecordFor(db, actor, accessOf(res), employeeId);
+    res.json(withdrawTimesheet(db, employeeId, weekStartOf(weekStart), actor));
   });
   app.post('/api/timesheets/approve', transitionHandler(approveTimesheet, true));
   app.post('/api/timesheets/reject', transitionHandler(rejectTimesheet, true));
