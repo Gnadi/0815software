@@ -51,7 +51,7 @@ Runtime dependencies: `express`, `better-sqlite3`, `react`,
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-06-procurement-tracker
@@ -262,8 +262,9 @@ rejects unknown field paths or format/field mismatches.
 - **Export page** — profile cards (columns, delimiter, description) with
   CSV download, count and volume of ordered POs.
 - **Auth** — a local admin login from env vars, or sign-in through PS-01
-  with per-person access levels; stateless HMAC-signed session cookie
-  (`mod06_session`, HttpOnly, SameSite=Lax, optional Secure).
+  with per-person access levels; signed session
+  cookie naming a row in this database, so signing out ends it (`mod06_session`, HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -392,7 +393,7 @@ session.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for
   `DATABASE_PATH`).

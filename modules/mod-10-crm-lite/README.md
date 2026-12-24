@@ -45,7 +45,7 @@ Runtime dependencies: `express`, `better-sqlite3`, `react`,
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-10-crm-lite
@@ -223,7 +223,8 @@ Copy `.env.example` to `.env` (every value has a local-dev default):
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
 Auth is a single admin, exactly as in MOD-03/04/06: credentials from env
-vars, a stateless HMAC-signed session token in an `HttpOnly` cookie. No
+vars, and a signed `HttpOnly` session cookie naming a row in this database, so
+signing out ends it. No
 user table, no seats to count.
 
 ## Scripts

@@ -40,7 +40,7 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | Node built-in SHA-256 (hash chain)          |
 | Tests   | Vitest + Supertest (offline, deterministic) |
@@ -49,7 +49,7 @@ Runtime dependencies: `express`, `better-sqlite3`. Nothing else.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-07-audit-log

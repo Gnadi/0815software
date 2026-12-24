@@ -20,7 +20,7 @@ process, one SQLite file, no external services unless you wire them.
 
 | Layer   | Choice |
 | ------- | ------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3 (single file) |
 | UI      | React 19 · Vite |
 | Tests   | Vitest + Supertest |

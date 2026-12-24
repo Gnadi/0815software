@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, appendFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parseDotEnv } from '../provision.mjs';
 
 /**
@@ -11,7 +12,7 @@ import { parseDotEnv } from '../provision.mjs';
  * or do not repeat survives, and nothing is lost without a word.
  */
 
-const PROVISION = new URL('../provision.mjs', import.meta.url).pathname;
+const PROVISION = fileURLToPath(new URL('../provision.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'reprovision-'));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 

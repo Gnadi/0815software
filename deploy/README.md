@@ -24,7 +24,7 @@ node deploy/setup.mjs          # or: cd deploy && npm run setup
 ```
 
 Starts a small local web server on `127.0.0.1:8815` and opens it in the
-browser — Windows, macOS and Linux alike; Node 22 is all it needs, no
+browser — Windows, macOS and Linux alike; Node 22.13 or newer is all it needs, no
 `npm ci`. The wizard asks, in German or English and with every choice
 explained:
 
@@ -236,7 +236,7 @@ Docker — in production mode with freshly generated secrets, and asserts:
 - the generated `.env` has no `FILL-ME-IN` left, no value a boot guard would
   reject, and defines every variable `docker-compose.yml` references.
 
-A seven-service customer stack runs in ~11s; all 14 modules against every
+A seven-service customer stack runs in ~11s; every module against every
 service in ~21s. `cd deploy && npm run predeploy -- --manifest <path>` is the
 same thing through npm, and the generated customer README points the operator
 at it.
@@ -386,7 +386,7 @@ verify|restore …` in its folder, which runs them from the release's `setup`
 image: that host needs Docker and nothing else
 ([Scheduling](../docs/BACKUP-RESTORE.md#scheduling)).
 
-Host requirements otherwise: Docker, Node 22, `tar`, and the `sftp` client for sftp://
+Host requirements otherwise: Docker, Node 22.13 or newer, `tar`, and the `sftp` client for sftp://
 targets. Nothing is installed from npm — S3 signing and the encryption are
 Node built-ins, tested against AWS's published signature examples.
 

@@ -38,7 +38,7 @@ caller's identity.
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | Node built-in `scrypt` + HMAC-SHA256        |
 | Tests   | Vitest + Supertest                          |
@@ -47,7 +47,7 @@ Runtime dependencies: `express`, `better-sqlite3`. Nothing else.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-01-identity
@@ -232,7 +232,7 @@ API-key mint + revoke, and the `tokens/verify` round-trip.
 **Coverage is a gate, not a report.** `vitest.config.ts` fails the run below
 90% on statements, branches, functions and lines; the suite currently sits near
 99%. This service is the one every other package authenticates through —
-PS-02…12 all call `POST /api/tokens/verify`, and the thirteen SSO modules
+the other services all call `POST /api/tokens/verify`, and the SSO modules
 delegate their login here — so a defect in it is a defect everywhere, and
 successive reviews kept finding one in the branches nobody had executed.
 

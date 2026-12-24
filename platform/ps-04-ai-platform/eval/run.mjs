@@ -23,6 +23,7 @@
  * committed; the figures that matter go into docs/LOCAL-AI.md with the date).
  */
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 const argv = process.argv.slice(2);
 const arg = (name) => {
@@ -37,7 +38,7 @@ if ((tier === undefined) === (modelId === undefined) || (modelId !== undefined &
   console.error('usage: npm run eval -- --tier <small|medium|large> | --model-id <n>');
   process.exit(2);
 }
-const dir = new URL('.', import.meta.url).pathname;
+const dir = fileURLToPath(new URL('.', import.meta.url));
 const tools = JSON.parse(fs.readFileSync(`${dir}tools.json`, 'utf8'));
 
 // ── Fixtures and tasks (the tool answers, as the modules would give them) ──

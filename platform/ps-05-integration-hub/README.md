@@ -199,7 +199,7 @@ All `/api/gateway` routes take an admin session or a machine token granted
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | AES-256-GCM (credentials) + HMAC-SHA256 (webhooks) |
 | Tests   | Vitest + Supertest (injected fetch)         |
@@ -209,7 +209,7 @@ built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-05-integration-hub

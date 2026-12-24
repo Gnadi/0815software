@@ -74,7 +74,7 @@ subscription), `VAPID_SUBJECT` (`mailto:` or `https:`), `PUSH_ALLOWED_HOSTS`.
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Tests   | Vitest + Supertest (injected clock + fetch) |
 
@@ -83,7 +83,7 @@ providers use the built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-03-notification-hub

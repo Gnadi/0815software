@@ -70,7 +70,7 @@ image URL/path column next to `accent` in `products`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-07-storefront
@@ -266,9 +266,9 @@ placed ──▶ confirmed ──▶ shipped ──▶ delivered
   deleting a product referenced by orders is a 409.
 - **Admin · Categories** — CRUD with position ordering; deleting a
   non-empty category is a 409.
-- **Auth** — single staff login from env vars; stateless HMAC-signed
-  session cookie `mod07_session` (HttpOnly, SameSite=Lax, optional
-  Secure), exactly as in MOD-02…06. All `/api/admin/*` routes except
+- **Auth** — single staff login from env vars; signed session
+  cookie naming a row in this database, so signing out ends it (`mod07_session`, HttpOnly, SameSite=Lax,
+  optional Secure). All `/api/admin/*` routes except
   login answer 401 without it.
 
 ## Configuration
@@ -417,7 +417,7 @@ on every admin route without a session.
 
 The shop face is *public* — put the whole app behind TLS.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for
   `DATABASE_PATH`).

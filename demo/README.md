@@ -12,7 +12,7 @@ npm run demo         # node serve.mjs
 # → open http://localhost:4400
 ```
 
-Needs Node.js 22 and nothing else. `npm run setup -- --force` reinstalls after
+Needs Node.js 22.13 or newer and nothing else. `npm run setup -- --force` reinstalls after
 a pull that changed a lockfile.
 
 That boots **9 Platform Services** and **7 business-app UIs**, wires them
@@ -33,7 +33,7 @@ later runs skip straight to boot.
 | **Support** | `:4412` | Tickets with an AI-drafted reply | AI, Notifications, Audit |
 | **Documents** | `:4409` | File a contract, find it by full-text search | Files, Search, Audit |
 
-Between them they exercise **9 of the 11 platform services**. Each app is a
+Between them they exercise **9 platform services**. Each app is a
 separate product (its own React UI, its own database) — the only thing they
 share is the platform. **Workspace** is the exception that proves it: it holds
 no business data at all, only board layouts, and every figure it shows is

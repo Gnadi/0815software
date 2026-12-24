@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
  * "Every write names the person" holds only where the log is mounted, and above
  * the routes it is to see: one defined before it is not recorded.
  */
-const MODULES = new URL('../../modules/', import.meta.url).pathname;
+const MODULES = fileURLToPath(new URL('../../modules/', import.meta.url));
 
 /** Modules without one, and why. */
 const WITHOUT: Record<string, string> = {

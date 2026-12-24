@@ -20,10 +20,11 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { resolveSelection } from '../modules/registry.mjs';
 import { SELECTION } from './selection.mjs';
 
-const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const force = process.argv.includes('--force');
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 

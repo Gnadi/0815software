@@ -295,7 +295,7 @@ start it — it takes the file over as its own.
 
 ### After losing the host
 
-1. New machine: install Docker, Node 22 and `tar`; clone this repository to the
+1. New machine: install Docker, Node 22.13 or newer and `tar`; clone this repository to the
    same path as before (the compose file's build contexts point there — if it
    has to be elsewhere, fix the `context:` lines after step 3).
 2. Recreate the stack folder with just `backup.env`: the target and the

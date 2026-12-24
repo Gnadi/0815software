@@ -84,19 +84,20 @@ graph TD
 └── README.md
 ```
 
-- [`modules/`](./modules/README.md) — the fifteen available Business
+- [`modules/`](./modules/README.md) — the Business
   Modules, each a self-contained application with its own `package.json`,
   `LICENSE` and README, plus
   [`registry.json`](./modules/registry.json): the machine-readable description
   of every module and service that the marketing catalogue, the demos and the
   provisioning script all derive from.
-- [`platform/`](./platform/README.md) — the twelve Platform Services (PS-01
+- [`platform/`](./platform/README.md) — the Platform Services (PS-01
   Identity, PS-02 Workflow Engine, PS-03 Notification Hub, PS-04 AI Platform,
   PS-05 Integration Hub, PS-06 File Storage, PS-07 Audit Log, PS-08 Payments,
-  PS-09 Search, PS-10 Number, PS-11 Customers, PS-12 Banking) and the shared
+  PS-09 Search, PS-10 Number, PS-11 Customers, PS-12 Banking, PS-13 Browser,
+  PS-14 Local Models, PS-15 Document Reading) and the shared
   [`clients`](./platform/clients) package. Implemented as backend-only APIs
   (Express 5 + SQLite + tests), each self-contained on its own port. All
-  seventeen modules are wired in, opt-in and best-effort: a module with no
+  modules are wired in, opt-in and best-effort: a module with no
   service URLs configured still runs standalone.
 - [`deploy/`](./deploy/README.md) — `node deploy/setup.mjs` opens the setup
   assistant: a wizard in the browser that configures, generates, backs up,

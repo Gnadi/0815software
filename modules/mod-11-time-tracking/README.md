@@ -78,7 +78,7 @@ That's all — no CDN, no external services, no telemetry.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-11-time-tracking
@@ -287,8 +287,9 @@ is the catalogue's PWA copy-in (`src/pwa/`, `scripts/pwa-plugin.mjs`).
 - **Employees** — name, login email, the working-time model from a date
   on, and the vacation entitlement ledger per year.
 - **Auth** — a local admin login from env vars, or sign-in through PS-01
-  with per-person access levels; stateless HMAC-signed session cookie
-  (HttpOnly, SameSite=Lax, optional Secure).
+  with per-person access levels; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -501,7 +502,7 @@ project/employee delete guards (409), and 401 without a session.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`

@@ -48,8 +48,8 @@ balance, and every deadline verdict. Nothing that can drift is written down.
 
 - **Client**: Vite + React 19 + TypeScript (strict). Hand-rolled CSS in the
   0815software token system — no UI framework.
-- **Server**: Express 5 + better-sqlite3. Stateless HMAC cookie session
-  (single admin login, the MOD-03/04 pattern).
+- **Server**: Express 5 + better-sqlite3. A signed session cookie naming
+  a row in the database, so signing out ends it.
 - **Tests**: Vitest + Supertest.
 - **Money** is integer cents everywhere (MOD-04 discipline); euros exist only
   at the rendering edge.

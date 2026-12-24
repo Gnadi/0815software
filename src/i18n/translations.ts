@@ -309,14 +309,14 @@ export const T: Record<Lang, Record<string, string>> = {
 
     'page.platform.eyebrow':   'DIN 0815/S · PLATFORM SERVICES',
     'page.platform.heading':   'What modules run on.',
-    'page.platform.lead':      'Twelve shared backend services. Reusable capabilities the modules consume over APIs — never the other way around.',
+    'page.platform.lead':      'Shared backend services. Reusable capabilities the modules consume over APIs — never the other way around.',
     'page.platform.intro':     'Platform Services are shared backend capabilities — each does one cross-cutting job and exposes it over an API. A module may depend on several; a service never depends on a module. All ship MIT-licensed with full source code.',
     'page.platform.arch.h2':   'Business Modules → Platform Services → Infrastructure',
     'page.platform.arch.body': 'Dependencies point strictly downward. <a href="/modules">Business Modules</a> are customer-facing applications; Platform Services are the reusable backend capabilities they compose. Services may depend on each other and on infrastructure — never on a module.',
 
     'page.modules.eyebrow':    'DIN 0815/M · MODULE CATALOGUE',
     'page.modules.heading':    'What we build.',
-    'page.modules.lead':       `Sixteen standard modules, each one a solved problem. Choose the ones you need and we turn them into your own software, handed over in weeks.`,
+    'page.modules.lead':       `Standard modules, each one a solved problem. Choose the ones you need and we turn them into your own software, handed over in weeks.`,
     'page.modules.intro':      `Every module ships MIT-licensed with full source code. Pick one, combine several into your own package, or commission a custom scope built on top of an existing module.`,
     'page.modules.cta.h2':     'Need something not on this list?',
     'page.modules.cta.body':   "If it's a standard business problem, we've likely seen it. Describe what you need in a paragraph — we'll tell you if it maps to an existing module, a combination, or a new scope. New modules get published to this catalogue once built.",
@@ -1069,14 +1069,14 @@ export const T: Record<Lang, Record<string, string>> = {
 
     'page.platform.eyebrow':   'DIN 0815/S · PLATTFORM-DIENSTE',
     'page.platform.heading':   'Worauf Module laufen.',
-    'page.platform.lead':      'Zwölf gemeinsame Backend-Dienste. Wiederverwendbare Fähigkeiten, die die Module über APIs nutzen — nie umgekehrt.',
+    'page.platform.lead':      'Gemeinsame Backend-Dienste. Wiederverwendbare Fähigkeiten, die die Module über APIs nutzen — nie umgekehrt.',
     'page.platform.intro':     'Plattform-Dienste sind gemeinsame Backend-Fähigkeiten — jeder erledigt eine übergreifende Aufgabe und stellt sie über eine API bereit. Ein Modul darf von mehreren abhängen; ein Dienst hängt nie von einem Modul ab. Alle sind MIT-lizenziert und kommen mit vollem Quellcode.',
     'page.platform.arch.h2':   'Business-Module → Plattform-Dienste → Infrastruktur',
     'page.platform.arch.body': 'Abhängigkeiten zeigen strikt nach unten. <a href="/modules">Business-Module</a> sind die Anwendungen für Kunden; Plattform-Dienste sind die wiederverwendbaren Backend-Fähigkeiten, aus denen sie sich zusammensetzen. Dienste dürfen voneinander und von der Infrastruktur abhängen — nie von einem Modul.',
 
     'page.modules.eyebrow':    'DIN 0815/M · MODULKATALOG',
     'page.modules.heading':    'Was wir bauen.',
-    'page.modules.lead':       `Sechzehn Standardmodule, jedes ein gelöstes Problem. Wählen Sie die passenden aus, und wir machen daraus Ihre eigene Software, übergeben in wenigen Wochen.`,
+    'page.modules.lead':       `Standardmodule, jedes ein gelöstes Problem. Wählen Sie die passenden aus, und wir machen daraus Ihre eigene Software, übergeben in wenigen Wochen.`,
     'page.modules.intro':      `Jedes Modul ist MIT-lizenziert und kommt mit vollem Quellcode. Nehmen Sie eines, kombinieren Sie mehrere zu Ihrem eigenen Paket oder beauftragen Sie einen eigenen Umfang auf Basis eines bestehenden Moduls.`,
     'page.modules.cta.h2':     'Sie brauchen etwas, das nicht auf dieser Liste steht?',
     'page.modules.cta.body':   'Wenn es ein Standard-Geschäftsproblem ist, haben wir es wahrscheinlich schon gesehen. Beschreiben Sie in einem Absatz, was Sie brauchen — wir sagen Ihnen, ob es auf ein bestehendes Modul, eine Kombination oder einen neuen Umfang hinausläuft. Neue Module werden nach dem Bau in diesem Katalog veröffentlicht.',

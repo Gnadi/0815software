@@ -287,8 +287,8 @@ with a `details` array of `{ field, message }`).
 
 - **Client** — Vite + React 19 + TypeScript (strict). Hand-rolled CSS in
   the 0815 token idiom; no component or router libraries.
-- **Server** — Express 5 + better-sqlite3. Stateless HMAC session cookie
-  (single admin from env vars) and HMAC offer tokens.
+- **Server** — Express 5 + better-sqlite3. A signed session cookie naming
+  a row in the database, so signing out ends it, and stateless HMAC offer tokens.
 - **PDF** — a ~250-line hand-rolled PDF 1.4 writer (base-14 fonts, WinAnsi,
   uncompressed streams). No PDF dependency.
 - **Tests** — Vitest + Supertest against an in-memory database, driving the

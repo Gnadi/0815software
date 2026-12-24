@@ -72,7 +72,7 @@ real customer.
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | Node built-in HMAC-SHA256 (webhooks)        |
 | Tests   | Vitest + Supertest (offline, deterministic) |
@@ -82,7 +82,7 @@ built-in `fetch`.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-08-payments

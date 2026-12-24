@@ -26,7 +26,7 @@ over an API — not copied into every module that ever needs a bank.
 
 | Layer   | Choice                                      |
 | ------- | ------------------------------------------- |
-| API     | Node 20+ · Express 5 · TypeScript (strict)  |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict)  |
 | Storage | better-sqlite3 (single file, zero services) |
 | Crypto  | **Node built-ins only** — `node:crypto`, `node:zlib` |
 | Tests   | Vitest (offline, deterministic)             |
@@ -608,7 +608,7 @@ EBICS delivers both of those inside a **ZIP** — one download can carry several
 days or several accounts, and the BTF's `Container` element says so. Node has
 `zlib`, which does the compression a ZIP entry uses, but nothing that reads the
 archive format around it, so `server/zip.ts` is ~100 lines rather than a
-dependency: the `express` + `better-sqlite3` invariant that all twelve services
+dependency: the `express` + `better-sqlite3` invariant that the services
 hold is worth more than the lines.
 
 It reads sizes from the **central directory**, never from the local headers.

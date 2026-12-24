@@ -56,7 +56,7 @@ library.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-08-reporting-suite
@@ -457,9 +457,9 @@ ones it has — switching it off does not reset what it runs with.
   each run used.
 - **Settings** — the time zone relative dates are resolved in (changing
   it needs `manage`).
-- **Auth** — single staff login from env vars; stateless HMAC-signed
-  session cookie (`mod08_session`, HttpOnly, SameSite=Lax, optional
-  Secure), exactly as in MOD-02 … MOD-07.
+- **Auth** — a local staff login from env vars, everybody's own with PS-01; signed session
+  cookie naming a row in this database, so signing out ends it (`mod08_session`, HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Settings
 
@@ -603,7 +603,7 @@ embeds.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS with a persistent disk (both the
   metadata db and the exports dir must survive restarts — mount volumes
   for `DATABASE_PATH` and `EXPORTS_DIR`; mount `SOURCE_DB_PATH`

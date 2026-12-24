@@ -6,14 +6,14 @@ this document automates.*
 
 ## The shape of it
 
-A customer licenses a subset of the fifteen modules. That selection determines
+A customer licenses a subset of the modules. That selection determines
 everything else: which Platform Services have to run, which secrets exist, which
 subdomains Caddy issues certificates for, whether a ticker sidecar is needed, and
 which module-to-module bridges are wired. One command turns the selection into a
 deployment, and one command proves the deployment works.
 
 ```
-modules/registry.json          the source of truth: 15 modules, 11 services
+modules/registry.json          the source of truth: every module, every service
         │
         ├─ deploy/provision.mjs      → customers/<name>/{docker-compose.yml, .env,
         │                              Caddyfile, README.md, manifest.json}
@@ -42,7 +42,7 @@ secrets, any module peers it bridges to, and its deployment constraints —
 worker; it needs the HTTPS the generated stack serves, and the shells open it
 from the browser's copy when offline — see SHELL-CONTRACT.md, section 5).
 Each module also lists its **`grants`**: per service it calls, the scopes it
-needs there (`"ps-08-payments": ["intents", "intents:confirm", "refunds"]`). It also carries the twelve
+needs there (`"ps-08-payments": ["intents", "intents:confirm", "refunds"]`). It also carries the
 Platform Services with their ports, Caddy route prefixes, URL env var,
 tick-driven flag, per-stack secrets and `callsModules` (the service rings back
 into modules: workflow and notification webhooks).
@@ -208,7 +208,7 @@ processes, in production mode, with freshly generated secrets, and asserts:
 - the generated `.env` has no `FILL-ME-IN` left, no value a boot guard would
   reject, and defines every variable the compose file references.
 
-A seven-service stack takes about ten seconds. All fifteen modules against every
+A seven-service stack takes about ten seconds. All modules against every
 service takes about twenty.
 
 `deploy/smoke.mjs` is the narrower, older check: every Platform Service, no

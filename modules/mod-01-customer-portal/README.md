@@ -31,7 +31,7 @@ auth dependency.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-01-customer-portal
@@ -154,9 +154,9 @@ customer-facing `filename` is only used for the download.
   `scrypt:<salt>:<key>`, compared with `timingSafeEqual`. Unknown emails
   burn the same scrypt work so login timing doesn't reveal whether an
   account exists.
-- **Sessions** — stateless HMAC-SHA256-signed cookie (HttpOnly,
-  SameSite=Lax, optional Secure), same pattern as MOD-02. The token
-  carries the customer id, a per-customer token version and an expiry.
+- **Sessions** — HMAC-SHA256-signed cookie (HttpOnly,
+  SameSite=Lax, optional Secure). The token names a row in the
+  database, which signing out revokes, and carries the customer id, a per-customer token version and an expiry.
   Changing the password bumps the token version, which invalidates every
   previously issued token for that account; the change response carries
   a fresh token so the active session survives.
@@ -217,7 +217,7 @@ invalidation.
 
 ## Deploy notes
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS with a persistent disk — both the
   SQLite file and `DOCUMENTS_DIR` must survive restarts (mount volumes).
 - Set `SESSION_SECRET` (`openssl rand -hex 32`) and `COOKIE_SECURE=true`,

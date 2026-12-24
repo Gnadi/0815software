@@ -26,7 +26,7 @@ That's all.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-02-admin-dashboard
@@ -108,8 +108,9 @@ empty tables.
   exactly the selection as CSV.
 - **CSV export** — per-resource full export (respects the active search,
   filters and sort), RFC-4180 quoting, served as a download.
-- **Auth** — single admin login from env vars; stateless HMAC-signed
-  session cookie (HttpOnly, SameSite=Lax, optional Secure).
+- **Auth** — a local admin login from env vars, everybody's own with PS-01; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -167,7 +168,7 @@ GET    /api/:resource/export.csv       ?ids=1,2 for a selection, otherwise
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`

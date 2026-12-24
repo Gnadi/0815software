@@ -20,11 +20,12 @@ import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { peersOf, resolveSelection, servicesOf } from '../modules/registry.mjs';
 import { boot, c, client, shutdown, waitForHealth } from './lib/harness.mjs';
 import { BLURBS, HUB_PORT, SELECTION, demoModulePort } from './selection.mjs';
 
-const ROOT = resolve(new URL('..', import.meta.url).pathname);
+const ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const SVC_TOKEN = 'demo-service-token';
 const ADMIN_PW = 'demo-admin';
 const SESSION_SECRET = 'demo0815demo0815demo0815demo0815demo0815demo0815demo0815demo0815';

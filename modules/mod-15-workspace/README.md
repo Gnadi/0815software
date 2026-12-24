@@ -30,7 +30,7 @@ Runtime dependencies: `express`, `better-sqlite3`, `react`, `react-dom`, and
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-15-workspace

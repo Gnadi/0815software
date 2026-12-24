@@ -80,7 +80,7 @@ there is no cross-customer party table. See
 
 | Layer   | Choice                                     |
 | ------- | ------------------------------------------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3, migrations in `server/db.ts` |
 | Tests   | Vitest + Supertest (offline, injected clock) |
 
@@ -88,7 +88,7 @@ Runtime dependencies: `express`, `better-sqlite3`. Nothing else.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd platform/ps-11-customers

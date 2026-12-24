@@ -122,8 +122,8 @@ One env var, read by each module's `config.ts` and mapped to the registry's
 - The two handoff routes below are mounted, and the sign-out a shell asks for
   (`GET /session/logout`, section 5). Unset, they do not exist.
 
-**Only modules with `supportsSso: true` are embeddable** — twelve of the
-sixteen, the Workspace included. MOD-01, MOD-07 and MOD-09 authenticate domain
+**Only modules with `supportsSso: true` are embeddable** — every one but
+MOD-01, MOD-07 and MOD-09, the Workspace included. Those three authenticate domain
 users — portal customers, shop guests,
 matter users ([`PLATFORM-READINESS.md`](./PLATFORM-READINESS.md), item C1) — so
 a staff shell has no principal to assert in them. `embeddable` implies

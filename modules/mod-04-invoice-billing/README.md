@@ -63,7 +63,7 @@ License.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-04-invoice-billing
@@ -348,9 +348,9 @@ draft ──finalize──▶ sent ──payments cover gross──▶ paid   (d
   register data) and the DATEV / BMD settings. Everyone with a level may read
   them; saving needs **`manage`**. Every field shows where its value comes
   from; every save records who and when.
-- **Auth** — single staff login from env vars; stateless HMAC-signed
-  session cookie (HttpOnly, SameSite=Lax, optional Secure), exactly as
-  in MOD-02/MOD-03.
+- **Auth** — a local staff login from env vars, everybody's own with PS-01; signed session
+  cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
+  optional Secure).
 
 ## Configuration
 
@@ -602,7 +602,7 @@ and names in letters the PDF font lacks shown without their accents.
 
 This is an *internal* tool — put it behind your VPN or reverse proxy.
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS that allows a persistent disk (the
   SQLite file must survive restarts — mount a volume for `DATABASE_PATH`).
 - Set `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `SESSION_SECRET`

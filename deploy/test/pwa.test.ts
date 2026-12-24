@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
@@ -15,7 +16,7 @@ import { describe, expect, it } from 'vitest';
  *   shell frame grants the camera — or a module's scanner cannot start there.
  */
 
-const root = new URL('../..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../..', import.meta.url));
 const registry = JSON.parse(readFileSync(join(root, 'modules/registry.json'), 'utf8')) as {
   modules: { id: string; constraints: Record<string, boolean> }[];
 };

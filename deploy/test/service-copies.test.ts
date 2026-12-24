@@ -1,12 +1,13 @@
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 /**
  * Every service installs and runs alone, so what several need each has as a
  * copy. A fix to one of these guards is a fix only when all of them have it.
  */
-const ROOT = new URL('../../', import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const services = readdirSync(join(ROOT, 'platform')).filter((d) => /^ps-\d\d-/.test(d));
 const copiesOf = (file: string) =>
   services

@@ -47,8 +47,8 @@ can drift is ever stored.
 
 - **Client**: Vite + React 19 + TypeScript (strict). Hand-rolled CSS in
   the 0815software token system — no UI framework.
-- **Server**: Express 5 + better-sqlite3. Stateless HMAC cookie session
-  for agents; stateless HMAC tokens for public ticket lookup.
+- **Server**: Express 5 + better-sqlite3. A signed session cookie
+  for agents, naming a row in the database, so signing out ends it; stateless HMAC tokens for public ticket lookup.
 - **Tests**: Vitest + Supertest.
 - **Zero runtime services.** SQLite file, created on first run (in
   development with example data; production only with `DEMO_DATA=true`). No new dependencies beyond the shared module stack.

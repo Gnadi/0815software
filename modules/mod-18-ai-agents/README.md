@@ -15,7 +15,7 @@ without any AI — so it can be tried, never mistaken for the real thing.
 
 | Layer   | Choice |
 | ------- | ------ |
-| API     | Node 20+ · Express 5 · TypeScript (strict) |
+| API     | Node 22.13+ · Express 5 · TypeScript (strict) |
 | Storage | better-sqlite3 (single file) |
 | UI      | React 19 · Vite |
 | Tests   | Vitest + Supertest |

@@ -49,7 +49,7 @@ auth or upload dependency.
 
 ## Quickstart
 
-Requires Node 20+.
+Requires Node 22.13+.
 
 ```sh
 cd modules/mod-09-document-management
@@ -502,7 +502,7 @@ Since search, sharing and retention:
 
 ## Deploy notes
 
-- Any box with Node 20+ works: `npm ci && npm run build && npm start`
+- Any box with Node 22.13+ works: `npm ci && npm run build && npm start`
   under systemd, Docker, or a PaaS with a persistent disk — both the
   SQLite file and `STORAGE_DIR` must survive restarts (mount volumes).
 - Set `SESSION_SECRET` (`openssl rand -hex 32`) and `COOKIE_SECURE=true`,
