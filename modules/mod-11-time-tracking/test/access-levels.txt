@@ -76,6 +76,8 @@ own    GET /api/auth-mode
 own    GET /api/health
 own    GET /api/inbox
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    GET /api/transfer/expense-claims
 own    GET /api/transfer/expense-claims/:number
 own    POST /api/login
@@ -84,6 +86,7 @@ own    POST /api/session/issue
 own    POST /api/transfer/expense-claims/:number/handed-over
 own    POST /api/transfer/expense-claims/:number/paid
 own    POST /api/transfer/expense-claims/:number/payment-returned
+own    PUT /api/directory/last-day
 view   GET /api/day
 view   GET /api/employees
 view   GET /api/employees/:id

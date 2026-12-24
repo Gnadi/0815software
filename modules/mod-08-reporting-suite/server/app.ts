@@ -35,6 +35,8 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import { createEmbedToken, verifyEmbedToken } from './tokens.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
@@ -444,6 +446,9 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
       throw new DomainError(401, 'Service token required');
     }
   }
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for

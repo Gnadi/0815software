@@ -98,6 +98,15 @@ zero are rejected. The only mutable quantity anywhere is
 is only ever updated in the same transaction that appends the matching
 `po_receipt` movements.
 
+**A supplier's contact.** The email address of a supplier is often a person's.
+*Erase contact* on the supplier (`manage`; `server/erase.ts`, pinned by
+`test/erase.test.ts`) shows what would go and then takes it: the address at
+once, since no voucher carries it, and the reason a purchase order was closed
+for once that order is ten years old, counted from the end of the year — this
+module does not know the company's country and takes the longest period
+(`server/retention.ts`). The supplier and its orders stay. The audit trail gets
+the supplier's id, never the address.
+
 **Purchase orders** flow `draft → ordered → partially_received →
 received`. Receiving takes a target warehouse and per-line quantities;
 partial receipts are fine, over-receipt (beyond `qty_ordered`) rejects
@@ -159,6 +168,8 @@ POST   /api/logout
 GET    /api/me
 GET    /api/warehouses
 GET    /api/suppliers
+GET    /api/suppliers/:id/erasure        manage: what erasing the contact would take, and what stays
+POST   /api/suppliers/:id/erase-contact  manage: do it → {fields, erased, kept, not_reached}
 
 GET    /api/stock                        ?search=&low=1&limit=&offset= → {rows, total, limit,
                                          offset}: levels per warehouse + total, by SKU
@@ -401,6 +412,10 @@ method needs `edit`. This module needs no rule beyond the method default and sig
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

@@ -90,6 +90,10 @@ delegated, and only because the operator named this origin in `SHELL_ORIGIN`.
 Because the ticket redeems once, a pane fetches its URL **once** and holds it.
 Reloading a pane asks for a fresh ticket; there is a button for it.
 
+An inbox entry or a tapped notification opens its record over the board, in a
+frame of its own: the module's pane may hold unfinished work, and it stays as it
+is. Closing it, or Back, leads to the board again.
+
 ## What cannot be tiled
 
 **MOD-01 Customer Portal, MOD-07 Storefront and MOD-09 Document Management.**
@@ -189,7 +193,7 @@ POST   /api/boards/:id/active          remember it as the board to open
 POST   /api/boards/:id/panes           {module_id, x?, y?, w?, h?} → 201; placed beside the others if no x/y
 DELETE /api/boards/:id/panes/:paneId
 PUT    /api/boards/:id/layout          {panes: [{id, x, y, w, h}]}
-GET    /api/embed/:moduleId            → {url} a single-use signed-in URL; 409 if no level there
+GET    /api/embed/:moduleId            ?path= → {url} a single-use signed-in URL; 409 if no level there
 ```
 
 The person's own corner (`server/account.ts`, the same file in MOD-15 and
@@ -220,6 +224,10 @@ GET    /api/notifications              ?limit=&offset= — one PS-03 page
 GET    /api/inbox                      what waits for me, across every module
 GET    /api/inbox/count                the badge's number
 ```
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## Out of scope
 

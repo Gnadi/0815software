@@ -27,6 +27,8 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import type { SellerConfig } from './config.js';
 import { offersCsv } from './csv.js';
@@ -428,6 +430,9 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     });
     res.json({ followups });
   });
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for

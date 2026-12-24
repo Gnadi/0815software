@@ -13,6 +13,7 @@ import type { Express, NextFunction, Request, Response } from 'express';
  *
  * Values are never kept — a second copy of a customer's address would be one
  * more to erase — only the names of the fields. Rows are only ever added.
+ * People read it on the screen src/components/ChangeLog.tsx.
  *
  * Copy-in: identical in every module that has staff (GUARDED in
  * scripts/new-module.mjs); MOD-01's users are customers, whose acts its own
@@ -46,6 +47,14 @@ function subjectOf(req: Request, body: unknown): string | null {
     if (typeof id === 'number' || typeof id === 'string') return String(id).slice(0, 200);
   }
   return null;
+}
+
+/** A moment asked for: null when none was, undefined when it is none. */
+function instantOf(value: unknown): string | null | undefined {
+  if (value === undefined || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d\d-\d\dT/.test(value)) return undefined;
+  const at = new Date(value);
+  return Number.isNaN(at.getTime()) ? undefined : at.toISOString();
 }
 
 /** Mount it right after the session gate: what is above has not said who it is. */
@@ -106,10 +115,16 @@ export function mountChangeLog(app: Express, options: ChangeLogOptions): void {
     if (!Number.isInteger(limit) || limit < 1 || limit > 200 || !Number.isSafeInteger(offset) || offset < 0) {
       return void res.status(422).json({ error: 'limit is 1 to 200, offset 0 or more' });
     }
+    const [from, to] = [instantOf(req.query.from), instantOf(req.query.to)];
+    if (from === undefined || to === undefined) return void res.status(422).json({ error: 'from and to are ISO timestamps' });
     const actor = typeof req.query.actor === 'string' && req.query.actor !== '' ? req.query.actor : null;
-    const where = 'WHERE (@actor IS NULL OR actor = @actor)';
-    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM change_log ${where}`).get({ actor }) as { total: number };
-    const rows = db.prepare(`SELECT id, at, actor, route, subject, fields FROM change_log ${where} ORDER BY id DESC LIMIT @limit OFFSET @offset`).all({ actor, limit, offset }) as { fields: string }[];
-    res.json({ changes: rows.map((r) => ({ ...r, fields: JSON.parse(r.fields) as string[] })), total, limit, offset });
+    // `at` is written by toISOString, so the text order is the order in time.
+    const where = 'WHERE (@actor IS NULL OR actor = @actor) AND (@from IS NULL OR at >= @from) AND (@to IS NULL OR at < @to)';
+    const asked = { actor, from, to };
+    const { total } = db.prepare(`SELECT COUNT(*) AS total FROM change_log ${where}`).get(asked) as { total: number };
+    const rows = db.prepare(`SELECT id, at, actor, route, subject, fields FROM change_log ${where} ORDER BY id DESC LIMIT @limit OFFSET @offset`).all({ ...asked, limit, offset }) as { fields: string }[];
+    // Everyone in the log, not only on this page: the screen offers them to choose from.
+    const actors = db.prepare('SELECT DISTINCT actor FROM change_log ORDER BY actor').pluck().all() as string[];
+    res.json({ changes: rows.map((r) => ({ ...r, fields: JSON.parse(r.fields) as string[] })), total, limit, offset, actors });
   });
 }

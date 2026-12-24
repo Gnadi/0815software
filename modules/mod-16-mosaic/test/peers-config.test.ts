@@ -127,7 +127,7 @@ describe('platform wiring', () => {
   it('is opt-in, one service at a time', () => {
     const config = configFromEnv({ AUDIT_URL: 'http://audit:4007', PLATFORM_SERVICE_TOKEN: 'tok' });
     expect(config.platform.auditUrl).toBe('http://audit:4007');
-    expect(config.platform.customersUrl).toBeUndefined();
+    expect(config.platform.notificationUrl).toBeUndefined();
     expect(config.platform.serviceToken).toBe('tok');
   });
 

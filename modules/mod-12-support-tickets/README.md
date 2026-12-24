@@ -93,12 +93,13 @@ is an event, or a row hung off one.
 ```
 agents             id, name, email (unique), created_at
 tickets            id, ref (unique), requester_name, requester_email,
-                   subject, body, created_at
+                   subject, body, created_at,
+                   erased_at, erased_by   -- once the requester was erased
 ticket_events      id, ticket_id, type, actor, actor_type,
                    visibility, payload (JSON), created_at
 ticket_counters    year, last_seq          -- assigns TKT-<year>-<seq>
 attachments        id, ticket_id, event_id, filename, content_type, size,
-                   sha256, content (BLOB), created_at   -- append-only
+                   sha256, content (BLOB), created_at   -- deleted by an erasure only
 csat_ratings       id, ticket_id, resolution_event_id (unique), score 1–5,
                    comment, created_at                   -- append-only
 sla_policies       id, policy (JSON), created_by, created_at  -- versions
@@ -107,11 +108,15 @@ helpdesk_settings  id = 1, settings (JSON), updated_by, updated_at
 mail_ingests       id, dedupe_key (unique), message_id, connection_id, uid,
                    from_address, subject, action, reason, ticket_ref,
                    received_at                           -- append-only
+files_to_delete    id, object_key (unique), since        -- copies in PS-06 an
+                   erasure still has to delete
 ```
 
 `ticket_events.type` is one of `created`, `status_change`,
 `priority_change`, `assignment`, `comment`. Rows are **append-only** —
-never updated, never deleted. `visibility` (`public` | `internal`) is set
+never updated, never deleted, held by triggers. The one exception is
+[erasing a requester](#erasing-a-requester): it may blank a comment's text
+and the requester's address, and nothing else on the row. `visibility` (`public` | `internal`) is set
 only on `comment` rows. `payload` carries the type-specific fields
 (from/to status, priority change, assignee id/name, comment body, the
 canned response a reply started from, the other sender of a mail kept
@@ -352,6 +357,37 @@ so does another ticket's file through this ticket's link. Every download is
 served as a **download** (`Content-Disposition: attachment`, `nosniff`, a
 sandboxing CSP) — an uploaded HTML or SVG file never runs in this origin.
 
+## Erasing a requester
+
+**Settings → Erase a requester** (`manage`), for a request under Art. 17 GDPR.
+By email address; the first step shows what is filed under it and changes
+nothing, the second erases it in one transaction (`server/erase.ts`).
+
+- **Goes:** name and address, subject and text, every message on their tickets
+  — the agents' replies and notes too, because they name the person as often as
+  not and no program can tell which — all files, the comments on ratings, and
+  what the mailbox log says about their mail. On somebody else's ticket, only
+  what they wrote themselves.
+- **Stays:** reference, times, status and priority changes, who worked on it and
+  the score of a rating. Response times and satisfaction are folded from these,
+  so no figure changes.
+- **A ticket still being worked on is in the way** (409): an erased ticket takes
+  no reply, so the person's question would be dropped without a word. Resolve
+  or close it first.
+- **Afterwards** the status link answers 404 and the ticket takes nothing more. A
+  later mail from the address, a reply to the old ticket included, opens a new
+  ticket of a new requester. A mail that was erased does not come back when the
+  mailbox hands it out again: its Message-ID stays as a keyed hash, for that only.
+- **PS-06** deletes its copies right after; while it does not answer, the copies
+  stay noted and are tried again every five minutes (Settings shows how many).
+- **Not reached**, and said in the answer: the mails in the mailbox itself, mails
+  already sent (PS-03, until its retention period is over), and tickets of
+  others on which somebody else wrote the address — those are listed.
+
+The ticket keeps who erased it and when; the change log and the audit event name
+references, never the address. There is no retention period here: a ticket that
+is a business letter belongs in the archive (MOD-09) before it is erased.
+
 ## Canned responses
 
 The team's reply templates, kept by a manager (**Canned Responses**) and
@@ -432,6 +468,7 @@ Agent (require `mod12_session` cookie — else **401**):
 | `POST` · `PUT` · `DELETE` | `/api/canned-responses(/:id)` | `manage` |
 | `GET` · `PUT` | `/api/sla-policy` | current version and history; saving is `manage` |
 | `GET` · `PUT` | `/api/settings` | ratings, replies by email, mailbox; saving is `manage` |
+| `POST` | `/api/erasures/preview` · `/api/erasures` | `manage` — `{ email }`: what erasing this requester would take / do it (409 while a ticket is open) |
 | `GET` | `/api/mailbox` | `manage` — the PS-05 mailboxes, last read, what recent mail became |
 | `POST` | `/api/mailbox/test` · `/api/mailbox/poll` | `manage` — log in / read it now (501 without PS-05) |
 
@@ -571,6 +608,7 @@ MIT © 2026 0815software. See [LICENSE](./LICENSE).
 | A file on an internal note is never served to the requester; downloads are never rendered | `test/helpdesk.test.ts` |
 | One rating per resolution, never overwritten | `test/helpdesk.test.ts` |
 | A mail is taken over once, even when the mailbox was not told in time; mail from anyone but the requester stays internal and does not reopen | `test/mailbox.test.ts` |
+| Erasing a requester leaves nothing that names them in any table or in PS-06, changes no figure, kills the status link, and is the only thing that may blank a timeline | `test/erase.test.ts` |
 | Standalone, nothing is sent and nothing fails | `test/helpdesk.test.ts`, `test/mailbox.test.ts` |
 
 ## Users and access levels
@@ -592,6 +630,10 @@ policy is one file, [`server/access.ts`](./server/access.ts). A refused request 
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

@@ -19,6 +19,8 @@ import {
   type SessionConfig,
 } from './auth.js';
 import { peerMay, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import { createMirror, type Mirror } from './mirror.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -255,6 +257,9 @@ export function createApp({
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: session.secret, audit: platform.audit });
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.

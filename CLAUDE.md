@@ -57,12 +57,12 @@ into its code or database.
 Some files are carried by every module, identical apart from the module's own
 number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
-`scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
+`scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`, `test/tsconfig.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`request-errors.ts`, `shutdown.ts`, `append-only.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
+`request-errors.ts`, `shutdown.ts`, `append-only.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `subject-export.ts` (what the module holds about one person; its tables in `server/subject-rows.ts`), `shared/summary.ts`, `src/access.tsx`,
 `src/session.tsx` (opening, signing in again, signing out), `src/view.ts` (the open screen in the address, so Back and reload work),
-`src/unsaved.tsx` (asks before typed input is dropped), `src/when.ts` (moments in the viewer's own time), `src/mobile.css` and `src/mobile.ts` (the phone layer), `src/components/AiApps.tsx`, `src/components/Modal.tsx`, and the tests `access`, `access-levels` (against the module's own `test/access-levels.txt`: every route and the level it asks for), `view`, `handoff`, `sign-out`,
-`transport-hardening`, `request-errors`, `schema-version`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`. The one
+`src/unsaved.tsx` (asks before typed input is dropped), `src/when.ts` (moments in the viewer's own time), `src/mobile.css` and `src/mobile.ts` (the phone layer), `src/components/AiApps.tsx`, `src/components/ChangeLog.tsx` (who changed what, for `manage`), `src/components/Modal.tsx`, and the tests `access`, `access-levels` (against the module's own `test/access-levels.txt`: every route and the level it asks for), `view`, `handoff`, `sign-out`,
+`transport-hardening`, `request-errors`, `schema-version`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`, `subject-export`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
 module needs beyond a copy-in goes in a file of its own, never into the copy:
@@ -75,6 +75,9 @@ upgrades run in one transaction and an older build refuses a newer database
 (`server/schema.ts`; services: `migrations.ts`).
 Files shared by some modules only are copies too: `shared/vat.ts` and
 `shared/transfer.ts` (`deploy/test/vat.test.ts` names the modules).
+An `href` the server writes (summary, inbox, notifications) is the address of a
+screen in the module's `SCREENS` table, `/#invoice?id=12` — `deploy/test/record-links.test.ts`
+refuses one no screen opens.
 Every HMAC under one `SESSION_SECRET` has its own literal domain (`session.`,
 `handoff.`, `embed:`…) — `deploy/test/mac-domains.test.ts` refuses a bare or
 shared one. An installable app (registry `constraints.installable`) also carries the
@@ -114,7 +117,7 @@ cd platform/clients && npm ci && npm run build
 cd modules/mod-04-invoice-billing && npm ci && npm test   # one module
 cd platform/ps-01-identity && npm ci && npm test          # one service
 cd deploy && npm ci && npx vitest run                     # registry + drift guards
-npm run typecheck                                          # in any package: screens and server
+npm run typecheck                                          # in any package: screens, server and tests
 ```
 
 After changing `platform/clients`, rebuild it and **reinstall** the modules
@@ -159,6 +162,7 @@ bundle (`deploy/bundle.mjs`, `--offline`).
 | Licences of what the images and test schemas carry | `docs/LICENSING.md`, `deploy/lib/notices.mjs` |
 | Backups, off-host targets, restore | `docs/BACKUP-RESTORE.md`, `deploy/backup.mjs` |
 | What personal data lives where | `docs/PII-MAP.md` |
+| What a module answers when a person asks for their data | `docs/SUBJECT-EXPORT.md`, `server/subject-rows.ts` |
 | Procedure documentation (GoBD) | `docs/VERFAHRENSDOKUMENTATION.md`, `deploy/lib/procedure-doc.mjs` |
 | AI on the customer's own server, model classes, evaluation | `docs/LOCAL-AI.md`, PS-14, PS-04 README |
 | Mobile use, two-factor sign-in, push & badge | `docs/MOBILE-PLAN.md`, `docs/NOTIFICATIONS-PLAN.md`, PS-01 README |

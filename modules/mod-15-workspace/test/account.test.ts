@@ -72,8 +72,8 @@ beforeAll(async () => {
       module: 'mod-13-offers',
       count: 3,
       items: [
-        { id: 'o-2', kind: 'expiring', title: 'An offer expires soon', detail: 'AN-0002', tone: 'warn', at: '2026-11-10', href: '/offers/2' },
-        { id: 'o-1', kind: 'approval', title: 'An offer waits for approval', detail: 'AN-0001', tone: 'neutral', at: '2026-11-01', href: '/offers/1' },
+        { id: 'o-2', kind: 'expiring', title: 'An offer expires soon', detail: 'AN-0002', tone: 'warn', at: '2026-11-10', href: '/#offer?id=2' },
+        { id: 'o-1', kind: 'approval', title: 'An offer waits for approval', detail: 'AN-0001', tone: 'neutral', at: '2026-11-01', href: '/#offer?id=1' },
       ],
     });
   });

@@ -93,7 +93,7 @@ async function offer(
   return id;
 }
 
-function summary(query = ''): Promise<request.Response> {
+function summary(query = ''): request.Test {
   return request(app).get(`/api/summary${query}`).set('X-Service-Token', SERVICE_TOKEN);
 }
 

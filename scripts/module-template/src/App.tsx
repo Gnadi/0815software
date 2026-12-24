@@ -2,19 +2,26 @@ import { useState } from 'react';
 import type { Me } from '../shared/types';
 import { AccessProvider } from './access';
 import { api } from './api';
+import { ChangeLog } from './components/ChangeLog';
 import { ItemsView } from './components/ItemsView';
 import { Login } from './components/Login';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
-type View = { name: 'items' };
+type View = { name: 'items'; item?: number } | { name: 'changes' };
 
-/** Every screen, and what its address carries (src/view.ts) — `item: ['id']` for one record. */
-const SCREENS: Screens<View> = { items: [] };
+/**
+ * Every screen, and what its address carries (src/view.ts). The addresses in
+ * server/summary.ts name these screens (`/#items?item=12`), or a tap leads nowhere.
+ */
+const SCREENS: Screens<View> = { items: ['item?'], changes: [] };
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = { items: (id) => ({ name: 'items', item: Number(id) }) };
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
-  const { view, go, restart } = useView<View>(SCREENS, { name: 'items' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'items' });
 
   const session = useSession(async () => {
     const signedIn = await api.me();
@@ -46,6 +53,11 @@ export function App() {
             <button className={`sidebar__item mono ${view.name === 'items' ? 'is-active' : ''}`} onClick={() => go({ name: 'items' })}>
               Items
             </button>
+            {me.access === 'manage' && (
+              <button className={`sidebar__item mono ${view.name === 'changes' ? 'is-active' : ''}`} onClick={() => go({ name: 'changes' })}>
+                Change log
+              </button>
+            )}
           </nav>
           <div className="sidebar__foot mono">
             <span>
@@ -57,7 +69,8 @@ export function App() {
           </div>
         </aside>
         <main className="main">
-          {view.name === 'items' && <ItemsView onAuthLost={onAuthLost} />}
+          {view.name === 'items' && <ItemsView key={view.item} itemId={view.item} onShowAll={() => setView({ name: 'items' })} onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

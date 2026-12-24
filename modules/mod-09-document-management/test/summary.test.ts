@@ -34,7 +34,7 @@ beforeEach(async () => {
   storageDir = mkdtempSync(join(tmpdir(), 'mod09-summary-'));
   db = openDb(':memory:');
   await seed(db, storageDir);
-  app = createApp({ db, session, storageDir, serviceToken: TOKEN });
+  app = createApp({ db, session, storageDir, maxUploadBytes: 1024 * 1024, serviceToken: TOKEN });
 });
 
 afterEach(() => {
@@ -59,7 +59,7 @@ describe('GET /api/summary — auth', () => {
   });
 
   it('is closed when the stack has no machine token', async () => {
-    const standalone = createApp({ db, session, storageDir });
+    const standalone = createApp({ db, session, storageDir, maxUploadBytes: 1024 * 1024 });
     // With no token configured the endpoint is closed even to a caller that
     // presents one — the standalone default.
     await request(standalone).get('/api/summary').set('X-Service-Token', TOKEN).expect(401);

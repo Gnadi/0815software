@@ -5,6 +5,8 @@ import type { People } from './people.js';
 import { consume } from './watch.js';
 import { mayAct } from './inbox.js';
 import { listBills } from './bills.js';
+import { readMailboxSettings } from './bill-mailbox.js';
+import { waitingIncoming } from './incoming-documents.js';
 import { listInvoices, todayIso } from './invoices.js';
 import { businessDate } from './business-date.js';
 
@@ -16,8 +18,9 @@ import { businessDate } from './business-date.js';
  *    the three-way match holds, and payment runs someone ELSE prepared that
  *    have not gone to the bank — a second pair of eyes before money leaves.
  *  - Waits for the accounting desk (`edit`): incoming invoices due within two
- *    days and not yet in a run, and outgoing invoices that are overdue (one
- *    entry, with how many).
+ *    days and not yet in a run, outgoing invoices that are overdue, and
+ *    supplier invoices from the mailbox nobody has entered yet (one entry
+ *    each, with how many).
  *  - Notified: a held incoming invoice and a prepared payment run go to the
  *    `manage` holders in the digest; an incoming invoice due tomorrow, in the
  *    digest of everyone at `edit`.
@@ -43,23 +46,38 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
 
   if (mayAct(level, 'manage')) {
     for (const b of bills.filter((x) => x.match.state === 'held')) {
-      items.push({ id: `held-${b.id}`, kind: 'approval', title: 'An incoming invoice is held by the three-way match', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, tone: 'warn', at: b.due_date, href: `/bills/${b.id}` });
+      items.push({ id: `held-${b.id}`, kind: 'approval', title: 'An incoming invoice is held by the three-way match', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, tone: 'warn', at: b.due_date, href: `/#bills?bill=${b.id}` });
     }
     const runs = db
       .prepare('SELECT id, message_id, execution_date, created_by, created_at FROM payment_runs WHERE executed_at IS NULL AND discarded_at IS NULL ORDER BY created_at')
       .all() as { id: number; message_id: string; execution_date: string; created_by: string | null; created_at: string }[];
     for (const r of runs.filter((x) => (x.created_by ?? '').toLowerCase() !== person)) {
-      items.push({ id: `run-${r.id}`, kind: 'approval', title: 'A payment run waits to go to the bank', detail: `${r.message_id} · execution ${r.execution_date}`, tone: 'neutral', at: r.created_at, href: `/payment-runs/${r.id}` });
+      items.push({ id: `run-${r.id}`, kind: 'approval', title: 'A payment run waits to go to the bank', detail: `${r.message_id} · execution ${r.execution_date}`, tone: 'neutral', at: r.created_at, href: `/#run?id=${r.id}` });
     }
   }
 
   const soon = addDays(today, 2);
   for (const b of bills.filter((x) => x.due_date <= soon)) {
-    items.push({ id: `due-${b.id}`, kind: 'due', title: b.overdue ? 'An incoming invoice is overdue' : 'An incoming invoice is due', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)} · due ${b.due_date}`, tone: b.overdue ? 'bad' : 'warn', at: b.due_date, href: `/bills/${b.id}` });
+    items.push({ id: `due-${b.id}`, kind: 'due', title: b.overdue ? 'An incoming invoice is overdue' : 'An incoming invoice is due', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)} · due ${b.due_date}`, tone: b.overdue ? 'bad' : 'warn', at: b.due_date, href: `/#bills?bill=${b.id}` });
   }
   const overdue = listInvoices(db, { overdueOnly: true }, today);
   if (overdue.length > 0) {
-    items.push({ id: 'overdue-invoices', kind: 'due', title: `${overdue.length} invoice${overdue.length === 1 ? ' is' : 's are'} overdue`, detail: `${euro(overdue.reduce((s, i) => s + i.open_cents, 0))} open`, tone: 'bad', at: null, href: '/invoices?status=overdue' });
+    items.push({ id: 'overdue-invoices', kind: 'due', title: `${overdue.length} invoice${overdue.length === 1 ? ' is' : 's are'} overdue`, detail: `${euro(overdue.reduce((s, i) => s + i.open_cents, 0))} open`, tone: 'bad', at: null, href: '/#invoices?status=overdue' });
+  }
+  const incoming = waitingIncoming(db);
+  if (incoming.count > 0) {
+    // What nobody enters is deleted in the end (server/incoming-documents.ts): said in time.
+    const deleted = addDays(incoming.oldest!.slice(0, 10), readMailboxSettings(db).retention_days);
+    const soonGone = deleted <= addDays(today, 14);
+    items.push({
+      id: 'incoming-documents',
+      kind: 'due',
+      title: incoming.count === 1 ? 'A supplier invoice waits to be entered' : `${incoming.count} supplier invoices wait to be entered`,
+      detail: soonGone ? `the oldest is deleted on ${deleted}` : 'received by mail',
+      tone: soonGone ? 'bad' : 'warn',
+      at: incoming.oldest,
+      href: '/#bills',
+    });
   }
   return { count: items.length, items };
 }
@@ -72,11 +90,11 @@ export function watchInvoicing(db: Database.Database, people: People, nowMs: num
       amount_cents: number;
       name: string;
     };
-    people.notify({ kind: 'bill-held', category: 'approvals', urgency: 'digest', holders: 'manage', title: 'An incoming invoice is held by the three-way match', detail: `${b.name} · ${b.reference} · ${euro(b.amount_cents)} · ${c.message}`, href: `/bills/${c.bill_id}`, key: `held:${c.id}` });
+    people.notify({ kind: 'bill-held', category: 'approvals', urgency: 'digest', holders: 'manage', title: 'An incoming invoice is held by the three-way match', detail: `${b.name} · ${b.reference} · ${euro(b.amount_cents)} · ${c.message}`, href: `/#bills?bill=${c.bill_id}`, key: `held:${c.id}` });
   });
 
   consume<{ id: number; message_id: string; execution_date: string; created_by: string | null }>(db, 'payment_runs', 'payment_runs', (r) => {
-    people.notify({ kind: 'payment-run', category: 'approvals', urgency: 'digest', holders: 'manage', actor: r.created_by, title: 'A payment run waits to go to the bank', detail: `${r.message_id} · execution ${r.execution_date}`, href: `/payment-runs/${r.id}`, key: `run:${r.id}` });
+    people.notify({ kind: 'payment-run', category: 'approvals', urgency: 'digest', holders: 'manage', actor: r.created_by, title: 'A payment run waits to go to the bank', detail: `${r.message_id} · execution ${r.execution_date}`, href: `/#run?id=${r.id}`, key: `run:${r.id}` });
   });
 
   // Due tomorrow and not yet scheduled: once per bill and due date. Tomorrow
@@ -84,6 +102,6 @@ export function watchInvoicing(db: Database.Database, people: People, nowMs: num
   const today = businessDate(new Date(nowMs));
   const tomorrow = addDays(today, 1);
   for (const b of listBills(db, { status: 'open' }, today).filter((x) => x.due_date <= tomorrow && x.due_date >= today)) {
-    people.notify({ kind: 'bill-due', category: 'deadlines', urgency: 'digest', holders: 'edit', title: 'An incoming invoice is due tomorrow', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, href: `/bills/${b.id}`, key: `due:${b.id}:${b.due_date}` });
+    people.notify({ kind: 'bill-due', category: 'deadlines', urgency: 'digest', holders: 'edit', title: 'An incoming invoice is due tomorrow', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, href: `/#bills?bill=${b.id}`, key: `due:${b.id}:${b.due_date}` });
   }
 }

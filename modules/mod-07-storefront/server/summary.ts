@@ -45,7 +45,7 @@ function orderItem(order: OrderRow): SummaryItem {
     badge: order.payment_status === 'unpaid' ? 'UNPAID' : order.payment_status === 'refunded' ? 'REFUNDED' : order.status.toUpperCase(),
     tone: order.payment_status === 'paid' ? 'good' : order.payment_status === 'refunded' ? 'neutral' : 'warn',
     at: order.created_at,
-    href: `/admin/orders/${order.id}`,
+    href: `/admin#order?id=${order.id}`,
   };
 }
 
@@ -84,7 +84,7 @@ export function moduleSummary(
         value: String(live.length),
         unit: null,
         tone: 'neutral',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
       {
         key: 'revenue',
@@ -92,7 +92,7 @@ export function moduleSummary(
         value: fmtEur(revenue),
         unit: null,
         tone: 'good',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
       {
         key: 'unpaid',
@@ -100,7 +100,7 @@ export function moduleSummary(
         value: String(unpaid.length),
         unit: 'orders',
         tone: unpaid.length > 0 ? 'bad' : 'good',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
       {
         key: 'to_ship',
@@ -108,7 +108,7 @@ export function moduleSummary(
         value: String(toShip.length),
         unit: 'orders',
         tone: toShip.length > 0 ? 'warn' : 'good',
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
     ],
     lists: [
@@ -116,7 +116,7 @@ export function moduleSummary(
         key: 'recent_orders',
         label: 'Latest orders',
         items: orders.slice(0, LIST_LIMIT).map(orderItem),
-        href: '/admin/orders',
+        href: '/admin#orders',
       },
     ],
     context: { supported: SUPPORTED, applied },

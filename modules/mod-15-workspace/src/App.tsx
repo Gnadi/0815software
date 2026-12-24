@@ -9,9 +9,11 @@ import { WidgetBody } from './components/WidgetBody';
 import { Sheet } from './components/Sheet';
 import { WidgetPicker } from './components/WidgetPicker';
 import type { ActivityEvent, Board as BoardModel, PeerSummary, ShellContext, Widget, WidgetPlacement } from '../shared/types';
-import { FRAME_ALLOW, forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { moduleNamed, useWanted } from './wanted';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
+import { ModuleFrame } from './components/ModuleFrame';
 import { accountApi, disablePush, setBadge } from './account-api';
 
 /**
@@ -333,13 +335,17 @@ export function App() {
    * The two cases are not a fallback but a real distinction: MOD-01, MOD-07 and
    * MOD-09 authenticate their own end users, so the Workspace has no identity to
    * hand them and must not pretend otherwise.
+   *
+   * After a tapped notification such a module takes this tab: the browser
+   * blocks a new one that no click in this page asked for.
    */
   const open = useCallback(
-    async (moduleId: string, path: string) => {
+    (moduleId: string, path: string, fromNotification = false) => {
       const module = moduleMap.get(moduleId);
       if (!module) return;
       if (!module.embeddable) {
-        if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
+        if (module.publicUrl && fromNotification) window.location.assign(`${module.publicUrl}${path}`);
+        else if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
         else say(`${module.label} has no public URL configured`, true);
         return;
       }
@@ -406,21 +412,15 @@ export function App() {
     };
   }, [ready, offline, recount]);
 
-  // A tapped notification opens the module it is about: `?open=<module>` on a
-  // cold start, a message from the service worker when the app was open.
-  useEffect(() => {
-    if (!ready) return;
-    const wanted = new URLSearchParams(window.location.search).get('open');
-    if (wanted) {
-      window.history.replaceState(window.history.state, '', window.location.pathname);
-      void open(wanted, '/');
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'open' && typeof event.data.module === 'string') void open(event.data.module, '/');
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [ready, open]);
+  // A tapped notification opens the record it is about (src/wanted.ts).
+  useWanted(ready && !loggedOut, ({ module, path }) => {
+    const about = moduleNamed(catalogue?.modules ?? [], module);
+    if (!about) return;
+    setSheet(null);
+    if (!offline) return open(about.id, path, true);
+    const url = offlineUrl(about, path);
+    if (url) setEmbed({ moduleId: about.id, label: about.label, url });
+  });
 
   const runAction = useCallback(
     async (actionId: string, itemId: string) => {
@@ -487,7 +487,7 @@ export function App() {
                 CLOSE ✕
               </button>
             </div>
-            <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
+            <ModuleFrame className="embed__frame" url={embed.url} title={embed.label} />
           </div>
         )}
       </div>
@@ -620,7 +620,7 @@ export function App() {
               activity={activity}
               activityConfigured={activityConfigured}
               activityReadable={activityReadable}
-              onOpen={(moduleId, path) => void open(moduleId, path)}
+              onOpen={(moduleId, path) => open(moduleId, path)}
               onAction={runAction}
             />
           )}
@@ -652,16 +652,16 @@ export function App() {
               CLOSE ✕
             </button>
           </div>
-          <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
+          <ModuleFrame className="embed__frame" url={embed.url} title={embed.label} />
         </Sheet>
       )}
 
       {sheet === 'account' && <Account onClose={() => setSheet(null)} onSignInAgain={signOut} />}
       {sheet === 'inbox' && (
         <Inbox
-          onOpen={(moduleId) => {
+          onOpen={(moduleId, path) => {
             setSheet(null);
-            void open(moduleId, '/');
+            open(moduleId, path);
           }}
           onClose={() => {
             setSheet(null);

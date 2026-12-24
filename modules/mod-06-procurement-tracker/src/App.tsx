@@ -13,6 +13,7 @@ import { RfqEditor } from './components/RfqEditor';
 import { RfqsView } from './components/RfqsView';
 import { SuppliersView } from './components/SuppliersView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { Draft } from './unsaved';
 import { useView, type Screens } from './view';
@@ -21,21 +22,23 @@ export type View =
   | { name: 'rfqs' }
   | { name: 'rfq'; id: number }
   | { name: 'rfq-editor'; id: number | null }
-  | { name: 'pos' }
+  | { name: 'pos'; status?: string }
   | { name: 'po'; id: number }
   | { name: 'po-editor'; id: number | null }
   | { name: 'suppliers' }
   | { name: 'export' }
   | { name: 'matching' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
-const NAV: { view: View; label: string }[] = [
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: { name: 'rfqs' }, label: 'RFQs' },
   { view: { name: 'pos' }, label: 'Purchase Orders' },
   { view: { name: 'suppliers' }, label: 'Suppliers' },
   { view: { name: 'export' }, label: 'ERP Export' },
   { view: { name: 'matching' }, label: 'Matching' },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -43,13 +46,20 @@ const SCREENS: Screens<View> = {
   rfqs: [],
   rfq: ['id'],
   'rfq-editor': ['id'],
-  pos: [],
+  pos: ['status?'],
   po: ['id'],
   'po-editor': ['id'],
   suppliers: [],
   export: [],
   matching: [],
   ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  rfqs: (id) => ({ name: 'rfq', id: Number(id) }),
+  pos: (id) => ({ name: 'po', id: Number(id) }),
 };
 
 export function App() {
@@ -94,7 +104,7 @@ export function App() {
             <span>PROCUREMENT TRACKER</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
@@ -118,6 +128,7 @@ export function App() {
         </aside>
         <main className="main">
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
           {view.name === 'rfqs' && (
             <RfqsView
               onOpen={(id) => setView({ name: 'rfq', id })}
@@ -145,6 +156,7 @@ export function App() {
           )}
           {view.name === 'pos' && (
             <PosView
+              initialStatus={view.status}
               onOpen={(id) => setView({ name: 'po', id })}
               onNew={() => setView({ name: 'po-editor', id: null })}
               onAuthLost={onAuthLost}

@@ -2,14 +2,15 @@ import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { ResourceDef } from '../shared/resources';
 import { api } from './api';
+import { ChangeLog } from './components/ChangeLog';
 import { Login } from './components/Login';
 import { ResourceView } from './components/ResourceView';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
 /** One screen per resource; without `of`, the first one. */
-type View = { name: 'resource'; of?: string };
-const SCREENS: Screens<View> = { resource: ['of?'] };
+type View = { name: 'resource'; of?: string } | { name: 'changes' };
+const SCREENS: Screens<View> = { resource: ['of?'], changes: [] };
 
 export function App() {
   const [resources, setResources] = useState<ResourceDef[] | null>(null);
@@ -31,7 +32,7 @@ export function App() {
     );
   }
 
-  const resource = resources.find((r) => r.name === view.of) ?? resources[0];
+  const resource = view.name === 'resource' ? (resources.find((r) => r.name === view.of) ?? resources[0]) : undefined;
 
   return (
     <AccessProvider level={access}>
@@ -54,6 +55,11 @@ export function App() {
                 {r.label}
               </button>
             ))}
+            {access === 'manage' && (
+              <button className={`sidebar__item mono ${view.name === 'changes' ? 'is-active' : ''}`} onClick={() => go({ name: 'changes' })}>
+                Change log
+              </button>
+            )}
           </nav>
           <div className="sidebar__foot mono">
             <span>0815SOFTWARE · MIT</span>
@@ -71,6 +77,7 @@ export function App() {
           {resource && (
             <ResourceView key={resource.name} resource={resource} onAuthLost={session.onAuthLost} />
           )}
+          {view.name === 'changes' && <ChangeLog onAuthLost={session.onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

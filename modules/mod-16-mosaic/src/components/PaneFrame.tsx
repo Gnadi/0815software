@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { PeerStatus } from '../../shared/types';
-import { FRAME_ALLOW, offlineUrl } from '../frame';
+import { offlineUrl } from '../frame';
+import { ModuleFrame } from './ModuleFrame';
+
+interface Props {
+  module: PeerStatus | undefined;
+  offline?: boolean;
+  /** The module's own address of what to show; its front door by default. */
+  path?: string;
+  /** A new object asks again, also for the same path: whoever taps a notification twice may have gone elsewhere in the frame since. */
+  view?: object;
+}
 
 /**
  * One pane: a whole module, running in its own process, drawn into a frame and
@@ -19,7 +29,7 @@ import { FRAME_ALLOW, offlineUrl } from '../frame';
  * browser could do on its own: after the redirect the frame is cross-origin, so
  * this window cannot reach into it, and a fresh view needs a fresh ticket.
  */
-export function PaneFrame({ module: peer, offline = false }: { module: PeerStatus | undefined; offline?: boolean }) {
+export function PaneFrame({ module: peer, offline = false, path = '/', view }: Props) {
   const [src, setSrc] = useState('');
   const [problem, setProblem] = useState('');
   /** Bumped by RELOAD to ask for a new ticket; never by an ordinary render. */
@@ -32,7 +42,7 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
     // from the browser's copy instead (src/frame.ts), the rest say so below.
     if (!id || offline) return;
     try {
-      const { url } = await api.embed(id);
+      const { url } = await api.embed(id, path);
       if (live.current) {
         setSrc(url);
         setProblem('');
@@ -40,7 +50,7 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
     } catch (err) {
       if (live.current) setProblem(err instanceof ApiError ? err.message : 'Could not open this module');
     }
-  }, [id, offline]);
+  }, [id, offline, path]);
 
   useEffect(() => {
     live.current = true;
@@ -48,7 +58,7 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
     return () => {
       live.current = false;
     };
-  }, [open, attempt]);
+  }, [open, attempt, view]);
 
   if (!peer) {
     return <p className="pane__state mono">THIS MODULE IS NOT IN THIS STACK</p>;
@@ -66,7 +76,7 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
   if (offline) {
     const url = offlineUrl(peer);
     if (!url) return <p className="pane__state mono">OFFLINE — {peer.label.toUpperCase()} NEEDS THE CONNECTION</p>;
-    return <iframe className="pane__frame" src={url} title={peer.label} allow={FRAME_ALLOW} referrerPolicy="no-referrer" />;
+    return <ModuleFrame className="pane__frame" url={url} title={peer.label} />;
   }
   if (problem) {
     return (
@@ -80,19 +90,5 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
   }
   if (!src) return <p className="pane__state mono">OPENING {peer.label.toUpperCase()}…</p>;
 
-  return (
-    <iframe
-      className="pane__frame"
-      src={src}
-      title={peer.label}
-      // The module is a first-party component of this same stack, named in its
-      // own SHELL_ORIGIN — not third-party content to be sandboxed away from
-      // its own cookies. Its CSP frame-ancestors is what authorises this frame,
-      // and that decision belongs to the module, not to this attribute.
-      referrerPolicy="no-referrer"
-      // The camera (a receipt's code, a barcode), the clipboard and full
-      // screen are the module's to ask for — the frame only lets it ask.
-      allow={FRAME_ALLOW}
-    />
-  );
+  return <ModuleFrame className="pane__frame" url={src} title={peer.label} />;
 }

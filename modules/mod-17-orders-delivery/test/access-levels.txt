@@ -19,6 +19,8 @@ own    GET /api/delivery-notes/:number/transfer
 own    GET /api/health
 own    GET /api/inbox
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    POST /api/delivery-notes/:number/invoice-withdrawn
 own    POST /api/delivery-notes/:number/invoiced
 own    POST /api/login

@@ -5,6 +5,8 @@ import { fmtDate, fmtEur, fmtHm } from '../format';
 import { Can, useCan } from '../access';
 
 interface Props {
+  /** From a link: whose week to open. */
+  link?: { employee?: number; week?: string };
   /**
    * The employee the signed-in identity is (`GET /api/me`), or null. Below
    * `manage` the server lets a person write only their own time
@@ -20,7 +22,7 @@ function StatusBadge({ status }: { status: string }) {
   return <span className={`badge ${cls}`}>{status.toUpperCase()}</span>;
 }
 
-export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
+export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
   // Below `manage` there is only one's own sheet to read, whatever the level.
   const lockedToSelf = !canManage;
@@ -29,6 +31,7 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
   const [weeks, setWeeks] = useState<TimesheetRow[]>([]);
   const [open, setOpen] = useState<TimesheetDetail | null>(null);
   const [error, setError] = useState('');
+  const linked = useRef(link);
 
   useEffect(() => {
     void (async () => {
@@ -36,7 +39,7 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
         const { employees: emps } = await api.employees();
         setEmployees(emps);
         if (lockedToSelf) setEmployeeId(ownEmployeeId);
-        else if (emps.length > 0) setEmployeeId(ownEmployeeId ?? emps[0]!.id);
+        else if (emps.length > 0) setEmployeeId(emps.find((e) => e.id === linked.current?.employee)?.id ?? ownEmployeeId ?? emps[0]!.id);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
         else setError(err instanceof Error ? err.message : 'Failed to load');
@@ -61,14 +64,23 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
     }
   }, [employeeId, onAuthLost]);
 
-  useEffect(() => {
-    void loadWeeks();
-    setOpen(null);
-  }, [loadWeeks]);
-
   /** The person on screen now. A week of the one before must not open under this one: "approve" goes by the name. */
   const shown = useRef(employeeId);
   shown.current = employeeId;
+
+  useEffect(() => {
+    void loadWeeks();
+    setOpen(null);
+    // The week a link names, once, and only under the person it names.
+    if (employeeId === null || !linked.current) return;
+    const { employee, week } = linked.current;
+    linked.current = undefined;
+    if (!week || employee !== employeeId) return;
+    api.timesheet(employeeId, week).then(
+      (detail) => shown.current === employeeId && setOpen(detail),
+      (err: unknown) => setError(err instanceof Error ? err.message : 'Failed to load week'),
+    );
+  }, [loadWeeks, employeeId]);
 
   async function openWeek(week: TimesheetRow) {
     if (employeeId === null) return;

@@ -11,6 +11,7 @@ import type { Board as BoardModel, PanePlacement } from '../shared/types';
 import { forgetOffline, isOffline, keepOffline, readOffline, signOutOfModules } from './frame';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
+import { moduleNamed, useWanted } from './wanted';
 import { accountApi, disablePush, setBadge } from './account-api';
 
 /** What the installed app keeps to open without a connection (src/frame.ts) — the arrangement, no data. */
@@ -23,8 +24,8 @@ interface KeptOffline {
 }
 
 /** The board, or a module opened over it — with an address, so Back closes it. */
-type View = { name: 'board' } | { name: 'module'; id: string };
-const SCREENS: Screens<View> = { board: [], module: ['id'] };
+type View = { name: 'board' } | { name: 'module'; id: string; path?: string };
+const SCREENS: Screens<View> = { board: [], module: ['id', 'path?'] };
 
 /** A phone: one module at a time, full screen, and a bar to switch. */
 const NARROW = '(max-width: 700px)';
@@ -66,7 +67,7 @@ export function App() {
   const [shown, setShown] = useState<number | null>(null);
   /** The account page or "waiting for you", over the board. */
   const [sheet, setSheet] = useState<'account' | 'inbox' | null>(null);
-  /** A module opened from a notification or the inbox that has no pane here. */
+  /** A module opened over the board: one record of it, or one that has no pane here. */
   const { view, setView, restart } = useView<View>(SCREENS, { name: 'board' });
   const focus = view.name === 'module' ? view.id : null;
   /** What waits for this person across the modules — the badge's number. */
@@ -173,32 +174,34 @@ export function App() {
     };
   }, [ready, offline, recount]);
 
-  /** Open a module: its pane on this board if it has one, otherwise over the board. */
+  /**
+   * Open a module. One record of it opens over the board, in a frame of its
+   * own: the pane may hold work of its own, which must stay as it is. The
+   * module as such is its pane, if this board has one.
+   */
   const openModule = useCallback(
-    (moduleId: string) => {
+    (moduleId: string, path: string, fromNotification = false) => {
       setSheet(null);
-      const pane = boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId);
+      const peer = catalogue?.modules.find((m) => m.id === moduleId);
+      if (peer && !peer.embeddable && peer.publicUrl) {
+        // It signs in its own users and cannot be framed. After a notification
+        // it takes this tab: the browser blocks a new one that no click asked for.
+        if (fromNotification) window.location.assign(`${peer.publicUrl}${path}`);
+        else window.open(`${peer.publicUrl}${path}`, '_blank', 'noopener');
+        return;
+      }
+      const pane = path === '/' ? boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId) : undefined;
       if (pane && narrow) setShown(pane.id);
-      else if (!pane) setView({ name: 'module', id: moduleId });
+      else if (!pane) setView({ name: 'module', id: moduleId, path });
     },
-    [boards, activeId, narrow, setView],
+    [boards, activeId, catalogue, narrow, setView],
   );
 
-  // A tapped notification: `?open=<module>` on a cold start, a message from
-  // the service worker when the app was already open.
-  useEffect(() => {
-    if (!ready) return;
-    const wanted = new URLSearchParams(window.location.search).get('open');
-    if (wanted) {
-      window.history.replaceState(window.history.state, '', window.location.pathname);
-      openModule(wanted);
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'open' && typeof event.data.module === 'string') openModule(event.data.module);
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [ready, openModule]);
+  // A tapped notification opens the record it is about (src/wanted.ts).
+  useWanted(ready && !loggedOut, ({ module, path }) => {
+    const about = moduleNamed(catalogue?.modules ?? [], module);
+    if (about) openModule(about.id, path, true);
+  });
 
   const signOut = useCallback(() => {
     // A shared phone must stop showing this person's notifications too.
@@ -473,7 +476,7 @@ export function App() {
               ✕
             </button>
           </div>
-          <PaneFrame module={moduleOf(focus)} />
+          <PaneFrame module={moduleOf(focus)} view={view} path={view.name === 'module' ? view.path : undefined} />
         </Sheet>
       )}
 

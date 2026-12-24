@@ -19,6 +19,8 @@ own    GET /api/auth-mode
 own    GET /api/health
 own    GET /api/inbox
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    POST /api/login
 own    POST /api/session/handoff
 own    POST /api/session/issue

@@ -65,6 +65,8 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import type { SellerConfig } from './config.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
@@ -127,19 +129,21 @@ import {
   type CreditorInput,
 } from './bills.js';
 import { MAX_AMOUNT_CENTS, MAX_REMITTANCE, sepaAmount } from '../shared/sepa.js';
-import { BILL_STATUSES, type BillStatus, type PaymentRunDetail } from '../shared/types.js';
+import { BILL_STATUSES, INCOMING_STATES, type BillStatus, type PaymentRunDetail } from '../shared/types.js';
 import { renderInvoicePdf } from './pdf.js';
 import { issueCreditNote } from './credit-notes.js';
 import { fmtEur } from '../shared/money.js';
 import { checkBill, releaseMatch } from './bill-match.js';
 import { expenseClaimsOverview, importExpenseClaim, reportExpensePayments } from './expense-claims.js';
-import { noopPlatform, OfferFetchError, PaymentNotSentError, type PaymentRunEventInfo, type PlatformHooks } from './platform.js';
+import { MAIL_READ_TIMEOUT_MS, noopPlatform, OfferFetchError, PaymentNotSentError, type PaymentRunEventInfo, type PlatformHooks } from './platform.js';
 import { proposeBill, readingRequest, readReadingSettings, validateReadingSettings, writeReadingSettings } from './bill-reading.js';
 import { apply as applyReceivables, suggest } from './receivables.js';
 import { importTransfer, MODULE_ID, type ImportResult } from './transfer-import.js';
 import { sendSourceReports } from './source-reports.js';
 import { archiveInvoice, archiveStatus } from './document-archive.js';
 import { addBillDocument, billDocument, readIncomingDocument } from './bill-documents.js';
+import { createBillMailboxPoller, readMailboxSettings, writeMailboxSettings } from './bill-mailbox.js';
+import { billIncoming, documentToBill, getIncoming, incomingCounts, incomingFile, isIncomingState, listEmptyMails, listIncoming, reopenIncoming, setIncomingAside } from './incoming-documents.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { likeTerm } from './invoices.js';
@@ -752,6 +756,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: async (e) => platform.mcpEvent?.(e) });
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -827,7 +834,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   // Sign out everywhere; who is signed in, and ending their sessions (manage).
   app.use('/api', sessionRoutes(sessions));
   // Who changed what, for every write below (server/change-log.ts).
-  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth), readOnly: ['POST /api/bills/read'] });
+  mountChangeLog(app, { db, actorOf: (res) => actorOf(res, auth), readOnly: ['POST /api/bills/read', 'POST /api/bills/incoming/:id/read', 'POST /api/settings/bill-mailbox/test'] });
   // AI assistants over MCP (server/mcp.ts): /mcp brings its own key check, the
   // screen routes under /api/mcp sit behind the gate above.
   mountMcp(app, { db, sessions, cookieName: COOKIE_NAME, policy: accessPolicy, tools: MCP_TOOLS, server: MCP_SERVER, allowed: mcpAllowed, check: checkSession, audit: (e) => platform.mcpEvent?.(e) });
@@ -1785,15 +1792,20 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   });
 
   // `document` is the invoice as it arrived; it is kept with the bill
-  // (server/bill-documents.ts), or neither is saved.
+  // (server/bill-documents.ts), or neither is saved. `incoming_id` names one
+  // that came by mail instead: the bill takes it over, and it is done.
   app.post('/api/bills', readsDocument, async (req, res) => {
     const input = validateBill(body(req));
-    const raw = body(req).document;
-    const document = raw === undefined || raw === null ? null : readIncomingDocument(raw, input.documentSha256 ?? null);
+    const { document: raw, incoming_id: incoming = null } = body(req);
+    if (incoming !== null && (typeof incoming !== 'number' || !Number.isInteger(incoming))) fail([{ field: 'incoming_id', message: 'incoming_id is an incoming document' }]);
+    if (incoming !== null && raw) fail([{ field: 'document', message: 'The incoming document is the original of this bill' }]);
+    const uploaded = raw === undefined || raw === null ? null : readIncomingDocument(raw, input.documentSha256 ?? null);
     const actor = actorOf(res, auth);
     const billId = db.transaction(() => {
+      const document = incoming === null ? uploaded : documentToBill(db, incoming as number, input.documentSha256 ?? null);
       const id = createBill(db, { ...input, documentSha256: document?.sha256 ?? input.documentSha256 });
-      if (document) addBillDocument(db, id, document, actor);
+      if (document && incoming !== null) billIncoming(db, incoming as number, id, document, actor);
+      else if (document) addBillDocument(db, id, document, actor);
       return id;
     })();
     await checkBill(db, platform, billId, actor);
@@ -1808,34 +1820,34 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
   });
 
   // Never inline: a supplier's XML or text opened in this origin is not ours to trust.
-  app.get('/api/bills/:id/documents/:documentId', (req, res) => {
-    const file = billDocument(db, Number(req.params.id), Number(req.params.documentId));
+  const sendOriginal = (res: Response, file: { filename: string; contentType: string; sha256: string; content: Buffer }): void => {
     const ascii = file.filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
-    res.setHeader('Content-Type', file.content_type);
+    res.setHeader('Content-Type', file.contentType);
     res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('ETag', `"${file.sha256}"`);
     res.send(file.content);
+  };
+
+  app.get('/api/bills/:id/documents/:documentId', (req, res) => {
+    const file = billDocument(db, Number(req.params.id), Number(req.params.documentId));
+    sendOriginal(res, { ...file, contentType: file.content_type });
   });
 
   // Read a supplier invoice into a proposal for the bill form (PS-15 reads,
   // server/bill-reading.ts proposes). Saves nothing: the person checks and
   // saves, and the bill keeps where it was read from.
-  app.post('/api/bills/read', readsDocument, waitsOnReading, async (req, res) => {
+  const readBill = async (document: { content_base64: string; content_type?: string | undefined; filename?: string | undefined }) => {
     if (!platform.readingConfigured || !platform.readInvoice) {
       throw new DomainError(501, 'No document reading is configured — set READING_URL to read bills from their documents');
     }
-    const b = body(req);
-    const content = typeof b.content_base64 === 'string' ? b.content_base64 : '';
-    if (content === '') fail([{ field: 'content_base64', message: 'The document is required' }]);
+    if (document.content_base64 === '') fail([{ field: 'content_base64', message: 'The document is required' }]);
     const settings = readReadingSettings(db);
     const own = (v: string | undefined) => (v && v.trim() !== '' ? [v] : []);
     let extraction;
     try {
       extraction = await platform.readInvoice({
-        content_base64: content,
-        content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
-        filename: typeof b.filename === 'string' ? b.filename.slice(0, 200) : undefined,
+        ...document,
         // Our own name, VAT ID and IBAN are on every invoice we receive — as the buyer's.
         own: { names: own(seller?.name), vat_ids: own(seller?.vatId), ibans: own(seller?.iban?.replace(/\s+/g, '')) },
         ...readingRequest(settings.model),
@@ -1844,7 +1856,94 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       if (err instanceof OfferFetchError) throw new DomainError([413, 415, 422].includes(err.status) ? err.status : 502, err.message);
       throw err;
     }
-    res.json({ extraction, proposal: proposeBill(db, extraction) });
+    return { extraction, proposal: proposeBill(db, extraction) };
+  };
+
+  app.post('/api/bills/read', readsDocument, waitsOnReading, async (req, res) => {
+    const b = body(req);
+    res.json(
+      await readBill({
+        content_base64: typeof b.content_base64 === 'string' ? b.content_base64 : '',
+        content_type: typeof b.content_type === 'string' ? b.content_type : undefined,
+        filename: typeof b.filename === 'string' ? b.filename.slice(0, 200) : undefined,
+      }),
+    );
+  });
+
+  // ── Supplier invoices that came in by mail (server/bill-mailbox.ts) ────
+  // They wait here for a person; `POST /api/bills` with `incoming_id` makes a
+  // bill of one. The sender's name goes no further than the list.
+  const mailbox = createBillMailboxPoller(db, platform);
+  app.locals.billMailbox = mailbox;
+
+  app.get('/api/bills/incoming', (req, res) => {
+    const state = typeof req.query.state === 'string' && req.query.state !== '' ? req.query.state : null;
+    const { page, errors } = readPage(req.query);
+    if (state !== null && !isIncomingState(state)) errors.push({ field: 'state', message: `state must be one of: ${INCOMING_STATES.join(', ')}` });
+    if (errors.length > 0) fail(errors);
+    const { enabled, retention_days } = readMailboxSettings(db);
+    const { rows, total } = listIncoming(db, state as (typeof INCOMING_STATES)[number] | null, page, retention_days);
+    res.json({ documents: rows, total, ...page, counts: incomingCounts(db), mailbox: { enabled: enabled && platform.mailbox !== undefined, last_poll: mailbox.lastPoll() } });
+  });
+
+  // What came without a file that can be an invoice, and why.
+  app.get('/api/bills/incoming-mails', (req, res) => {
+    const { page, errors } = readPage(req.query);
+    if (errors.length > 0) fail(errors);
+    const { rows, total } = listEmptyMails(db, page);
+    res.json({ mails: rows, total, ...page });
+  });
+
+  app.get('/api/bills/incoming/:id/file', (req, res) => {
+    sendOriginal(res, incomingFile(db, Number(req.params.id)));
+  });
+
+  // Read when a person opens it, never on arrival: it may cost a model call.
+  app.post('/api/bills/incoming/:id/read', waitsOnReading, async (req, res) => {
+    const file = incomingFile(db, Number(req.params.id));
+    res.json(await readBill({ content_base64: file.content.toString('base64'), content_type: file.contentType, filename: file.filename }));
+  });
+
+  app.post('/api/bills/incoming/:id/set-aside', (req, res) => {
+    const errors: FieldError[] = [];
+    const reason = optText(body(req).reason, 'reason', errors, 300)?.trim();
+    if (!reason) errors.push({ field: 'reason', message: 'Say why it is not entered' });
+    if (errors.length > 0) fail(errors);
+    const id = Number(req.params.id);
+    setIncomingAside(db, id, reason!, actorOf(res, auth));
+    res.json(getIncoming(db, id, readMailboxSettings(db).retention_days));
+  });
+
+  app.post('/api/bills/incoming/:id/reopen', (req, res) => {
+    const id = Number(req.params.id);
+    reopenIncoming(db, id, actorOf(res, auth));
+    res.json(getIncoming(db, id, readMailboxSettings(db).retention_days));
+  });
+
+  app.get('/api/settings/bill-mailbox', async (_req, res) => {
+    res.json(await mailbox.status());
+  });
+
+  app.put('/api/settings/bill-mailbox', async (req, res) => {
+    writeMailboxSettings(db, body(req), actorOf(res, auth));
+    res.json(await mailbox.status());
+  });
+
+  app.post('/api/settings/bill-mailbox/test', async (_req, res) => {
+    if (!platform.mailbox) throw new DomainError(501, 'The mailbox needs PS-05 — set INTEGRATION_URL and PLATFORM_SERVICE_TOKEN');
+    const { connection_id } = readMailboxSettings(db);
+    if (connection_id === null) throw new DomainError(409, 'Choose the mailbox to read first');
+    try {
+      res.json(await platform.mailbox.probe(connection_id));
+    } catch (err) {
+      throw new DomainError(502, `The mailbox could not be read: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  });
+
+  app.post('/api/settings/bill-mailbox/poll', async (req, res) => {
+    // The socket is idle while the mailbox is read; REQUEST_TIMEOUT_MS would close it.
+    if (hardening && hardening.requestTimeoutMs > 0) req.socket.setTimeout?.(Math.max(hardening.requestTimeoutMs, MAIL_READ_TIMEOUT_MS));
+    res.json(await mailbox.poll());
   });
 
   app.get('/api/settings/bill-reading', (_req, res) => {

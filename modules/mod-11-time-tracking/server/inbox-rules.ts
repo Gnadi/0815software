@@ -38,10 +38,10 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
   if (mayAct(level, 'manage')) {
     const leave = db
       .prepare(
-        `SELECT r.id, r.type, r.start_date, r.end_date, r.created_at, e.name FROM leave_requests r JOIN employees e ON e.id = r.employee_id
+        `SELECT r.id, r.employee_id, r.type, r.start_date, r.end_date, r.created_at, e.name FROM leave_requests r JOIN employees e ON e.id = r.employee_id
          WHERE r.status = 'requested' AND lower(COALESCE(e.email, '')) != ? ORDER BY r.created_at`,
       )
-      .all(person) as { id: number; type: string; start_date: string; end_date: string; created_at: string; name: string }[];
+      .all(person) as { id: number; employee_id: number; type: string; start_date: string; end_date: string; created_at: string; name: string }[];
     for (const r of leave) {
       items.push({
         id: `leave-${r.id}`,
@@ -50,7 +50,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
         detail: `${r.name} · ${LEAVE[r.type] ?? r.type} · ${r.start_date} – ${r.end_date}`,
         tone: 'neutral',
         at: r.created_at,
-        href: '/leave',
+        href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
       });
     }
     const claims = db
@@ -60,7 +60,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       )
       .all(person) as { id: number; number: string; title: string; submitted_at: string; name: string }[];
     for (const c of claims) {
-      items.push({ id: `claim-${c.id}`, kind: 'approval', title: 'An expense claim waits for your decision', detail: `${c.number} · ${c.name} · ${c.title}`, tone: 'neutral', at: c.submitted_at, href: '/expenses' });
+      items.push({ id: `claim-${c.id}`, kind: 'approval', title: 'An expense claim waits for your decision', detail: `${c.number} · ${c.name} · ${c.title}`, tone: 'neutral', at: c.submitted_at, href: `/#expenses?tab=office&claim=${c.id}` });
     }
     const weeks = db
       .prepare(
@@ -69,7 +69,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       )
       .all(person) as { employee_id: number; week_start: string; updated_at: string; name: string }[];
     for (const w of weeks) {
-      items.push({ id: `week-${w.employee_id}-${w.week_start}`, kind: 'approval', title: 'A timesheet waits for your approval', detail: `${w.name} · week of ${w.week_start}`, tone: 'neutral', at: w.updated_at, href: '/approvals' });
+      items.push({ id: `week-${w.employee_id}-${w.week_start}`, kind: 'approval', title: 'A timesheet waits for your approval', detail: `${w.name} · week of ${w.week_start}`, tone: 'neutral', at: w.updated_at, href: `/#timesheets?employee=${w.employee_id}&week=${w.week_start}` });
     }
   }
   // My own week, still a draft although it has time on it.
@@ -83,7 +83,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       )
       .get(me.id, week, week, me.id, week) as { n: number };
     if (draft.n > 0) {
-      items.push({ id: `my-week-${week}`, kind: 'reminder', title: 'Your last week is not submitted yet', detail: `Week of ${week}`, tone: 'warn', at: week, href: '/' });
+      items.push({ id: `my-week-${week}`, kind: 'reminder', title: 'Your last week is not submitted yet', detail: `Week of ${week}`, tone: 'warn', at: week, href: `/#timesheets?employee=${me.id}&week=${week}` });
     }
   }
   return { count: items.length, items };
@@ -105,7 +105,7 @@ export function watchTime(db: Database.Database, people: People): void {
         actor: ev.actor,
         title: 'A leave request waits for your decision',
         detail: `${r.name} · ${what}`,
-        href: '/leave',
+        href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
         key: `leave:${ev.id}`,
       });
       // The person asking never decides it; drop them should they hold manage.
@@ -118,7 +118,7 @@ export function watchTime(db: Database.Database, people: People): void {
         actor: ev.actor,
         title: ev.type === 'approved' ? 'Your leave request was approved' : 'Your leave request was rejected',
         detail: `${what}${ev.note ? ` · ${ev.note}` : ''}`,
-        href: '/leave',
+        href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
         key: `leave:${ev.id}`,
       });
     } else if (ev.type === 'corrected' || ev.type === 'cancelled' || ev.type === 'certified') {
@@ -132,7 +132,7 @@ export function watchTime(db: Database.Database, people: People): void {
         actor: ev.actor,
         title: 'One of your absences was corrected',
         detail: `From ${r.start_date}`,
-        href: '/leave',
+        href: `/#absences?employee=${r.employee_id}&year=${r.start_date.slice(0, 4)}`,
         key: `leave:${ev.id}`,
       });
     }
@@ -143,17 +143,17 @@ export function watchTime(db: Database.Database, people: People): void {
       .prepare('SELECT c.number, c.title, c.employee_id, e.name FROM expense_claims c JOIN employees e ON e.id = c.employee_id WHERE c.id = ?')
       .get(ev.claim_id) as { number: string; title: string; employee_id: number; name: string };
     if (ev.type === 'submitted') {
-      people.notify({ kind: 'claim-submitted', category: 'approvals', urgency: 'digest', holders: 'manage', actor: ev.actor, title: 'An expense claim waits for your decision', detail: `${c.number} · ${c.name} · ${c.title}`, href: '/expenses', key: `claim:${ev.id}` });
+      people.notify({ kind: 'claim-submitted', category: 'approvals', urgency: 'digest', holders: 'manage', actor: ev.actor, title: 'An expense claim waits for your decision', detail: `${c.number} · ${c.name} · ${c.title}`, href: `/#expenses?tab=office&claim=${ev.claim_id}`, key: `claim:${ev.id}` });
     } else if (ev.type === 'approved' || ev.type === 'rejected' || ev.type === 'paid') {
       const title = ev.type === 'approved' ? 'Your expense claim was approved' : ev.type === 'rejected' ? 'Your expense claim was rejected' : 'Your expenses were paid out';
-      people.notify({ kind: `claim-${ev.type}`, category: 'outcomes', urgency: 'now', recipients: [emailOf(db, c.employee_id)], actor: ev.actor, title, detail: `${c.number} · ${c.title}${ev.note ? ` · ${ev.note}` : ''}`, href: '/expenses', key: `claim:${ev.id}` });
+      people.notify({ kind: `claim-${ev.type}`, category: 'outcomes', urgency: 'now', recipients: [emailOf(db, c.employee_id)], actor: ev.actor, title, detail: `${c.number} · ${c.title}${ev.note ? ` · ${ev.note}` : ''}`, href: `/#expenses?tab=claims&claim=${ev.claim_id}`, key: `claim:${ev.id}` });
     }
   });
 
   consume<{ id: number; employee_id: number; week_start: string; action: string; actor: string; note: string | null }>(db, 'timesheet_events', 'timesheet_events', (ev) => {
     const name = (db.prepare('SELECT name FROM employees WHERE id = ?').get(ev.employee_id) as { name: string }).name;
     if (ev.action === 'submit') {
-      people.notify({ kind: 'week-submitted', category: 'approvals', urgency: 'digest', holders: 'manage', actor: ev.actor, title: 'A timesheet waits for your approval', detail: `${name} · week of ${ev.week_start}`, href: '/approvals', key: `week:${ev.id}` });
+      people.notify({ kind: 'week-submitted', category: 'approvals', urgency: 'digest', holders: 'manage', actor: ev.actor, title: 'A timesheet waits for your approval', detail: `${name} · week of ${ev.week_start}`, href: `/#timesheets?employee=${ev.employee_id}&week=${ev.week_start}`, key: `week:${ev.id}` });
     } else {
       people.notify({
         kind: `week-${ev.action}`,
@@ -163,7 +163,7 @@ export function watchTime(db: Database.Database, people: People): void {
         actor: ev.actor,
         title: ev.action === 'approve' ? 'Your timesheet was approved' : 'Your timesheet was sent back',
         detail: `Week of ${ev.week_start}${ev.note ? ` · ${ev.note}` : ''}`,
-        href: '/',
+        href: `/#timesheets?employee=${ev.employee_id}&week=${ev.week_start}`,
         key: `week:${ev.id}`,
       });
     }
@@ -178,7 +178,7 @@ export function watchTime(db: Database.Database, people: People): void {
       recipients: [r.to_address],
       title: r.kind === 'timer_running' ? 'Your timer is still running' : 'Your last week is not submitted yet',
       detail: r.kind === 'timer_running' ? null : `Week of ${r.ref}`,
-      href: '/',
+      href: r.kind === 'timer_running' ? '/#my-area' : `/#timesheets?employee=${r.employee_id}&week=${r.ref}`,
       key: `reminder:${r.id}`,
     });
   });

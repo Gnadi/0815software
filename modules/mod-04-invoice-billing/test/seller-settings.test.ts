@@ -67,8 +67,8 @@ async function boot(options: { platformManaged?: boolean } = {}): Promise<Seller
   return source;
 }
 
-const field = (body: { fields: { key: string }[] }, key: string) =>
-  body.fields.find((f) => f.key === key) as { value: string | null; source: string; locked: boolean; setting: string | null };
+type ShownField = { key: string; value: string | null; source: string; locked: boolean; setting: string | null };
+const field = (body: { fields: ShownField[] }, key: string) => body.fields.find((f) => f.key === key);
 
 describe('the seller on the Settings screen', () => {
   beforeEach(async () => {

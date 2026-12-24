@@ -35,15 +35,19 @@ function cachedReference(): Reference {
 }
 
 interface Props {
+  /** From a link: the desk a claim lies on, and the claim. */
+  link?: { tab?: string; claim?: number };
   username: string;
   ownEmployeeId: number | null;
   onAuthLost: () => void;
 }
 
-export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
+export function ExpensesView({ link, username, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
   const canEdit = useCan('edit');
-  const [tab, setTab] = useState<Tab>(canEdit && ownEmployeeId !== null ? 'capture' : canManage ? 'office' : 'claims');
+  const [tab, setTab] = useState<Tab>(
+    link?.tab === 'office' && canManage ? 'office' : link?.tab === 'claims' && ownEmployeeId !== null ? 'claims' : canEdit && ownEmployeeId !== null ? 'capture' : canManage ? 'office' : 'claims',
+  );
   const [kind, setKind] = useState<Capture>('receipt');
   const [reference, setReference] = useState<Reference>(cachedReference);
   const [online, setOnline] = useState(navigator.onLine);
@@ -190,8 +194,8 @@ export function ExpensesView({ username, ownEmployeeId, onAuthLost }: Props) {
       {tab === 'open' && (
         <ItemsPanel trips={trips} mileage={mileage} receipts={receipts} waiting={waiting} online={online} onChanged={saved} onSendNow={() => void sendWaiting()} onAuthLost={onAuthLost} />
       )}
-      {tab === 'claims' && <ClaimsPanel scope="mine" onAuthLost={onAuthLost} />}
-      {tab === 'office' && <ClaimsPanel scope="office" onAuthLost={onAuthLost} />}
+      {tab === 'claims' && <ClaimsPanel scope="mine" openId={link?.claim} onAuthLost={onAuthLost} />}
+      {tab === 'office' && <ClaimsPanel scope="office" openId={link?.claim} onAuthLost={onAuthLost} />}
       {tab === 'settings' && <ExpenseSettingsPanel onAuthLost={onAuthLost} />}
       {tab === 'account' && <BankAccountPanel onAuthLost={onAuthLost} />}
     </div>

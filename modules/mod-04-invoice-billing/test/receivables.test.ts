@@ -21,9 +21,7 @@ import type { BankBooking } from '../shared/matching.js';
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 's'.repeat(32), ttlHours: 12, secureCookie: false };
 const seller: SellerConfig = {
   name: '0815software GmbH',
-  address: 'Musterstrasse 1',
-  city: '1010 Wien',
-  country: 'AT',
+  addressLines: ['Musterstrasse 1', '1010 Wien', 'Austria'],
   vatId: 'ATU12345678',
   iban: 'AT611904300234573201',
   bic: 'BKAUATWW',

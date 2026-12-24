@@ -8,6 +8,8 @@ import { Pager } from './Pager';
 const PAGE_SIZE = 50;
 
 interface Props {
+  /** From the address: only tickets in this state. */
+  initialStatus?: string;
   agents: Agent[];
   onOpen: (ref: string) => void;
   onAuthLost: () => void;
@@ -28,10 +30,10 @@ function SlaLegCell({ tag, leg }: { tag: string; leg: SlaLeg }) {
   );
 }
 
-export function Queue({ agents, onOpen, onAuthLost }: Props) {
+export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props) {
   const [rows, setRows] = useState<TicketRow[] | null>(null);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [priority, setPriority] = useState('');
   const [assignee, setAssignee] = useState('');
   const [error, setError] = useState('');

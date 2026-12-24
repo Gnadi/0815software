@@ -61,7 +61,7 @@ beforeEach(async () => {
     sessions: createModuleSessions(peers),
     verifyLogin: async (username, password) =>
       password === 'test-password' && typeof username === 'string' && username !== ''
-        ? { ok: true, actor: username, access: 'manage', identityToken: 'ps01-token', permissions: ['platform:admin'] }
+        ? { ok: true, actor: username, access: 'manage', recoveryCodes: null, identityToken: 'ps01-token', permissions: ['platform:admin'] }
         : { ok: false, reason: 'rejected' },
   });
   cookie = await signIn();
@@ -174,7 +174,7 @@ describe('widgets', () => {
 
   it('refuses a widget whose reference is half-filled', async () => {
     const board = await firstBoard();
-    const add = (widget: unknown) => request(app).post(`/api/boards/${board.id}/widgets`).set('Cookie', cookie).send(widget);
+    const add = (widget: object) => request(app).post(`/api/boards/${board.id}/widgets`).set('Cookie', cookie).send(widget);
 
     // A tile without a module has nothing to read; a launcher WITH one implies
     // a relationship the Workspace does not have. Both are unrepresentable in

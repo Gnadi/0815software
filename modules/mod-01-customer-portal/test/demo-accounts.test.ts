@@ -27,7 +27,8 @@ describe('example customers in production', () => {
     expect((await request(app).get('/api/me').set('Cookie', cookie)).status).toBe(401);
     expect((await signIn('l.steiner@example.at', 'my-own-password')).status).toBe(200);
     expect(await lockDemoCustomers(db)).toEqual([]);
-  });
+    // Ten password hashes, slow on purpose: a busy machine needs longer than the default 5 s.
+  }, 20_000);
 
   it('are named by the sign-in screen only where they were loaded', async () => {
     const db = openDb(':memory:');

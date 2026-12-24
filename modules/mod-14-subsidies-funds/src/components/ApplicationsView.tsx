@@ -9,15 +9,17 @@ import { Draft } from '../unsaved';
 
 interface Props {
   config: AppConfig;
+  /** From the address: only applications in this state. */
+  initialStatus?: string;
   onOpen: (id: number) => void;
   onAuthLost: () => void;
 }
 
-export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
+export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLost }: Props) {
   const [programs, setPrograms] = useState<ProgramOption[]>([]);
   const [search, setSearch] = useState('');
   const query = useDebounced(search.trim());
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [programId, setProgramId] = useState('');
   const [error, setError] = useState('');
   const [showForm, setShowForm] = useState(false);

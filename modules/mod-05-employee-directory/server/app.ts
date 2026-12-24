@@ -2,7 +2,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { isCalendarDay, requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
-import { EMPLOYEE_STATUSES, type EmployeeStatus, type FieldError } from '../shared/types.js';
+import { EMPLOYEE_STATUSES, type Employee, type EmployeeDetail, type EmployeeStatus, type FieldError } from '../shared/types.js';
 import {
   accessOf,
   actorOf,
@@ -19,6 +19,8 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -26,7 +28,9 @@ import { moduleSummary } from './summary.js';
 import { directoryCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { pageOr422 } from './paging.js';
-import { decideRequest, employeeOf, eraseEmployee, erasePrivate, listRequests, ownProfile, privateOf, requestChange, requireOwn, updateOwnProfile, updatePrivateByHr, withdrawRequest, changesOf } from './profile.js';
+import { decideRequest, employeeOf, eraseEmployee, erasePrivate, listRequests, ownProfile, maySeePrivate, privateOf, requestChange, requireOwn, updateOwnProfile, updatePrivateByHr, withdrawRequest, changesOf } from './profile.js';
+import { correctLastDay, employmentHistory, maySeeLastDay, offboardEmployee, reactivateEmployee, tellAgain } from './leaving.js';
+import { reportOf, tellSoon } from './time-tracking.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
   createDepartment,
@@ -39,10 +43,8 @@ import {
   listEmployees,
   listEmployeesPage,
   listLocations,
-  offboardEmployee,
   onboardingLists,
   orgChart,
-  reactivateEmployee,
   setOnboardingFlags,
   todayIso,
   updateDepartment,
@@ -283,6 +285,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   }
 
   // What this module looks like on a shell's board (shared/summary.ts).
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
   app.get('/api/summary', (req, res, next) => {
   // Only ours when a machine token is actually presented.
     //
@@ -415,10 +420,24 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     };
   }
 
+  /** A colleague's last day only once it has passed (server/leaving.ts: maySeeLastDay). */
+  const shown = (res: Response) => {
+    const access = accessOf(res);
+    const own = employeeOf(db, actorOf(res, auth));
+    return <T extends Employee>(e: T): T => (maySeeLastDay(access, own, e) ? e : { ...e, last_day: null });
+  };
+  /** The record as this person may see it; HR also what became of the last day. */
+  const detailFor = (res: Response, id: number): EmployeeDetail => {
+    const detail = shown(res)(employeeDetail(db, id));
+    if (!maySeePrivate(accessOf(res))) return detail;
+    return { ...detail, leaving: { history: employmentHistory(db, id), tells_time_tracking: platform.tellLastDay !== undefined, time_tracking: reportOf(db, id) } };
+  };
+
   app.get('/api/employees', (req, res) => {
     const page = pageOr422(req, res);
     if (!page) return;
-    res.json({ ...listEmployeesPage(db, filtersFrom(req), page), ...page, today: todayIso() });
+    const { employees, total } = listEmployeesPage(db, filtersFrom(req), page);
+    res.json({ employees: employees.map(shown(res)), total, ...page, today: todayIso() });
   });
 
   // Everyone who can be named as a manager, whole: a picker that only offered
@@ -446,27 +465,62 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.post('/api/employees', (req, res) => {
     const id = createEmployee(db, validateEmployee(body(req)));
     void platform.audit({ actor: actorOf(res, auth), action: 'employee.created', resource: `employee:${id}` });
-    res.status(201).json(employeeDetail(db, id));
+    res.status(201).json(detailFor(res, id));
   });
 
   app.get('/api/employees/:id', (req, res) => {
-    res.json(employeeDetail(db, Number(req.params.id)));
+    res.json(detailFor(res, Number(req.params.id)));
   });
 
   app.put('/api/employees/:id', (req, res) => {
     updateEmployee(db, Number(req.params.id), validateEmployee(body(req)));
-    res.json(employeeDetail(db, Number(req.params.id)));
+    res.json(detailFor(res, Number(req.params.id)));
   });
 
-  app.post('/api/employees/:id/offboard', (req, res) => {
-    offboardEmployee(db, Number(req.params.id));
-    void platform.audit({ actor: actorOf(res, auth), action: 'employee.offboarded', resource: `employee:${req.params.id}` });
-    res.json(employeeDetail(db, Number(req.params.id)));
+  // ── Leaving (server/leaving.ts) ──────────────────────────────────────
+  // Each change is told to MOD-11 afterwards; its answer, or that there is
+  // none yet, is in what comes back.
+  const lastDayFrom = (req: Request, fallback?: string): string => {
+    const raw = body(req).last_day;
+    if (fallback !== undefined && (raw === undefined || raw === null || raw === '')) return fallback;
+    const errors: FieldError[] = [];
+    const day = reqDate(raw, 'last_day', errors);
+    if (errors.length > 0) fail(errors);
+    return day;
+  };
+  const changedLastDay = async (res: Response, id: number, action: string): Promise<void> => {
+    void platform.audit({ actor: actorOf(res, auth), action, resource: `employee:${id}` });
+    await tellSoon(db, platform, id);
+    res.json(detailFor(res, id));
+  };
+
+  app.post('/api/employees/:id/offboard', async (req, res) => {
+    const id = Number(req.params.id);
+    offboardEmployee(db, id, lastDayFrom(req, todayIso()), actorOf(res, auth));
+    await changedLastDay(res, id, 'employee.offboarded');
   });
 
-  app.post('/api/employees/:id/reactivate', (req, res) => {
-    reactivateEmployee(db, Number(req.params.id));
-    res.json(employeeDetail(db, Number(req.params.id)));
+  app.put('/api/employees/:id/last-day', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!correctLastDay(db, id, lastDayFrom(req), actorOf(res, auth))) {
+      res.json(detailFor(res, id));
+      return;
+    }
+    await changedLastDay(res, id, 'employee.last_day_corrected');
+  });
+
+  app.post('/api/employees/:id/reactivate', async (req, res) => {
+    const id = Number(req.params.id);
+    reactivateEmployee(db, id, actorOf(res, auth));
+    await changedLastDay(res, id, 'employee.reactivated');
+  });
+
+  app.post('/api/employees/:id/last-day/tell', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!platform.tellLastDay) throw new DomainError(501, 'No time tracking is configured — set TIME_TRACKING_URL to tell MOD-11');
+    tellAgain(db, id);
+    await tellSoon(db, platform, id);
+    res.json(detailFor(res, id));
   });
 
   app.post('/api/employees/:id/erase', (req, res) => {
@@ -474,7 +528,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const actor = actorOf(res, auth);
     eraseEmployee(db, id, actor);
     void platform.audit({ actor, action: 'employee.erased', resource: `employee:${id}` });
-    res.json(employeeDetail(db, id));
+    res.json(detailFor(res, id));
   });
 
   app.patch('/api/employees/:id/onboarding', (req, res) => {

@@ -34,9 +34,11 @@ function asConnectors(host: ToolHost): Connectors {
   return {
     ...host,
     async catalogue() {
-      const specs = await host.tools({ person: '', executionId: 0, runId: 0 }, ['support-tickets.tickets_due']);
+      const specs = await host.tools({ person: '', executionId: 0, runId: 0, companyData: true }, ['support-tickets.tickets_due']);
       return { actions: specs.map((t) => ({ name: t.name, module: 'support-tickets', module_label: 'Support', title: t.name, description: t.description })), problems: [] };
     },
+    links: [],
+    refresh() {},
     async forget() {},
   };
 }
@@ -87,7 +89,7 @@ function fakeModel(answer: (input: ModelChatInput, turn: number) => Partial<Mode
       calls.push(input);
       const a = answer(input, calls.length - 1);
       if (a instanceof Error) throw a;
-      return { id: calls.length, model_id: 7, provider: 'x', model: 'firmenmodell', text: '', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 10, completion_tokens: 5 }, cost_microcents: 0, ...a };
+      return { id: calls.length, model_id: 7, provider: 'mock', model: 'firmenmodell', text: '', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 10, completion_tokens: 5 }, cost_microcents: 0, ...a };
     },
   };
 }
@@ -243,7 +245,7 @@ describe('runs', () => {
         return { output: JSON.stringify({ person: run.person, name, due: 3 }), costMicrocents: 0 };
       },
     };
-    const model = fakeModel((input, turn) =>
+    const model = fakeModel((_input, turn) =>
       turn === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'support-tickets__tickets_due', arguments: {} }], cost_microcents: 400_000 } : { text: '3 Tickets.', cost_microcents: 400_000 },
     );
     build({ gateway: model, tools });
@@ -260,7 +262,7 @@ describe('runs', () => {
     expect(keys[1]).toBe(keys[0]!.replace(/0$/, '1'));
 
     // 0.6 cents a turn against a budget of 1: the second turn crosses it.
-    build({ gateway: fakeModel((input, turn) => (turn % 2 === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'support-tickets__tickets_due', arguments: {} }], cost_microcents: 600_000 } : { text: 'x', cost_microcents: 600_000 })), tools });
+    build({ gateway: fakeModel((_input, turn) => (turn % 2 === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'support-tickets__tickets_due', arguments: {} }], cost_microcents: 600_000 } : { text: 'x', cost_microcents: 600_000 })), tools });
     const { execution: tight } = await newAgent('ada@example', { title: 'Knapp', model_id: 7, tools: ['support-tickets.tickets_due'], run_budget_cents: 1 });
     const stopped = await runNow(tight.id);
     expect(stopped).toMatchObject({ status: 'failed', report_id: null });
@@ -298,7 +300,7 @@ describe('runs', () => {
     const run = await runNow(execution.id);
     expect(run).toMatchObject({ status: 'failed', report_id: null });
     expect(run.reason).toMatch(/budget of the month/);
-    expect(collectInbox(db, 'ada@example', 'view').items).toEqual([expect.objectContaining({ kind: 'failed', href: `/runs/${run.id}` })]);
+    expect(collectInbox(db, 'ada@example', 'view').items).toEqual([expect.objectContaining({ kind: 'failed', href: `/#run?id=${run.id}` })]);
   });
 
   it('runs with the person’s rights now: someone who left has their agents paused', async () => {
@@ -411,7 +413,7 @@ describe('the runner', () => {
       chat: (input) =>
         new Promise((resolve) => {
           const goal = input.messages.find((m) => m.role === 'user')!.content;
-          waiting.set(goal, () => resolve({ id: 1, model_id: 7, provider: 'x', model: 'm', text: 'Fertig', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 }));
+          waiting.set(goal, () => resolve({ id: 1, model_id: 7, provider: 'mock', model: 'm', text: 'Fertig', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 }));
         }),
     };
     return { gateway, waiting };

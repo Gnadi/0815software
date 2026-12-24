@@ -43,7 +43,7 @@ function item(row: OrderRow): SummaryItem {
     badge: BADGE[row.status],
     tone: row.status === 'partially_delivered' ? 'warn' : 'neutral',
     at: row.order_date,
-    href: `/orders/${row.id}`,
+    href: `/#order?id=${row.id}`,
   };
 }
 
@@ -74,10 +74,10 @@ export function moduleSummary(
     module: MODULE_ID,
     generated_at: now().toISOString(),
     tiles: [
-      { key: 'to_deliver', label: 'To deliver', value: String(toDeliver.length), unit: 'orders', tone: toDeliver.length > 0 ? 'warn' : 'good', href: '/orders' },
-      { key: 'not_invoiced', label: 'Not invoiced', value: String(unbilled), unit: 'delivery notes', tone: unbilled > 0 ? 'warn' : 'good', href: '/orders' },
+      { key: 'to_deliver', label: 'To deliver', value: String(toDeliver.length), unit: 'orders', tone: toDeliver.length > 0 ? 'warn' : 'good', href: '/#orders' },
+      { key: 'not_invoiced', label: 'Not invoiced', value: String(unbilled), unit: 'delivery notes', tone: unbilled > 0 ? 'warn' : 'good', href: '/#orders' },
     ],
-    lists: [{ key: 'to_deliver_list', label: 'Orders to deliver', items: toDeliver.slice(0, LIST_LIMIT).map(item), href: '/orders' }],
+    lists: [{ key: 'to_deliver_list', label: 'Orders to deliver', items: toDeliver.slice(0, LIST_LIMIT).map(item), href: '/#orders' }],
     context: { supported: SUPPORTED, applied },
   };
 }

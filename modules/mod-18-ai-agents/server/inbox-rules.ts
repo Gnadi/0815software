@@ -50,10 +50,10 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
     )
     .all(person) as { id: number; title: string; created_at: string; agent: string; status: 'proposed' | 'unknown' }[];
   const items: InboxItem[] = [
-    ...waiting.map((p) => ({ id: `proposal-${p.id}`, kind: 'proposal', title: `${p.status === 'unknown' ? 'Ausgang unbekannt — bitte prüfen' : 'Vorschlag wartet'}: ${p.title}`, detail: p.agent, at: p.created_at, href: `/proposals/${p.id}`, tone: 'warn' as const })),
-    ...paused.map((r) => ({ id: `paused-${r.id}`, kind: 'paused', title: `Lauf pausiert: ${r.title}`, detail: 'Wartet auf dich im Browser — zurückgeben oder fortsetzen', at: r.created_at, href: `/runs/${r.id}`, tone: 'warn' as const })),
-    ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Lauf fehlgeschlagen: ${r.title}`, detail: r.reason, at: r.created_at, href: `/runs/${r.id}`, tone: 'bad' as const })),
-    ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `Neue Fassung verfügbar: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/', tone: 'warn' as const })),
+    ...waiting.map((p) => ({ id: `proposal-${p.id}`, kind: 'proposal', title: `${p.status === 'unknown' ? 'Ausgang unbekannt — bitte prüfen' : 'Vorschlag wartet'}: ${p.title}`, detail: p.agent, at: p.created_at, href: `/#proposal?id=${p.id}`, tone: 'warn' as const })),
+    ...paused.map((r) => ({ id: `paused-${r.id}`, kind: 'paused', title: `Lauf pausiert: ${r.title}`, detail: 'Wartet auf dich im Browser — zurückgeben oder fortsetzen', at: r.created_at, href: `/#run?id=${r.id}`, tone: 'warn' as const })),
+    ...failed.map((r) => ({ id: `run-${r.id}`, kind: 'failed', title: `Lauf fehlgeschlagen: ${r.title}`, detail: r.reason, at: r.created_at, href: `/#run?id=${r.id}`, tone: 'bad' as const })),
+    ...newer.map((e) => ({ id: `version-${e.id}`, kind: 'new_version', title: `Neue Fassung verfügbar: ${e.title}`, detail: `Version ${e.version}`, at: e.updated_at, href: '/#mine', tone: 'warn' as const })),
   ];
   return { count: items.length, items };
 }
@@ -82,7 +82,7 @@ export function watchModule(db: Database.Database, people: People): void {
         recipients: [run.person],
         title: 'An agent run is paused, waiting for you',
         detail: run.title,
-        href: `/runs/${e.run_id}`,
+        href: `/#run?id=${e.run_id}`,
         key: `run-${e.run_id}-paused-${e.id}`,
       });
       return;
@@ -96,7 +96,7 @@ export function watchModule(db: Database.Database, people: People): void {
       // Lock-screen safe: the agent's title can name a customer.
       title: failed ? 'An agent run failed' : 'An agent wrote a report',
       detail: failed ? `${run.title}: ${e.reason ?? 'failed'}` : run.title,
-      href: failed || run.report === null ? `/runs/${e.run_id}` : `/reports/${run.report}`,
+      href: failed || run.report === null ? `/#run?id=${e.run_id}` : `/#report?id=${run.report}`,
       key: `run-${e.run_id}-${e.type}`,
     });
   });

@@ -108,7 +108,7 @@ const external = integration
           // Lock-screen safe: the page can name a customer.
           title: wait.reason === 'confirm' ? 'Your agent asks for a yes' : 'Your agent’s browser needs you',
           detail: wait.text,
-          href: `/screens/${wait.session}`,
+          href: `/#screen?id=${wait.session}`,
           key: `browser-${wait.session}-${wait.wait}`,
         }),
     })

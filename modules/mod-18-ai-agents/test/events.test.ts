@@ -44,6 +44,8 @@ const connectors: Connectors = {
   async catalogue() {
     return { actions: [{ name: 'support-tickets.find', module: 'support-tickets', module_label: 'Support', title: 'Tickets finden', description: 'Find tickets' }], problems: [] };
   },
+  links: [],
+  refresh() {},
   async forget() {},
 };
 const gateway: ModelGateway = {
@@ -53,7 +55,7 @@ const gateway: ModelGateway = {
   },
   async chat(input) {
     seen.push(input);
-    return { id: 1, model_id: 7, provider: 'x', model: 'm', text: 'Gelesen.', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+    return { id: 1, model_id: 7, provider: 'mock', model: 'm', text: 'Gelesen.', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
   },
 };
 

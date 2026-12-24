@@ -105,6 +105,8 @@ describe('a paused run', () => {
     async catalogue() {
       return { actions: [{ name: 'browser.open', module: 'connector:4', module_label: 'Browser', title: 'Öffnen', description: 'Open a page' }], problems: [] };
     },
+    links: [],
+    refresh() {},
     async forget() {},
   };
   const gateway: ModelGateway = {
@@ -114,7 +116,7 @@ describe('a paused run', () => {
     },
     async chat(input) {
       seen.push(input);
-      const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+      const base = { id: 1, model_id: 7, provider: 'mock' as const, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
       if (!input.messages.some((m) => m.role === 'tool')) return { ...base, text: '', tool_calls: [{ id: 'c1', name: 'browser__open', arguments: { url: 'https://portal.example.at/' } }], stop_reason: 'tool_calls' };
       return { ...base, text: `Bericht: ${input.messages.filter((m) => m.role === 'tool').at(-1)!.content}`, tool_calls: [], stop_reason: 'end' };
     },
@@ -150,7 +152,7 @@ describe('a paused run', () => {
     // Its browser stays open: that is what it goes on in.
     expect(finished).toEqual([]);
     // It waits in its person's inbox, not anyone else's.
-    expect(collectInbox(db, 'eva@acme.test', 'edit').items).toEqual([expect.objectContaining({ kind: 'paused', href: `/runs/${run}` })]);
+    expect(collectInbox(db, 'eva@acme.test', 'edit').items).toEqual([expect.objectContaining({ kind: 'paused', href: `/#run?id=${run}` })]);
     expect(collectInbox(db, 'max@acme.test', 'edit').items).toEqual([]);
     // Its place is free: another run of the person starts meanwhile (maxParallel 1).
     const other = (await request(app).post(`/api/executions/${execution}/run`).set('Cookie', as()).send({}).expect(202)).body.run.id;

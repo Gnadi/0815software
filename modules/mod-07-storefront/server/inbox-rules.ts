@@ -29,11 +29,11 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
     detail: `${o.ref} · ${o.customer_name}`,
     tone: 'neutral',
     at: o.created_at,
-    href: `/admin/orders/${o.id}`,
+    href: `/admin#order?id=${o.id}`,
   }));
   const open = db.prepare('SELECT id, order_ref, name, received_at FROM withdrawals WHERE handled_at IS NULL ORDER BY id').all() as { id: number; order_ref: string; name: string; received_at: string }[];
   for (const w of open) {
-    items.push({ id: `withdrawal-${w.id}`, kind: 'withdrawal', title: 'A customer withdrew from an order', detail: `${w.order_ref} · ${w.name}`, tone: 'warn', at: w.received_at, href: '/admin' });
+    items.push({ id: `withdrawal-${w.id}`, kind: 'withdrawal', title: 'A customer withdrew from an order', detail: `${w.order_ref} · ${w.name}`, tone: 'warn', at: w.received_at, href: '/admin#withdrawals' });
   }
   return { count: items.length, items };
 }
@@ -52,7 +52,7 @@ export function watchShop(db: Database.Database, people: People, recipients: rea
       recipients: [...recipients],
       title: 'A new shop order',
       detail: `${o.ref} · ${o.customer_name} · ${o.items ?? 0} item(s)`,
-      href: `/admin/orders/${ev.order_id}`,
+      href: `/admin#order?id=${ev.order_id}`,
       key: `order:${ev.id}`,
     });
   });
@@ -64,7 +64,7 @@ export function watchShop(db: Database.Database, people: People, recipients: rea
       recipients: [...recipients],
       title: 'A customer withdrew from an order',
       detail: `${w.order_ref} · ${w.name}`,
-      href: '/admin',
+      href: '/admin#withdrawals',
       key: `withdrawal:${w.id}`,
     });
   });

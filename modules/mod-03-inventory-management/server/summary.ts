@@ -45,7 +45,7 @@ function stockItem(row: StockRow): SummaryItem {
     badge: row.low ? 'LOW' : 'OK',
     tone: row.low ? 'bad' : 'good',
     at: null,
-    href: `/products/${row.id}`,
+    href: `/#product?id=${row.id}`,
   };
 }
 
@@ -57,7 +57,7 @@ function poItem(po: PurchaseOrder): SummaryItem {
     badge: po.status.replace(/_/g, ' ').toUpperCase(),
     tone: po.status === 'received' ? 'good' : 'warn',
     at: po.created_at,
-    href: `/purchase-orders/${po.id}`,
+    href: `/#po?id=${po.id}`,
   };
 }
 
@@ -104,7 +104,7 @@ export function moduleSummary(
         value: String(low.length),
         unit: 'products',
         tone: low.length > 0 ? 'bad' : 'good',
-        href: '/products?filter=low',
+        href: '/#stock',
       },
       {
         key: 'products',
@@ -112,7 +112,7 @@ export function moduleSummary(
         value: String(stock.length),
         unit: 'tracked',
         tone: 'neutral',
-        href: '/products',
+        href: '/#products',
       },
       {
         key: 'open_orders',
@@ -120,7 +120,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'not received',
         tone: open.length > 0 ? 'warn' : 'neutral',
-        href: '/purchase-orders',
+        href: '/#pos',
       },
       {
         key: 'awaiting_delivery',
@@ -128,7 +128,7 @@ export function moduleSummary(
         value: String(awaiting.length),
         unit: 'ordered',
         tone: 'neutral',
-        href: '/purchase-orders',
+        href: '/#pos',
       },
     ],
     lists: [
@@ -141,13 +141,13 @@ export function moduleSummary(
           .sort((a, b) => a.total - a.reorder_point - (b.total - b.reorder_point))
           .slice(0, LIST_LIMIT)
           .map(stockItem),
-        href: '/products?filter=low',
+        href: '/#stock',
       },
       {
         key: 'open_purchase_orders',
         label: 'Purchase orders in flight',
         items: open.slice(0, LIST_LIMIT).map(poItem),
-        href: '/purchase-orders',
+        href: '/#pos',
       },
     ],
     context: { supported: SUPPORTED, applied },

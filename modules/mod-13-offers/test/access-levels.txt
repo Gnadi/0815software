@@ -24,6 +24,8 @@ own    GET /api/inbox
 own    GET /api/offers/:number/transfer
 own    GET /api/public/offers/:ref
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    POST /api/login
 own    POST /api/offers/:number/followups
 own    POST /api/public/offers/:ref/accept

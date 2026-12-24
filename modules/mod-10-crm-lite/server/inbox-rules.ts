@@ -49,7 +49,7 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
       detail: about(f),
       tone: f.due_date < today ? 'bad' : 'warn',
       at: f.due_date,
-      href: '/followups',
+      href: '/#followups',
     }));
   return { count: items.length, items };
 }
@@ -69,7 +69,7 @@ export function watchCrm(db: Database.Database, people: People, nowMs: number): 
       actor: a.actor,
       title: 'A deal was handed to you',
       detail: `${d.title} · ${d.company}`,
-      href: `/deals/${a.deal_id}`,
+      href: `/#deal?id=${a.deal_id}`,
       key: `deal:${a.id}`,
     });
   });
@@ -83,7 +83,7 @@ export function watchCrm(db: Database.Database, people: People, nowMs: number): 
       recipients: [f.owner],
       title: 'A follow-up of yours is due today',
       detail: about(f),
-      href: '/followups',
+      href: '/#followups',
       key: `followup:${f.id}:${f.due_date}`,
     });
   }

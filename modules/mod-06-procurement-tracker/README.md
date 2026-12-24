@@ -127,6 +127,21 @@ derived from.
 - An approval row is `voided` when its submission is no longer the
   active one (superseded by re-submit, or the PO went back to draft).
 
+**A supplier's contact.** The contact person, the email address and the notes
+are personal data. *Erase contact* on a supplier that has RFQs or orders
+(`manage`; `server/erase.ts`, pinned by `test/erase.test.ts`) first shows what
+would go, then takes it; a supplier nobody refers to is simply deleted.
+
+- Contact, email and notes go at once, also while an order runs: they are on no
+  voucher. The supplier's name stays, as the other side of its orders.
+- Free text on a purchase order, its receipts, its approvals and the quote it
+  came from can name the person, too. It stays while the order is not closed and
+  for ten years from the end of the year it was closed in — the module does not
+  know the company's country and takes the longest period
+  (`server/retention.ts`). The answer lists each with its date; erase again
+  after it.
+- A quote that won nothing loses its note once the RFQ is decided.
+
 ## Lifecycles
 
 ```
@@ -308,6 +323,8 @@ POST   /api/suppliers                    {name, contact?, email?, notes?}
 GET    /api/suppliers/:id
 PUT    /api/suppliers/:id
 DELETE /api/suppliers/:id                409 if referenced by RFQs/POs
+GET    /api/suppliers/:id/erasure        manage: what erasing the contact would take, and what stays
+POST   /api/suppliers/:id/erase-contact  manage: do it → {fields, erased, kept, not_reached}
 
 GET    /api/rfqs                         ?search=&status=&limit=&offset= (open|quoted|awarded|closed)
                                           → {rfqs, total, limit, offset}
@@ -480,6 +497,11 @@ the master `party_id` is stored on the local row. Suppliers and customers never
 match each other there, so a company you both buy from and sell to stays two
 relationships with two sets of terms — a procurement import can never rewrite a
 customer's billing address. Unset, the local `suppliers` table is the only record.
+This module only ever sends to PS-11 and reads no contact back, so an erased
+contact does not return from there, and one erased while links are being made
+good is not sent (`server/supplier-link.ts`). Whether PS-11 still holds a
+contact is asked and said in the answer; it is cleared there, since other
+modules use the same party.
 
 ## Receiving and the three-way match
 
@@ -559,6 +581,10 @@ method needs `edit`. Beyond the method default, [`server/access.ts`](./server/ac
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

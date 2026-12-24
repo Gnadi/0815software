@@ -192,7 +192,7 @@ with `POST /api/users/:id/sessions/revoke`.
 
 `server/change-log.ts` sits right behind the session gate of every module with
 staff and records each write that went through: person, route, record, names of
-the fields sent. `GET /api/change-log?limit&offset&actor` lists it, newest
-first, for `manage` (MOD-07 and MOD-09, which sign in their own users: for
+the fields sent. `GET /api/change-log?limit&offset&actor&from&to` lists it, newest
+first, and the screen *Change log* (`src/components/ChangeLog.tsx`) shows it, for `manage` (MOD-07 and MOD-09, which sign in their own users: for
 administrators). A new route is covered without doing anything; one that only calculates —
 a preview, a match — is named in the module's `readOnly` list.

@@ -45,7 +45,7 @@ function runItem(run: Run & { report_name: string }): SummaryItem {
     badge: run.trigger.toUpperCase(),
     tone: run.status === 'error' ? 'bad' : 'good',
     at: run.finished_at || run.started_at,
-    href: `/reports/${run.report_id}`,
+    href: `/#report?id=${run.report_id}`,
   };
 }
 
@@ -87,7 +87,7 @@ export function moduleSummary(
         value: String(reports.length),
         unit: null,
         tone: 'neutral',
-        href: '/reports',
+        href: '/#reports',
       },
       {
         key: 'schedules',
@@ -95,7 +95,7 @@ export function moduleSummary(
         value: String(enabled.length),
         unit: 'enabled',
         tone: 'neutral',
-        href: '/schedules',
+        href: '/#schedules',
       },
       {
         key: 'failed_runs',
@@ -105,7 +105,7 @@ export function moduleSummary(
         value: String(failed.length),
         unit: 'of last 50',
         tone: failed.length > 0 ? 'bad' : 'good',
-        href: '/runs',
+        href: '/#reports',
       },
     ],
     lists: [
@@ -113,7 +113,7 @@ export function moduleSummary(
         key: 'recent_runs',
         label: 'Recent runs',
         items: runs.slice(0, LIST_LIMIT).map(runItem),
-        href: '/runs',
+        href: '/#reports',
       },
     ],
     context: { supported: SUPPORTED, applied },

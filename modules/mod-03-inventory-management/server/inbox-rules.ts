@@ -29,7 +29,7 @@ export function collectInbox(db: Database.Database, _person: string, level: Acce
       detail: `${row.sku} · ${row.name} · ${row.available} ${row.unit} left, reorder at ${row.reorder_point}`,
       tone: row.available <= 0 ? 'bad' : 'warn',
       at: null,
-      href: `/products/${row.id}`,
+      href: `/#product?id=${row.id}`,
     }));
   return { count: items.length, items };
 }
@@ -47,7 +47,7 @@ export function watchInventory(db: Database.Database, people: People): void {
         holders: 'manage',
         title: 'Stock was corrected after a count',
         detail: `${p.sku} · ${p.name} · ${m.quantity > 0 ? '+' : ''}${m.quantity} ${p.unit}`,
-        href: `/products/${m.product_id}`,
+        href: `/#product?id=${m.product_id}`,
         key: `adjust:${m.id}`,
       });
     }
@@ -62,7 +62,7 @@ export function watchInventory(db: Database.Database, people: People): void {
       holders: 'edit',
       title: 'An article fell below its reorder point',
       detail: `${row.sku} · ${row.name} · ${row.available} ${row.unit} left, reorder at ${row.reorder_point}`,
-      href: `/products/${row.id}`,
+      href: `/#product?id=${row.id}`,
       key: `low:${row.id}:${last}`,
     });
   }

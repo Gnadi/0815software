@@ -11,6 +11,8 @@ manage GET /api/mcp/keys/all
 manage GET /api/sessions
 manage POST /api/agents
 manage POST /api/canned-responses
+manage POST /api/erasures
+manage POST /api/erasures/preview
 manage POST /api/mailbox/poll
 manage POST /api/mailbox/test
 manage POST /api/sessions/revoke
@@ -26,6 +28,8 @@ own    GET /api/public/config
 own    GET /api/public/tickets/:ref
 own    GET /api/public/tickets/:ref/attachments/:id
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    POST /api/intake/email
 own    POST /api/intake/web
 own    POST /api/login

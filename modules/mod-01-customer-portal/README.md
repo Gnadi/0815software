@@ -257,6 +257,10 @@ When `AUDIT_URL` (+ `PLATFORM_SERVICE_TOKEN`) is set, security-relevant actions
 [`@0815software/platform-clients`](../../platform/clients) package. Best-effort
 and opt-in — unset, the module runs standalone. See `server/platform.ts`.
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
 `GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module

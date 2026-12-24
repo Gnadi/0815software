@@ -12,6 +12,7 @@ import { CompaniesView } from './components/CompaniesView';
 import { CompanyDetailView } from './components/CompanyDetail';
 import { FollowUpsView } from './components/FollowUpsView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
@@ -24,15 +25,17 @@ export type View =
   | { name: 'companies' }
   | { name: 'company'; id: number }
   | { name: 'followups' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
-const NAV: { view: View; label: string }[] = [
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: { name: 'dashboard' }, label: 'Dashboard' },
   { view: { name: 'pipeline' }, label: 'Pipeline' },
   { view: { name: 'contacts' }, label: 'Contacts' },
   { view: { name: 'companies' }, label: 'Companies' },
   { view: { name: 'followups' }, label: 'Follow-ups' },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -46,6 +49,14 @@ const SCREENS: Screens<View> = {
   company: ['id'],
   followups: [],
   ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  deals: (id) => ({ name: 'deal', id: Number(id) }),
+  contacts: (id) => ({ name: 'contact', id: Number(id) }),
+  companies: (id) => ({ name: 'company', id: Number(id) }),
 };
 
 export function App() {
@@ -92,7 +103,7 @@ export function App() {
             <span>CRM LITE</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
@@ -163,6 +174,7 @@ export function App() {
             />
           )}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

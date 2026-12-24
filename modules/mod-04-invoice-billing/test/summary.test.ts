@@ -31,6 +31,8 @@ const seller: SellerConfig = {
   name: '0815software GmbH',
   addressLines: ['Beispielgasse 8/15', '1010 Wien', 'Austria'],
   vatId: 'ATU00000000',
+  iban: 'AT611904300234573201',
+  bic: 'BKAUATWW',
   email: 'invoices@0815software.example.at',
 };
 

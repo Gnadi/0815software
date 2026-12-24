@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { admin } from '../api';
 import { CategoriesAdmin } from './CategoriesAdmin';
+import { ChangeLog } from './ChangeLog';
 import { Login } from './Login';
 import { OrderDetailAdmin } from './OrderDetailAdmin';
 import { OrdersAdmin } from './OrdersAdmin';
@@ -16,7 +17,8 @@ export type AdminView =
   | { name: 'products' }
   | { name: 'categories' }
   | { name: 'withdrawals' }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'changes' };
 
 const NAV: { view: AdminView; label: string }[] = [
   { view: { name: 'orders' }, label: 'Orders' },
@@ -24,6 +26,7 @@ const NAV: { view: AdminView; label: string }[] = [
   { view: { name: 'categories' }, label: 'Categories' },
   { view: { name: 'withdrawals' }, label: 'Withdrawals' },
   { view: { name: 'settings' }, label: 'Shop settings' },
+  { view: { name: 'changes' }, label: 'Change log' },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -34,6 +37,12 @@ const SCREENS: Screens<AdminView> = {
   categories: [],
   withdrawals: [],
   settings: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => AdminView> = {
+  orders: (id) => ({ name: 'order', id: Number(id) }),
 };
 
 export function AdminApp() {
@@ -107,6 +116,7 @@ export function AdminApp() {
           <WithdrawalsAdmin onOpenOrder={(id) => setView({ name: 'order', id })} onAuthLost={onAuthLost} />
         )}
         {view.name === 'settings' && <SettingsAdmin onAuthLost={onAuthLost} />}
+        {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} base="/api/admin" />}
       </main>
     </div>
   );

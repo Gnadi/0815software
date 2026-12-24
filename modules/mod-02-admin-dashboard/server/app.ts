@@ -19,6 +19,8 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
@@ -283,6 +285,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   function payload(req: Request): Record<string, unknown> {
     return typeof req.body === 'object' && req.body !== null ? (req.body as Record<string, unknown>) : {};
   }
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // What this module looks like on a shell's board (shared/summary.ts).
   app.get('/api/summary', (req, res, next) => {

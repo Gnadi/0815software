@@ -55,7 +55,7 @@ export function moduleSummary(db: Database.Database, context: SummaryContext = {
     badge: 'REPORT',
     tone: 'neutral',
     at: r.created_at,
-    href: `/reports/${r.id}`,
+    href: `/#report?id=${r.id}`,
   });
 
   return {
@@ -63,13 +63,13 @@ export function moduleSummary(db: Database.Database, context: SummaryContext = {
     module: MODULE_ID,
     generated_at: now().toISOString(),
     tiles: [
-      { key: 'failed_runs', label: 'Failed runs', value: String(failed), unit: 'runs', tone: failed > 0 ? 'bad' : 'good', href: '/runs' },
-      { key: 'succeeded_runs', label: 'Runs', value: String(succeeded), unit: 'succeeded', tone: 'neutral', href: '/runs' },
-      { key: 'waiting_runs', label: 'Running', value: String(waiting), unit: 'runs', tone: 'neutral', href: '/runs' },
-      { key: 'agents', label: 'Agents', value: String(agents), unit: 'agents', tone: 'neutral', href: '/' },
-      { key: 'proposals_waiting', label: 'Proposals', value: String(proposals), unit: 'waiting', tone: proposals > 0 ? 'warn' : 'neutral', href: '/proposals' },
+      { key: 'failed_runs', label: 'Failed runs', value: String(failed), unit: 'runs', tone: failed > 0 ? 'bad' : 'good', href: '/#runs' },
+      { key: 'succeeded_runs', label: 'Runs', value: String(succeeded), unit: 'succeeded', tone: 'neutral', href: '/#runs' },
+      { key: 'waiting_runs', label: 'Running', value: String(waiting), unit: 'runs', tone: 'neutral', href: '/#runs' },
+      { key: 'agents', label: 'Agents', value: String(agents), unit: 'agents', tone: 'neutral', href: '/#mine' },
+      { key: 'proposals_waiting', label: 'Proposals', value: String(proposals), unit: 'waiting', tone: proposals > 0 ? 'warn' : 'neutral', href: '/#proposals' },
     ],
-    lists: [{ key: 'shared_reports', label: 'Shared reports', items: shared.map(item), href: '/reports' }],
+    lists: [{ key: 'shared_reports', label: 'Shared reports', items: shared.map(item), href: '/#reports' }],
     context: { supported: SUPPORTED, applied },
   };
 }

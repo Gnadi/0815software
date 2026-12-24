@@ -13,6 +13,8 @@ import { LeaveSettingsPanel } from './LeaveSettingsPanel';
  */
 
 interface Props {
+  /** From a link: whose absences, and of which year. */
+  link?: { employee?: number; year?: number };
   /** The employee the signed-in identity is (`GET /api/me`), or null. */
   ownEmployeeId: number | null;
   onAuthLost: () => void;
@@ -44,11 +46,11 @@ function shiftMonth(month: string, by: number): string {
   return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
 }
 
-export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
+export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [employeeId, setEmployeeId] = useState<number | null>(ownEmployeeId);
-  const [year, setYear] = useState(thisYear());
+  const [employeeId, setEmployeeId] = useState<number | null>((canManage ? link?.employee : undefined) ?? ownEmployeeId);
+  const [year, setYear] = useState(link?.year ?? thisYear());
   const [balance, setBalance] = useState<LeaveBalance | null>(null);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [toDecide, setToDecide] = useState<LeaveRequest[]>([]);
@@ -185,7 +187,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
           </select>
         )}
         <select aria-label="Year" className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
-          {[thisYear() - 1, thisYear(), thisYear() + 1].map((y) => (
+          {[...new Set([thisYear() - 1, thisYear(), thisYear() + 1, year])].map((y) => (
             <option key={y} value={y}>
               {y}
             </option>

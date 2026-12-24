@@ -51,15 +51,22 @@ response and refuses the peer when it fails:
    reliably know its own public URL; the shell knows every peer's. A peer that
    could return an absolute URL would decide where the shell's UI navigates.
 
-   The other half of this is on the RECEIVING side, and it is not free: these
-   apps are single-page, so a module serves `index.html` for every path and
-   must read `window.location` at start-up to open the screen the path names.
-   A module that does not simply lands on its default view — right app, wrong
-   screen, with a URL that says otherwise. **MOD-04, MOD-07, MOD-12 and MOD-13
-   do this today** (`initialView(pathname, search)`); the other ten publish
-   `href`s that a board will navigate to and then not honour. Fixing that is
-   per-module work — each SPA's route table is its own — and until it is done,
-   a board link should be read as "open that module", not "open that record".
+   The path is the address the module's own screens use: the screen behind the
+   `#`, with what it needs — `/#invoice?id=12`, `/agent#ticket?ref=T-104`
+   (`src/view.ts`, the `SCREENS` table in `App.tsx`). There is one such table
+   per module and no second reading of paths; an address no screen knows would
+   open the start screen without a word, so
+   `deploy/test/record-links.test.ts` holds every `href` in every module's
+   server against that table.
+
+   The same address travels in a notification (PS-03) and in the inbox. A shell
+   opens it with a ticket whose `path` it is (the redirect keeps the fragment),
+   over a module that is open already with `location.replace`, so the module
+   can ask before typed input is dropped. The service worker hands it to the
+   shell as a value — `/?open=<module>&path=<href>` or a message — and the
+   shell joins it to the address it has for that module: a notification cannot
+   open anything else. Tapped while signed out, it opens after the sign-in
+   (`src/wanted.ts`, the same file in MOD-15 and MOD-16).
 3. **Keys are stable.** `key` identifies a widget across responses, so a saved
    board survives an upgrade. Renaming a key retires the widget; changing a
    `label` does not. Keys are unique across a module's whole summary.

@@ -8,9 +8,10 @@ import { fmtDate } from '../when';
  * The example screen. It shows the pattern every screen should follow: the
  * server enforces access (server/access.ts), and the UI only HIDES what the
  * person cannot do (src/access.tsx: `useCan`, `<Can>`), so nobody is offered a
- * button that answers 403.
+ * button that answers 403. `itemId` comes from a link: a shell, a notification
+ * or the change log open that one record.
  */
-export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
+export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; onShowAll: () => void; onAuthLost: () => void }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -24,13 +25,13 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
       setError('');
       try {
         await action();
-        setItems((await api.items()).items);
+        setItems(itemId === undefined ? (await api.items()).items : [(await api.item(itemId)).item]);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
         else setError(err instanceof ApiError ? err.message : 'Something went wrong');
       }
     },
-    [onAuthLost],
+    [itemId, onAuthLost],
   );
 
   useEffect(() => {
@@ -56,7 +57,12 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
       </header>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
-      {canEdit && (
+      {itemId !== undefined && (
+        <button className="btn" onClick={onShowAll}>
+          SHOW ALL ITEMS
+        </button>
+      )}
+      {canEdit && itemId === undefined && (
         <form className="toolbar" onSubmit={create}>
           <input aria-label="Title" className="field__input" placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
           <input aria-label="Notes" className="field__input" placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />

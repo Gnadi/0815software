@@ -280,7 +280,8 @@ a {
 }
 
 /* ── Page header ─────────────────────────────────────────────────────── */
-.page__head {
+.page__head,
+.resource__head {
   margin-bottom: 28px;
 }
 
@@ -292,26 +293,30 @@ a {
   flex-wrap: wrap;
 }
 
-.page__eyebrow {
+.page__eyebrow,
+.resource__eyebrow {
   font-size: 11px;
   letter-spacing: 0.8px;
   color: var(--accent);
   margin-bottom: 10px;
 }
 
-.page__title {
+.page__title,
+.resource__title {
   font-size: 30px;
   font-weight: 500;
   letter-spacing: -0.6px;
 }
 
-.page__desc {
+.page__desc,
+.resource__desc {
   margin-top: 8px;
   font-size: 14px;
   color: var(--fg-dim);
 }
 
-.page__error {
+.page__error,
+.resource__error {
   margin-bottom: 16px;
   padding: 12px 14px;
   border: 1px solid var(--danger);

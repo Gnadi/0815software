@@ -87,5 +87,6 @@ export const api = {
    * Single-use and short-lived, so the caller must hold the answer rather than
    * asking again on every render — see PaneFrame.
    */
-  embed: (moduleId: string) => request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}`),
+  embed: (moduleId: string, path: string) =>
+    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(path)}`),
 };

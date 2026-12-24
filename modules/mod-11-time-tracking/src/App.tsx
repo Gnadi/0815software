@@ -15,10 +15,14 @@ import { ProjectsView } from './components/ProjectsView';
 import { SummaryView } from './components/SummaryView';
 import { TimesheetsView } from './components/TimesheetsView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
-export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export' | 'ai';
+export type View = 'my-area' | 'daily' | 'my-tasks' | 'absences' | 'expenses' | 'flex' | 'projects' | 'employees' | 'timesheets' | 'summary' | 'export' | 'ai' | 'changes';
+
+/** The open screen and, from a link to one record, what to show on it first. */
+type Screen = { name: View; employee?: number; week?: string; year?: number; tab?: string; claim?: number };
 
 /** `manage`: everyone's hours at once — the server refuses them below that (server/access.ts). */
 const NAV: { view: View; label: string; manage?: true }[] = [
@@ -34,10 +38,30 @@ const NAV: { view: View; label: string; manage?: true }[] = [
   { view: 'projects', label: 'Projects' },
   { view: 'employees', label: 'Employees' },
   { view: 'ai', label: 'AI apps' },
+  { view: 'changes', label: 'Change log', manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
-const SCREENS = Object.fromEntries(NAV.map((n) => [n.view, []])) as unknown as Screens<{ name: View }>;
+const SCREENS: Screens<Screen> = {
+  'my-area': [],
+  daily: [],
+  'my-tasks': [],
+  timesheets: ['employee?', 'week?'],
+  absences: ['employee?', 'year?'],
+  expenses: ['tab?', 'claim?'],
+  flex: [],
+  summary: [],
+  export: [],
+  projects: [],
+  employees: [],
+  ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => Screen> = {
+  'expenses/claims': (id) => ({ name: 'expenses', tab: 'office', claim: Number(id) }),
+};
 
 const ME_KEY = 'mod11.me';
 
@@ -55,7 +79,7 @@ export function App() {
   const [ownEmployeeId, setOwnEmployeeId] = useState<number | null>(null);
   const [username, setUsername] = useState('');
   // Opened from the installed app without a connection: straight to capturing.
-  const screen = useView<{ name: View }>(SCREENS, () => ({ name: navigator.onLine ? 'my-area' : 'expenses' }));
+  const screen = useView<Screen>(SCREENS, () => ({ name: navigator.onLine ? 'my-area' : 'expenses' }));
   const { setView: openScreen } = screen;
   const view = screen.view.name;
   const setView = useCallback((name: View) => openScreen({ name }), [openScreen]);
@@ -129,9 +153,9 @@ export function App() {
         <main className="main">
           {view === 'my-area' && <MyAreaView onNavigate={setView} onAuthLost={onAuthLost} />}
           {view === 'daily' && <DailyEntryView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
-          {view === 'timesheets' && <TimesheetsView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
-          {view === 'absences' && <AbsencesView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
-          {view === 'expenses' && <ExpensesView username={username} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
+          {view === 'timesheets' && <TimesheetsView link={screen.view} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
+          {view === 'absences' && <AbsencesView link={screen.view} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
+          {view === 'expenses' && <ExpensesView link={screen.view} username={username} ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
           {view === 'my-tasks' && <MyTasksView onAuthLost={onAuthLost} />}
           {view === 'flex' && <FlexView ownEmployeeId={ownEmployeeId} onAuthLost={onAuthLost} />}
           {view === 'summary' && <SummaryView onAuthLost={onAuthLost} />}
@@ -139,6 +163,7 @@ export function App() {
           {view === 'projects' && <ProjectsView onAuthLost={onAuthLost} />}
           {view === 'employees' && <EmployeesView onAuthLost={onAuthLost} />}
           {view === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view === 'changes' && <ChangeLog records={RECORDS} onOpen={openScreen} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

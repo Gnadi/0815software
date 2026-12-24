@@ -9,6 +9,8 @@ import { Pager } from './Pager';
 const PAGE_SIZE = 50;
 
 interface Props {
+  /** From the address: only orders in this state. */
+  initialStatus?: string;
   onOpen: (id: number) => void;
   onNew: () => void;
   onAuthLost: () => void;
@@ -23,10 +25,10 @@ const FILTERS = [
   { value: 'closed', label: 'CLOSED' },
 ];
 
-export function PosView({ onOpen, onNew, onAuthLost }: Props) {
+export function PosView({ initialStatus = '', onOpen, onNew, onAuthLost }: Props) {
   const [rows, setRows] = useState<PoRow[] | null>(null);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState(initialStatus);
   const [error, setError] = useState('');
 
   const [offset, setOffset] = useState(0);

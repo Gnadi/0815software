@@ -9,6 +9,7 @@ import { OfferEditor } from './components/OfferEditor';
 import { OffersView } from './components/OffersView';
 import { PublicOffer } from './components/PublicOffer';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { Draft } from './unsaved';
 import { useView, type Screens } from './view';
@@ -19,20 +20,9 @@ export type View =
   | { name: 'offer'; id: number }
   | { name: 'editor'; id: number | null }
   | { name: 'customers' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
-/**
- * The staff view a path asks for, or the dashboard when it asks for nothing.
- *
- * These are the destinations `server/summary.ts` puts in its `href`s and the
- * ones MOD-15 Workspace hands off into, so the two must agree — a summary
- * pointing at `/offers?status=sent` and an app that ignored the path would
- * "work" by silently landing everyone on the dashboard, which looks like a
- * dead link and reads like a bug in the shell.
- *
- * Read once on load; from then on the open screen stands behind the `#`
- * (src/view.ts).
- */
 /** Every screen, and what its address carries (src/view.ts). */
 const SCREENS: Screens<View> = {
   dashboard: [],
@@ -41,25 +31,20 @@ const SCREENS: Screens<View> = {
   editor: ['id'],
   customers: [],
   ai: [],
+  changes: [],
 };
 
-export function initialView(path: string, search: string): View {
-  const detail = /^\/offers\/(\d+)$/.exec(path);
-  if (detail) return { name: 'offer', id: Number(detail[1]) };
-  if (path === '/offers/new') return { name: 'editor', id: null };
-  if (path === '/offers') {
-    const status = new URLSearchParams(search).get('status');
-    return { name: 'offers', status: status ?? undefined };
-  }
-  if (path === '/customers') return { name: 'customers' };
-  return { name: 'dashboard' };
-}
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  offers: (id) => ({ name: 'offer', id: Number(id) }),
+};
 
-const NAV: { view: View; label: string }[] = [
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: { name: 'dashboard' }, label: 'Dashboard' },
   { view: { name: 'offers' }, label: 'Offers' },
   { view: { name: 'customers' }, label: 'Customers' },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
 
 /**
@@ -82,7 +67,7 @@ export function App() {
 
 function AdminApp() {
   const [access, setAccess] = useState<AccessLevel>('view');
-  const { view, setView, go, restart } = useView<View>(SCREENS, () => initialView(window.location.pathname, window.location.search), { passing: ['editor'] });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'dashboard' }, { passing: ['editor'] });
 
   const session = useSession(async () => {
     const me = await api.me();
@@ -114,7 +99,7 @@ function AdminApp() {
             <span>OFFERS</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
@@ -168,6 +153,7 @@ function AdminApp() {
           )}
           {view.name === 'customers' && <CustomersView onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

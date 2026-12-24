@@ -79,7 +79,7 @@ function transfer(overrides: Partial<DocumentTransfer> = {}): DocumentTransfer {
 function offerSource(
   offers: Record<string, DocumentTransfer>,
   opts: { partyId?: number | null; fail?: OfferFetchError } = {},
-): { hooks: PlatformHooks; calls: { resolved: unknown[]; billed: unknown[] } } {
+): { hooks: PlatformHooks; calls: { resolved: unknown[]; billed: unknown[]; linked: unknown[] } } {
   const calls = { resolved: [] as unknown[], billed: [] as unknown[], linked: [] as unknown[] };
   return {
     calls,

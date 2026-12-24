@@ -9,6 +9,7 @@ import { ChartsView } from './components/ChartsView';
 import { SchedulesView } from './components/SchedulesView';
 import { SettingsView } from './components/SettingsView';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { Draft } from './unsaved';
 import { useView, type Screens } from './view';
@@ -20,14 +21,16 @@ export type View =
   | { name: 'charts' }
   | { name: 'schedules' }
   | { name: 'settings' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
-const NAV: { view: View; label: string }[] = [
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: { name: 'reports' }, label: 'Reports' },
   { view: { name: 'charts' }, label: 'Charts' },
   { view: { name: 'schedules' }, label: 'Schedules' },
   { view: { name: 'settings' }, label: 'Settings' },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -39,6 +42,12 @@ const SCREENS: Screens<View> = {
   schedules: [],
   settings: [],
   ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  reports: (id) => ({ name: 'report', id: Number(id) }),
 };
 
 export function App() {
@@ -75,7 +84,7 @@ export function App() {
             <span>REPORTING SUITE</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
@@ -127,6 +136,7 @@ export function App() {
           {view.name === 'schedules' && <SchedulesView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

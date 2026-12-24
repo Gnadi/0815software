@@ -14,6 +14,8 @@ import { fmtDate, fmtDateTime } from '../../when';
 
 interface Props {
   scope: 'mine' | 'office';
+  /** From a link: the claim to open. */
+  openId?: number;
   onAuthLost: () => void;
 }
 
@@ -27,7 +29,7 @@ const EVENT_LABEL: Record<string, string> = {
   payment_returned: 'Payment sent back by the bank',
 };
 
-export function ClaimsPanel({ scope, onAuthLost }: Props) {
+export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
   const [toDecide, setToDecide] = useState<ExpenseClaim[]>([]);
   const [status, setStatus] = useState(scope === 'office' ? 'approved' : '');
   const [open, setOpen] = useState<ClaimDetail | null>(null);
@@ -72,6 +74,10 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
   useEffect(() => {
     void loadToDecide();
   }, [loadToDecide]);
+
+  useEffect(() => {
+    if (openId !== undefined) void api.claim(openId).then(setOpen, handle);
+  }, [openId, handle]);
 
   const load = useCallback(async () => {
     await Promise.all([loadToDecide(), page.reload()]);

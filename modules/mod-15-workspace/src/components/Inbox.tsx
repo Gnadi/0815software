@@ -6,9 +6,9 @@ import { fmtDate } from '../when';
 /**
  * "Waiting for you" — copy-in for both shells. Every module's inbox for this
  * person (server/account.ts collects them), oldest first. Tapping an entry
- * opens the module it belongs to.
+ * opens the record it is about, in the module it belongs to.
  */
-export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void; onClose: () => void }) {
+export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: string) => void; onClose: () => void }) {
   const [inbox, setInbox] = useState<InboxModel | null>(null);
   const [problem, setProblem] = useState('');
 
@@ -46,7 +46,7 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
         <ul className="inbox">
           {inbox.items.map((item) => (
             <li key={`${item.module}:${item.id}`}>
-              <button className={`inbox__item tone--${item.tone}`} onClick={() => onOpen(item.module)}>
+              <button className={`inbox__item tone--${item.tone}`} onClick={() => onOpen(item.module, item.href ?? '/')}>
                 <span className="inbox__module mono">{item.label.toUpperCase()}</span>
                 <span className="inbox__title">{item.title}</span>
                 {item.detail && <span className="inbox__detail">{item.detail}</span>}

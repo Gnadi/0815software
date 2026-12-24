@@ -13,18 +13,20 @@ import { Queue } from './components/Queue';
 import { SlaPolicyView } from './components/SlaPolicyView';
 import { TicketDetail } from './components/TicketDetail';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
 type AgentView =
-  | { name: 'queue' }
+  | { name: 'queue'; status?: string }
   | { name: 'ticket'; ref: string }
   | { name: 'dashboard' }
   | { name: 'agents' }
   | { name: 'policy' }
   | { name: 'canned' }
   | { name: 'settings' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
 const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
   { view: { name: 'queue' }, label: 'Queue' },
@@ -34,11 +36,12 @@ const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
   { view: { name: 'canned' }, label: 'Canned Responses' },
   { view: { name: 'settings' }, label: 'Settings', manage: true },
   { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'changes' }, label: 'Change log', manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
 const SCREENS: Screens<AgentView> = {
-  queue: [],
+  queue: ['status?'],
   ticket: ['ref'],
   dashboard: [],
   agents: [],
@@ -46,6 +49,12 @@ const SCREENS: Screens<AgentView> = {
   canned: [],
   settings: [],
   ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => AgentView> = {
+  tickets: (ref) => ({ name: 'ticket', ref }),
 };
 
 /** The authenticated agent console (login gate → shell). */
@@ -114,7 +123,7 @@ function AgentConsole() {
         </aside>
         <main className="main">
           {view.name === 'queue' && (
-            <Queue agents={agents} onOpen={(ref) => setView({ name: 'ticket', ref })} onAuthLost={onAuthLost} />
+            <Queue initialStatus={view.status} agents={agents} onOpen={(ref) => setView({ name: 'ticket', ref })} onAuthLost={onAuthLost} />
           )}
           {view.name === 'ticket' && (
             <TicketDetail
@@ -131,6 +140,7 @@ function AgentConsole() {
           {view.name === 'canned' && <CannedView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>
