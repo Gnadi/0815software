@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { fmtDateTime, fmtQty } from '../format';
 import { Pager, usePagedList, type PageRequest } from '../paging';
 import { BarcodeLabel } from './BarcodeLabel';
+import { t, tn, tx } from '../i18n';
 
 interface Props {
   id: number;
@@ -19,12 +20,12 @@ interface StockEntry {
 }
 
 const TYPE_LABELS: Record<MovementRow['type'], string> = {
-  receipt: 'RECEIPT',
-  transfer_out: 'TRANSFER OUT',
-  transfer_in: 'TRANSFER IN',
-  adjustment: 'ADJUSTMENT',
-  po_receipt: 'PO RECEIPT',
-  goods_issue: 'GOODS ISSUE',
+  receipt: t('RECEIPT'),
+  transfer_out: t('TRANSFER OUT'),
+  transfer_in: t('TRANSFER IN'),
+  adjustment: t('ADJUSTMENT'),
+  po_receipt: t('PO RECEIPT'),
+  goods_issue: t('GOODS ISSUE'),
 };
 
 export function ProductDetail({ id, onBack, onAuthLost }: Props) {
@@ -35,7 +36,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load product');
+      else setError(err instanceof Error ? err.message : t('Failed to load product'));
     },
     [onAuthLost],
   );
@@ -68,14 +69,14 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
     return (
       <div>
         <button className="backlink mono" onClick={onBack}>
-          ← PRODUCTS
+          {t('← PRODUCTS')}
         </button>
         <div className="resource__error mono" role="alert">{error}</div>
       </div>
     );
   }
   if (!product || !movements) {
-    return <div className="boot mono">LOADING…</div>;
+    return <div className="boot mono">{t('LOADING…')}</div>;
   }
 
   const total = stock.reduce((a, s) => a + s.level, 0);
@@ -84,23 +85,23 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← PRODUCTS
+        {t('← PRODUCTS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.02 · PRODUCT</div>
+          <div className="resource__eyebrow mono">{t('§ INV.02 · PRODUCT')}</div>
           <h1 className="resource__title">
             <span className="mono">{product.sku}</span> — {product.name}
           </h1>
           <p className="resource__desc">
-            Unit {product.unit} · reorder point {fmtQty(product.reorder_point)}
-            {product.barcode && <> · barcode <span className="mono">{product.barcode}</span></>}
-            {low && <span className="lowflag mono">LOW</span>}
+            {t('Unit {unit} · reorder point {reorder_point}', { unit: product.unit, reorder_point: fmtQty(product.reorder_point) })}
+            {product.barcode && <> · {tx('barcode {barcode}', { barcode: <span className="mono">{product.barcode}</span> })}</>}
+            {low && <span className="lowflag mono">{t('LOW')}</span>}
           </p>
         </div>
         <div className="resource__actions">
           <button className="btn btn--ghost" onClick={() => window.print()}>
-            PRINT LABEL
+            {t('PRINT LABEL')}
           </button>
         </div>
       </div>
@@ -117,23 +118,23 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
           </div>
         ))}
         <div className="stat stat--total">
-          <div className="stat__label mono">TOTAL</div>
+          <div className="stat__label mono">{t('TOTAL')}</div>
           <div className="stat__value mono">{fmtQty(total)}</div>
         </div>
       </div>
 
-      <h2 className="section-title mono">MOVEMENT HISTORY · {movementTotal} ENTRIES</h2>
+      <h2 className="section-title mono">{tn(movementTotal, 'MOVEMENT HISTORY · {n} ENTRY', 'MOVEMENT HISTORY · {n} ENTRIES')}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">DATE</th>
-              <th className="mono">TYPE</th>
-              <th className="mono">WAREHOUSE</th>
-              <th className="mono">QTY</th>
-              <th className="mono">REFERENCE</th>
-              <th className="mono">NOTE</th>
-              <th className="mono">BY</th>
+              <th className="mono">{t('DATE')}</th>
+              <th className="mono">{t('TYPE')}</th>
+              <th className="mono">{t('WAREHOUSE')}</th>
+              <th className="mono">{t('QTY')}</th>
+              <th className="mono">{t('REFERENCE')}</th>
+              <th className="mono">{t('NOTE')}</th>
+              <th className="mono">{t('BY')}</th>
             </tr>
           </thead>
           <tbody>
@@ -155,7 +156,7 @@ export function ProductDetail({ id, onBack, onAuthLost }: Props) {
             {movements.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO MOVEMENTS YET
+                  {t('NO MOVEMENTS YET')}
                 </td>
               </tr>
             )}

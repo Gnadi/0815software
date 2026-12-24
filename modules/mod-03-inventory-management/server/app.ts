@@ -55,6 +55,7 @@ import { saveSupplier, saveWarehouse } from './sites.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
+import { inReadersLanguage } from './language.js';
 import { mountMcp } from './mcp.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
 import { COOKIE_NAME } from './auth.js';
@@ -283,6 +284,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       throw new DomainError(401, 'Service token required');
     }
   }
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for

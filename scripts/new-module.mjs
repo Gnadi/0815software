@@ -78,6 +78,17 @@ export const COPY_IN = [
   'server/people.ts',
   'server/inbox.ts',
   'server/watch.ts',
+  // The languages (docs/LANGUAGES.md): the layer, the texts every module
+  // shares, and the tool that finds what is not translated.
+  'shared/i18n.ts',
+  'shared/locales/index.ts',
+  'shared/locales/de.common.ts',
+  'server/language.ts',
+  'src/i18n.tsx',
+  'src/components/LanguagePicker.tsx',
+  'scripts/messages.mjs',
+  'test/i18n.test.ts',
+  'test/language.test.ts',
   // AI assistants over MCP (docs/MCP-CONTRACT.md): the protocol, its screen
   // and its suite; the tools are the module's own server/mcp-tools.ts.
   'server/mcp.ts',
@@ -138,6 +149,17 @@ export const GUARDED = [
   'server/schema.ts',
   'test/schema-version.test.ts',
   'server/guard.ts',
+  // The languages (docs/LANGUAGES.md): the layer, the texts every module
+  // shares, and the tool that finds what is not translated.
+  'shared/i18n.ts',
+  'shared/locales/index.ts',
+  'shared/locales/de.common.ts',
+  'server/language.ts',
+  'src/i18n.tsx',
+  'src/components/LanguagePicker.tsx',
+  'scripts/messages.mjs',
+  'test/i18n.test.ts',
+  'test/language.test.ts',
   'server/mcp.ts',
   'server/change-log.ts',
   'server/peer-callers.ts',

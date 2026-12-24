@@ -29,9 +29,12 @@ import { LOGIN_PATH, playwright, ROOT, signIn, startModule } from './lib/ui.mjs'
 
 const args = process.argv.slice(2);
 const skipBuild = args.includes('--skip-build');
+/** `--lang de`: the same screens in another language, whose words are longer. */
+const langAt = args.indexOf('--lang');
+const LANG = langAt >= 0 ? args[langAt + 1] : 'en';
 const shotsAt = args.indexOf('--shots');
 const SHOTS = resolve(shotsAt >= 0 ? args[shotsAt + 1] : join(ROOT, 'deploy', 'mobile-shots'));
-const wanted = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots');
+const wanted = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--shots' && args[i - 1] !== '--lang');
 const ALL = readdirSync(join(ROOT, 'modules')).filter((d) => /^mod-\d\d-/.test(d)).sort();
 const MODULES = wanted.length > 0 ? wanted : ALL;
 
@@ -148,7 +151,7 @@ async function judge(page, id, vp, view, failures, editor = false) {
 }
 
 /** What opens an editor or a dialog: "+ NEW INVOICE", "EDIT", "ADD WIDGET", "NEUER AGENT". Buttons that send a form are not asked. */
-const OPENERS = /^\s*(\+|(new|add|create|record|import|edit|change|book|switch|neue[rs]?|ändern|bearbeiten)(?=\s|$))/i;
+const OPENERS = /^\s*(\+|(new|add|create|record|import|edit|change|book|switch|neue[rs]?|ändern|bearbeiten)(?=\s|$))|(anlegen|bearbeiten|ändern|hinzufügen|erfassen|buchen|importieren)\s*(…|→)?\s*$/i;
 
 /**
  * Every editor and dialog this view opens, and the first record of its list.
@@ -181,7 +184,7 @@ async function checkModule(browser, id) {
   const failures = [];
   try {
     for (const vp of VIEWPORTS) {
-      const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.phone, isMobile: vp.phone });
+      const context = await browser.newContext({ viewport: { width: vp.width, height: vp.height }, hasTouch: vp.phone, isMobile: vp.phone, locale: LANG });
       const page = await context.newPage();
       page.on('dialog', (d) => void d.accept());
       for (const path of PUBLIC_PATHS[id] ?? []) {

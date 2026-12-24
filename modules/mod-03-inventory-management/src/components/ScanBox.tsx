@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Product } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { t } from '../i18n';
 
 /**
  * Scan a product: a handheld scanner "types" the code and Enter into the
@@ -27,7 +28,7 @@ declare global {
 
 const FORMATS = ['ean_13', 'ean_8', 'upc_a', 'code_128'];
 
-export function ScanBox({ onFound, onAuthLost, label = 'SCAN' }: Props) {
+export function ScanBox({ onFound, onAuthLost, label = t('SCAN') }: Props) {
   const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
   const [camera, setCamera] = useState(false);
@@ -44,7 +45,7 @@ export function ScanBox({ onFound, onAuthLost, label = 'SCAN' }: Props) {
       onFound(product);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setMessage(err instanceof Error ? err.message : 'Lookup failed');
+      else setMessage(err instanceof Error ? err.message : t('Lookup failed'));
     }
   }
 
@@ -80,7 +81,7 @@ export function ScanBox({ onFound, onAuthLost, label = 'SCAN' }: Props) {
         }, 250);
       })
       .catch((err: unknown) => {
-        setMessage(`Camera unavailable: ${err instanceof Error ? err.message : String(err)}`);
+        setMessage(t('Camera unavailable: {value}', { value: err instanceof Error ? err.message : String(err) }));
         setCamera(false);
       });
     return () => {
@@ -96,14 +97,14 @@ export function ScanBox({ onFound, onAuthLost, label = 'SCAN' }: Props) {
       <form className="toolbar" onSubmit={submit}>
         <input
           className="field__input mono"
-          placeholder={`${label} — barcode or SKU, then Enter`}
+          placeholder={t('{label} — barcode or SKU, then Enter', { label })}
           value={code}
           onChange={(e) => setCode(e.target.value)}
-          aria-label="Scan a barcode or type a SKU"
+          aria-label={t('Scan a barcode or type a SKU')}
         />
         {canUseCamera && (
           <button className="btn btn--ghost" type="button" onClick={() => setCamera(!camera)}>
-            {camera ? 'CLOSE CAMERA' : 'CAMERA'}
+            {camera ? t('CLOSE CAMERA') : t('CAMERA')}
           </button>
         )}
         {message && <span className="toolbar__count mono">{message}</span>}

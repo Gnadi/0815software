@@ -6,6 +6,7 @@ import { MovementModal, type MovementMode } from './MovementModal';
 import { Can } from '../access';
 import { ScanBox } from './ScanBox';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
+import { t, tn } from '../i18n';
 
 interface Props {
   warehouses: Warehouse[];
@@ -38,7 +39,7 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load stock');
+      else setError(err instanceof Error ? err.message : t('Failed to load stock'));
     },
     [onAuthLost],
   );
@@ -48,68 +49,68 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.01 · STOCK</div>
-          <h1 className="resource__title">Stock overview</h1>
+          <div className="resource__eyebrow mono">{t('§ INV.01 · STOCK')}</div>
+          <h1 className="resource__title">{t('Stock overview')}</h1>
           <p className="resource__desc">
-            Current levels per warehouse, derived from the movement ledger.
+            {t('Current levels per warehouse, derived from the movement ledger.')}
           </p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--ghost" onClick={() => setModal('adjustment')}>
-              ADJUST
+              {t('ADJUST')}
             </button>
           </Can>
           <Can>
             <button className="btn btn--ghost" onClick={() => setModal('transfer')}>
-              TRANSFER
+              {t('TRANSFER')}
             </button>
           </Can>
           <Can>
             <button className="btn btn--primary" onClick={() => setModal('receipt')}>
-              + RECEIPT
+              {t('+ RECEIPT')}
             </button>
           </Can>
         </div>
       </div>
 
-      <ScanBox label="SCAN TO OPEN" onFound={(product) => onOpenProduct(product.id)} onAuthLost={onAuthLost} />
+      <ScanBox label={t('SCAN TO OPEN')} onFound={(product) => onOpenProduct(product.id)} onAuthLost={onAuthLost} />
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search SKU or name"
+        <input aria-label={t('Search SKU or name')}
           className="field__input toolbar__search"
-          placeholder="Search SKU or name…"
+          placeholder={t('Search SKU or name…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
         <label className="toolbar__toggle mono">
           <input type="checkbox" checked={lowOnly} onChange={(e) => setLowOnly(e.target.checked)} />
-          LOW STOCK ONLY
+          {t('LOW STOCK ONLY')}
         </label>
         <a className="toolbar__clear mono" href={stockExportUrl(params())} download>
-          EXPORT CSV ↓
+          {t('EXPORT CSV ↓')}
         </a>
-        <span className="toolbar__count mono">{rows ? `${total} PRODUCTS` : '…'}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} PRODUCT', '{n} PRODUCTS') : '…'}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">SKU</th>
-              <th className="mono">NAME</th>
-              <th className="mono">UNIT</th>
+              <th className="mono">{t('SKU')}</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('UNIT')}</th>
               {warehouses.map((w) => (
                 <th key={w.id} className="mono" title={w.name}>
                   {w.code}
                 </th>
               ))}
-              <th className="mono">TOTAL</th>
-              <th className="mono" title="Still reserved for orders (MOD-17), derived from what they need minus what was delivered">RESERVED</th>
-              <th className="mono" title="Total minus reserved; below zero when orders want more than is there">AVAILABLE</th>
-              <th className="mono">REORDER PT</th>
+              <th className="mono">{t('TOTAL')}</th>
+              <th className="mono" title={t('Still reserved for orders (MOD-17), derived from what they need minus what was delivered')}>{t('RESERVED')}</th>
+              <th className="mono" title={t('Total minus reserved; below zero when orders want more than is there')}>{t('AVAILABLE')}</th>
+              <th className="mono">{t('REORDER PT')}</th>
             </tr>
           </thead>
           <tbody>
@@ -122,7 +123,7 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
                 <td className="mono"><button type="button" className="linklike">{row.sku}</button></td>
                 <td>
                   {row.name}
-                  {row.low && <span className="lowflag mono">LOW</span>}
+                  {row.low && <span className="lowflag mono">{t('LOW')}</span>}
                 </td>
                 <td className="mono table__id">{row.unit}</td>
                 {warehouses.map((w) => (
@@ -141,7 +142,7 @@ export function StockOverview({ warehouses, onOpenProduct, onAuthLost }: Props) 
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7 + warehouses.length}>
-                  NO PRODUCTS MATCH
+                  {t('NO PRODUCTS MATCH')}
                 </td>
               </tr>
             )}

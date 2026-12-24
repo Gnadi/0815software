@@ -3,6 +3,7 @@ import type { FieldError, Supplier, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can } from '../access';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 /** Warehouses and suppliers — what an empty installation is set up with first. */
 
@@ -27,7 +28,7 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
       setSuppliers((await api.suppliers()).suppliers);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load suppliers');
+      else setError(err instanceof Error ? err.message : t('Failed to load suppliers'));
     }
   }, [onAuthLost]);
   useEffect(() => void load(), [load]);
@@ -55,7 +56,7 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
       open(null);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(err instanceof Error ? err.message : 'Save failed');
+      setError(err instanceof Error ? err.message : t('Save failed'));
       if (err instanceof ApiError) setFieldErrors(err.details);
     } finally {
       setBusy(false);
@@ -69,36 +70,36 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.04 · SETUP</div>
-          <h1 className="resource__title">Warehouses &amp; suppliers</h1>
-          <p className="resource__desc">Where stock lies and who delivers it. Neither is deleted: the ledger and the purchase orders refer to them.</p>
+          <div className="resource__eyebrow mono">{t('§ INV.04 · SETUP')}</div>
+          <h1 className="resource__title">{t('Warehouses & suppliers')}</h1>
+          <p className="resource__desc">{t('Where stock lies and who delivers it. Neither is deleted: the ledger and the purchase orders refer to them.')}</p>
         </div>
       </div>
       {error && !form && <div className="resource__error mono" role="alert">{error}</div>}
 
-      <div className="section-title mono">WAREHOUSES</div>
+      <div className="section-title mono">{t('WAREHOUSES')}</div>
       <Table
-        head={['CODE', 'NAME']}
+        head={[t('CODE'), t('NAME')]}
         level="manage"
-        empty="NO WAREHOUSE YET — ADD ONE TO RECEIVE STOCK"
+        empty={t('NO WAREHOUSE YET — ADD ONE TO RECEIVE STOCK')}
         rows={warehouses.map((w) => ({ id: w.id, cells: [w.code, w.name], edit: () => open({ kind: 'warehouse', id: w.id, second: w.code, name: w.name }) }))}
       />
       <Can level="manage">
         <button className="btn btn--primary" onClick={() => open({ kind: 'warehouse', id: null, second: '', name: '' })}>
-          + ADD WAREHOUSE
+          {t('+ ADD WAREHOUSE')}
         </button>
       </Can>
 
-      <div className="section-title mono">SUPPLIERS</div>
+      <div className="section-title mono">{t('SUPPLIERS')}</div>
       <Table
-        head={['NAME', 'EMAIL']}
+        head={[t('NAME'), t('EMAIL')]}
         level="edit"
-        empty="NO SUPPLIERS YET"
+        empty={t('NO SUPPLIERS YET')}
         rows={suppliers.map((s) => ({ id: s.id, cells: [s.name, s.email ?? '—'], edit: () => open({ kind: 'supplier', id: s.id, second: s.email ?? '', name: s.name }) }))}
       />
       <Can>
         <button className="btn btn--primary" onClick={() => open({ kind: 'supplier', id: null, second: '', name: '' })}>
-          + ADD SUPPLIER
+          {t('+ ADD SUPPLIER')}
         </button>
       </Can>
 
@@ -106,27 +107,27 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
         <Modal onClose={() => open(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
             <h2 className="modal__title">
-              {form.id === null ? 'Add' : 'Edit'} {form.kind}
+              {form.id === null ? t('Add') : t('Edit')} {form.kind}
             </h2>
             {error && <div className="modal__error mono" role="alert">{error}</div>}
             <div className="modal__fields">
               <label className="field">
-                <span className="field__label mono">{form.kind === 'warehouse' ? 'CODE' : 'EMAIL (OPTIONAL)'}</span>
-                <input className="field__input" value={form.second} onChange={(e) => setForm({ ...form, second: e.target.value })} placeholder={form.kind === 'warehouse' ? 'VIE' : 'orders@…'} autoFocus />
+                <span className="field__label mono">{form.kind === 'warehouse' ? t('CODE') : t('EMAIL (OPTIONAL)')}</span>
+                <input className="field__input" value={form.second} onChange={(e) => setForm({ ...form, second: e.target.value })} placeholder={form.kind === 'warehouse' ? t('VIE') : t('orders@…')} autoFocus />
                 {message(secondField) && <span className="field__error mono" role="alert">{message(secondField)}</span>}
               </label>
               <label className="field">
-                <span className="field__label mono">NAME</span>
+                <span className="field__label mono">{t('NAME')}</span>
                 <input className="field__input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
                 {message('name') && <span className="field__error mono" role="alert">{message('name')}</span>}
               </label>
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => open(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
+                {busy ? t('SAVING…') : t('SAVE →')}
               </button>
             </div>
           </form>
@@ -147,7 +148,7 @@ function Table({ head, rows, empty, level }: { head: string[]; rows: { id: numbe
                 {h}
               </th>
             ))}
-            <th className="mono" aria-label="Actions" />
+            <th className="mono" aria-label={t('Actions')} />
           </tr>
         </thead>
         <tbody>
@@ -159,7 +160,7 @@ function Table({ head, rows, empty, level }: { head: string[]; rows: { id: numbe
               <td>
                 <Can level={level}>
                   <button className="rowbtn mono" onClick={row.edit}>
-                    EDIT
+                    {t('EDIT')}
                   </button>
                 </Can>
               </td>

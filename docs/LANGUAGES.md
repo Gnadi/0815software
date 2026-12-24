@@ -1,0 +1,111 @@
+# Languages
+
+Every module speaks English and German. A further language is two catalogues
+per module and no code.
+
+## Who reads which language
+
+| What | Language |
+| --- | --- |
+| The screens | the reader's: chosen in the menu or on the sign-in page, else the first of the browser's languages there is, else English |
+| A module inside a shell (MOD-15, MOD-16) | the shell's: it opens the module with `?lang=` and asks for summaries and inboxes with it |
+| Notifications, mails, documents | the company's: `DEFAULT_LANGUAGE` (`en` by default), because nobody can ask their reader. `deploy/provision.mjs --language de` sets it for the whole stack |
+| Texts a company writes itself (dunning letters, canned answers, agent instructions) | as written |
+| History, audit events, change log, CSV headers, e-invoices, AI tools (MCP) | English or the standard's codes, whatever the setting: programs and later readers rely on one form |
+
+The language is no setting of the person's account: the modules without PS-01
+have no place for it, and a browser keeps the choice.
+
+## How it works
+
+The English text in the code is the key.
+
+```tsx
+import { t, tn, tx, said } from './i18n';          // a screen (src/)
+
+t('Save')
+t('Page {n} of {total}', { n, total })              // never t(`Page ${n}`)
+tn(rows.length, '{n} order', '{n} orders')          // a count
+tx('Read {link} first.', { link: <a href="…">…</a> })
+t('Open{#verb}')                                    // the note is for the translator only
+said(error.message)                                 // what the server sent
+fmtDate(row.due_date)                               // a day (src/when.ts)
+verbatim('MOD-03')                                  // on purpose not a text
+```
+
+- **Screens** import `src/i18n.tsx`. `src/main.tsx` settles the language before
+  it imports the app, so `t()` works in a table at the top of a file as well,
+  and choosing another language reloads the page.
+- **The server answers screens in English.** `said()` recognises the text by
+  the pattern it was written with: `` `${what} not found` `` is the key
+  `{what} not found`. So routes, tests and logs stay as they are. A text the
+  tool cannot see at its place (built in a variable) is marked `msg('…')`.
+- **The server writes itself** (documents, mails) with `t()`, `tn()` and `day()`
+  from `server/language.ts`, in the company's language. Notifications are
+  written in English where they arise and translated when they leave
+  (`server/people.ts`).
+
+The catalogues are in `shared/locales/`: `de.common.ts` for the shared files
+and what three or more modules say (the same file everywhere, a guarded
+copy-in: change it in MOD-03, then `node scripts/new-module.mjs --sync`), and
+`de.ts` for the module's own. `messages` are texts of screens and documents,
+`server` are patterns of what the server sends. A screen loads only the
+language it shows.
+
+## Adding or changing a text
+
+Write it in English inside `t()`, then, in the module:
+
+```sh
+npm run messages              # what is missing, unused, or written past t()
+npm run messages -- --write   # enters the keys, empty; the words are yours
+```
+
+`test/i18n.test.ts` fails while something is missing, unused, has other
+`{holes}` than the English, or is a visible text outside `t()`.
+`deploy/test/languages.test.ts` holds the modules together: nothing unused in
+the shared catalogue, and one English text translated the same way everywhere
+(two meanings are told apart with a note, `Open{#verb}`).
+
+## Adding a language
+
+```sh
+node scripts/new-language.mjs fr --name Français --date DD/MM/YYYY
+```
+
+enters it in every `shared/locales/index.ts` and writes both catalogues with
+every key, empty, with the plural forms that language has. Then translate:
+`fr.common.ts` once (in MOD-03, then `--sync`), `fr.ts` in each module. Until a
+suite is green its module mixes French with English, so ship a language when all
+are. Afterwards look at it: `node deploy/mobile-check.mjs --lang fr` measures
+every screen on a phone and a desktop with the longer words.
+
+What a language needs beyond that: letters the PDF font lacks (the documents'
+base fonts cover Western Europe — `server/pdf.ts`), and numbers: amounts are
+written and read as in Austria and Germany (`1.234,56 €`) in every language.
+
+## German: the words we use
+
+| English | German |
+| --- | --- |
+| product, article, SKU | Artikel, Artikelnummer |
+| purchase order | Bestellung |
+| order (a customer's) | Auftrag; in the shop: Bestellung |
+| offer | Angebot |
+| invoice / supplier bill | Rechnung / Eingangsrechnung |
+| credit note / cancellation | Gutschrift / Storno |
+| dunning | Mahnung |
+| stock, movement, warehouse | Bestand, Lagerbewegung, Lager |
+| customer, supplier, contact | Kunde, Lieferant, Ansprechpartner |
+| employee, leave, timesheet | Mitarbeiter, Urlaub, Zeiterfassung |
+| ticket, agent (support) | Ticket, Bearbeiter |
+| AI agent | KI-Agent |
+| draft, open, overdue, paid | Entwurf, offen, überfällig, bezahlt |
+| dashboard, widget, board | Übersicht, Kachel, Tafel |
+| settings, sign in, sign out | Einstellungen, anmelden, abmelden |
+| view / edit / manage (levels) | Ansehen / Bearbeiten / Verwalten |
+
+The reader is addressed as "Sie". Buttons say the action in the infinitive
+("Speichern", "Rechnung stornieren"); a refusal says what to do. Avoid a form
+that names only men where another reads as well ("Ansprechpartner", "Kunde"
+as in the law are kept).

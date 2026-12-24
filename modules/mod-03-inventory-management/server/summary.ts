@@ -7,6 +7,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
 import { stockOverview } from './ledger.js';
 import { listPurchaseOrders } from './purchase-orders.js';
 import type { PurchaseOrder, StockRow } from '../shared/types.js';
@@ -49,12 +50,20 @@ function stockItem(row: StockRow): SummaryItem {
   };
 }
 
+const STATUS_BADGES: Record<PurchaseOrder['status'], string> = {
+  draft: msg('DRAFT'),
+  ordered: msg('ORDERED'),
+  partially_received: msg('PARTIALLY RECEIVED'),
+  received: msg('RECEIVED'),
+  closed: msg('CLOSED'),
+};
+
 function poItem(po: PurchaseOrder): SummaryItem {
   return {
     id: po.po_number,
     title: `${po.po_number} · ${po.supplier_name}`,
     subtitle: null,
-    badge: po.status.replace(/_/g, ' ').toUpperCase(),
+    badge: STATUS_BADGES[po.status],
     tone: po.status === 'received' ? 'good' : 'warn',
     at: po.created_at,
     href: `/purchase-orders/${po.id}`,
