@@ -434,7 +434,8 @@ GET    /api/disposals                 admin — the disposal records
 
 GET    /api/settings                  module settings
 PUT    /api/settings                  admin
-POST   /api/admin/reindex             admin — read every version again
+POST   /api/admin/reindex             admin — read every version again, name the files that no
+                                    longer match their hash, bring PS-06 and PS-09 in line
 
 # Public — the token is the credential; every failure is 404
 GET    /api/shared/:token             title, file, size, version, expiry
@@ -550,13 +551,16 @@ MIT © 0815software — see [LICENSE](LICENSE).
 When `FILES_URL` / `AUDIT_URL` / `SEARCH_URL` (+ `PLATFORM_SERVICE_TOKEN`) are set,
 via the shared [`@0815software/platform-clients`](../../platform/clients) package:
 
+- what one of them does not take is kept in `mirror_jobs` and tried again every
+  five minutes, against the rows as they are then; *Re-index* compares
+  everything (`server/mirror.ts`, `test/platform.test.ts`);
 - each uploaded version is mirrored to [PS-06 File Storage](../../platform/ps-06-file-storage);
 - uploads, share links (made, revoked), legal holds and disposals are
   recorded on [PS-07 Audit Log](../../platform/ps-07-audit-log);
 - each document's title and text, with its matter as a facet, are indexed
   on [PS-09 Search](../../platform/ps-09-search) for search **across
   modules**. A soft delete removes it there; a disposal removes it there
-  and the PS-06 copies, and records the outcome.
+  and the PS-06 copies, and records the outcome — `failed` until they are gone.
 
 The module's own search never asks PS-09 — it answers from its own index,
 behind the matter check. (Before, `GET /api/search` passed PS-09's results

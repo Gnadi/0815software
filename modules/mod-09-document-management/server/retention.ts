@@ -2,6 +2,7 @@ import { unlinkSync } from 'node:fs';
 import type Database from 'better-sqlite3';
 import type { Disposal, DocumentEvent, DueDocument, RetentionClass, RetentionInfo } from '../shared/types.js';
 import { DomainError, nowIso, requireDocumentAccess, requireMatterAccess, type AuthUser } from './docs.js';
+import type { Mirror } from './mirror.js';
 import type { PlatformHooks } from './platform.js';
 import { blobPath } from './storage.js';
 
@@ -310,10 +311,10 @@ export function listDisposals(db: Database.Database): Disposal[] {
  * Destroy a document whose period has ended: every version, its bytes (a
  * file only when no other version still uses the same content), its text,
  * its search entry, its tags, links and history — and the copies in PS-06
- * and PS-09. What remains is the disposal record. Administrators only, and
+ * and PS-09, later if one is away. What remains is the disposal record. Administrators only, and
  * only by hand: nothing here runs on a timer.
  */
-export async function disposeDocument(db: Database.Database, storageDir: string, platform: PlatformHooks, user: AuthUser, documentId: number, now: number): Promise<Disposal> {
+export async function disposeDocument(db: Database.Database, storageDir: string, platform: PlatformHooks, mirror: Mirror, user: AuthUser, documentId: number, now: number): Promise<Disposal> {
   const row = db.prepare('SELECT d.*, m.key AS matter_key FROM documents d JOIN matters m ON m.id = d.matter_id WHERE d.id = ?').get(documentId) as
     | { id: number; matter_id: number; matter_key: string }
     | undefined;
@@ -331,9 +332,9 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
     size_bytes: number;
     storage_path: string;
   }[];
-  // The copies outside first: if one cannot be reached, the record says so.
-  const mirrors = await platform.documentRemoved(documentId, versions.map((v) => v.version_no));
-
+  // Checked, destroyed and recorded without letting go in between: while the
+  // copies outside were removed first, somebody could set a legal hold or upload
+  // a version, be told it worked, and lose the document all the same.
   const unused: string[] = [];
   const disposalId = db.transaction(() => {
     db.prepare('DELETE FROM share_events WHERE link_id IN (SELECT id FROM share_links WHERE document_id = ?)').run(documentId);
@@ -347,6 +348,8 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
     for (const path of new Set(versions.map((v) => v.storage_path))) {
       if (!db.prepare('SELECT 1 FROM document_versions WHERE storage_path = ?').get(path)) unused.push(path);
     }
+    for (const v of versions) mirror.version(documentId, v.version_no);
+    mirror.document(documentId);
     return db
       .prepare(
         `INSERT INTO disposals (document_id, matter_id, retention_class, years, basis, document_date, retention_end, versions, bytes, sha256,
@@ -365,7 +368,8 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
         versions.reduce((n, v) => n + v.size_bytes, 0),
         JSON.stringify(versions.map((v) => v.sha256)),
         unused.length,
-        JSON.stringify(mirrors),
+        // 'failed' until the copies are gone: now, or when the service is back.
+        JSON.stringify(mirror.outcome(documentId)),
         user.id,
         nowIso(),
       ).lastInsertRowid as number;
@@ -377,6 +381,7 @@ export async function disposeDocument(db: Database.Database, storageDir: string,
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[mod-09] could not remove a disposed file:', err);
     }
   }
+  await mirror.sync();
   void platform.audit({ actor: `user:${user.id}`, action: 'document.disposed', resource: `document:${documentId}`, metadata: { class: info.class_name, retention_end: info.retention_end, versions: versions.length } });
   return listDisposals(db).find((d) => d.id === disposalId)!;
 }

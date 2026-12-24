@@ -20,6 +20,7 @@ import {
 } from './auth.js';
 import { peerMay, type PeerTokens } from './peer-callers.js';
 import { mountChangeLog } from './change-log.js';
+import { createMirror, type Mirror } from './mirror.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import {
   addMember,
@@ -127,6 +128,8 @@ export interface AppOptions {
   staticDir?: string;
   /** Optional Platform Services integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
+  /** The copies in PS-06 and PS-09; index.ts passes the one it also runs on a timer. */
+  mirror?: Mirror;
   /**
    * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
@@ -149,6 +152,7 @@ export function createApp({
   maxUploadBytes,
   staticDir,
   platform = noopPlatform,
+  mirror = createMirror(db, storageDir, platform),
   serviceToken,
   demoAccounts = false,
   now = Date.now,
@@ -397,18 +401,12 @@ export function createApp({
   const afterUpload = (req: Request, user: AuthUser, base: BaseDetail): DocumentDetail => {
     const version = base.versions[base.versions.length - 1]!;
     const bytes = req.body as Buffer;
-    const text = storeVersionText(db, version.id, bytes, version.content_type, version.filename);
+    storeVersionText(db, version.id, bytes, version.content_type, version.filename);
     reindexDocument(db, base.document.id);
-    void platform.documentUploaded({
-      actor: `user:${user.id}`,
-      docId: base.document.id,
-      matterId: base.document.matter_id,
-      version: version.version_no,
-      bytes,
-      contentType: version.content_type,
-      title: base.document.title,
-      text: text.text,
-    });
+    void platform.audit({ actor: `user:${user.id}`, action: 'document.uploaded', resource: `document:${base.document.id}`, metadata: { version: version.version_no, title: base.document.title } });
+    mirror.version(base.document.id, version.version_no);
+    mirror.document(base.document.id);
+    void mirror.sync();
     return detailOf(user, base.document.id);
   };
 
@@ -739,7 +737,7 @@ export function createApp({
       if (((req.body ?? {}) as Record<string, unknown>).confirm !== true) {
         throw new DomainError(422, 'Validation failed', [{ field: 'confirm', message: 'disposal destroys every version for good — confirm it' }]);
       }
-      res.json({ disposal: await disposeDocument(db, storageDir, platform, actor(res), id, now()) });
+      res.json({ disposal: await disposeDocument(db, storageDir, platform, mirror, actor(res), id, now()) });
     })().catch(next);
   });
 
@@ -756,7 +754,11 @@ export function createApp({
   // Read every version again — after the readers improved, or to repair.
   app.post('/api/admin/reindex', (_req, res) => {
     requireAdmin(res);
-    res.json(refreshText(db, storageDir, { all: true }));
+    const outcome = refreshText(db, storageDir, { all: true });
+    // What PS-06 and PS-09 lack, or have too much, is put right as well.
+    mirror.everything();
+    void mirror.sync();
+    res.json(outcome);
   });
 
   // Download the current version, or ?version=N for a specific one.
@@ -800,7 +802,8 @@ export function createApp({
     if (id === null) throw new DomainError(404, 'Document not found');
     softDeleteDocument(db, actor(res), id);
     // Out of PS-09 too; the PS-06 copy stays with the local one until disposal.
-    void platform.documentRemoved(id);
+    mirror.document(id);
+    void mirror.sync();
     res.json({ ok: true });
   });
 

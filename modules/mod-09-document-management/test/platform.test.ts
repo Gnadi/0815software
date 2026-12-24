@@ -1,8 +1,9 @@
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { ServiceError } from '@0815software/platform-clients';
 import type { Express } from 'express';
 import type { Database } from 'better-sqlite3';
 import type { MatterSummary } from '../shared/types.js';
@@ -10,7 +11,8 @@ import { createApp } from '../server/app.js';
 import type { SessionConfig } from '../server/auth.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { buildPlatform, noopPlatform, type DocumentUploadInfo, type PlatformHooks } from '../server/platform.js';
+import { createMirror } from '../server/mirror.js';
+import { buildPlatform, noopPlatform, type IndexInfo, type PlatformHooks } from '../server/platform.js';
 
 const session: SessionConfig = { secret: 'test-secret', ttlHours: 1, secureCookie: false };
 
@@ -37,8 +39,14 @@ afterEach(() => rmSync(storageDir, { recursive: true, force: true }));
 
 describe('platform integration on document upload', () => {
   it('mirrors the uploaded bytes and audits the upload', async () => {
-    const calls: DocumentUploadInfo[] = [];
-    const app = makeApp({ async documentUploaded(info) { calls.push(info); } });
+    const calls: { version: number; bytes: Buffer; contentType: string }[] = [];
+    const audits: string[] = [];
+    const app = makeApp({
+      ...noopPlatform,
+      filesConfigured: true,
+      async putVersion(_doc, version, bytes, contentType) { calls.push({ version, bytes, contentType }); },
+      async audit(entry) { audits.push(entry.action); },
+    });
     const { cookie, matterId } = await editorCookieAndMatter(app);
     const bytes = Buffer.from('hello document');
     await request(app)
@@ -47,7 +55,8 @@ describe('platform integration on document upload', () => {
       .set('Content-Type', 'text/plain')
       .send(bytes)
       .expect(201);
-    await new Promise((r) => setImmediate(r));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(audits).toContain('document.uploaded');
     expect(calls).toHaveLength(1);
     expect(calls[0]!.version).toBe(1);
     expect(calls[0]!.bytes.equals(bytes)).toBe(true);
@@ -83,18 +92,21 @@ describe('search and PS-09', () => {
   });
 
   it('PS-09 gets the title, the text and the matter — and loses the document when it is deleted', async () => {
-    const uploads: DocumentUploadInfo[] = [];
+    const uploads: IndexInfo[] = [];
     const removed: number[] = [];
-    const app = makeApp({
+    let away = true;
+    const platform: PlatformHooks = {
       ...noopPlatform,
-      async documentUploaded(info) {
+      searchConfigured: true,
+      async indexDocument(info) {
+        if (away) throw new Error('PS-09 is away');
         uploads.push(info);
       },
-      async documentRemoved(docId) {
+      async unindexDocument(docId) {
         removed.push(docId);
-        return {};
       },
-    });
+    };
+    const app = makeApp(platform);
     const { cookie, matterId } = await editorCookieAndMatter(app);
     const created = await request(app)
       .post(`/api/matters/${matterId}/documents?title=Memo&filename=memo.txt`)
@@ -102,12 +114,41 @@ describe('search and PS-09', () => {
       .set('Content-Type', 'text/plain')
       .send(Buffer.from('Die Kaution beträgt 2.400 Euro.'))
       .expect(201);
-    await new Promise((r) => setImmediate(r));
+    // Away while it was uploaded: noted, and made good once PS-09 is back.
+    const jobs = () => db.prepare('SELECT target, document_id, error FROM mirror_jobs').all();
+    await vi.waitFor(() => expect(jobs()).toEqual([{ target: 'search', document_id: created.body.document.id, error: 'PS-09 is away' }]));
+    away = false;
+    await createMirror(db, storageDir, platform).sync();
+    expect(jobs()).toEqual([]);
     expect(uploads[0]).toMatchObject({ matterId, title: 'Memo', text: 'Die Kaution beträgt 2.400 Euro.' });
 
     // Deleting needs the owner of the matter.
     const owner = await request(app).post('/api/login').send({ username: 'mara', password: 'demo-mara' });
     await request(app).delete(`/api/documents/${created.body.document.id}`).set('Cookie', owner.headers['set-cookie']![0]!.split(';')[0]!).expect(200);
-    expect(removed).toEqual([created.body.document.id]);
+    await vi.waitFor(() => expect(removed).toEqual([created.body.document.id]));
+  });
+
+  it('re-indexing brings PS-06 and PS-09 in line with what is here; one refused file holds up nothing', async () => {
+    const put: string[] = [];
+    const indexed: number[] = [];
+    const first = db.prepare('SELECT document_id FROM document_versions ORDER BY document_id, version_no').pluck().get() as number;
+    const app = makeApp({
+      ...noopPlatform,
+      filesConfigured: true,
+      searchConfigured: true,
+      async putVersion(doc, version) {
+        if (doc === first) throw new ServiceError(413, 'too large', null);
+        put.push(`${doc}/v${version}`);
+      },
+      async indexDocument(info) {
+        indexed.push(info.docId);
+      },
+    });
+    const login = await request(app).post('/api/login').send({ username: 'admin', password: 'demo-admin' });
+    await request(app).post('/api/admin/reindex').set('Cookie', login.headers['set-cookie']![0]!.split(';')[0]!).expect(200);
+    const versions = db.prepare("SELECT document_id || '/v' || version_no FROM document_versions WHERE document_id <> ? ORDER BY document_id, version_no").pluck().all(first);
+    await vi.waitFor(() => expect(indexed).toHaveLength(db.prepare('SELECT COUNT(*) FROM documents WHERE deleted_at IS NULL').pluck().get() as number));
+    expect(put.sort()).toEqual([...versions].sort());
+    expect(new Set(db.prepare('SELECT document_id FROM mirror_jobs WHERE refused = 1').pluck().all())).toEqual(new Set([first]));
   });
 });

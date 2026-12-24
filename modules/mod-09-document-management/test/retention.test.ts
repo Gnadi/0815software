@@ -2,7 +2,8 @@ import { existsSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { dueFrom, RETENTION_PRESETS, retentionEnd, todayFor } from '../server/retention.js';
-import type { PlatformHooks } from '../server/platform.js';
+import { createMirror } from '../server/mirror.js';
+import { noopPlatform, type PlatformHooks } from '../server/platform.js';
 import type { DueDocument } from '../shared/types.js';
 import { testModule } from './helpers/app.js';
 
@@ -58,18 +59,23 @@ describe('the arithmetic of the law', () => {
   });
 });
 
-/** A platform that records what disposal asked it to remove. */
-function recordingPlatform(): PlatformHooks & { removed: { docId: number; versions?: number[] }[] } {
-  const removed: { docId: number; versions?: number[] }[] = [];
-  return {
-    removed,
-    async documentUploaded() {},
-    async audit() {},
-    async documentRemoved(docId, versions) {
-      removed.push({ docId, versions });
-      return { search: 'removed', files: 'failed' };
+/** A platform that records what disposal asked it to remove, and whose PS-06 can be away. */
+function recordingPlatform(): PlatformHooks & { removed: string[]; filesAway: boolean } {
+  const p = {
+    ...noopPlatform,
+    removed: [] as string[],
+    filesAway: false,
+    filesConfigured: true,
+    searchConfigured: true,
+    async removeVersion(docId: number, version: number) {
+      if (p.filesAway) throw new Error('PS-06 is away');
+      p.removed.push(`file ${docId}/v${version}`);
+    },
+    async unindexDocument(docId: number) {
+      p.removed.push(`index ${docId}`);
     },
   };
+  return p;
 }
 
 describe('retention through the API', () => {
@@ -163,6 +169,7 @@ describe('retention through the API', () => {
 
     expect((await request(m.app).post(`/api/documents/${due}/dispose`).set('Cookie', theo).send({ confirm: true })).status).toBe(403);
     expect((await request(m.app).post(`/api/documents/${due}/dispose`).set('Cookie', admin).send({})).status).toBe(422);
+    platform.filesAway = true;
     const filesBefore = readdirSync(m.storageDir).length;
     const res = await request(m.app).post(`/api/documents/${due}/dispose`).set('Cookie', admin).send({ confirm: true });
     expect(res.status).toBe(200);
@@ -178,7 +185,12 @@ describe('retention through the API', () => {
       mirrors: { search: 'removed', files: 'failed' },
       disposed_by_name: 'Dana Ellis',
     });
-    expect(platform.removed).toEqual([{ docId: due, versions: [1] }]);
+    expect(platform.removed).toEqual([`index ${due}`]);
+    // PS-06 is back: the copy goes, and the record says so.
+    platform.filesAway = false;
+    await createMirror(m.db, m.storageDir, platform).sync();
+    expect(platform.removed).toEqual([`index ${due}`, `file ${due}/v1`]);
+    expect((await request(m.app).get('/api/disposals').set('Cookie', admin)).body.disposals[0].mirrors).toEqual({ search: 'removed', files: 'removed' });
 
     // Gone: the document, its versions, text, links, history, search entry.
     expect((await request(m.app).get(`/api/documents/${due}`).set('Cookie', admin)).status).toBe(404);
@@ -198,6 +210,20 @@ describe('retention through the API', () => {
     const second = await request(m.app).post(`/api/documents/${twin.body.document.id}/dispose`).set('Cookie', admin).send({ confirm: true });
     expect(second.body.disposal.files_removed).toBe(1);
     expect(existsSync(`${m.storageDir}/${bytes.storage_path}`)).toBe(false);
+  });
+
+  it('lets nobody set a hold on a document that is being destroyed and believe it', async () => {
+    let release = () => {};
+    const platform = { ...recordingPlatform(), unindexDocument: () => new Promise<void>((resolve) => (release = resolve)) };
+    const m = await testModule({ platform });
+    const [admin, theo] = await Promise.all([m.login('admin'), m.login('theo')]);
+    const due = (m.db.prepare("SELECT id FROM documents WHERE title = 'Supplier Correspondence 2017'").get() as { id: number }).id;
+    const disposing = request(m.app).post(`/api/documents/${due}/dispose`).set('Cookie', admin).send({ confirm: true }).then((r) => r);
+    await new Promise((r) => setTimeout(r, 50));
+    // PS-09 has not answered yet; the document is gone here, and says so.
+    expect((await request(m.app).post(`/api/documents/${due}/legal-hold`).set('Cookie', theo).send({ reason: 'stop' })).status).toBe(404);
+    release();
+    expect((await disposing).status).toBe(200);
   });
 
   it('a soft-deleted document still has its bytes, so it is still disposed of when due', async () => {

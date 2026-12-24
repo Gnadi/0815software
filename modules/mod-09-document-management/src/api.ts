@@ -178,7 +178,7 @@ export const api = {
 
   settings: () => request<ModuleSettings>('/api/settings'),
   saveSettings: (input: Partial<ModuleSettings>) => request<ModuleSettings>('/api/settings', jsonInit('PUT', input)),
-  reindex: () => request<{ read: number; missing: number }>('/api/admin/reindex', jsonInit('POST')),
+  reindex: () => request<{ read: number; missing: number; damaged: string[] }>('/api/admin/reindex', jsonInit('POST')),
 
   // The public side of a share link — no session.
   shared: (token: string) => request<PublicShare>(`/api/shared/${encodeURIComponent(token)}`),

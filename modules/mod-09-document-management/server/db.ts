@@ -211,6 +211,18 @@ export function openDb(path: string): Database.Database {
   add('documents', documentColumns, 'legal_hold_at', 'TEXT');
   add('documents', documentColumns, 'deleted_by', 'INTEGER REFERENCES users(id)');
   add('users', columns('users'), 'disabled_at', 'TEXT');
+  // What PS-06 and PS-09 have not taken yet (server/mirror.ts). No foreign key:
+  // a destroyed document's copies are still to be removed.
+  db.exec(`CREATE TABLE IF NOT EXISTS mirror_jobs (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    target      TEXT    NOT NULL CHECK (target IN ('files', 'search')),
+    document_id INTEGER NOT NULL,
+    version_no  INTEGER NOT NULL DEFAULT 0,
+    rev         INTEGER NOT NULL DEFAULT 0,
+    refused     INTEGER NOT NULL DEFAULT 0,
+    error       TEXT,
+    UNIQUE (target, document_id, version_no)
+  )`);
   add('matters', columns('matters'), 'retention_class_id', 'INTEGER REFERENCES retention_classes(id)');
 
   return db;

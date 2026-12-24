@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { createMirror, startMirror } from './mirror.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
@@ -43,6 +44,7 @@ if (await ensureFirstAdmin(db, config.firstAdmin, process.env.NODE_ENV === 'prod
 // improved: read the versions that have no (current) text yet. Synchronous on
 // purpose — search answers from the first request rather than filling in.
 const indexed = refreshText(db, config.storageDir);
+if (indexed.damaged.length > 0) console.warn(`[mod-09] files that are not what was uploaded: ${indexed.damaged.join(', ')} — restore them from a backup, or upload the original again`);
 if (indexed.read > 0 || indexed.missing > 0) {
   console.log(`[mod-09] read text of ${indexed.read} versions${indexed.missing ? `, ${indexed.missing} files missing` : ''}`);
 }
@@ -54,6 +56,10 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
+const platform = buildPlatform(config.platform);
+const mirror = createMirror(db, config.storageDir, platform);
+startMirror(mirror);
+
 const app = createApp({
   db,
   hardening: hardeningFromEnv(),
@@ -61,7 +67,8 @@ const app = createApp({
   storageDir: config.storageDir,
   maxUploadBytes: config.maxUploadBytes,
   staticDir,
-  platform: buildPlatform(config.platform),
+  platform,
+  mirror,
   serviceToken: config.peerCallers,
   demoAccounts: demoData,
 });
