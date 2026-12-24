@@ -57,9 +57,21 @@ export class ProviderError extends Error {
   }
 }
 
-const DEFAULT_MAX_TOKENS = 4096;
-/** The tool an Anthropic model is made to call when an answer schema is asked for. */
-const ANSWER_TOOL = 'give_answer';
+/** Anthropic refuses a request without a limit; this is what its documentation recommends without streaming. */
+export const ANTHROPIC_MAX_TOKENS = 16_000;
+/** Current Claude models think before they answer, and that counts against max_tokens: room for it on top of what the caller allows the answer. */
+const ANTHROPIC_THINKING_ROOM = 8_000;
+
+/**
+ * How an answer ended, in our words. Anything but a clean end is told apart:
+ * a filter that stopped the model, or an answer cut off at its limit, must not
+ * reach a person as a finished report. Calls of such an answer are dropped —
+ * a truncated argument object usually still parses, and would be run.
+ */
+function ended(toolCalls: ToolCall[], how: 'end' | 'length' | 'refused'): Pick<CompletionResult, 'toolCalls' | 'stopReason'> {
+  if (how !== 'end') return { toolCalls: [], stopReason: how };
+  return { toolCalls, stopReason: toolCalls.length > 0 ? 'tool_calls' : 'end' };
+}
 
 function base(endpoint: Endpoint, fallback: string): string {
   return (endpoint.baseUrl ?? fallback).replace(/\/+$/, '');
@@ -136,11 +148,11 @@ async function openaiComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
   });
   if (!res.ok) await failure(vendor, res);
   const data = (await res.json()) as {
-    choices?: { message?: { content?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] }; finish_reason?: string }[];
+    choices?: { message?: { content?: string | null; refusal?: string | null; tool_calls?: { id?: string; function?: { name?: string; arguments?: unknown } }[] }; finish_reason?: string }[];
     usage?: { prompt_tokens?: number; completion_tokens?: number };
   };
   const choice = data.choices?.[0];
-  const text = choice?.message?.content ?? '';
+  const text = choice?.message?.content ?? choice?.message?.refusal ?? '';
   const toolCalls = (choice?.message?.tool_calls ?? []).map((c, i) => ({
     id: c.id ?? `call_${i + 1}`,
     name: c.function?.name ?? '',
@@ -148,8 +160,8 @@ async function openaiComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
   }));
   return {
     text,
-    toolCalls,
-    stopReason: toolCalls.length > 0 ? 'tool_calls' : choice?.finish_reason === 'length' ? 'length' : 'end',
+    // Compatible servers name a normal end in many ways; only the two they agree on mean something else.
+    ...ended(toolCalls, choice?.finish_reason === 'length' ? 'length' : choice?.finish_reason === 'content_filter' || choice?.message?.refusal ? 'refused' : 'end'),
     usage: {
       prompt_tokens: data.usage?.prompt_tokens ?? fallbackUsage(req, text).prompt_tokens,
       completion_tokens: data.usage?.completion_tokens ?? approxTokens(text),
@@ -180,31 +192,71 @@ function anthropicMessages(messages: WireMessage[]): unknown[] {
   return out;
 }
 
+/**
+ * The Claude models that still take a temperature. Every later one answers it
+ * with a 400, and the newest a forced tool as well — so the list is of the old
+ * ones, and a model nobody here has heard of yet is sent neither.
+ */
+const EARLIER_CLAUDE = /^claude-(3|haiku-4|opus-4-[0156](\b|$)|opus-4-2025|sonnet-4)/;
+
+/**
+ * The schema as Anthropic's `output_config.format` takes it: bounds on numbers,
+ * lengths and lists are not supported there (validate() checks them after),
+ * and every object must be closed. Null when an object is open by design — it
+ * would come back empty without an error — and the model is asked in words.
+ */
+export function anthropicSchema(schema: Schema): Schema | null {
+  const DROPPED = new Set(['minLength', 'maxLength', 'minimum', 'maximum', 'minItems', 'maxItems', 'pattern', 'examples', 'default', 'title', 'format']);
+  const out: Schema = {};
+  for (const [key, value] of Object.entries(schema)) if (!DROPPED.has(key)) out[key] = value;
+  const types = Array.isArray(schema.type) ? schema.type : [schema.type];
+  if (types.includes('object') || schema.properties !== undefined) {
+    if (!schema.properties || schema.additionalProperties === true) return null;
+    const properties: Record<string, unknown> = {};
+    for (const [name, p] of Object.entries(schema.properties as Record<string, Schema>)) {
+      const inner = anthropicSchema(p);
+      if (inner === null) return null;
+      properties[name] = inner;
+    }
+    out.properties = properties;
+    out.additionalProperties = false;
+  }
+  if (types.includes('array')) {
+    const items = schema.items ? anthropicSchema(schema.items as Schema) : null;
+    if (items === null) return null;
+    out.items = items;
+  }
+  return out;
+}
+
 async function anthropicComplete(endpoint: Endpoint, req: CompletionRequest, fetchImpl: FetchLike): Promise<CompletionResult> {
-  const system = req.messages.filter((m) => m.role === 'system').map((m) => m.content).join('\n\n');
-  // Anthropic has no answer-format switch that every model honours; a tool it
-  // must call, whose input is the answer, is the reliable way to get JSON.
-  const tools = req.responseSchema
-    ? [{ name: ANSWER_TOOL, description: 'Give the final answer in exactly this shape.', input_schema: req.responseSchema }]
-    : req.tools?.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
-  const choice = req.responseSchema
-    ? { type: 'tool', name: ANSWER_TOOL }
-    : !req.tools?.length || req.toolChoice === undefined
-      ? undefined
-      : typeof req.toolChoice === 'object'
-        ? { type: 'tool', name: req.toolChoice.name }
-        : { type: req.toolChoice === 'required' ? 'any' : req.toolChoice };
+  const earlier = EARLIER_CLAUDE.test(req.model);
+  const system = req.messages.filter((m) => m.role === 'system').map((m) => m.content);
+  const tools = req.tools?.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema }));
+  const format = req.responseSchema ? anthropicSchema(req.responseSchema) : undefined;
+  if (req.responseSchema && !format) system.push(`Answer with ONE JSON value, nothing else, valid against this JSON Schema:\n${JSON.stringify(req.responseSchema)}`);
+  let choice: Record<string, unknown> | undefined;
+  if (tools?.length && req.toolChoice !== undefined) {
+    if (req.toolChoice === 'auto' || req.toolChoice === 'none') choice = { type: req.toolChoice };
+    else if (earlier) choice = typeof req.toolChoice === 'object' ? { type: 'tool', name: req.toolChoice.name } : { type: 'any' };
+    else {
+      // A model that cannot be forced is told; the caller sees from stop_reason whether it did.
+      choice = { type: 'auto' };
+      system.push(typeof req.toolChoice === 'object' ? `Answer by calling the tool ${req.toolChoice.name}.` : 'Answer by calling one of the tools.');
+    }
+  }
   const res = await fetchImpl(`${base(endpoint, 'https://api.anthropic.com/v1')}/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-api-key': endpoint.apiKey ?? '', 'anthropic-version': '2023-06-01' },
     body: JSON.stringify({
       model: req.model,
-      max_tokens: req.maxTokens ?? DEFAULT_MAX_TOKENS,
-      system: system || undefined,
+      max_tokens: req.maxTokens === undefined ? ANTHROPIC_MAX_TOKENS : earlier ? req.maxTokens : Math.min(req.maxTokens + ANTHROPIC_THINKING_ROOM, 128_000),
+      system: system.join('\n\n') || undefined,
       messages: anthropicMessages(req.messages),
       tools: tools?.length ? tools : undefined,
       tool_choice: choice,
-      temperature: req.temperature,
+      output_config: format ? { format: { type: 'json_schema', schema: format } } : undefined,
+      temperature: earlier ? req.temperature : undefined,
     }),
   });
   if (!res.ok) await failure('Anthropic', res);
@@ -214,20 +266,23 @@ async function anthropicComplete(endpoint: Endpoint, req: CompletionRequest, fet
     usage?: { input_tokens?: number; output_tokens?: number };
   };
   const blocks = data.content ?? [];
-  let text = blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '').join('');
-  let toolCalls = blocks
+  const said = blocks.filter((b) => b.type === 'text').map((b) => b.text ?? '');
+  // A structured answer is the last block; a model may say a word before it.
+  const text = format ? (said[said.length - 1] ?? '') : said.join('');
+  const toolCalls = blocks
     .filter((b) => b.type === 'tool_use')
     .map((b, i) => ({ id: b.id ?? `call_${i + 1}`, name: b.name ?? '', arguments: parseArguments(b.input) }));
-  if (req.responseSchema) {
-    // The forced answer tool is how the JSON travels, not a call for the caller to run.
-    const answer = toolCalls.find((c) => c.name === ANSWER_TOOL);
-    text = answer ? JSON.stringify(answer.arguments) : text;
-    toolCalls = [];
-  }
   return {
     text,
-    toolCalls,
-    stopReason: toolCalls.length > 0 ? 'tool_calls' : data.stop_reason === 'max_tokens' ? 'length' : 'end',
+    // A stop reason not known here (refusal, schema_enforcement_failed, one yet to come) is no finished answer.
+    ...ended(
+      toolCalls,
+      data.stop_reason === 'max_tokens' || data.stop_reason === 'model_context_window_exceeded'
+        ? 'length'
+        : data.stop_reason === undefined || ['end_turn', 'stop_sequence', 'tool_use'].includes(data.stop_reason)
+          ? 'end'
+          : 'refused',
+    ),
     usage: {
       prompt_tokens: data.usage?.input_tokens ?? fallbackUsage(req, text).prompt_tokens,
       completion_tokens: data.usage?.output_tokens ?? approxTokens(text),
@@ -285,6 +340,7 @@ async function geminiComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
   });
   if (!res.ok) await failure('Gemini', res);
   const data = (await res.json()) as {
+    promptFeedback?: { blockReason?: string };
     candidates?: { content?: { parts?: { text?: string; functionCall?: { id?: string; name?: string; args?: unknown } }[] }; finishReason?: string }[];
     usageMetadata?: { promptTokenCount?: number; candidatesTokenCount?: number };
   };
@@ -296,8 +352,15 @@ async function geminiComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
     .map((p, i) => ({ id: p.functionCall!.id ?? `call_${i + 1}`, name: p.functionCall!.name ?? '', arguments: parseArguments(p.functionCall!.args) }));
   return {
     text,
-    toolCalls,
-    stopReason: toolCalls.length > 0 ? 'tool_calls' : candidate?.finishReason === 'MAX_TOKENS' ? 'length' : 'end',
+    // SAFETY, RECITATION, PROHIBITED_CONTENT, …: everything but STOP was stopped. A blocked question has no candidate at all.
+    ...ended(
+      toolCalls,
+      candidate?.finishReason === 'MAX_TOKENS'
+        ? 'length'
+        : data.promptFeedback?.blockReason || !['STOP', 'FINISH_REASON_UNSPECIFIED', undefined].includes(candidate?.finishReason)
+          ? 'refused'
+          : 'end',
+    ),
     usage: {
       prompt_tokens: data.usageMetadata?.promptTokenCount ?? fallbackUsage(req, text).prompt_tokens,
       completion_tokens: data.usageMetadata?.candidatesTokenCount ?? approxTokens(text),
@@ -358,8 +421,7 @@ async function ollamaComplete(endpoint: Endpoint, req: CompletionRequest, fetchI
   }));
   return {
     text,
-    toolCalls,
-    stopReason: toolCalls.length > 0 ? 'tool_calls' : data.done_reason === 'length' ? 'length' : 'end',
+    ...ended(toolCalls, data.done_reason === 'length' ? 'length' : 'end'),
     usage: {
       prompt_tokens: data.prompt_eval_count ?? fallbackUsage(req, text).prompt_tokens,
       completion_tokens: data.eval_count ?? approxTokens(text),

@@ -202,7 +202,8 @@ export interface ModelChatResult {
   model: string;
   text: string;
   tool_calls: ToolCall[];
-  stop_reason: 'end' | 'tool_calls' | 'length';
+  /** `length`: cut off at its limit. `refused`: the model or its vendor's filter stopped. Neither is a finished answer. */
+  stop_reason: 'end' | 'tool_calls' | 'length' | 'refused';
   json?: unknown;
   usage: { prompt_tokens: number; completion_tokens: number };
   cost_microcents: number;

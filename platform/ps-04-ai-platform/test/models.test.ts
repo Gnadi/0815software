@@ -381,9 +381,30 @@ describe('calling an approved model', () => {
     const two = await request(app).post('/api/chat/completions').set(agents).send(send);
     expect(two.body).toEqual(one.body);
     expect(sent).toHaveLength(1);
+    // Another question, or another caller, does not get this answer (a restored module counts its runs anew).
+    const call = (body: object) => request(app).post('/api/chat/completions').set(agents).send(body);
+    expect((await call({ ...send, messages: [{ role: 'user', content: 'y' }] })).status).toBe(409);
+    expect((await call({ ...send, actor: 'somebody.else' })).status).toBe(409);
+    expect(sent).toHaveLength(1);
     // The old path's keys and the new path's do not answer for each other.
     await request(app).post('/api/chat/completions').set(agents).send({ messages: [{ role: 'user', content: 'x' }], idempotency_key: 'legacy-1' });
     expect((await request(app).post('/api/chat/completions').set(agents).send({ ...send, idempotency_key: 'legacy-1' })).status).toBe(409);
+  });
+
+  it('tests an approved model with a structured answer, and says why it cannot give one', async () => {
+    let answer: unknown = { content: [{ type: 'text', text: '{"ok":true}' }], stop_reason: 'end_turn' };
+    const { fetchImpl } = vendor(() => ({ json: answer }));
+    const app = makeApp({ fetchImpl });
+    const a = await admin(app);
+    const conn = await request(app).post('/api/connections').set(a).send({ kind: 'anthropic', name: 'Claude', api_key: 'k' });
+    const model = await request(app).post('/api/models').set(a).send({ connection_id: conn.body.connection.id, model: 'claude-opus-5-6', label: 'Claude' });
+    const path = `/api/models/${model.body.model.id}/test`;
+    expect((await request(app).post(path).set(agents)).status).toBeGreaterThanOrEqual(401);
+    expect((await request(app).post(path).set(a)).body).toEqual({ ok: true, error: null });
+    answer = { content: [], stop_reason: 'refusal' };
+    expect((await request(app).post(path).set(a)).body).toEqual({ ok: false, error: expect.stringContaining('declined') });
+    answer = { content: [{ type: 'text', text: '{"o' }], stop_reason: 'max_tokens' };
+    expect((await request(app).post(path).set(a)).body).toEqual({ ok: false, error: expect.stringContaining('cut off') });
   });
 
   it('keeps the old provider field working for callers that predate approved models', async () => {
@@ -439,15 +460,70 @@ describe('every vendor, translated both ways', () => {
     });
   });
 
-  it('Anthropic: a response_schema is a forced answer tool, handed back as text', async () => {
-    const { fetchImpl, sent } = vendor(() => ({ json: { content: [{ type: 'tool_use', id: 't', name: 'give_answer', input: { ok: true } }], stop_reason: 'tool_use' } }));
-    const result = await complete(
-      { kind: 'anthropic', baseUrl: null, apiKey: 'k' },
-      { model: 'm', messages: [{ role: 'user', content: 'x' }], responseSchema: { type: 'object', properties: { ok: { type: 'boolean' } } } },
-      fetchImpl,
-    );
-    expect(sent[0]!.body).toMatchObject({ tool_choice: { type: 'tool', name: 'give_answer' } });
-    expect(result).toMatchObject({ text: '{"ok":true}', toolCalls: [], stopReason: 'end' });
+  const anthropic: Endpoint = { kind: 'anthropic', baseUrl: null, apiKey: 'k' };
+  const ask = [{ role: 'user' as const, content: 'x' }];
+
+  it('Anthropic: a response_schema goes as output_config.format, closed and without the bounds it refuses', async () => {
+    const { fetchImpl, sent } = vendor(() => ({ json: { content: [{ type: 'text', text: 'Here it is.' }, { type: 'text', text: '{"n":3,"tags":["a"]}' }], stop_reason: 'end_turn' } }));
+    const responseSchema = {
+      type: 'object',
+      properties: { n: { type: 'integer', minimum: 1, maximum: 9 }, tags: { type: 'array', minItems: 1, items: { type: 'string', maxLength: 5 } } },
+      required: ['n'],
+    };
+    const result = await complete(anthropic, { model: 'claude-sonnet-5-6', messages: ask, responseSchema, temperature: 0 }, fetchImpl);
+    expect(sent[0]!.body).toMatchObject({
+      output_config: {
+        format: {
+          type: 'json_schema',
+          schema: { type: 'object', properties: { n: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } }, required: ['n'], additionalProperties: false },
+        },
+      },
+    });
+    expect(JSON.stringify(sent[0]!.body)).not.toMatch(/minimum|minItems|maxLength|"tools"|"tool_choice"|"temperature"/);
+    expect(result).toMatchObject({ text: '{"n":3,"tags":["a"]}', toolCalls: [], stopReason: 'end' });
+    // An object open by design would come back empty: that one is asked for in words.
+    await complete(anthropic, { model: 'claude-sonnet-5-6', messages: ask, responseSchema: { type: 'object', properties: { any: { type: 'object' } } } }, fetchImpl);
+    expect(sent[1]!.body!.output_config).toBeUndefined();
+    expect(sent[1]!.body!.system).toContain('JSON Schema');
+  });
+
+  it('Anthropic: temperature and a forced tool go only to the models that still take them', async () => {
+    const { fetchImpl, sent } = vendor(() => ({ json: { content: [{ type: 'text', text: 'ok' }], stop_reason: 'end_turn' } }));
+    for (const model of ['claude-opus-5-6', 'claude-haiku-5-5', 'claude-opus-4-8', 'claude-haiku-4-5', 'claude-opus-4-6']) {
+      await complete(anthropic, { model, messages: ask, tools: [lookupTool], toolChoice: { name: 'stock_low' }, temperature: 0, maxTokens: 500 }, fetchImpl);
+    }
+    const bodies = sent.map((s) => s.body!);
+    expect(bodies.map((b) => b.temperature)).toEqual([undefined, undefined, undefined, 0, 0]);
+    expect(bodies.map((b) => (b.tool_choice as { type: string }).type)).toEqual(['auto', 'auto', 'auto', 'tool', 'tool']);
+    expect(bodies[0]!.system).toContain('stock_low');
+    // Thinking counts against the limit: the answer keeps the room its caller gave it.
+    expect(bodies.map((b) => b.max_tokens)).toEqual([8500, 8500, 8500, 500, 500]);
+  });
+
+  it('tells a refusal and a cut-off answer from a finished one, and hands on no call of either', async () => {
+    const anthropicSaid = (stop_reason: string) => ({ content: [{ type: 'tool_use', id: 't', name: 'stock_low', input: {} }], stop_reason });
+    const openaiSaid = (finish_reason: string, message = {}) => ({ choices: [{ message: { content: null, tool_calls: [{ id: 'c', function: { name: 'stock_low', arguments: '{}' } }], ...message }, finish_reason }] });
+    const geminiSaid = (finishReason: string) => ({ candidates: [{ content: { parts: [{ functionCall: { name: 'stock_low', args: {} } }] }, finishReason }] });
+    const cases: [Endpoint['kind'], unknown, string][] = [
+      ['anthropic', anthropicSaid('refusal'), 'refused'],
+      ['anthropic', anthropicSaid('schema_enforcement_failed'), 'refused'],
+      ['anthropic', anthropicSaid('max_tokens'), 'length'],
+      ['anthropic', anthropicSaid('model_context_window_exceeded'), 'length'],
+      ['anthropic', anthropicSaid('tool_use'), 'tool_calls'],
+      ['openai', openaiSaid('content_filter'), 'refused'],
+      ['openai', openaiSaid('stop', { refusal: 'I cannot help with that.' }), 'refused'],
+      ['openai', openaiSaid('length'), 'length'],
+      ['gemini', geminiSaid('SAFETY'), 'refused'],
+      ['gemini', { promptFeedback: { blockReason: 'PROHIBITED_CONTENT' } }, 'refused'],
+      ['gemini', geminiSaid('MAX_TOKENS'), 'length'],
+      ['ollama', { message: { content: 'half', tool_calls: [{ function: { name: 'stock_low', arguments: {} } }] }, done_reason: 'length' }, 'length'],
+    ];
+    for (const [kind, answer, stopReason] of cases) {
+      const { fetchImpl } = vendor(() => ({ json: answer }));
+      const result = await complete({ kind, baseUrl: kind === 'ollama' ? 'http://o' : null, apiKey: 'k' }, { model: 'claude-opus-5-6', messages: ask, tools: [lookupTool] }, fetchImpl);
+      expect([kind, result.stopReason]).toEqual([kind, stopReason]);
+      expect(result.toolCalls).toHaveLength(stopReason === 'tool_calls' ? 1 : 0);
+    }
   });
 
   it('OpenAI and compatible: function tools, arguments as a JSON string', async () => {

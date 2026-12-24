@@ -53,6 +53,7 @@ import {
   syncLocalModels,
   usage,
   updateConnection,
+  testModel,
   updateModel,
   vendorModels,
   type ModelsContext,
@@ -116,11 +117,11 @@ export function createApp(opts: AppOptions): express.Express {
   const { db, auth, now = Date.now } = opts;
   const chatConfig: ChatConfig = {
     anthropicApiKey: opts.anthropicApiKey ?? null,
-    anthropicModel: opts.anthropicModel ?? 'claude-sonnet-5',
+    anthropicModel: opts.anthropicModel ?? 'claude-sonnet-5-6',
     openaiApiKey: opts.openaiApiKey ?? null,
     openaiModel: opts.openaiModel ?? 'gpt-4o-mini',
     geminiApiKey: opts.geminiApiKey ?? null,
-    geminiModel: opts.geminiModel ?? 'gemini-1.5-flash',
+    geminiModel: opts.geminiModel ?? 'gemini-3.8-flash',
     ollamaBaseUrl: opts.ollamaBaseUrl ?? null,
     ollamaModel: opts.ollamaModel ?? 'llama3.1',
     kimiApiKey: opts.kimiApiKey ?? null,
@@ -306,6 +307,7 @@ export function createApp(opts: AppOptions): express.Express {
       idempotencyKey: typeof b.idempotency_key === 'string' ? b.idempotency_key : null,
       personalData: b.personal_data === true,
       keepContent: b.keep_content !== false,
+      caller: callerOf(res, b),
       now: now(),
     });
     res.json(response);
@@ -369,6 +371,10 @@ export function createApp(opts: AppOptions): express.Express {
     const id = idParam(req);
     if (id === null) fail(404, 'Model not found');
     res.json({ model: updateModel(models, res.locals.actor as string, id, body(req)) });
+  });
+
+  app.post('/api/models/:id/test', waitsOnModel(1), requireAdmin, async (req, res) => {
+    res.json(await testModel(models, res.locals.actor as string, Number(req.params.id)));
   });
 
   app.get('/api/connections', requireAdmin, (_req, res) => {

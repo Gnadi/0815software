@@ -214,7 +214,12 @@ export type WireMessage =
   | { role: 'assistant'; content: string; tool_calls?: ToolCall[] }
   | { role: 'tool'; tool_call_id: string; content: string };
 
-export type StopReason = 'end' | 'tool_calls' | 'length';
+/**
+ * `length`: cut off at the limit, the text is a part. `refused`: the model or
+ * its vendor's filter stopped, the text is empty or a fragment. Neither is a
+ * finished answer.
+ */
+export type StopReason = 'end' | 'tool_calls' | 'length' | 'refused';
 
 /**
  * `POST /api/chat/completions` with `model_id` — an approved model, never a

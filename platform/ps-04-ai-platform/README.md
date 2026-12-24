@@ -173,7 +173,20 @@ used by every caller (MOD-18's agents first). Built in `server/models.ts`.
   properties, required, `additionalProperties: false`, items, enum, bounds;
   no `$ref`) — the answer comes back parsed as `json` after PS-04 checked it.
   An answer outside the schema is a 502 with what was wrong, not an object
-  the caller trusts.
+  the caller trusts. Claude gets the schema as `output_config.format`, without
+  the bounds that API refuses; PS-04 checks those itself.
+- **An answer that did not finish says so.** `stop_reason` is `end` or
+  `tool_calls` only for a finished answer. `length`: cut off at the limit, the
+  text is a part. `refused`: the model or its vendor's filter stopped it.
+  Neither carries tool calls — a truncated argument object still parses. With
+  a `response_schema` both are a 502.
+- **An `idempotency_key` answers one request.** The same key with another
+  question, or from another caller or person, is a 409, not somebody else's
+  stored answer.
+- **What a model takes.** Claude models since Opus 4.7 refuse `temperature`,
+  the newest also a forced tool: PS-04 leaves the first out and puts the
+  second into the instructions. `POST /api/models/:id/test` asks one model for one small
+  structured answer, so an admin sees a refusal before a colleague does.
 - **Cost is derived.** Each call stores its tokens and its cost at the
   approved price in millionths of a cent; the month's spend is the sum of
   the log, never a running total. The budget is checked before the call —
@@ -192,6 +205,7 @@ used by every caller (MOD-18's agents first). Built in `server/models.ts`.
 | `GET /api/models` | caller (`chat`) | Approved, usable models. |
 | `GET /api/models/all` | admin | All, withdrawn ones too, with this month's spend. |
 | `POST /api/models` · `PATCH /api/models/:id` | admin | Approve; change price, budget, personal data, `withdrawn`. |
+| `POST /api/models/:id/test` | admin | One small structured answer → `{ok, error}`. |
 | `GET /api/connections` · `POST` · `PATCH /api/connections/:id` | admin | Connect a vendor; rename, re-key, re-point, disable. |
 | `GET /api/connections/:id/models` | admin | What the vendor offers, to approve from. |
 | `GET /api/model-changes` | admin | The change log, paged. |

@@ -96,11 +96,11 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityOrg: identityOrgFromEnv(env),
     },
     anthropicApiKey: env.ANTHROPIC_API_KEY ?? null,
-    anthropicModel: env.ANTHROPIC_MODEL ?? 'claude-sonnet-5',
+    anthropicModel: env.ANTHROPIC_MODEL ?? 'claude-sonnet-5-6',
     openaiApiKey: env.OPENAI_API_KEY ?? null,
     openaiModel: env.OPENAI_MODEL ?? 'gpt-4o-mini',
     geminiApiKey: env.GEMINI_API_KEY ?? null,
-    geminiModel: env.GEMINI_MODEL ?? 'gemini-1.5-flash',
+    geminiModel: env.GEMINI_MODEL ?? 'gemini-3.8-flash',
     // Ollama needs no key — a configured base URL is the "enabled" signal.
     ollamaBaseUrl: env.OLLAMA_BASE_URL ?? null,
     ollamaModel: env.OLLAMA_MODEL ?? 'llama3.1',

@@ -198,6 +198,15 @@ export const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    id: 6,
+    name: 'completions-request-hash',
+    up(db) {
+      // What a key was first used for (server/idempotency.ts).
+      const cols = new Set((db.prepare('PRAGMA table_info(completions)').all() as { name: string }[]).map((c) => c.name));
+      if (!cols.has('request_hash')) db.exec('ALTER TABLE completions ADD COLUMN request_hash TEXT');
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

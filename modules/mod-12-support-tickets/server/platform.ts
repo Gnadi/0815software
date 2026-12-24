@@ -152,7 +152,9 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       // The draft stays with the ticket; PS-04 need not keep the thread.
       if (await hasSmallClass(ai)) {
         const result = await ai.chatWithModel({ tier: 'small', messages, personal_data: true, keep_content: false, priority: 'interactive', max_tokens: 800, actor: info.actor });
-        return result.text;
+        // A model that declined has no draft; one cut off at its limit has a part, and shows it.
+        if (result.stop_reason === 'refused') return null;
+        return result.stop_reason === 'length' ? `${result.text} […]` : result.text;
       }
       const result = await ai.chat({ messages, personal_data: true, keep_content: false });
       return result.text ?? null;

@@ -27,7 +27,7 @@ describe.skipIf(!ANTHROPIC)('PS-04 · live Anthropic', () => {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'claude-3-5-haiku-latest',
+        model: 'claude-haiku-5-5',
         max_tokens: 1,
         messages: [{ role: 'user', content: 'ping' }],
       }),
