@@ -117,7 +117,7 @@ export function OrderDetailAdmin({
       {order.withdrawals.map((w) => (
         <div key={w.id} className="keepbox">
           <p className="keepbox__title mono">
-            WITHDRAWN {fmtDateTime(w.received_at)} UTC{w.handled_at ? ` · HANDLED BY ${w.handled_by}` : ''}
+            WITHDRAWN {fmtDateTime(w.received_at)}{w.handled_at ? ` · HANDLED BY ${w.handled_by}` : ''}
           </p>
           <p className="keepbox__hint">{w.name}: {w.scope || 'the whole order'}</p>
         </div>

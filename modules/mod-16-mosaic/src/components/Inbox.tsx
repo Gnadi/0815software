@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { accountApi, setBadge, type Inbox as InboxModel } from '../account-api';
 import { Sheet } from './Sheet';
+import { fmtDate } from '../when';
 
 /**
  * "Waiting for you" — copy-in for both shells. Every module's inbox for this
@@ -49,7 +50,7 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string) => void;
                 <span className="inbox__module mono">{item.label.toUpperCase()}</span>
                 <span className="inbox__title">{item.title}</span>
                 {item.detail && <span className="inbox__detail">{item.detail}</span>}
-                {item.at && <span className="inbox__at mono">{item.at.slice(0, 10)}</span>}
+                {item.at && <span className="inbox__at mono">{fmtDate(item.at)}</span>}
               </button>
             </li>
           ))}

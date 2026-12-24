@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, Dashboard as DashboardData } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { fmtDateTime } from '../when';
 
 interface Props {
   config: AppConfig;
@@ -116,7 +117,7 @@ export function Dashboard({ config, onAuthLost }: Props) {
                     .map((r) => (
                       <div className="event" key={r.id}>
                         <div className="event__meta">
-                          <span className="event__when mono">{r.created_at.slice(0, 16).replace('T', ' ')}</span>
+                          <span className="event__when mono">{fmtDateTime(r.created_at)}</span>
                           <span className="event__actor mono">
                             {r.ref} · {'★'.repeat(r.score)}
                           </span>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { OwnProfile, ProfileChange, ProfileRequest } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
+import { fmtDateTime } from '../when';
 
 /**
  * My profile (server/profile.ts): the signed-in person's own record. Phone and
@@ -231,7 +232,7 @@ export function ChangeList({ changes }: { changes: ProfileChange[] }) {
         <tbody>
           {changes.map((c) => (
             <tr key={c.id}>
-              <td className="mono table__id">{c.at.slice(0, 16).replace('T', ' ')}</td>
+              <td className="mono table__id">{fmtDateTime(c.at)}</td>
               <td>{FIELD_LABEL[c.field]}</td>
               <td className="mono">{VIA_LABEL[c.via]}</td>
               <td className="mono table__id">{c.actor}</td>

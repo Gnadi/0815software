@@ -3,6 +3,7 @@ import { ApiError, api } from '../api';
 import { Can } from '../access';
 import { fmtEur } from '../format';
 import type { OnlinePaymentRow } from '../../shared/types';
+import { fmtDateTime } from '../when';
 
 /** What PS-08's words mean to the person who sent the link. */
 function outcome(p: OnlinePaymentRow): string {
@@ -115,7 +116,7 @@ export function OnlinePayments({
             <tbody>
               {rows.map((p) => (
                 <tr key={p.id}>
-                  <td className="mono table__id">{p.started_at.slice(0, 16).replace('T', ' ')}</td>
+                  <td className="mono table__id">{fmtDateTime(p.started_at)}</td>
                   <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
                   <td className="note-cell">{outcome(p)}</td>
                   <td className="note-cell">{p.started_by}</td>

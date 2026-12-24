@@ -11,6 +11,7 @@ import { capture } from '../../pwa/sync';
 import { DecimalInput } from '../DecimalInput';
 import { QrScanner } from '../QrScanner';
 import { CATEGORY_LABEL, VEHICLE_LABEL, fmtMinutes, parseEuro } from './common';
+import { fmtDateTime } from '../../when';
 
 /**
  * Capturing on the phone: a receipt (its QR code read here, or typed), a
@@ -182,7 +183,7 @@ export function ReceiptForm({ owner, openTrips, onSaved, onAuthLost }: FormProps
         <div className="capture__code">
           <div className="mono field__label">FROM THE TILL CODE · {code.receipt.cashbox_id} · NO. {code.receipt.receipt_id}</div>
           <div className="capture__total">{fmtEur(code.receipt.total_cents)}</div>
-          <div className="mono">{code.receipt.issued_at.replace('T', ' ')}</div>
+          <div className="mono">{fmtDateTime(code.receipt.issued_at)}</div>
           <div className="mono">
             {rksvVatLines(code.receipt, special ?? 1900)
               .map((l) => `${l.rate_bp / 100} %: ${fmtEur(l.gross_cents)}`)

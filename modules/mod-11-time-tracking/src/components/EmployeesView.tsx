@@ -7,6 +7,7 @@ import { fmtHm } from '../format';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { fmtWorkDays, WorkSchedulePanel } from './WorkSchedulePanel';
+import { fmtDate } from '../when';
 
 interface Props {
   onAuthLost: () => void;
@@ -287,7 +288,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
             )}
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="mono table__id">{r.created_at.slice(0, 10)}</td>
+                <td className="mono table__id">{fmtDate(r.created_at)}</td>
                 <td className="mono">{r.kind.toUpperCase()}</td>
                 <td className="mono">{r.days > 0 ? `+${r.days}` : r.days}</td>
                 <td className="cell-note">{r.note}</td>

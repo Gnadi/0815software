@@ -7,6 +7,7 @@ import { useBusy } from '../busy';
 import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
+import { fmtTime } from '../when';
 
 interface Props {
   /**
@@ -234,7 +235,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
               <tr key={entry.id}>
                 <td>{entry.project_name}</td>
                 <td className="mono">{entry.task_name ?? '—'}</td>
-                <td className="mono" title={entry.timer ? `Timer ${entry.timer.started_at.slice(11, 16)}–${entry.timer.stopped_at.slice(11, 16)} UTC${entry.timer.capped ? ' · capped: the clock ran on past midnight or the daily maximum' : ''}` : undefined}>
+                <td className="mono" title={entry.timer ? `Timer ${fmtTime(entry.timer.started_at)}–${fmtTime(entry.timer.stopped_at)}${entry.timer.capped ? ' · capped: the clock ran on past midnight or the daily maximum' : ''}` : undefined}>
                   {fmtHm(entry.minutes)}
                   {entry.timer && <span className={entry.timer.capped ? 'qty-neg' : 'table__id'}> ⏱{entry.timer.capped ? ' CAPPED' : ''}</span>}
                 </td>

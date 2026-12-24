@@ -4,6 +4,7 @@ import { api, ApiError, expensesCsvUrl, receiptFileUrl } from '../../api';
 import { fmtEur } from '../../format';
 import { CATEGORY_LABEL, ClaimBadge, fmtKm, fmtLocal } from './common';
 import { Pager, usePagedList, type PageRequest } from '../../paging';
+import { fmtDate, fmtDateTime } from '../../when';
 
 /**
  * Claims: one's own, and — for `manage` — the office's desk: what is to be
@@ -97,7 +98,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
         </div>
         <div className="mono item__meta">
           {scope === 'office' ? `${c.employee_name} · ` : ''}
-          {c.submitted_at.slice(0, 10)} · {c.counts.trips + c.counts.mileage + c.counts.receipts} ITEM(S)
+          {fmtDate(c.submitted_at)} · {c.counts.trips + c.counts.mileage + c.counts.receipts} ITEM(S)
           {c.handed_over_ref ? ` · ${c.handed_over_ref}` : ''}
         </div>
       </div>
@@ -233,7 +234,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
                     {EVENT_LABEL[e.type] ?? e.type} · {e.actor}
                   </div>
                   <div className="mono item__meta">
-                    {e.at.replace('T', ' ').slice(0, 16)}
+                    {fmtDateTime(e.at)}
                     {e.note ? ` · ${e.note}` : ''}
                   </div>
                 </div>

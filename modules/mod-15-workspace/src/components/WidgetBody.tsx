@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { ActivityEvent, PeerSummary, Widget } from '../../shared/types';
 import type { SummaryList, SummaryTile } from '../../shared/summary';
 import type { CatalogueAction, CatalogueModule } from '../api';
+import { fmtDate, fmtDateTime } from '../when';
 
 /**
  * What goes inside a widget's frame.
@@ -71,7 +72,7 @@ function List({
               <span className="row__title">{item.title}</span>
             )}
             <span className="row__sub mono">
-              {[item.subtitle, item.badge, item.at?.slice(0, 10)].filter(Boolean).join(' · ')}
+              {[item.subtitle, item.badge, item.at && fmtDate(item.at)].filter(Boolean).join(' · ')}
             </span>
           </div>
           {actions.map((action) => (
@@ -122,7 +123,7 @@ export function WidgetBody({
             <div className="row__main">
               <span className="row__title">{event.action}</span>
               <span className="row__sub mono">
-                {[event.actor, modules.get(event.module ?? '')?.label ?? event.module, event.at.slice(0, 16).replace('T', ' ')]
+                {[event.actor, modules.get(event.module ?? '')?.label ?? event.module, fmtDateTime(event.at)]
                   .filter(Boolean)
                   .join(' · ')}
               </span>

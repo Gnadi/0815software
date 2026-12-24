@@ -4,6 +4,7 @@ import { api, ApiError, receiptFileUrl } from '../../api';
 import { fmtEur } from '../../format';
 import { newClientId, removeFromOutbox, type OutboxItem } from '../../pwa/outbox';
 import { CATEGORY_LABEL, fmtKm, fmtLocal } from './common';
+import { fmtDateTime } from '../../when';
 
 /**
  * What is recorded and not yet claimed — on the server, and still on this
@@ -78,7 +79,7 @@ export function ItemsPanel({ trips, mileage, receipts, waiting, online, onChange
               <div className="item__main">
                 <div>{w.label}</div>
                 <div className="mono item__meta">
-                  {w.kind.toUpperCase()} · {w.created_at.slice(0, 16).replace('T', ' ')}
+                  {w.kind.toUpperCase()} · {fmtDateTime(w.created_at)}
                   {w.file ? ' · WITH PICTURE' : ''}
                 </div>
                 {w.error && <div className="mono item__error" role="alert">REFUSED: {w.error}</div>}

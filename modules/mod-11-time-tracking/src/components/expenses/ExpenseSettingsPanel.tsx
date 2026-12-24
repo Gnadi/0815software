@@ -4,6 +4,7 @@ import type { ExpenseRate, ExpenseSettings } from '../../../shared/expense-types
 import { api, ApiError, type ExpenseSettingsState, type RatesInForce } from '../../api';
 import { fmtEur } from '../../format';
 import { parseEuro } from './common';
+import { fmtDate, fmtDateTime } from '../../when';
 
 /**
  * The office's settings for expenses (manage): how claims are paid out, how
@@ -140,7 +141,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
           <button className="btn btn--primary">SAVE</button>
           {state.updated_by && (
             <span className="mono item__meta">
-              LAST CHANGED {state.updated_at?.slice(0, 16).replace('T', ' ')} BY {state.updated_by}
+              LAST CHANGED {fmtDateTime(state.updated_at)} BY {state.updated_by}
             </span>
           )}
         </div>
@@ -217,7 +218,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
                 {COUNTRY_RATE_KINDS.includes(kind) && <td>{r.country}</td>}
                 <td className="mono table__num">{fmtEur(r.amount_cents)}</td>
                 <td className="cell-note">{r.basis}</td>
-                <td className="mono">{r.preset ? 'SHIPPED WITH THE LAW' : `${r.actor} · ${r.created_at.slice(0, 10)}`}</td>
+                <td className="mono">{r.preset ? 'SHIPPED WITH THE LAW' : `${r.actor} · ${fmtDate(r.created_at)}`}</td>
               </tr>
             ))}
           </tbody>

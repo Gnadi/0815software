@@ -3,6 +3,7 @@ import type { Employee, ScheduleCorrection, WorkSchedule } from '../../shared/ty
 import { api, ApiError } from '../api';
 import { Can } from '../access';
 import { fmtHm, parseHours } from '../format';
+import { fmtDate } from '../when';
 
 const DAY_LETTERS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 
@@ -186,7 +187,7 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
               <li key={c.id}>
                 {c.removed ? 'Taken away: ' : 'Until corrected: '}
                 {c.valid_from} · {c.weekly_minutes === null ? 'no account' : fmtHm(c.weekly_minutes)} · {fmtWorkDays(c.work_days)}
-                {c.note && ` — ${c.note}`} ({c.actor}, {c.created_at.slice(0, 10)})
+                {c.note && ` — ${c.note}`} ({c.actor}, {fmtDate(c.created_at)})
               </li>
             ))}
           </ul>

@@ -47,7 +47,7 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">RECEIVED (UTC)</th>
+              <th className="mono">RECEIVED</th>
               <th className="mono">ORDER</th>
               <th className="mono">CUSTOMER</th>
               <th className="mono">WITHDRAWN</th>

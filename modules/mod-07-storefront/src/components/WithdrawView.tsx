@@ -37,7 +37,7 @@ export function WithdrawView({ config, orderRef = '', onBrowse }: { config: Shop
             <p className="resource__eyebrow mono">WITHDRAWAL</p>
             <h1 className="resource__title">We received it.</h1>
             <p className="resource__desc">
-              {fmtDateTime(receipt.received_at)} UTC.{' '}
+              {fmtDateTime(receipt.received_at)}.{' '}
               {config.mail ? `A copy goes to ${receipt.email}.` : 'Please print or save this page: it is your receipt.'}
             </p>
           </div>

@@ -1,12 +1,9 @@
 import { fmtEur, type ShippingRate } from '../shared/money';
 
 export { centsToInput, parseEurToCents } from './numbers';
-export { fmtEur };
+export { fmtDateTime } from './when';
 
-/** "2026-07-09 09:25" from an ISO timestamp. */
-export function fmtDateTime(iso: string): string {
-  return iso.replace('T', ' ').replace(/(:\d{2})?Z$/, '').slice(0, 16);
-}
+export { fmtEur };
 
 /** "Desk Pad A2" → "DP" — monogram initials for the SVG placeholder mark. */
 export function monogram(name: string): string {

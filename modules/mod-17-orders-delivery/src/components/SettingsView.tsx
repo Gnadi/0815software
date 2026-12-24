@@ -3,6 +3,7 @@ import type { FieldError, SellerSource, SettingsResponse } from '../../shared/ty
 import { useCan } from '../access';
 import { api, ApiError } from '../api';
 import { EraseCustomer } from './EraseCustomer';
+import { fmtDate } from '../when';
 
 /**
  * SETTINGS — what the admin configures here instead of in the environment:
@@ -82,7 +83,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
           <p className="resource__desc">
             The letterhead and stock booking. An empty field falls back to the stack&apos;s seller in PS-11 Customers, or
             to what the installation was set up with. Changing
-            them is the admin&apos;s; {data.updated_by ? `last saved by ${data.updated_by} on ${data.updated_at?.slice(0, 10)}` : 'nothing saved here yet'}.
+            them is the admin&apos;s; {data.updated_by ? `last saved by ${data.updated_by} on ${fmtDate(data.updated_at)}` : 'nothing saved here yet'}.
           </p>
         </div>
       </div>

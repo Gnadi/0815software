@@ -4,6 +4,7 @@ import { Can, useCan } from '../access';
 import { fmtEur } from '../format';
 import { centsToInput, decimalText, parseDecimal, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
+import { fmtDate } from '../when';
 
 /**
  * The three-way match rules and the receiving warehouse — the office's
@@ -140,7 +141,7 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
       </div>
       {data.updated_by && (
         <p className="resource__desc mono table__id">
-          CHANGED {data.updated_at?.slice(0, 10)} BY {data.updated_by}
+          CHANGED {fmtDate(data.updated_at)} BY {data.updated_by}
         </p>
       )}
     </div>

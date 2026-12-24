@@ -3,6 +3,7 @@ import type { Agent, AgentDefinition, ModelChoice, Schedule, Tier, TierChoice } 
 import { api, ApiError } from '../api';
 import { centsToInput, parseEurToCents } from '../numbers';
 import { Head } from './common';
+import { fmtDateTime } from '../when';
 
 /**
  * Create or change an agent. Saving is the confirmation: what the server
@@ -47,7 +48,7 @@ export function AgentForm({
   const initial = start?.default_schedule ?? { kind: 'manual' };
   const [kind, setKind] = useState<Schedule['kind']>(initial.kind);
   const [cron, setCron] = useState(initial.kind === 'cron' ? initial.cron : 'CRON_TZ=Europe/Vienna 45 7 * * 1-5');
-  const [once, setOnce] = useState(initial.kind === 'once' ? initial.at.slice(0, 16) : '');
+  const [once, setOnce] = useState(initial.kind === 'once' ? fmtDateTime(initial.at).replace(' ', 'T') : '');
   // "module/action", e.g. "support-tickets/ticket.created".
   const [onEvent, setOnEvent] = useState(initial.kind === 'event' ? `${initial.module}/${initial.action}` : '');
   const [events, setEvents] = useState<Awaited<ReturnType<typeof api.events>> | null>(null);

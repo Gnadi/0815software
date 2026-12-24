@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { LeaveSettings } from '../../shared/types';
 import { api } from '../api';
+import { fmtDate } from '../when';
 
 /**
  * The holiday calendar absences are counted against: the country's statutory
@@ -73,7 +74,7 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
         </button>
         {stamp.updated_by && (
           <span className="toolbar__count mono">
-            CHANGED {stamp.updated_at?.slice(0, 10)} · {stamp.updated_by}
+            CHANGED {fmtDate(stamp.updated_at)} · {stamp.updated_by}
           </span>
         )}
       </div>

@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
 import { Can, useCan } from '../access';
 import { Modal } from './Modal';
+import { fmtDate, fmtDateTime } from '../when';
 
 /**
  * CREDITORS — the people we pay, and the accounts we pay them into.
@@ -187,7 +188,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                     <div>
                       <span
                         className="badge mono badge--overdue"
-                        title={`Changed by ${c.bank_hold.changed_by} on ${c.bank_hold.changed_at.slice(0, 10)}`}
+                        title={`Changed by ${c.bank_hold.changed_by} on ${fmtDate(c.bank_hold.changed_at)}`}
                       >
                         NEW ACCOUNT · HELD UNTIL {c.bank_hold.held_until}
                       </span>
@@ -343,7 +344,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                 <tbody>
                   {history.rows.map((h) => (
                     <tr key={h.id}>
-                      <td className="mono">{h.at.replace('T', ' ').slice(0, 16)}</td>
+                      <td className="mono">{fmtDateTime(h.at)}</td>
                       <td>{h.actor}</td>
                       <td className="mono">
                         {h.event === 'confirmed' ? 'ACCOUNT CONFIRMED' : `${h.event.toUpperCase()} · ${FIELD_LABEL[h.field]}`}

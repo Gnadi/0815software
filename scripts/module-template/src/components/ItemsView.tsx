@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { Item } from '../../shared/types';
 import { useCan } from '../access';
 import { api, ApiError } from '../api';
+import { fmtDate } from '../when';
 
 /**
  * The example screen. It shows the pattern every screen should follow: the
@@ -92,7 +93,7 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
                   {item.notes && <div className="note-cell">{item.notes}</div>}
                 </td>
                 <td className="mono">{item.status.toUpperCase()}</td>
-                <td className="mono">{item.updated_at.slice(0, 10)}</td>
+                <td className="mono">{fmtDate(item.updated_at)}</td>
                 <td className="table__rowactions">
                   {canEdit && (
                     <button

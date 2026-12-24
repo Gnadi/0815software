@@ -6,6 +6,7 @@ import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { STATUS_BADGE, STATUS_LABEL } from './OrdersView';
 import { Modal } from './Modal';
+import { fmtDate, fmtDateTime } from '../when';
 
 /**
  * One order: what was ordered, what has been delivered (derived from the
@@ -121,7 +122,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {order.status === 'cancelled' && (
         <div className="resource__error mono" role="alert">
-          CANCELLED {order.cancelled_at?.slice(0, 10)} — {order.cancel_reason}. Delivery notes already written stay valid.
+          CANCELLED {fmtDate(order.cancelled_at)} — {order.cancel_reason}. Delivery notes already written stay valid.
         </div>
       )}
 
@@ -129,7 +130,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
         <div className={`mono ${order.reservation.status === 'reserved' || order.reservation.status === 'released' ? 'stockline' : 'resource__error'}`}>
           STOCK {order.reservation.status.toUpperCase()}
           {order.reservation.note && <> — {order.reservation.note}</>}
-          <span className="table__id"> · {order.reservation.at.slice(0, 16).replace('T', ' ')}</span>
+          <span className="table__id"> · {fmtDateTime(order.reservation.at)}</span>
           {order.status === 'cancelled' && order.reservation.status !== 'released' && (
             <Can>
               {' '}
@@ -295,7 +296,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                     </Can>
                   )}
                 </td>
-                <td className="mono">{n.invoiced_at ? `${n.invoice_reference} · ${n.invoiced_at.slice(0, 10)}` : n.cancelled_at ? '—' : 'NOT YET — bill it in MOD-04 by its number'}</td>
+                <td className="mono">{n.invoiced_at ? `${n.invoice_reference} · ${fmtDate(n.invoiced_at)}` : n.cancelled_at ? '—' : 'NOT YET — bill it in MOD-04 by its number'}</td>
                 <td className="table__rowactions">
                   <a className="rowbtn mono" href={deliveryNotePdfUrl(n.id)} target="_blank" rel="noreferrer">
                     PDF ↓
@@ -320,7 +321,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
           <tbody>
             {order.events.map((e) => (
               <tr key={e.id}>
-                <td className="mono table__id">{e.at.slice(0, 16).replace('T', ' ')}</td>
+                <td className="mono table__id">{fmtDateTime(e.at)}</td>
                 <td className="mono">{e.type.toUpperCase()}</td>
                 <td className="note-cell">{e.detail}</td>
                 <td className="table__id">{e.actor}</td>
