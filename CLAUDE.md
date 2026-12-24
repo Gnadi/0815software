@@ -125,7 +125,9 @@ container: PS-03 against Mailpit), `security.yml` (`npm audit` of every
 package, weekly too), `codeql.yml`; Dependabot (`.github/dependabot.yml`)
 opens the updates. The release images carry no npm: they start, and are
 backed up, with `node` alone (`deploy/test/backup.test.ts` holds every
-package's `start` and `backup` script to it). Image findings that do not
+package's `start` and `backup` script to it). Workflows name every action by
+commit and the scanner by digest, and only the `push` job may write to the
+registry (`deploy/test/workflows.test.ts`). Image findings that do not
 apply go into `.trivyignore`, with the reason. The other
 job that downloads is `.github/workflows/einvoice-validation.yml`: a Mustang
 jar pinned by SHA-256, to validate every e-invoice MOD-04 would serve against
