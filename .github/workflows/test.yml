@@ -74,7 +74,7 @@ jobs:
           '
       - name: Type-check
         working-directory: deploy
-        run: npx tsc -p tsconfig.json --noEmit
+        run: npm run typecheck
       - name: Test (registry drift guard + provisioner)
         working-directory: deploy
         run: npx vitest run
@@ -145,7 +145,7 @@ jobs:
       # wrong type passes every suite; tsc is what catches it.
       - name: Type-check
         working-directory: platform/${{ matrix.service }}
-        run: npx tsc -p tsconfig.json --noEmit
+        run: npm run typecheck
       - working-directory: platform/${{ matrix.service }}
         run: npm test
 
@@ -221,9 +221,7 @@ jobs:
       # platform service returns failed here silently before this step.
       - name: Type-check
         working-directory: modules/${{ matrix.module }}
-        run: |
-          npx tsc -p tsconfig.json --noEmit
-          npx tsc -p tsconfig.server.json --noEmit
+        run: npm run typecheck
       - name: Test
         working-directory: modules/${{ matrix.module }}
         run: npm test

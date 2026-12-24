@@ -112,7 +112,7 @@ cd platform/clients && npm ci && npm run build
 cd modules/mod-04-invoice-billing && npm ci && npm test   # one module
 cd platform/ps-01-identity && npm ci && npm test          # one service
 cd deploy && npm ci && npx vitest run                     # registry + drift guards
-npx tsc -p tsconfig.json --noEmit                          # in any package
+npm run typecheck                                          # in any package: screens and server
 ```
 
 After changing `platform/clients`, rebuild it and **reinstall** the modules

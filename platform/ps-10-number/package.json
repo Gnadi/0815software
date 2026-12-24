@@ -11,6 +11,7 @@
     "build": "tsc -p tsconfig.json",
     "start": "node dist/server/server/index.js",
     "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "backup": "node scripts/backup.mjs"
   },
   "dependencies": {

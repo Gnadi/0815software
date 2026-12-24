@@ -12,6 +12,7 @@
     "start": "node dist/server/server/index.js",
     "backup": "node scripts/backup.mjs",
     "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "preview": "npm run build && npm start"
   },
   "dependencies": {

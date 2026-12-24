@@ -10,7 +10,7 @@ Resolves #
 
 ## Checklist
 
-- [ ] `npx tsc -p tsconfig.json --noEmit` and `npm test` pass in every package I touched
+- [ ] `npm run typecheck` and `npm test` pass in every package I touched
 - [ ] Registry, `server/config.ts`, copy-ins or `deploy/` touched → `cd deploy && npx vitest run` passes
 - [ ] Copy-in file changed in MOD-03 and synced with `node scripts/new-module.mjs --sync`, or none changed
 - [ ] New routes get their level from `server/access.ts`; screens hide what the level forbids
