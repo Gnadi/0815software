@@ -58,5 +58,4 @@ export const api = {
   setStatus: (id: number, status: Exclude<ItemStatus, 'archived'>) =>
     request<Item>(`/api/items/${id}/status`, send('POST', { status })),
   archive: (id: number) => request<Item>(`/api/items/${id}/archive`, send('POST')),
-  remove: (id: number) => request<{ ok: true }>(`/api/items/${id}`, send('DELETE')),
 };

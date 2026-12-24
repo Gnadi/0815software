@@ -4,7 +4,7 @@
  * catalogue — so whoever (or whatever) writes the domain next starts from the
  * right pattern instead of copying the nearest module's quirks.
  *
- *   node scripts/new-module.mjs --n 18 --slug appointments \
+ *   node scripts/new-module.mjs --n <next free number> --slug appointments \
  *     --title "Appointment Booking" --label Appointments \
  *     --description "A public booking page, resources and iCal feeds."
  *
@@ -34,7 +34,8 @@
  *
  * With --register it also adds the registry entry (modules/registry.json) and
  * a placeholder copy block (src/data/modules.ts), and prints what is still
- * left to do by hand. Without it, nothing outside the new directory changes.
+ * left to do by hand. Without it, nothing outside the new directory changes —
+ * and the same command again, now with --register, only registers.
  *
  * Plain ESM, no dependencies: it runs before anything is installed.
  */
@@ -54,6 +55,7 @@ const REFERENCE = join(ROOT, 'modules', REFERENCE_ID);
  * of them needs to change, change it in every module, not only here.
  */
 export const COPY_IN = [
+  '.gitignore',
   '.npmrc',
   // The same dependencies as the reference, so the same lockfile: `npm ci`
   // works from the first commit, and npm's file:-link install (install-links)
@@ -334,6 +336,17 @@ function fill(text, tokens) {
   });
 }
 
+/** A title is prose ("People's Choice"); in a file it stands inside a quote or in markup. */
+function escapedFor(rel, tokens) {
+  const by = {
+    json: (s) => JSON.stringify(s).slice(1, -1),
+    ts: (s) => s.replace(/[\\'`]|\$(?=\{)/g, '\\$&'),
+    tsx: (s) => s.replace(/[&<>{}]/g, (c) => `&#${c.charCodeAt(0)};`),
+    html: (s) => s.replace(/[&<>]/g, (c) => `&#${c.charCodeAt(0)};`),
+  }[rel.split('.').pop()];
+  return by ? Object.fromEntries(Object.entries(tokens).map(([key, value]) => [key, by(value)])) : tokens;
+}
+
 /** The tokens of a module already in the registry. */
 export function tokensForEntry(entry) {
   const tokens = tokensFor({
@@ -404,8 +417,8 @@ export function scaffold(options, out) {
     writeFileSync(target, content);
     written.push(rel);
   };
-  for (const file of walk(TEMPLATE)) write(relative(TEMPLATE, file), fill(readFileSync(file, 'utf8'), tokens));
-  for (const rel of COPY_IN) write(rel, renumber(readFileSync(join(REFERENCE, rel), 'utf8'), tokens));
+  for (const file of walk(TEMPLATE)) write(relative(TEMPLATE, file), fill(readFileSync(file, 'utf8'), escapedFor(file, tokens)));
+  for (const rel of COPY_IN) write(rel, renumber(readFileSync(join(REFERENCE, rel), 'utf8'), escapedFor(rel, tokens)));
   return written.sort();
 }
 
@@ -429,7 +442,7 @@ export function registryEntry(options) {
       'ps-03-notification-hub': ['events'],
       'ps-07-audit-log': ['events'],
     },
-    env: { required: [], optional: ['SHELL_ORIGIN', 'MCP_ALLOWED'], secrets: ['ADMIN_PASSWORD', 'SESSION_SECRET'] },
+    env: { required: [], optional: ['SHELL_ORIGIN', 'SESSION_REVALIDATE_SECONDS', 'SESSION_REVALIDATE_GRACE_SECONDS', 'MCP_ALLOWED'], secrets: ['ADMIN_PASSWORD', 'SESSION_SECRET'] },
     constraints: {
       supportsSso: true,
       embeddable: true,
@@ -508,10 +521,13 @@ function main() {
     justification: values.justify?.trim() || undefined,
   };
   const tokens = tokensFor(options);
+  const out = values.out ? resolve(values.out) : join(ROOT, 'modules', tokens.ID);
+  // Written by an earlier run, which asked the question below.
+  const written = values.register && existsSync(join(out, 'package.json'));
 
   // First the question whether this is a module at all.
   const candidates = overlapCandidates(options, readCatalogue());
-  if (candidates.length > 0) {
+  if (candidates.length > 0 && !written) {
     const lines = candidates.map(
       (c) =>
         `  ${c.id.padEnd(32)} ${c.covers.length > 0 ? `covers: ${c.covers.join(', ')}` : ''}${
@@ -534,9 +550,14 @@ function main() {
   );
   if (clash) usage(`${clash.id} already uses that number, slug or port`);
 
-  const out = values.out ? resolve(values.out) : join(ROOT, 'modules', tokens.ID);
-  const written = scaffold(options, out);
-  console.log(`created ${relative(process.cwd(), out) || '.'} (${written.length} files)`);
+  if (written) {
+    const { name } = JSON.parse(readFileSync(join(out, 'package.json'), 'utf8'));
+    if (name !== `@0815software/${tokens.ID}`) usage(`${out} is ${name}, not ${tokens.ID}`);
+    console.log(`${relative(process.cwd(), out) || '.'} is there already and stays as it is`);
+  } else {
+    const files = scaffold(options, out);
+    console.log(`created ${relative(process.cwd(), out) || '.'} (${files.length} files)`);
+  }
 
   if (values.register) {
     register(options);
@@ -552,7 +573,7 @@ Next:
   4. Write the README: the invariants, the out-of-scope list, the API.${
     values.register
       ? ''
-      : '\n  5. Register it: re-run with --register, or add the registry entry and the\n     copy block in src/data/modules.ts by hand (docs/PROVISIONING.md).'
+      : '\n  5. Register it: the same command again with --register, or add the registry entry and the\n     copy block in src/data/modules.ts by hand (docs/PROVISIONING.md).'
   }
   Before CI is green, also: translate the catalogue copy (src/i18n) and give it
   a one-line task in src/components/Platform.astro (the site build refuses

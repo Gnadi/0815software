@@ -84,7 +84,7 @@ PWA copy-in — `src/pwa/sw.js`, `src/pwa/register.ts`, `scripts/pwa-plugin.mjs`
 ## Adding a module
 
 ```sh
-node scripts/new-module.mjs --n 18 --slug appointments \
+node scripts/new-module.mjs --n <next free number> --slug appointments \
   --title "Appointment Booking" --label Appointments --description "…" --register
 ```
 

@@ -8,6 +8,11 @@ node_modules/
 .env.*
 !.env.example
 .DS_Store
+# A database left by `npm run dev` or `seed` holds whatever was typed into it.
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
 *.log
 .astro/
 # Backup configuration and leftovers of the reference stack in deploy/ — backup.env

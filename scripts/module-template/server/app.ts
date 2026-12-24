@@ -28,7 +28,6 @@ import { noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
   createItem,
-  deleteItem,
   DomainError,
   getItem,
   itemHistory,
@@ -345,13 +344,6 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const item = transitionItem(db, id, 'archived', actorOf(res, auth));
     void platform.audit({ actor: actorOf(res, auth), action: 'item.archived', resource: `item:${id}` });
     res.json(item);
-  });
-
-  app.delete('/api/items/:id', (req, res) => {
-    const id = idParam(req);
-    deleteItem(db, id);
-    void platform.audit({ actor: actorOf(res, auth), action: 'item.deleted', resource: `item:${id}` });
-    res.json({ ok: true });
   });
 
   // ── Static client (production build) ─────────────────────────────────

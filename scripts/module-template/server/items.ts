@@ -19,6 +19,9 @@ const TRANSITIONS: Record<ItemStatus, readonly ItemStatus[]> = {
   archived: [],
 };
 
+// There is no delete: it would take the history with it. What nobody needs any
+// more is archived, and stays readable with everything that happened to it.
+
 export interface ItemInput {
   title: string;
   notes: string | null;
@@ -79,9 +82,4 @@ export function transitionItem(db: Database.Database, id: number, to: ItemStatus
     record(db, id, `status:${to}`, actor, at);
     return getItem(db, id);
   })();
-}
-
-export function deleteItem(db: Database.Database, id: number): void {
-  getItem(db, id);
-  db.prepare('DELETE FROM items WHERE id = ?').run(id);
 }

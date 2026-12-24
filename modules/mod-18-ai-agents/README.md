@@ -284,6 +284,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `ADMIN_USERNAME` / `ADMIN_PASSWORD` | `admin` / `admin` | local admin login |
 | `SESSION_SECRET` | dev default | session HMAC key — **required** in production |
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
+| `SESSION_REVALIDATE_SECONDS` / `SESSION_REVALIDATE_GRACE_SECONDS` | `60` / `900` | with PS-01: how often a session is checked again there, and how long it outlives a PS-01 that does not answer |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |

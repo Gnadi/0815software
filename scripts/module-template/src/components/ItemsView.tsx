@@ -108,11 +108,6 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
                       ARCHIVE
                     </button>
                   )}
-                  {canEdit && (
-                    <button className="rowbtn rowbtn--danger mono" onClick={() => void guard(() => api.remove(item.id))}>
-                      DELETE
-                    </button>
-                  )}
                 </td>
               </tr>
             ))}

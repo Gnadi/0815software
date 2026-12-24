@@ -1,4 +1,3 @@
-edit   DELETE /api/items/:id
 edit   POST /api/items
 edit   POST /api/items/:id/status
 edit   PUT /api/items/:id

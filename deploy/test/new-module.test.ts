@@ -14,6 +14,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { transformWithOxc } from 'vite';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
   COPY_IN,
@@ -92,6 +93,27 @@ describe('what the generator writes', () => {
     expect(read('test/fixture.ts')).toContain('export function buildApp(');
   });
 
+  it('takes a title with an apostrophe, an ampersand or a brace', async () => {
+    const tricky = join(scratch, 'tricky');
+    scaffold({ ...options, title: "People's {R&D} `${x}` \\", description: 'Says "hello".' }, tricky);
+    const file = (rel: string) => readFileSync(join(tricky, rel), 'utf8');
+    for (const rel of walk(tricky).filter((f) => /\.tsx?$/.test(f))) {
+      await expect(transformWithOxc(readFileSync(rel, 'utf8'), rel), rel).resolves.toBeTruthy();
+    }
+    expect(JSON.parse(file('package.json')).description).toBe('MOD-42 People\'s {R&D} `${x}` \\ — Says "hello".');
+    expect(file('server/mcp-tools.ts')).toContain("title: 'MOD-42 People\\'s");
+    expect(file('README.md')).toContain("People's {R&D}");
+  });
+
+  it('only registers a module that is there already', () => {
+    // --out keeps it away from modules/; a wrong name proves which branch ran, and registers nothing.
+    const dir = join(scratch, 'there');
+    scaffold(options, dir);
+    const run = spawnSync(process.execPath, [join(root, 'scripts/new-module.mjs'), '--n', '43', '--slug', 'other', '--title', 'Other', '--label', 'Other', '--out', dir, '--register'], { encoding: 'utf8' });
+    expect(run.status).toBe(1);
+    expect(run.stderr).toMatch(/is @0815software\/mod-42-example-module, not mod-43-other/);
+  });
+
   it('writes no single-admin wording into the new README', () => {
     expect(read('README.md')).not.toMatch(/one staff admin|single admin login by design/i);
     expect(read('README.md')).toContain('## Users and access levels');
@@ -102,6 +124,33 @@ describe('what the generator writes', () => {
     const existing = modules[0] as Record<string, unknown>;
     expect(Object.keys(entry).sort()).toEqual(Object.keys(existing).sort());
     expect(entry.services.required).toEqual([]);
+  });
+});
+
+describe('what every module directory has', () => {
+  const dirs = [...(modules as { id: string }[]).map((m) => join(root, 'modules', m.id)), out];
+
+  it('a .gitignore that keeps the database and the secrets out of git', () => {
+    for (const dir of dirs) {
+      const lines = readFileSync(join(dir, '.gitignore'), 'utf8').split('\n');
+      for (const entry of ['node_modules/', 'dist/', '*.db', '*.db-wal', '.env']) expect(lines, `${dir}: ${entry}`).toContain(entry);
+    }
+  });
+
+  it('an .env.example that names every setting its config.ts reads', () => {
+    for (const dir of dirs) {
+      const example = readFileSync(join(dir, '.env.example'), 'utf8');
+      const read = [...readFileSync(join(dir, 'server/config.ts'), 'utf8').matchAll(/\benv\.([A-Z][A-Z0-9_]+)/g)].map((m) => m[1]!);
+      expect([...new Set(read)].filter((name) => name !== 'NODE_ENV' && !new RegExp(`^(# )?${name}=`, 'm').test(example)), dir).toEqual([]);
+    }
+  });
+
+  it('SSO that asks PS-01 again as often as the operator says', () => {
+    for (const dir of dirs.filter((d) => existsSync(join(d, 'server/sso.ts')))) {
+      const config = readFileSync(join(dir, 'server/config.ts'), 'utf8');
+      expect(config, dir).toContain('env.SESSION_REVALIDATE_SECONDS');
+      expect(config, dir).toContain('env.SESSION_REVALIDATE_GRACE_SECONDS');
+    }
   });
 });
 
