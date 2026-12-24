@@ -59,4 +59,19 @@ describe('FilesClient ↔ PS-06 contract', () => {
     const removed = await files.remove('docs', 'a.bin');
     expect(removed.deleted).toBe(true);
   });
+
+  it('puts an object under retention: replaced and removed by nobody, extended by the same bytes', async () => {
+    const files = new FilesClient({ baseUrl, serviceToken: 'test-service' });
+    await files.createBucket('archive');
+    const year = new Date().getUTCFullYear();
+    const put = await files.put('archive', 'INV-1.pdf', Buffer.from('one'), { retain_until: `${year + 7}-12-31` });
+    expect(put.retain_until).toBe(`${year + 7}-12-31`);
+
+    await expect(files.put('archive', 'INV-1.pdf', Buffer.from('two'))).rejects.toMatchObject({ status: 409 });
+    await expect(files.remove('archive', 'INV-1.pdf')).rejects.toMatchObject({ status: 409 });
+
+    const later = await files.put('archive', 'INV-1.pdf', Buffer.from('one'), { retain_until: `${year + 8}-12-31` });
+    expect(later).toMatchObject({ sha256: put.sha256, retain_until: `${year + 8}-12-31` });
+    expect((await files.stat('archive', 'INV-1.pdf')).retain_until).toBe(`${year + 8}-12-31`);
+  });
 });

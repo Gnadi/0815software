@@ -21,4 +21,6 @@ export interface ObjectInfo {
   metadata: Record<string, string>;
   created_at: string;
   updated_at: string;
+  /** Last day (YYYY-MM-DD) it can be neither replaced nor deleted; null: not under retention. */
+  retain_until: string | null;
 }

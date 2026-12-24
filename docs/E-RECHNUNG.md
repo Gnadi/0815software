@@ -436,7 +436,8 @@ if a customer needs it.
   delivered, with their SHA-256, append-only (see *The invoice as issued*),
   but not signed, not timestamped by a third party and not copied to an
   archive outside the module's database; backups carry them. PS-06 archives,
-  when wired, the document in the customer's format. Revision-proof
+  when wired, the document in the customer's format, and lets nobody replace
+  or delete it until the statutory period is over. Revision-proof
   long-term storage is still open (`docs/PLATFORM-READINESS.md`, D2).
 - **Debtor master data for DATEV / BMD.** Only bookings are exported. The
   adviser creates or imports the personal accounts.

@@ -77,5 +77,10 @@ Fassung vom ____________ · gültig ab ____________ · verantwortlich: _________
 ### 8. Aufbewahrung
 
 - Fristen, die der Betrieb anwendet (vor allem: DE acht Jahre, AT sieben für Belege):
+- Belege, die länger gebraucht werden (laufende Prüfung, Rechtsstreit): Die
+  Software verlängert die Frist der Archivkopie (PS-06) nicht von selbst. Wer
+  achtet darauf:
+- Wer hat Zugriff auf den Server und seine Datenträger — die Sperre gegen
+  Ändern und Löschen in der Software schützt nicht vor diesen Personen:
 - Wo liegen die Belege aus der Zeit vor dieser Software:
 - Wie bleiben die Daten lesbar, wenn die Software abgelöst wird:

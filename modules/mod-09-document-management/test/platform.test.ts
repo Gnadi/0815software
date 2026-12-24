@@ -1,4 +1,6 @@
 import { mkdtempSync, rmSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -73,6 +75,28 @@ describe('platform integration on document upload', () => {
       .set('Content-Type', 'text/plain')
       .send(Buffer.from('x'))
       .expect(201);
+  });
+});
+
+describe('what PS-06 is sent', () => {
+  it('the day the copy has to be kept until, and none where there is none', async () => {
+    const puts: Record<string, unknown>[] = [];
+    const server = createServer(async (req, res) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of req) chunks.push(chunk as Buffer);
+      if (req.method === 'PUT') puts.push({ url: req.url, ...(JSON.parse(Buffer.concat(chunks).toString()) as object) });
+      res.writeHead(201, { 'Content-Type': 'application/json' }).end('{}');
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const platform = buildPlatform({ filesUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, serviceToken: 't' });
+      await platform.putVersion(7, 1, Buffer.from('a'), 'text/plain', '2034-12-31');
+      await platform.putVersion(8, 1, Buffer.from('a'), 'text/plain');
+      expect(puts[0]).toMatchObject({ url: '/api/objects/documents/7%2Fv1', retain_until: '2034-12-31' });
+      expect(puts[1]).not.toHaveProperty('retain_until');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
   });
 });
 

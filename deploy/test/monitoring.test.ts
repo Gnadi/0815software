@@ -129,10 +129,11 @@ describe('alert rules mean something', () => {
    */
   it('alerts on every service that publishes domain gauges of its own', () => {
     // Not every gauge is a health signal. These are inventory counts — how
-    // many parties exist — and paging on them would be noise. Listed rather
-    // than pattern-matched so that adding a gauge nobody watches is a visible
-    // decision with a name on it, not an omission.
-    const INFORMATIONAL = new Set(['customers_parties_total', 'customers_suppliers_total']);
+    // many parties exist, how many files are under retention — and paging on
+    // them would be noise. Listed rather than pattern-matched so that adding a
+    // gauge nobody watches is a visible decision with a name on it, not an
+    // omission.
+    const INFORMATIONAL = new Set(['customers_parties_total', 'customers_suppliers_total', 'files_objects_retained']);
 
     // PS-14 is opt-in (--local-model): --all-services alone leaves it out.
     const everything = planStack(options({ allServices: true, localModel: 'qwen3.5-4b' }));

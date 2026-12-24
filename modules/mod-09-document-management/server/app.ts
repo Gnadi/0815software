@@ -681,7 +681,9 @@ export function createApp({
     requireAdmin(res);
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Retention class not found');
-    res.json({ class: updateClass(db, actor(res), id, (req.body ?? {}) as Record<string, unknown>) });
+    const changed = updateClass(db, mirror, actor(res), id, (req.body ?? {}) as Record<string, unknown>);
+    void mirror.sync();
+    res.json({ class: changed });
   });
 
   app.delete('/api/retention-classes/:id', (req, res) => {
@@ -695,7 +697,9 @@ export function createApp({
   app.put('/api/documents/:id/retention', (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Document not found');
-    res.json({ retention: setDocumentRetention(db, actor(res), id, (req.body ?? {}) as Record<string, unknown>, now()) });
+    const retention = setDocumentRetention(db, mirror, actor(res), id, (req.body ?? {}) as Record<string, unknown>, now());
+    void mirror.sync();
+    res.json({ retention });
   });
 
   app.post('/api/documents/:id/legal-hold', (req, res) => {

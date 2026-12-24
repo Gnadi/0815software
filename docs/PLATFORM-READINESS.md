@@ -458,8 +458,9 @@ own selection; the company's half has a template
 ([`VERFAHRENSDOKUMENTATION.md`](./VERFAHRENSDOKUMENTATION.md)). **Still open:**
 revision-proof long-term archival beyond the module's database (signatures or
 trusted timestamps, an archive of its own; PS-07 covers events, not documents;
-PS-06, when wired, holds a checked second copy of each issued document, but its
-objects can be overwritten and deleted).
+PS-06, when wired, holds a checked second copy of each issued document, which
+nobody can replace or delete over the API before the statutory period is over,
+but whoever has the server's disk can).
 
 ---
 

@@ -118,6 +118,20 @@ export function retentionInfo(db: Database.Database, documentId: number, now: nu
   return infoOf(docRetentionRow(db, documentId)!, now);
 }
 
+/**
+ * The last day PS-06 is told to keep the copies of a document, or undefined
+ * without a class. Unlike the period here, which follows a corrected class or
+ * date, that day can only move later — so a document date still to come (a
+ * mistyped 2062) counts as today, and cannot lock the copy for a generation.
+ */
+export function copyKeptUntil(db: Database.Database, documentId: number, now: number): string | undefined {
+  const row = docRetentionRow(db, documentId);
+  if (!row || row.years === null) return undefined;
+  const date = row.document_date ?? row.created_at.slice(0, 10);
+  const today = todayFor(now);
+  return retentionEnd(date < today ? date : today, row.years);
+}
+
 /** `retentionInfo` for every live document in one query — for the inbox and the watcher. */
 export function retentionInfoOfLive(db: Database.Database, now: number): Map<number, RetentionInfo> {
   const rows = db
@@ -186,11 +200,15 @@ export function createClass(db: Database.Database, user: AuthUser, raw: Record<s
 }
 
 /** A changed period moves every due date with it — they are derived. */
-export function updateClass(db: Database.Database, user: AuthUser, id: number, raw: Record<string, unknown>): RetentionClass {
-  if (!db.prepare('SELECT 1 FROM retention_classes WHERE id = ?').get(id)) throw new DomainError(404, 'Retention class not found');
+export function updateClass(db: Database.Database, mirror: Mirror, user: AuthUser, id: number, raw: Record<string, unknown>): RetentionClass {
+  const before = db.prepare('SELECT years FROM retention_classes WHERE id = ?').pluck().get(id) as number | undefined;
+  if (before === undefined) throw new DomainError(404, 'Retention class not found');
   const input = classInput(raw);
   nameTaken(db, input.name, id);
-  db.prepare('UPDATE retention_classes SET name = ?, years = ?, basis = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(input.name, input.years, input.basis, user.id, nowIso(), id);
+  db.transaction(() => {
+    db.prepare('UPDATE retention_classes SET name = ?, years = ?, basis = ?, updated_by = ?, updated_at = ? WHERE id = ?').run(input.name, input.years, input.basis, user.id, nowIso(), id);
+    if (input.years > before) for (const doc of db.prepare('SELECT id FROM documents WHERE retention_class_id = ?').pluck().all(id) as number[]) mirror.versions(doc);
+  })();
   return listClasses(db).find((c) => c.id === id)!;
 }
 
@@ -211,7 +229,7 @@ function classOrNull(db: Database.Database, raw: unknown): { id: number; name: s
   return cls;
 }
 
-export function setDocumentRetention(db: Database.Database, user: AuthUser, documentId: number, raw: Record<string, unknown>, now: number): RetentionInfo {
+export function setDocumentRetention(db: Database.Database, mirror: Mirror, user: AuthUser, documentId: number, raw: Record<string, unknown>, now: number): RetentionInfo {
   requireDocumentAccess(db, user, documentId, 'owner');
   const cls = classOrNull(db, raw.retention_class_id);
   const date = raw.document_date === null || raw.document_date === undefined || raw.document_date === '' ? null : String(raw.document_date);
@@ -220,6 +238,7 @@ export function setDocumentRetention(db: Database.Database, user: AuthUser, docu
   db.transaction(() => {
     db.prepare('UPDATE documents SET retention_class_id = ?, document_date = ? WHERE id = ?').run(cls?.id ?? null, date, documentId);
     recordEvent(db, documentId, 'retention_set', cls ? `${cls.name} (${cls.years} years)${date ? `, dated ${date}` : ''}` : `No retention class${date ? `, dated ${date}` : ''}`, user);
+    if (cls) mirror.versions(documentId);
   })();
   return retentionInfo(db, documentId, now);
 }

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { ServiceError } from '@0815software/platform-clients';
 import type Database from 'better-sqlite3';
 import type { MirrorOutcome, PlatformHooks } from './platform.js';
+import { copyKeptUntil } from './retention.js';
 import { blobPath } from './storage.js';
 
 /**
@@ -20,6 +21,8 @@ type Target = 'files' | 'search';
 export interface Mirror {
   /** Note a version of a document for PS-06 (written or destroyed). */
   version(documentId: number, versionNo: number): void;
+  /** Note every version of a document for PS-06: it has to be kept longer than PS-06 was told. */
+  versions(documentId: number): void;
   /** Note a document for PS-09 (new text, deleted, destroyed). */
   document(documentId: number): void;
   /** Note everything there is — what an administrator's "re-index" does. */
@@ -47,7 +50,7 @@ export function createMirror(db: Database.Database, storageDir: string, platform
       const v = db.prepare('SELECT storage_path, content_type FROM document_versions WHERE document_id = ? AND version_no = ?').get(job.document_id, job.version_no) as
         | { storage_path: string; content_type: string }
         | undefined;
-      if (v) await platform.putVersion(job.document_id, job.version_no, await readFile(blobPath(storageDir, v.storage_path)), v.content_type);
+      if (v) await platform.putVersion(job.document_id, job.version_no, await readFile(blobPath(storageDir, v.storage_path)), v.content_type, copyKeptUntil(db, job.document_id, Date.now()));
       else await platform.removeVersion(job.document_id, job.version_no);
       return;
     }
@@ -89,7 +92,10 @@ export function createMirror(db: Database.Database, storageDir: string, platform
         // What the service refuses for what it is, or a file that is gone here,
         // stays on the list but holds up nothing else.
         const refused = (err instanceof ServiceError && [400, 413, 415, 422].includes(err.status)) || (err as NodeJS.ErrnoException).code === 'ENOENT';
-        if (!refused) away.add(job.target);
+        // PS-06 still has to keep the copy (or holds other bytes under its key):
+        // asked again next time — the day passes — and no reason to stop here.
+        const held = err instanceof ServiceError && err.status === 409;
+        if (!refused && !held) away.add(job.target);
         db.prepare('UPDATE mirror_jobs SET error = ?, refused = ? WHERE id = ? AND rev = ?').run(message, refused ? 1 : 0, job.id, job.rev);
         console.warn(`[mod-09] copying to ${job.target === 'files' ? 'PS-06' : 'PS-09'} ${refused ? 'refused' : 'waits'}: document ${job.document_id}: ${message}`);
       }
@@ -99,6 +105,9 @@ export function createMirror(db: Database.Database, storageDir: string, platform
   let last: Promise<void> = Promise.resolve();
   return {
     version: (documentId, versionNo) => note('files', documentId, versionNo),
+    versions(documentId) {
+      for (const no of db.prepare('SELECT version_no FROM document_versions WHERE document_id = ?').pluck().all(documentId) as number[]) note('files', documentId, no);
+    },
     document: (documentId) => note('search', documentId, 0),
     everything() {
       db.transaction(() => {

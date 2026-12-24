@@ -54,8 +54,12 @@ const RECORDS = {
     ['Eine neue Fassung ersetzt keine alte: Versionen werden fortlaufend nummeriert. Die Aufbewahrung richtet sich nach den dort eingestellten Fristen.'],
   ],
   'ps-06-file-storage': [
-    'Zweitkopie jedes ausgestellten Dokuments aus der Rechnungsstellung.',
-    ['Die Kopie wird nach dem Ausstellen übertragen und mit dem SHA-256 des Originals verglichen; was nicht ankam, wird alle fünf Minuten nachgereicht und in der Rechnungsliste gemeldet. Die Objekte können überschrieben und gelöscht werden: maßgeblich ist das Original in der Rechnungsstellung.'],
+    'Zweitkopien: ausgestellte Dokumente aus der Rechnungsstellung und Dokumente aus der Dokumentenverwaltung, soweit diese Programme eingesetzt sind.',
+    [
+      'Ein ausgestelltes Dokument wird nach dem Ausstellen übertragen und mit dem SHA-256 des Originals verglichen; was nicht ankam, wird alle fünf Minuten nachgereicht und in der Rechnungsliste gemeldet.',
+      'Es wird mit dem letzten Tag seiner Aufbewahrungsfrist abgelegt: Ende des Kalenderjahres des Dokuments plus acht Jahre bei Sitz in Deutschland, sieben in Österreich, sonst zehn. Bis dahin lehnen Dienst und Datenbank Überschreiben und Löschen ab, auch für die Verwaltung; der Tag lässt sich nur verlängern. Ein Dokument der Dokumentenverwaltung wird ebenso gehalten, wenn es dort eine Aufbewahrungsklasse hat.',
+      'Das schützt nicht vor jemandem mit Zugriff auf den Server oder seine Datenträger. Maßgeblich ist das Original in dem Programm, aus dem die Kopie stammt.',
+    ],
   ],
   'ps-07-audit-log': [
     'Protokoll der Vorgänge über alle Module.',
