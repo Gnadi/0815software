@@ -120,7 +120,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       )}
 
       {order.reservation && (
-        <div className={`mono ${order.reservation.status === 'reserved' || order.reservation.status === 'released' ? 'totals__row' : 'resource__error'}`}>
+        <div className={`mono ${order.reservation.status === 'reserved' || order.reservation.status === 'released' ? 'stockline' : 'resource__error'}`}>
           STOCK {order.reservation.status.toUpperCase()}
           {order.reservation.note && <> — {order.reservation.note}</>}
           <span className="table__id"> · {order.reservation.at.slice(0, 16).replace('T', ' ')}</span>

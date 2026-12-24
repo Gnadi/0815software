@@ -137,6 +137,12 @@ describe('what every module draws with', () => {
     for (const fg of ['fg', 'fg-dim', 'fg-mute']) {
       for (const bg of ['bg', 'bg-2']) expect(contrast(colour(fg), colour(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
     }
+    // A colour written into a rule, on that rule's own ground or the page's.
+    for (const [, selector, rule] of css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const ink = /(?:^|[;\s])color:\s*(#[0-9a-f]{6})\b/i.exec(rule!)?.[1];
+      const ground = /(?:^|[;\s])background(?:-color)?:\s*(#[0-9a-f]{6}\b|[^;]+)/i.exec(rule!)?.[1] ?? colour('bg');
+      if (ink && ground.startsWith('#')) expect(contrast(ink, ground), `${selector!.trim()}: ${ink} on ${ground}`).toBeGreaterThanOrEqual(4.5);
+    }
     expect(css).toMatch(/:focus-visible\s*\{\s*outline: 2px solid var\(--accent\)/);
     expect(css, 'an outline taken away').not.toMatch(/outline:\s*(none|0)\b/);
   });

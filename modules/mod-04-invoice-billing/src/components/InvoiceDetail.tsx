@@ -621,12 +621,6 @@ interface CreditLine {
   include: boolean;
 }
 
-/**
- * The partial credit note: the invoice's lines as a starting point, each
- * switched on and adjusted — a returned item is its quantity, a price
- * reduction its amount. Issued at once with its own number; the server
- * refuses more than is left per VAT rate.
- */
 const REVERSAL_LABELS: Record<PaymentReversalKind, string> = {
   correction: 'Recorded wrongly',
   returned: 'Money went back',
@@ -712,6 +706,12 @@ function ReversalForm({
   );
 }
 
+/**
+ * The partial credit note: the invoice's lines as a starting point, each
+ * switched on and adjusted — a returned item is its quantity, a price
+ * reduction its amount. Issued at once with its own number; the server
+ * refuses more than is left per VAT rate.
+ */
 function CreditNoteForm({
   invoice,
   busy,

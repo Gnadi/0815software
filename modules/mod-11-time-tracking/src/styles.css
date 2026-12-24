@@ -774,6 +774,14 @@ select.field__input {
   padding: 6px 4px;
 }
 
+.stat-row + .editbar {
+  margin-top: 18px;
+}
+
+.leavecal + .toolbar__count {
+  padding: 10px;
+}
+
 .leavecal__day,
 .leavecal__cell {
   min-width: 22px;

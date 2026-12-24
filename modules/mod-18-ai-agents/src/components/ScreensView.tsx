@@ -277,7 +277,7 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
                     <strong className="mono">{p.host}</strong> verlangt eine Anmeldung und steht nicht auf der Liste der Anmelde-Websites. Tippen ist hier gesperrt: Eine nachgemachte Seite kann Ihr Passwort abgreifen. Prüfen Sie die Adresse oben genau. Ob Sie sie
                     selbst bestätigen dürfen, hat der Admin festgelegt.
                   </p>
-                  <button className="btn" onClick={() => void guard(() => api.takeOver(id, true))}>
+                  <button className="btn btn--ghost" onClick={() => void guard(() => api.takeOver(id, true))}>
                     Die Adresse ist die echte
                   </button>
                 </div>

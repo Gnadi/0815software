@@ -813,3 +813,9 @@ select.field__input {
   color: var(--danger);
   opacity: 1;
 }
+
+/* What MOD-03 said about the order's stock, above its totals. */
+.stockline {
+  margin: 0 0 14px;
+  font-size: 12px;
+}

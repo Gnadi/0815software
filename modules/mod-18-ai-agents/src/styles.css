@@ -836,7 +836,7 @@ select.field__input {
 
 /* ── MOD-18 ───────────────────────────────────────────────────────── */
 .screen__address { overflow-wrap: anywhere; }
-.screen__sending { display: grid; gap: 6px; margin: 0 0 14px; }
+.screen__sending { display: grid; gap: 6px; margin: 10px 0 14px; }
 .screen__sending div { display: grid; grid-template-columns: minmax(120px, 1fr) 3fr; gap: 12px; }
 .screen__sending dt { color: inherit; opacity: 0.75; }
 .screen__sending dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -897,18 +897,18 @@ select.field__input {
   cursor: pointer;
 }
 .badge--run-succeeded {
-  color: #1d7a3a;
+  color: #6fbf8b;
 }
 .badge--run-failed {
-  color: #b42318;
+  color: var(--danger);
 }
 .badge--run-running,
 .badge--run-paused,
 .badge--run-queued {
-  color: #9a6700;
+  color: #d6a84f;
 }
 .badge--run-cancelled {
-  opacity: 0.6;
+  color: var(--fg-mute);
 }
 .step {
   border-bottom: 1px solid var(--line, #ccc);
@@ -998,11 +998,11 @@ select.field__input {
 
 /* ── Connectors (ConnectorsView) ─────────────────────────────────────── */
 .badge--connector-active {
-  color: #1d7a3a;
+  color: #6fbf8b;
 }
 .badge--connector-changed,
 .badge--connector-withdrawn {
-  color: #b3261e;
+  color: var(--danger);
 }
 .badge--connector-requested,
 .badge--connector-draft {
@@ -1041,6 +1041,13 @@ select.field__input {
 }
 .screen--mine:focus {
   box-shadow: 0 0 0 3px rgba(194, 65, 12, 0.25);
+}
+/* No picture yet: words on the light ground a page would have. */
+.screen .field__hint {
+  padding: 24px;
+  color: #3d3a34;
+  opacity: 1;
+  background: #f6f6f4;
 }
 .screen__picture {
   display: block;
