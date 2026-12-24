@@ -220,8 +220,8 @@ describe('approved models', () => {
   });
 
   it('names a PS-01 admin by who they are', async () => {
-    const identityFetch = async () => ({ ok: true, status: 200, json: async () => ({ valid: true, claims: { userId: 42 }, permissions: ['platform:admin'] }) });
-    const app = createApp({ db, auth: { ...auth, identityUrl: 'http://ps01' }, encryptionKey: key, identityFetch });
+    const identityFetch = async () => ({ ok: true, status: 200, json: async () => ({ valid: true, org_slug: 'acme', claims: { userId: 42 }, permissions: ['platform:admin'] }) });
+    const app = createApp({ db, auth: { ...auth, identityUrl: 'http://ps01', identityOrg: 'acme' }, encryptionKey: key, identityFetch });
     const res = await request(app).post('/api/connections').set({ Authorization: 'Bearer ps01-session' }).send({ kind: 'mock', name: 'Demo' });
     expect(res.status).toBe(201);
     expect(res.body.connection.created_by).toBe('ps-01:user:42');

@@ -12,11 +12,14 @@ import {
   dummyPasswordHash,
   hashPassword,
   nowIso,
+  liveToken,
   parseBearer,
   parseCookies,
+  placeOf,
   sessionCookie,
+  sessionCookieOf,
+  signOutToken,
   verifyPassword,
-  verifyToken,
   type SessionConfig,
 } from './auth.js';
 import { DomainError, fail, pageParams, reqEmail, reqText } from './errors.js';
@@ -55,6 +58,8 @@ import {
   signRequest,
   verifyAccessToken,
   type ClientFetch,
+  pinnedClientFetch,
+  revokeGrantsOf,
 } from './authorization.js';
 import { consentPage, errorPage, PAGE_CSP, PAGE_CSS, PAGE_JS, signInPage } from './authorize-page.js';
 import {
@@ -101,10 +106,15 @@ import {
 
 const MIN_PASSWORD_LENGTH = 8;
 
+/** How long an address counts as one the person signs in from. */
+const PLACE_DAYS = 90;
+
 interface Principal {
   kind: 'user' | 'api_key';
   orgId: number;
   userId: number | null;
+  /** Of an API key: which one, for the security log. */
+  keyPrefix?: string;
   permissions: Set<Permission>;
 }
 
@@ -233,9 +243,30 @@ export function createApp({
     fail(429, message);
   };
 
-  /** Run `attempt` holding the account's one slot; a concurrent second attempt is 429 at once. */
-  const oneAtATime = async (res: Response, orgSlug: string, email: string, attempt: () => Promise<void>): Promise<void> => {
-    const release = attempts.enter(orgSlug, email);
+  /** The person's own address: a module that signs them in passes it on (forwarded-login.ts). */
+  const sourceOf = (req: Request): string => forwardedClientIp(req, callers) ?? req.ip ?? 'unknown';
+
+  /**
+   * Under which name an attempt is counted and waits. From an address this
+   * person signed in from within PLACE_DAYS: a name of its own. From anywhere
+   * else: the account's, whether or not it exists — an unknown place looks the
+   * same for a real address and an invented one.
+   */
+  const laneOf = (req: Request, user: UserRow | undefined, email: string): string => {
+    // One line, so that a made-up address cannot name a lane kept for a person.
+    if (!user) return email.replace(/\s+/g, ' ');
+    const place = placeOf(session, sourceOf(req));
+    const known = db.prepare('SELECT 1 FROM login_places WHERE user_id = ? AND place = ? AND last_at >= ?').get(user.id, place, now() - PLACE_DAYS * 86_400_000);
+    return known ? `${email}\n${place}` : email;
+  };
+  const rememberPlace = (req: Request, user: UserRow): void => {
+    db.prepare('DELETE FROM login_places WHERE user_id = ? AND last_at < ?').run(user.id, now() - PLACE_DAYS * 86_400_000);
+    db.prepare('INSERT INTO login_places (user_id, place, last_at) VALUES (?, ?, ?) ON CONFLICT (user_id, place) DO UPDATE SET last_at = excluded.last_at').run(user.id, placeOf(session, sourceOf(req)), now());
+  };
+
+  /** Run `attempt` holding a slot of the account; one more attempt from the same place is 429 at once. */
+  const oneAtATime = async (req: Request, res: Response, orgSlug: string, lane: string, attempt: () => Promise<void>): Promise<void> => {
+    const release = attempts.enter(orgSlug, lane, sourceOf(req));
     if (!release) return tooMany(res, 'Another sign-in for this account is in progress', 1_000);
     try {
       await attempt();
@@ -252,6 +283,13 @@ export function createApp({
   const userById = db.prepare('SELECT * FROM users WHERE id = ?');
   const userByOrgEmail = db.prepare('SELECT * FROM users WHERE org_id = ? AND email = ?');
 
+  /** `user_id` is whom an event is about; `by_user_id` who did it, when that is someone else. */
+  const byOf = (req: Request, subject: number | null): Record<string, unknown> => {
+    const p = req.res?.locals.principal as Principal | undefined;
+    if (!p || p.userId === subject) return {};
+    return p.userId === null ? { by_api_key: p.keyPrefix } : { by_user_id: p.userId };
+  };
+
   const logEvent = (
     type: string,
     orgId: number | null,
@@ -262,7 +300,7 @@ export function createApp({
     db.prepare(
       `INSERT INTO auth_events (org_id, user_id, type, ip, meta, created_at)
        VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(orgId, userId, type, req.ip ?? null, JSON.stringify(meta), nowIso(now()));
+    ).run(orgId, userId, type, req.ip ?? null, JSON.stringify({ ...meta, ...byOf(req, userId) }), nowIso(now()));
   };
 
   const principalOf = (res: Response): Principal => res.locals.principal as Principal;
@@ -363,7 +401,7 @@ export function createApp({
     user: UserMfaRow,
     org: OrgRow,
     otp: unknown,
-    email: string,
+    { email, lane }: { email: string; lane: string },
     waited: number,
     res: Response,
     ticket: { value: string; expiresAt: number } | null,
@@ -377,9 +415,9 @@ export function createApp({
       }
     }
     const wrongCode = (extra: Record<string, unknown> = {}): never => {
-      recordFailure(db, org.slug, email, throttle, now());
+      recordFailure(db, org.slug, lane, throttle, now());
       attempts.recordSecondFactorFailure(org.slug, email, ticket, now());
-      noteThrottle(user, org.slug, email);
+      noteThrottle(user, org.slug, lane);
       logEvent('mfa_failed', user.org_id, user.id, req, { delayed_ms: waited });
       throw new DomainError(401, 'Invalid code', [{ field: 'otp', message: 'is invalid' }], extra);
     };
@@ -434,9 +472,9 @@ export function createApp({
    * The moment an account crosses into the backoff is the moment its owner
    * should hear about it — once per window, not once per guess.
    */
-  const noteThrottle = (user: UserRow | undefined, orgSlug: string, email: string): void => {
+  const noteThrottle = (user: UserRow | undefined, orgSlug: string, lane: string): void => {
     if (!user) return;
-    if (failureCount(db, orgSlug, email, throttle, now()) !== throttle.threshold) return;
+    if (failureCount(db, orgSlug, lane, throttle, now()) !== throttle.threshold) return;
     securityNotify({
       kind: 'login-throttled',
       email: user.email,
@@ -522,13 +560,15 @@ export function createApp({
       if (!orgSlug || !email || !password) {
         fail(422, 'org_slug, email and password are required');
       }
-      await oneAtATime(res, orgSlug, email, async () => {
+      const orgBefore = orgBySlug.get(orgSlug) as OrgRow | undefined;
+      const lane = laneOf(req, orgBefore ? (userByOrgEmail.get(orgBefore.id, email) as UserRow | undefined) : undefined, email);
+      await oneAtATime(req, res, orgSlug, lane, async () => {
         // Guessing at ONE account has to get expensive, however many addresses
         // the guesses come from — the per-IP limiter cannot see that. The wait
         // is paid before the attempt is judged, so every guess costs it, and it
         // is keyed on what was submitted, so the delay cannot be used to tell a
         // real account from an invented one. See server/throttle.ts.
-        const waited = delayFor(failureCount(db, orgSlug, email, throttle, now()), throttle);
+        const waited = delayFor(failureCount(db, orgSlug, lane, throttle, now()), throttle);
         if (waited > 0) await sleep(waited);
 
         const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
@@ -547,8 +587,8 @@ export function createApp({
         const ok = await verifyPassword(password, account ? account.password_hash : await dummyPasswordHash());
 
         if (!account || !ok) {
-          recordFailure(db, orgSlug, email, throttle, now());
-          noteThrottle(account, orgSlug, email);
+          recordFailure(db, orgSlug, lane, throttle, now());
+          noteThrottle(account, orgSlug, lane);
           logEvent('login_fail', org?.id ?? null, user?.id ?? null, req, { email, delayed_ms: waited });
           fail(401, 'Invalid organization, email or password');
         }
@@ -557,18 +597,19 @@ export function createApp({
         // login. Only after the code also holds does the backoff end — clearing
         // it on the password would hand anyone who has the password a fresh
         // budget of cheap guesses at the six digits.
-        const { recoveryCodes } = secondFactorGate(req, account as UserMfaRow, org!, b.otp, email, waited, res, null);
+        const { recoveryCodes } = secondFactorGate(req, account as UserMfaRow, org!, b.otp, { email, lane }, waited, res, null);
         attempts.clearSecondFactor(orgSlug, email);
 
         // A correct password ends the backoff: the legitimate owner pays the
         // wait once, not for as long as someone else keeps guessing.
-        clearFailures(db, orgSlug, email);
+        clearFailures(db, orgSlug, lane);
         pruneThrottle(db, throttle, now());
         // Re-read: enrolling during this sign-in bumped token_version.
         const signedIn = userById.get(account.id) as UserRow;
         const token = issueSession(res, signedIn);
         logEvent('login_ok', signedIn.org_id, signedIn.id, req, hasSecondFactor(signedIn) ? { mfa: true } : {});
         logEvent('token_issued', signedIn.org_id, signedIn.id, req);
+        rememberPlace(req, signedIn);
         noteDevice(req, signedIn, b.device);
         res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
       });
@@ -600,24 +641,28 @@ export function createApp({
       ) {
         fail(401, 'Invalid or expired sign-in ticket');
       }
-      await oneAtATime(res, org.slug, user.email, async () => {
-        const waited = delayFor(failureCount(db, org.slug, user.email, throttle, now()), throttle);
+      const lane = laneOf(req, user, user.email);
+      await oneAtATime(req, res, org.slug, lane, async () => {
+        const waited = delayFor(failureCount(db, org.slug, lane, throttle, now()), throttle);
         if (waited > 0) await sleep(waited);
         const ticketRef = { value: b.mfa_ticket as string, expiresAt: ticket.expiresAt };
-        const { recoveryCodes } = secondFactorGate(req, user, org, b.otp, user.email, waited, res, ticketRef);
+        const { recoveryCodes } = secondFactorGate(req, user, org, b.otp, { email: user.email, lane }, waited, res, ticketRef);
         attempts.clearSecondFactor(org.slug, user.email);
-        clearFailures(db, org.slug, user.email);
+        clearFailures(db, org.slug, lane);
         const signedIn = userById.get(user.id) as UserRow;
         const token = issueSession(res, signedIn);
         logEvent('login_ok', signedIn.org_id, signedIn.id, req, { via: 'mfa_ticket', mfa: true });
         logEvent('token_issued', signedIn.org_id, signedIn.id, req);
+        rememberPlace(req, signedIn);
         noteDevice(req, signedIn, b.device);
         res.json({ token, user: mapUser(signedIn), ...(recoveryCodes ? { recovery_codes: recoveryCodes } : {}) });
       });
     })().catch(next);
   });
 
-  app.post('/api/logout', (_req, res) => {
+  app.post('/api/logout', (req, res) => {
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
+    if (token) signOutToken(db, session, token, now());
     res.setHeader('Set-Cookie', clearedCookie());
     res.json({ ok: true });
   });
@@ -761,10 +806,11 @@ export function createApp({
     const org = orgBySlug.get(orgSlug) as OrgRow | undefined;
     if (!org || org.status !== 'active') fail(404, 'Unknown organization');
     const users = db.prepare("SELECT * FROM users WHERE org_id = ? AND status = 'active' ORDER BY email").all(org.id) as UserRow[];
-    const emails = users
-      .filter((u) => holdsPermission(new Set<string>(userPermissions(db, u.id)), permission))
-      .map((u) => u.email);
-    res.json({ holders: emails });
+    const holders = users.filter((u) => holdsPermission(new Set<string>(userPermissions(db, u.id)), permission));
+    // When someone's sessions were last ended here (password changed, signed
+    // out everywhere): what a module opened for them before that is over too.
+    const signedOut = holders.flatMap((u) => (u.signed_out_at === null ? [] : [[u.email, new Date(u.signed_out_at).toISOString()] as const]));
+    res.json({ holders: holders.map((u) => u.email), signed_out: Object.fromEntries(signedOut) });
   });
 
   // ── Delegations (server/delegations.ts) ───────────────────────────
@@ -827,7 +873,7 @@ export function createApp({
   const resources = authorizationServer?.resources ?? [];
   const issuer = selfBaseUrl.replace(/\/$/, '');
   const resolveClient = createClientResolver(
-    authorizationServer?.clientFetch ?? (globalThis.fetch as unknown as ClientFetch),
+    authorizationServer?.clientFetch ?? pinnedClientFetch(),
     { allowLoopback: authorizationServer?.allowLoopbackClients === true, now },
   );
   const asOff = (res: Response): boolean => {
@@ -835,10 +881,10 @@ export function createApp({
     res.status(404).json({ error: 'Not found' });
     return true;
   };
-  /** The person signed in on this browser (PS-01's own cookie), if any. */
+  /** The person signed in on this browser (PS-01's own cookie), if any. The decision route below checks the page itself. */
   const cookieUser = (req: Request): UserRow | null => {
     const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
-    const claims = token ? verifyToken(session, token, now()) : null;
+    const claims = token ? liveToken(db, session, token, now()) : null;
     if (!claims) return null;
     const user = userById.get(claims.userId) as UserRow | undefined;
     const org = user ? (orgById.get(user.org_id) as OrgRow | undefined) : undefined;
@@ -997,6 +1043,7 @@ export function createApp({
         if (key !== null) {
           res.locals.principal = {
             kind: 'api_key',
+            keyPrefix: key.prefix,
             orgId: key.orgId,
             userId: null,
             permissions: new Set<Permission>(key.scopes ?? PERMISSIONS),
@@ -1009,8 +1056,8 @@ export function createApp({
       }
 
       // Otherwise a session token from the cookie or a Bearer header.
-      const token = bearer ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
-      const claims = token ? verifyToken(session, token, now()) : null;
+      const token = bearer ?? sessionCookieOf(req);
+      const claims = token ? liveToken(db, session, token, now()) : null;
       if (claims) {
         const user = userById.get(claims.userId) as UserRow | undefined;
         if (
@@ -1051,6 +1098,60 @@ export function createApp({
   });
 
   /**
+   * End what a person has open: sessions here, in every module that asks
+   * (`signed_out_at`, through the directory), and the AI apps connected to
+   * their account. Whoever stole a session could have connected one, and it
+   * would have gone on reading for months after the password was changed.
+   * Machine keys (`psk_…`) are not theirs but the company's, and stay.
+   * Returns how many apps were disconnected.
+   */
+  const endEverything = (res: Response, userId: number): number => {
+    db.prepare('UPDATE users SET token_version = token_version + 1, signed_out_at = ? WHERE id = ?').run(now(), userId);
+    const p = principalOf(res);
+    const by = p.userId === null ? 'ps-01:api-key' : ((userById.get(p.userId) as UserRow | undefined)?.email ?? 'ps-01');
+    return revokeGrantsOf(db, userId, by, now());
+  };
+
+  /**
+   * The organization must keep someone who can administer it: nobody could
+   * ever grant that again from inside.
+   */
+  const requireAnotherOwner = (leaving: UserRow): void => {
+    if (leaving.status !== 'active' || !userPermissions(db, leaving.id).includes('org:write')) return;
+    const { n } = db
+      .prepare(
+        `SELECT COUNT(DISTINCT u.id) AS n FROM users u
+         JOIN user_roles ur ON ur.user_id = u.id
+         JOIN role_permissions rp ON rp.role_id = ur.role_id
+         WHERE u.org_id = ? AND u.id <> ? AND u.status = 'active' AND rp.permission = 'org:write'`,
+      )
+      .get(leaving.org_id, leaving.id) as { n: number };
+    if (n === 0) fail(409, 'This is the last account that can administer the organization');
+  };
+
+  /**
+   * The current password, asked for again. Counted like a sign-in, but apart
+   * from it: whoever holds a stolen session must not find the password out by
+   * trying, nor slow the owner's own sign-in down.
+   */
+  const passwordHolds = async (res: Response, user: UserRow, value: unknown): Promise<boolean> => {
+    const org = orgById.get(user.org_id) as OrgRow;
+    const lane = `${user.email}\n#current-password`;
+    const release = attempts.enter(org.slug, lane, 'settings');
+    if (!release) return tooMany(res, 'The password is already being checked', 1_000);
+    try {
+      const waited = delayFor(failureCount(db, org.slug, lane, throttle, now()), throttle);
+      if (waited > 0) await sleep(waited);
+      const ok = await verifyPassword(typeof value === 'string' ? value : '', user.password_hash);
+      if (ok) clearFailures(db, org.slug, lane);
+      else recordFailure(db, org.slug, lane, throttle, now());
+      return ok;
+    } finally {
+      release();
+    }
+  };
+
+  /**
    * Revoke every session of a user — the "I lost my laptop" button.
    *
    * Sessions are stateless HMAC tokens, so there is nothing to delete: what
@@ -1063,8 +1164,8 @@ export function createApp({
    * does not log you out of the browser you are asking from.
    */
   const revokeSessions = (req: Request, res: Response, target: UserRow): void => {
-    db.prepare('UPDATE users SET token_version = token_version + 1 WHERE id = ?').run(target.id);
-    logEvent('sessions_revoked', target.org_id, target.id, req);
+    const apps = endEverything(res, target.id);
+    logEvent('sessions_revoked', target.org_id, target.id, req, { apps });
     const fresh = userById.get(target.id) as UserRow;
     const p = principalOf(res);
     const isSelf = p.kind === 'user' && p.userId === target.id;
@@ -1089,7 +1190,7 @@ export function createApp({
   };
 
   const requirePassword = async (req: Request, user: UserMfaRow, value: unknown): Promise<void> => {
-    if (!(await verifyPassword(typeof value === 'string' ? value : '', user.password_hash))) {
+    if (!(await passwordHolds(req.res!, user, value))) {
       logEvent('password_change_denied', user.org_id, user.id, req, { during: 'mfa' });
       fail(422, 'Validation failed', [{ field: 'current_password', message: 'is incorrect' }]);
     }
@@ -1421,6 +1522,7 @@ export function createApp({
           nowIso(now()),
         );
       }
+      logEvent('user_created', orgId, userId, req, { roles: roleKeys.filter((k) => typeof k === 'string') });
       return userById.get(userId) as UserRow;
     })();
 
@@ -1448,10 +1550,16 @@ export function createApp({
       // Changing the status locks an account out of its own organization, so it
       // is capped like the reset path is — see `requireNotAbove`.
       if (b.status !== user.status) requireNotAbove(res, user);
+      if (b.status === 'disabled') requireAnotherOwner(user);
       status = b.status;
     }
     db.transaction(() => {
       db.prepare('UPDATE users SET name = ?, status = ? WHERE id = ?').run(name, status, user.id);
+      // Enabling the account again must not bring back the sessions it was disabled over.
+      if (status !== user.status) {
+        if (status === 'disabled') endEverything(res, user.id);
+        logEvent('user_status_changed', user.org_id, user.id, req, { from: user.status, to: status });
+      }
       // In the same transaction: a disabled account whose event was never written is the case to avoid.
       if (recordLeavers && user.status === 'active' && status === 'disabled') {
         recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'disabled', at: nowIso(now()) });
@@ -1473,8 +1581,7 @@ export function createApp({
     // An administrator resetting SOMEONE ELSE's password does not know it and
     // is authorized by `user:write` instead — that is the reset path.
     if (isSelf) {
-      const current = typeof b.current_password === 'string' ? b.current_password : '';
-      if (!(await verifyPassword(current, user.password_hash))) {
+      if (!(await passwordHolds(res, user, b.current_password))) {
         logEvent('password_change_denied', user.org_id, user.id, req);
         fail(422, 'Validation failed', [{ field: 'current_password', message: 'is incorrect' }]);
       }
@@ -1489,11 +1596,9 @@ export function createApp({
         { field: 'new_password', message: `must be at least ${MIN_PASSWORD_LENGTH} characters` },
       ]);
     }
-    db.prepare('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?').run(
-      await hashPassword(newPassword),
-      user.id,
-    );
-    logEvent('password_changed', user.org_id, user.id, req);
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(await hashPassword(newPassword), user.id);
+    const apps = endEverything(res, user.id);
+    logEvent('password_changed', user.org_id, user.id, req, { apps });
     securityNotify({ kind: isSelf ? 'password-changed' : 'password-reset', email: user.email, detail: null, key: `${user.id}:${now()}` });
     res.json({ ok: true });
     })().catch(next);
@@ -1510,14 +1615,17 @@ export function createApp({
     const user = requireUserInOrg(res, id);
     // Erasure disables the account permanently. See `requireNotAbove`.
     requireNotAbove(res, user);
+    requireAnotherOwner(user);
     db.prepare(
       `UPDATE users
          SET email = ?, name = 'Erased User', password_hash = ?,
-             token_version = token_version + 1, status = 'disabled'
+             status = 'disabled'
        WHERE id = ?`,
     ).run(`erased+${user.id}@invalid.example`, await hashPassword(randomBytes(24).toString('hex')), user.id);
     // The address as it was (read before the overwrite) goes to the outbox, and leaves it once PS-02 has it.
     if (recordLeavers) recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'erased', at: nowIso(now()) });
+    endEverything(res, user.id);
+    db.prepare('DELETE FROM login_places WHERE user_id = ?').run(user.id);
     // The factor and its recovery codes go too: nothing should be left that
     // could ever complete a sign-in to this row.
     clearSecondFactor(db, user.id);
@@ -1577,11 +1685,14 @@ export function createApp({
       for (const perm of clean) {
         db.prepare('INSERT OR IGNORE INTO role_permissions (role_id, permission) VALUES (?, ?)').run(id, perm);
       }
+      logEvent('role_created', orgId, principalOf(res).userId, req, { role: key, permissions: clean });
       return id;
     })();
     const roles = listRoles(db, orgId);
     res.status(201).json({ role: roles.find((r) => r.id === roleId) });
   });
+
+  const roleKey = (id: number): string => (db.prepare('SELECT key FROM roles WHERE id = ?').get(id) as { key: string } | undefined)?.key ?? String(id);
 
   app.post('/api/users/:id/roles', (req, res) => {
     require(res, 'role:write');
@@ -1594,11 +1705,10 @@ export function createApp({
     // Assigning a role hands its permissions to the target — including, when
     // the target is the caller, to the caller.
     requireGrantable(res, rolePermissions(db, roleId));
-    db.prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)').run(
-      user.id,
-      roleId,
-      nowIso(now()),
-    );
+    db.transaction(() => {
+      const { changes } = db.prepare('INSERT OR IGNORE INTO user_roles (user_id, role_id, created_at) VALUES (?, ?, ?)').run(user.id, roleId, nowIso(now()));
+      if (changes > 0) logEvent('role_granted', user.org_id, user.id, req, { role: roleKey(roleId) });
+    })();
     res.json({ roles: userRoles(db, user.id) });
   });
 
@@ -1613,7 +1723,8 @@ export function createApp({
     requireNotAbove(res, user);
     const heldOrgWrite = userPermissions(db, user.id).includes('org:write');
     db.transaction(() => {
-      db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?').run(user.id, roleId);
+      const { changes } = db.prepare('DELETE FROM user_roles WHERE user_id = ? AND role_id = ?').run(user.id, roleId);
+      if (changes > 0) logEvent('role_revoked', user.org_id, user.id, req, { role: roleKey(roleId) });
       // Nobody left who can administer the organization means nobody can ever
       // grant that again from inside it: refuse rather than orphan the tenant.
       if (!heldOrgWrite) return;

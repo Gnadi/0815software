@@ -64,6 +64,17 @@ function originsFromEnv(name: string, raw: string | undefined): string[] {
   });
 }
 
+/**
+ * IDENTITY_ORG beside IDENTITY_URL: the organization whose administrators may
+ * run this service. PS-01 can hold several, and each has its own owner.
+ */
+function identityOrgFromEnv(env: NodeJS.ProcessEnv): string | undefined {
+  if (env.IDENTITY_URL && !env.IDENTITY_ORG) {
+    throw new Error('IDENTITY_ORG is required with IDENTITY_URL: the PS-01 organization whose administrators may run this service');
+  }
+  return env.IDENTITY_ORG || undefined;
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     port: numberFromEnv('PORT', env.PORT, 4013, 1, 65535),
@@ -78,6 +89,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // with every scope, which parseServiceCallers refuses in production.
       callers: parseServiceCallers(env.SERVICE_CALLERS, env),
       identityUrl: env.IDENTITY_URL || undefined,
+      identityOrg: identityOrgFromEnv(env),
     },
     maxSessions: numberFromEnv('BROWSER_MAX_SESSIONS', env.BROWSER_MAX_SESSIONS, 2, 1, 20),
     maxMinutes: numberFromEnv('BROWSER_MAX_MINUTES', env.BROWSER_MAX_MINUTES, 60, 5, 480),

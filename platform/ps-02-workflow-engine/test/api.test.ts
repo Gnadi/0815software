@@ -367,12 +367,12 @@ describe('identity seam', () => {
       return {
         ok: true,
         status: 200,
-        json: async () => ({ valid: token === 'ps01-good', permissions: ['platform:admin'] }),
+        json: async () => ({ valid: token === 'ps01-good', org_slug: 'acme', permissions: ['platform:admin'] }),
       };
     };
     const seamApp = createApp({
       db,
-      auth: { ...auth, identityUrl: 'http://identity.test' },
+      auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' },
       now: () => clock,
       fetchImpl: mockFetch,
       identityFetch,
@@ -457,12 +457,12 @@ describe('security baseline', () => {
       return {
         ok: true,
         status: 200,
-        json: async () => ({ valid: true, permissions: token === 'has-perm' ? ['platform:admin'] : ['org:read'] }),
+        json: async () => ({ valid: true, org_slug: 'acme', permissions: token === 'has-perm' ? ['platform:admin'] : ['org:read'] }),
       };
     };
     const seamApp = createApp({
       db,
-      auth: { ...auth, identityUrl: 'http://identity.cache-test' },
+      auth: { ...auth, identityUrl: 'http://identity.cache-test', identityOrg: 'acme' },
       now: () => clock,
       fetchImpl: mockFetch,
       identityFetch,

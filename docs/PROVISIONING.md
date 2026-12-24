@@ -136,7 +136,8 @@ What it decides for you:
   05, 08). A stack of PS-07 alone gets no sidecar.
 - **Cross-cutting env.** Internal container URLs (`http://ps03:4003`),
   `IDENTITY_URL` only where the registry says `supportsSso` (so MOD-01/07/09
-  never get one), `PUBLIC_BASE_URL` set to the module's real external URL where
+  never get one) and in every service, each time with `IDENTITY_ORG` — a service
+  takes only that organization's administrators, `PUBLIC_BASE_URL` set to the module's real external URL where
   `needsPublicBaseUrl`, and persisted directories moved onto the volume.
 - **Module bridges.** A registry `peers` entry is wired only when the peer module
   is in the *same* stack: a customer who licensed MOD-04 without MOD-13 gets no

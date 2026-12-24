@@ -4,16 +4,15 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyIdentityPrincipal,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
 import { identifyCaller, type ServiceCaller } from './callers.js';
 import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
@@ -283,7 +282,7 @@ export function createApp(opts: AppOptions): express.Express {
   app.use(express.json({ limit: '8mb' }));
 
   const sessionOk = (req: Request): boolean => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     return token !== undefined && token !== null && token !== '' && verifyToken(auth, token);
   };
 
@@ -298,10 +297,10 @@ export function createApp(opts: AppOptions): express.Express {
       next();
       return;
     }
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     if (token && auth.identityUrl) {
       const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityPrincipal(auth.identityUrl, token, doFetch)
+      void verifyIdentityPrincipal(auth.identityUrl, auth.identityOrg, token, doFetch)
         .then((principal) => {
           if (principal === null) {
             res.status(401).json({ error: 'Authentication required' });

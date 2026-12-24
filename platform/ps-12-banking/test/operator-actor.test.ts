@@ -20,7 +20,7 @@ const auth: AuthConfig = {
   ttlHours: 12,
   secureCookie: false,
   callers: [serviceCaller('mod-04-invoice-billing', 'test-service', ['orders'])],
-  identityUrl: 'http://ps01.test',
+  identityUrl: 'http://ps01.test', identityOrg: 'acme',
 };
 
 const BTF = { service_name: 'SCT', scope: 'AT', msg_name: 'pain.001', msg_version: '03', container: 'XML' };
@@ -45,7 +45,7 @@ const identityFetch: SeamFetch = async (_url, init) => {
     status: 200,
     json: async () =>
       token === TOKEN
-        ? { valid: true, permissions: ['platform:admin'], claims: { userId: 42 } }
+        ? { valid: true, org_slug: 'acme', permissions: ['platform:admin'], claims: { userId: 42 } }
         : { valid: false },
   };
 };

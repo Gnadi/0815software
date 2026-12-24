@@ -83,7 +83,7 @@ What PS-14 adds to a bare engine is what a shared server needs:
 | Method & path | Who | Purpose |
 | ------------- | --- | ------- |
 | `GET /api/health` · `/api/ready` · `/api/metrics` | anyone | Liveness, readiness (database), Prometheus gauges `ps14_running`, `ps14_waiting_interactive`, `ps14_waiting_background`, `ps14_max_waiting`. |
-| `POST /api/login` · `/api/logout` | admin | The local admin session (or a PS-01 session with `IDENTITY_URL`). |
+| `POST /api/login` · `/api/logout` | admin | The local admin session (or, with `IDENTITY_URL`, a PS-01 session of an administrator of the organization `IDENTITY_ORG`). |
 | `GET /api/models` | admin · `chat` | The catalogue with each model's state: `missing`, `downloading` (with progress), `ready`, `wrong_digest`, `failed`; `too_big`, `loaded`, `default`. |
 | `GET /api/status` | admin · `chat` | Engine reachable and version, memory, GPU, what is loaded, the queue, tokens per second per model (derived from the log). |
 | `POST /api/models/:id/install` | admin | Download and check against the pin; 202 while it runs. |

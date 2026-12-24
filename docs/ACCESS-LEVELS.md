@@ -129,8 +129,8 @@ cookie only names it (`<expiry>.<id>.<mac>`). An unknown or revoked id is a
 | Who | How | Route (level) |
 | --- | --- | --- |
 | the person, this device | sign out | `POST /api/logout` (`view`) |
-| the person, every device | sign out everywhere | `POST /api/sessions/sign-out-everywhere` (`view`) |
-| a manager | see who is signed in; end someone's sessions | `GET /api/sessions`, `POST /api/sessions/revoke {actor}` (`manage`) |
+| the person, every device — their MCP keys here too | sign out everywhere | `POST /api/sessions/sign-out-everywhere` (`view`) |
+| a manager | see who is signed in; end someone's sessions and MCP keys | `GET /api/sessions`, `POST /api/sessions/revoke {actor}` (`manage`) |
 | the shell | its sign-out frame | `GET /session/logout` revokes the row too |
 | PS-01 | the person is disabled, signed out everywhere in PS-01, changed their password, or lost the grant | re-checked, below |
 
@@ -144,8 +144,9 @@ account, a changed `token_version` and the current permissions alike. A
 session a shell asked for (handoff, issue) has no PS-01 token here; it is
 checked by the person's email against PS-01's directory
 (`GET /api/directory/holders`, machine token), which answers for a disabled
-account and the grant, not for a password change — the shell's own session
-is the one that change ends. "No longer valid" or "no grant" ends the session;
+account, the grant, and — `signed_out` — the time the person's sessions were
+last ended there (password changed, signed out everywhere): a session started
+before it is over. "No longer valid" or "no grant" ends the session;
 a lower grant lowers it; a higher one never raises it above the level it
 started with.
 

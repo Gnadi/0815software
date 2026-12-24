@@ -297,7 +297,9 @@ job more often (it is online-consistent) or add WAL streaming.
 ### A7. Multi-tenancy is inconsistent across services
 PS-01 is strictly multi-tenant; PS-09 has a `tenant` column. **PS-02, 03, 04,
 05, 06, 07, 08, 10 are effectively single-tenant** — audit events, payments,
-files, workflow instances, etc. are not isolated per tenant. For a SaaS
+files, workflow instances, etc. are not isolated per tenant. (They take
+administrators of one organization only, `IDENTITY_ORG`; that keeps other
+tenants out, it does not give each its own data.) For a SaaS
 rollout that is a data-isolation defect.
 **Do:** thread a tenant/org scope (from the PS-01 principal) through every
 service's data model and queries, with tests that prove cross-tenant reads 404.

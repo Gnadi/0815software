@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import { PERMISSIONS, type Permission, type SessionClaims } from '../shared/types.js';
-import { verifyToken, type SessionConfig } from './auth.js';
+import { liveToken, type SessionConfig } from './auth.js';
 import { verifyApiKey } from './api-keys.js';
 import { userPermissions, type UserRow } from './identity.js';
 
@@ -21,9 +21,17 @@ import { userPermissions, type UserRow } from './identity.js';
 export interface TokenVerdict {
   valid: boolean;
   claims?: SessionClaims;
+  /**
+   * The organization the principal belongs to. Every organization's owner
+   * holds `platform:admin` — of their own; a service takes only its
+   * organization's (IDENTITY_ORG).
+   */
+  org_slug?: string;
   /** The principal's permission set — what downstream services authorize on. */
   permissions?: Permission[];
 }
+
+const slugOf = (db: Database.Database, orgId: number): string => (db.prepare('SELECT slug FROM organizations WHERE id = ?').get(orgId) as { slug: string }).slug;
 
 export async function verifyProvidedToken(
   db: Database.Database,
@@ -38,10 +46,10 @@ export async function verifyProvidedToken(
   if (token.startsWith('psk_')) {
     const key = await verifyApiKey(db, token, now);
     if (!key) return { valid: false };
-    return { valid: true, permissions: key.scopes ?? [...PERMISSIONS] };
+    return { valid: true, org_slug: slugOf(db, key.orgId), permissions: key.scopes ?? [...PERMISSIONS] };
   }
 
-  const claims = verifyToken(session, token, now);
+  const claims = liveToken(db, session, token, now);
   if (!claims) return { valid: false };
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(claims.userId) as
     | UserRow
@@ -49,5 +57,5 @@ export async function verifyProvidedToken(
   if (!user || user.status !== 'active' || user.token_version !== claims.tokenVersion) {
     return { valid: false };
   }
-  return { valid: true, claims, permissions: userPermissions(db, user.id) };
+  return { valid: true, claims, org_slug: slugOf(db, user.org_id), permissions: userPermissions(db, user.id) };
 }

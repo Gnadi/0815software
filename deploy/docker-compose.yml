@@ -37,6 +37,8 @@ services:
     environment: &downstream-env
       NODE_ENV: production
       IDENTITY_URL: http://ps01:4001
+      # Whose administrators the services take: every organization's owner is one — of their own.
+      IDENTITY_ORG: ${IDENTITY_ORG:-acme}
     volumes: [ps02-data:/data]
     healthcheck: { <<: *hc, test: ["CMD", "wget", "-qO-", "http://localhost:4002/api/ready"] }
     depends_on: [ps01]

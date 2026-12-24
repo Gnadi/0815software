@@ -81,6 +81,7 @@ function bootAll() {
         PORT: String(port),
         DATABASE_PATH: join(dataDir, `${svc}.db`),
         IDENTITY_URL: svc === 'ps-01-identity' ? '' : 'http://localhost:4001',
+        IDENTITY_ORG: 'acme',
         // The checks below use the demo tenants (acme's owner, its API key),
         // which production loads only when asked for by name.
         DEMO_DATA: 'true',

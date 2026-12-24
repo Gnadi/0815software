@@ -23,6 +23,8 @@ export interface TokenVerdict {
   claims?: SessionClaims;
   /** Permissions the verified principal holds (sessions and scoped API keys). */
   permissions?: string[];
+  /** The principal's organization: its admins are not another organization's. */
+  org_slug?: string;
 }
 export interface LoginResult {
   token: string;

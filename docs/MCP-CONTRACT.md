@@ -88,7 +88,9 @@ any list of allowed apps.
   `manage`; 1–365 days; revocable by its owner or an admin.
 - With PS-01 the person's level is asked again like a session's
   (`SESSION_REVALIDATE_SECONDS`, `…_GRACE_SECONDS`): a lowered grant lowers
-  the key, a disabled person's keys are revoked (`revoked_by = 'ps-01'`).
+  the key, a disabled person's keys are revoked (`revoked_by = 'ps-01'`), and so are
+  those made before the person changed their password or signed out everywhere
+  — there, or here in the module.
 - Sent as `Authorization: Bearer <key>` (or `X-Api-Key`).
 
 **Delegations** are how MOD-18's agents arrive (AI-AGENTS-PLAN § 8): PS-01

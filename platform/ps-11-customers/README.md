@@ -182,6 +182,7 @@ Same posture as every other Platform Service: a machine caller presents
 `IDENTITY_URL` is set a PS-01 session holding `platform:admin` is accepted
 through the identity seam. Health, readiness and metrics are public; everything
 else requires a caller.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 Under `NODE_ENV=production` the boot guard refuses to start while
 `SESSION_SECRET` or `ADMIN_PASSWORD` still carries a known dev default, and

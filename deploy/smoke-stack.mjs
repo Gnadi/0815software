@@ -387,6 +387,7 @@ async function bootStack(stack) {
     }
     if (service.id !== 'ps-01-identity' && stack.services.some((s) => s.id === 'ps-01-identity')) {
       env.IDENTITY_URL = `http://127.0.0.1:${serviceById('ps-01-identity').defaultPort}`;
+      env.IDENTITY_ORG = SEEDED_ORG;
     }
     secrets.set(service.id, env);
     const { url } = boot({ group: 'platform', id: service.id, port: service.defaultPort, env });

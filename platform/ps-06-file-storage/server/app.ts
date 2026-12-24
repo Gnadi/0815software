@@ -4,16 +4,15 @@ import {
   admitService,
   checkCredentials,
   clearedCookie,
-  COOKIE_NAME,
   createToken,
   parseBearer,
-  parseCookies,
   SERVICE_HEADER,
   sessionCookie,
   verifyIdentityToken,
   verifyToken,
   type AuthConfig,
   type SeamFetch,
+  sessionCookieOf,
 } from './auth.js';
 import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
@@ -74,7 +73,7 @@ export function createApp(opts: AppOptions): express.Express {
   const requireCaller =
     (scopeOf: string | ((req: Request) => string)) =>
     (req: Request, res: Response, next: NextFunction): void => {
-      const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+      const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
       if (token && verifyToken(auth, token)) {
         next();
         return;
@@ -92,7 +91,7 @@ export function createApp(opts: AppOptions): express.Express {
       }
       if (token && auth.identityUrl) {
         const doFetch = opts.identityFetch ?? (globalThis.fetch as unknown as SeamFetch);
-        void verifyIdentityToken(auth.identityUrl, token, doFetch)
+        void verifyIdentityToken(auth.identityUrl, auth.identityOrg, token, doFetch)
           .then((ok) => (ok ? next() : res.status(401).json({ error: 'Authentication required' })))
           .catch(() => res.status(401).json({ error: 'Authentication required' }));
         return;

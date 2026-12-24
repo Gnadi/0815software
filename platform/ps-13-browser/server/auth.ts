@@ -19,6 +19,13 @@ export interface AuthConfig {
    * so PS-01-issued end-user sessions are accepted. Unset = standalone mode.
    */
   identityUrl?: string;
+  /**
+   * IDENTITY_ORG: whose administrators may run this service. Every PS-01
+   * organization has an owner with `platform:admin` — of their own
+   * organization; without this name, the owner of any second one would be
+   * admin here. A verdict that does not name it is refused.
+   */
+  identityOrg?: string;
 }
 
 /** Minimal fetch surface for the identity-seam verification call. */
@@ -44,10 +51,11 @@ const seamCache = new Map<string, { ok: boolean; expires: number }>();
  */
 export async function verifyIdentityToken(
   identityUrl: string,
+  identityOrg: string | undefined,
   token: string,
   doFetch: SeamFetch,
 ): Promise<boolean> {
-  const cacheKey = `${identityUrl}\n${token}`;
+  const cacheKey = `${identityUrl}\n${identityOrg ?? ''}\n${token}`;
   const cached = seamCache.get(cacheKey);
   if (cached && cached.expires > Date.now()) return cached.ok;
   try {
@@ -59,9 +67,11 @@ export async function verifyIdentityToken(
     });
     let ok = false;
     if (res.ok) {
-      const verdict = (await res.json()) as { valid?: boolean; permissions?: string[] };
+      const verdict = (await res.json()) as { valid?: boolean; org_slug?: string; permissions?: string[] };
       ok =
         verdict.valid === true &&
+        identityOrg !== undefined &&
+        verdict.org_slug === identityOrg &&
         Array.isArray(verdict.permissions) &&
         verdict.permissions.includes(REQUIRED_SEAM_PERMISSION);
     }
@@ -167,6 +177,29 @@ export function parseCookies(header: string | undefined): Record<string, string>
   return cookies;
 }
 
+/**
+ * The session token in the cookie — unless another site's page sent it.
+ *
+ * `SameSite=Lax` keeps the cookie off foreign sites but not off a sibling
+ * subdomain, and every module of a stack is one: a script on the public shop
+ * could have a signed-in administrator's browser write here. Browsers name the
+ * page in `Origin` on every write, or say `Sec-Fetch-Site`; an origin the
+ * operator listed in CORS_ORIGINS was answered by hardening.ts already and
+ * passes. Without either header the caller is not a browser.
+ */
+export function sessionCookieOf(req: Request): string | undefined {
+  const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
+  if (token === undefined || req.method === 'GET' || req.method === 'HEAD') return token;
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    if (req.res?.getHeader('Access-Control-Allow-Origin') === origin) return token;
+    const host = URL.canParse(origin) ? new URL(origin).host : '';
+    return host !== '' && (host === req.headers.host || host === req.host) ? token : undefined;
+  }
+  const site = req.headers['sec-fetch-site'];
+  return site === undefined || site === 'same-origin' ? token : undefined;
+}
+
 export function sessionCookie(config: AuthConfig, token: string): string {
   const attrs = [
     `${COOKIE_NAME}=${encodeURIComponent(token)}`,
@@ -186,14 +219,14 @@ export function clearedCookie(): string {
 /** Admin gate: a valid session cookie or `Authorization: Bearer <token>`. */
 export function requireAuth(config: AuthConfig, seam?: { fetch?: SeamFetch }) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    const token = parseBearer(req.headers.authorization) ?? parseCookies(req.headers.cookie)[COOKIE_NAME];
+    const token = parseBearer(req.headers.authorization) ?? sessionCookieOf(req);
     if (token && verifyToken(config, token)) {
       next();
       return;
     }
     if (token && config.identityUrl) {
       const doFetch = seam?.fetch ?? (globalThis.fetch as unknown as SeamFetch);
-      void verifyIdentityToken(config.identityUrl, token, doFetch)
+      void verifyIdentityToken(config.identityUrl, config.identityOrg, token, doFetch)
         .then((ok) => {
           if (ok) next();
           else res.status(401).json({ error: 'Authentication required' });

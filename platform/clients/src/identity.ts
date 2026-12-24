@@ -114,8 +114,10 @@ export class IdentityClient extends BaseClient {
   /**
    * Who holds `permission` in the organization (service token): the emails a
    * module notifies when something waits for "whoever may approve here".
+   * `signed_out` says since when a holder's earlier sessions are over (password
+   * changed, signed out everywhere) — for those it ever happened to.
    */
-  holders(orgSlug: string, permission: string): Promise<{ holders: string[] }> {
+  holders(orgSlug: string, permission: string): Promise<{ holders: string[]; signed_out?: Record<string, string> }> {
     return this.apiGet(`/api/directory/holders?org_slug=${encodeURIComponent(orgSlug)}&permission=${encodeURIComponent(permission)}`);
   }
 

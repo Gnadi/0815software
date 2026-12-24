@@ -1,4 +1,6 @@
-import { createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import type { Request } from 'express';
 import { promisify } from 'node:util';
 import type { SessionClaims } from '../shared/types.js';
 
@@ -102,6 +104,30 @@ export function verifyToken(
   return { userId: Number(userId), orgId: Number(orgId), tokenVersion: Number(version) };
 }
 
+/**
+ * Signing out takes the token back: its MAC goes on a list until it would have
+ * expired anyway. Without it, a copied token outlived the sign-out by hours.
+ */
+const macHash = (token: string): string => createHash('sha256').update(token.slice(token.lastIndexOf('.') + 1)).digest('hex');
+
+export function signOutToken(db: Database.Database, config: SessionConfig, token: string, now: number): void {
+  if (!verifyToken(config, token, now)) return;
+  db.prepare('DELETE FROM revoked_tokens WHERE expires_at < ?').run(now);
+  db.prepare('INSERT OR IGNORE INTO revoked_tokens (mac_hash, expires_at) VALUES (?, ?)').run(macHash(token), Number(token.split('.')[3]));
+}
+
+/** `verifyToken`, and not signed out. What a request or `tokens/verify` presents goes through here. */
+export function liveToken(db: Database.Database, config: SessionConfig, token: string, now: number): SessionClaims | null {
+  const claims = verifyToken(config, token, now);
+  if (!claims || db.prepare('SELECT 1 FROM revoked_tokens WHERE mac_hash = ?').get(macHash(token))) return null;
+  return claims;
+}
+
+/** Where a sign-in came from, as kept per person: keyed, so the table holds no addresses. */
+export function placeOf(config: SessionConfig, ip: string): string {
+  return createHmac('sha256', config.secret).update(`place.${ip}`).digest('hex').slice(0, 32);
+}
+
 // ── Bearer / cookie helpers ────────────────────────────────────────────
 
 /** Extract the token from an `Authorization: Bearer <token>` header. */
@@ -141,6 +167,29 @@ export function parseCookies(header: string | undefined): Record<string, string>
     if (eq > 0) cookies[part.slice(0, eq).trim()] = decodeCookieValue(part.slice(eq + 1).trim());
   }
   return cookies;
+}
+
+/**
+ * The session token in the cookie — unless another site's page sent it.
+ *
+ * `SameSite=Lax` keeps the cookie off foreign sites but not off a sibling
+ * subdomain, and every module of a stack is one: a script on the public shop
+ * could have a signed-in administrator's browser write here. Browsers name the
+ * page in `Origin` on every write, or say `Sec-Fetch-Site`; an origin the
+ * operator listed in CORS_ORIGINS was answered by hardening.ts already and
+ * passes. Without either header the caller is not a browser.
+ */
+export function sessionCookieOf(req: Request): string | undefined {
+  const token = parseCookies(req.headers.cookie)[COOKIE_NAME];
+  if (token === undefined || req.method === 'GET' || req.method === 'HEAD') return token;
+  const origin = req.headers.origin;
+  if (origin !== undefined) {
+    if (req.res?.getHeader('Access-Control-Allow-Origin') === origin) return token;
+    const host = URL.canParse(origin) ? new URL(origin).host : '';
+    return host !== '' && (host === req.headers.host || host === req.host) ? token : undefined;
+  }
+  const site = req.headers['sec-fetch-site'];
+  return site === undefined || site === 'same-origin' ? token : undefined;
 }
 
 export function sessionCookie(config: SessionConfig, token: string): string {

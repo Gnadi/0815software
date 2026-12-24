@@ -851,6 +851,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     } else if (serviceById.has('ps-01-identity')) {
       // Identity seam on: PS-01-issued sessions are accepted by this service.
       env.IDENTITY_URL = internalUrlOf(serviceById.get('ps-01-identity'));
+      env.IDENTITY_ORG = '${IDENTITY_ORG}';
     }
     if (service.id === 'ps-07-audit-log' && serviceById.has('ps-02-workflow-engine')) {
       // Modules' activity as events for PS-02 (PS-07 server/forward.ts).

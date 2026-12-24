@@ -207,11 +207,14 @@ export function buildSessionCheck(cfg: SsoConfig, serviceToken?: string): Sessio
 
   // The directory answers "who holds X" for the whole organization; one answer
   // per permission serves every shell session that comes due within seconds.
-  const cache = new Map<string, { at: number; emails: Promise<Set<string>> }>();
-  const holders = (perm: string): Promise<Set<string>> => {
+  type Holders = Map<string, { signedOutAt: number | null }>;
+  const cache = new Map<string, { at: number; emails: Promise<Holders> }>();
+  const holders = (perm: string): Promise<Holders> => {
     const hit = cache.get(perm);
     if (hit && Date.now() - hit.at < DIRECTORY_CACHE_MS) return hit.emails;
-    const emails = client.holders(org, perm).then(({ holders: list }) => new Set(list.map((e) => e.toLowerCase())));
+    const emails = client
+      .holders(org, perm)
+      .then(({ holders: list, signed_out = {} }): Holders => new Map(list.map((e) => [e.toLowerCase(), { signedOutAt: signed_out[e] === undefined ? null : Date.parse(signed_out[e]) }])));
     cache.set(perm, { at: Date.now(), emails });
     emails.catch(() => cache.delete(perm));
     return emails;
@@ -236,9 +239,15 @@ export function buildSessionCheck(cfg: SsoConfig, serviceToken?: string): Sessio
       const email = link.email.toLowerCase();
       const asked = permission ? [permission] : ACCESS_LEVELS.map((level) => modulePermission(MODULE_SLUG, level));
       const held: string[] = [];
-      for (const perm of asked) if ((await holders(perm)).has(email)) held.push(perm);
+      let signedOutAt: number | null = null;
+      for (const perm of asked) {
+        const entry = (await holders(perm)).get(email);
+        if (entry === undefined) continue;
+        held.push(perm);
+        signedOutAt = entry.signedOutAt;
+      }
       const access = levelOf(held);
-      return access ? { status: 'valid', access } : { status: 'ended' };
+      return access ? { status: 'valid', access, signedOutAt } : { status: 'ended' };
     } catch {
       return { status: 'unreachable' };
     }

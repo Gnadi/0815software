@@ -279,6 +279,28 @@ describe('a key follows its person in PS-01', () => {
     expect(s.db.prepare('SELECT revoked_by FROM mcp_keys').get()).toEqual({ revoked_by: 'ps-01' });
   });
 
+  it('ends with the sessions the person ended in PS-01 since it was made', async () => {
+    let verdict: SessionVerdict = { status: 'valid', access: 'view', signedOutAt: Date.now() - 60_000 };
+    const s = await stack({ checkSession: answering(() => verdict) });
+    await switchOn(s);
+    const own = await keyFor(s, 'view');
+    s.db.prepare('UPDATE mcp_keys SET checked_at = 0').run();
+    await rpc(s, own, 'ping').expect(200);
+    verdict = { status: 'valid', access: 'view', signedOutAt: Date.now() + 60_000 };
+    s.db.prepare('UPDATE mcp_keys SET checked_at = 0').run();
+    await rpc(s, own, 'ping').expect(401);
+  });
+
+  it('ends when its person signs out everywhere here', async () => {
+    const s = await stack();
+    await switchOn(s);
+    const own = await keyFor(s, 'view');
+    await rpc(s, own, 'ping').expect(200);
+    const res = await request(s.app).post('/api/sessions/sign-out-everywhere').set('Cookie', s.cookie('view')).expect(200);
+    expect(res.body.keys_revoked).toBe(1);
+    await rpc(s, own, 'ping').expect(401);
+  });
+
   it('works at the lower of its scope and the person’s level now', async () => {
     let verdict: SessionVerdict = { status: 'valid', access: 'edit' };
     const s = await stack({ checkSession: answering(() => verdict) });

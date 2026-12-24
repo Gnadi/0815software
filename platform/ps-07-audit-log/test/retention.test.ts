@@ -147,11 +147,11 @@ describe('retention with chain integrity', () => {
           status: 200,
           json: async () =>
             tok === 'psk_machine'
-              ? { valid: true, permissions: ['platform:admin'] }
-              : { valid: true, claims: { userId: 7, orgId: 1, tokenVersion: 0 }, permissions: ['platform:admin'] },
+              ? { valid: true, org_slug: 'acme', permissions: ['platform:admin'] }
+              : { valid: true, org_slug: 'acme', claims: { userId: 7, orgId: 1, tokenVersion: 0 }, permissions: ['platform:admin'] },
         };
       };
-      app = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test' }, now: () => clock, retentionDays: 1, identityFetch });
+      app = createApp({ db, auth: { ...auth, identityUrl: 'http://identity.test', identityOrg: 'acme' }, now: () => clock, retentionDays: 1, identityFetch });
       expect((await request(app).post('/api/rotate').set(as('ps01-person')).send({})).body.pruned).toBe(1);
       expect(pruneEvent().actor).toBe('ps-01:user:7');
 

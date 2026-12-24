@@ -80,6 +80,7 @@ Business Modules, over this API. File Storage depends on no Business Module.
 Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify end-user
 callers against PS-01's `POST /api/tokens/verify`; unset, the service runs
 standalone on its own admin/service-token.
+Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.
 
 ## Tests
 

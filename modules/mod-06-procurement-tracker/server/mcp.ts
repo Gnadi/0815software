@@ -502,6 +502,10 @@ export function mountMcp(app: Express, options: McpOptions): void {
     return loop;
   };
 
+  sessions.alsoEnd((actor, by, now) =>
+    db.prepare('UPDATE mcp_keys SET revoked_at = ?, revoked_by = ? WHERE actor = ? AND revoked_at IS NULL AND expires_at >= ?').run(now, by, actor, now).changes,
+  );
+
   // ── Key → person and level ──────────────────────────────────────────
   const findKey = (presented: string): KeyRow | null => {
     const match = KEY_FORMAT.exec(presented);
@@ -516,14 +520,16 @@ export function mountMcp(app: Express, options: McpOptions): void {
   /**
    * The level a key works at now: its scope, never above what the person
    * holds. With PS-01 the person's level is asked again like a session's —
-   * a disabled person's keys stop within the same window, and are revoked.
+   * a disabled person's keys stop within the same window, and are revoked;
+   * so are those made before a password change or "sign out everywhere".
    */
   const levelOfKey = async (row: KeyRow, now: number): Promise<AccessLevel | null> => {
     if (!isAccessLevel(row.scope) || !isAccessLevel(row.level)) return null;
     let level: AccessLevel = row.level;
     if (check && now - row.checked_at >= interval) {
       const verdict = await check({ kind: 'directory', email: row.actor }).catch(() => ({ status: 'unreachable' as const }));
-      if (verdict.status === 'ended') {
+      const overtaken = verdict.status === 'valid' && verdict.signedOutAt != null && row.created_at < verdict.signedOutAt;
+      if (verdict.status === 'ended' || overtaken) {
         db.prepare('UPDATE mcp_keys SET revoked_at = ?, revoked_by = ? WHERE id = ? AND revoked_at IS NULL').run(now, 'ps-01', row.id);
         return null;
       }
