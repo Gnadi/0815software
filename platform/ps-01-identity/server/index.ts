@@ -3,6 +3,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { pruneAuthEvents } from './retention.js';
 import { initialData } from './seed.js';
 import { buildSecurityNotifier } from './security-notify.js';
 import { startLeaverPump, workflowLeaverEmitter } from './leavers.js';
@@ -38,6 +39,16 @@ const app = createApp({
   callers: config.callers,
   authorizationServer: { resources: config.oauthResources },
 });
+
+const prune = () => {
+  try {
+    pruneAuthEvents(db, config.authEventRetentionDays);
+  } catch (err) {
+    console.error('[ps-01] pruning the sign-in log failed', err);
+  }
+};
+prune();
+setInterval(prune, 3_600_000).unref();
 
 // Who left goes to PS-02 from the outbox; an outage there delays it, never the disabling.
 if (config.leavers) startLeaverPump(db, workflowLeaverEmitter(config.leavers));

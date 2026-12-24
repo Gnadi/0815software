@@ -141,7 +141,18 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Admin gate (reads + integrity) ─────────────────────────────────
-  app.use('/api', requireAuth(auth, { fetch: opts.identityFetch }));
+  // One machine exception: the operator's subject export (`export`). A
+  // presented token decides; a wrong one is not retried as an admin.
+  const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
+  app.use('/api', (req, res, next) => {
+    if (req.method === 'GET' && req.path === '/export' && req.headers[SERVICE_HEADER] !== undefined) {
+      const admission = admitService(auth, req.headers[SERVICE_HEADER], 'export');
+      if (!admission.ok) fail(admission.status, admission.error);
+      next();
+      return;
+    }
+    adminGate(req, res, next);
+  });
 
   /**
    * Subject access / portability: everything this service holds about one

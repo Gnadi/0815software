@@ -20,6 +20,7 @@ import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import { providerEntry, publicRegistry, REGISTRY } from './provider-registry.js';
 import { connectionEvent, createConnection, credentialsOf, mapConnection, type ConnectionRow } from './connections.js';
 import { encrypt } from './crypto.js';
+import { exportSubject } from './export.js';
 import { claimDelivery, MAX_WEBHOOK_PAYLOAD_BYTES, storeWebhookEvent, verifyDelivery, webhookSecretFor } from './webhooks.js';
 import { guardedFetch, proxyGraphql, proxyRest, upstreamFetch, type FetchLike } from './proxy.js';
 import { OPEN_EGRESS, type EgressPolicy, type ResolveHost } from './egress.js';
@@ -300,6 +301,7 @@ export function createApp(opts: AppOptions): express.Express {
     if (req.method === 'POST' && /^\/connections\/\d+\/mail\/(probe|fetch|ack)$/.test(req.path)) return 'mail';
     if (req.method === 'GET' && req.path === '/connections' && req.query.provider === 'imap') return 'mail';
     if (req.method === 'POST' && req.path === '/tick') return 'tick';
+    if (req.method === 'GET' && req.path === '/export') return 'export';
     // The module that runs agents (MOD-18) — it decides who may request and
     // who may approve, and names the person on every write.
     if (req.path.startsWith('/gateway/')) return 'connectors';
@@ -314,6 +316,17 @@ export function createApp(opts: AppOptions): express.Express {
       return;
     }
     adminGate(req, res, next);
+  });
+
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs), or the admin.
+   */
+  app.get('/api/export', (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, nowIso(now())));
   });
 
   app.get('/api/providers', (_req, res) => {

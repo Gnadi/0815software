@@ -32,30 +32,36 @@ Required:
   --subject <email>   the data subject; an email address, or a PS-11 party id
 
 Optional:
+  --also <value>      another way this person is known: an IBAN, a name, an
+                      earlier address. Repeatable. The bank statements in PS-12
+                      know people by IBAN and name only
   --out <file>        write the report here (default: stdout)
   --base <url>        reach the services at this base instead of the stack's
                       public domain — e.g. http://localhost when tunnelling
-  --token <value>     the stack's STACK_OPERATOR_TOKEN (granted \`export\` on
-                      PS-11, nothing else); read from the .env beside the
+  --token <value>     the stack's STACK_OPERATOR_TOKEN (granted \`export\`,
+                      nothing else); read from the .env beside the
                       manifest when omitted`;
 
 /** Services that can answer for a subject, and what identifies them there. */
 const EXPORTERS = {
   'ps-01-identity': 'the platform user account, its roles, and its login history',
+  'ps-02-workflow-engine': 'workflow inputs, events and webhook payloads that mention them',
   'ps-03-notification-hub': 'messages sent to this address, with their bodies',
+  'ps-04-ai-platform': 'questions to and answers from models, and knowledge texts, that mention them',
+  'ps-05-integration-hub': 'their connected accounts and what ran in their name (never the credentials)',
   'ps-07-audit-log': 'audit events they caused, and events that mention them',
   'ps-11-customers': 'the party master record, its references and merged duplicates',
+  'ps-12-banking': 'bank entries by their IBAN or name, and payment orders they submitted',
+  'ps-13-browser': 'browser sessions run for them and what happened in them',
 };
 
 /** Services with no subject-addressable personal data of their own. */
 const NOT_APPLICABLE = {
-  'ps-02-workflow-engine': 'holds caller-supplied payloads, bound at the source module',
-  'ps-04-ai-platform': 'holds caller-supplied prompts and documents, bound at the source module',
-  'ps-05-integration-hub': 'holds third-party credentials, not data about the subject',
   'ps-06-file-storage': 'holds opaque objects; the owning module knows which are theirs',
   'ps-08-payments': 'holds pseudonymous references and amounts — financial records, kept for statutory periods',
   'ps-09-search': 'is a mirror of module records; export from the source instead',
   'ps-10-number': 'holds counters only',
+  'ps-14-local-models': 'holds no content and names the calling module, never a person',
   'ps-15-document-reading': 'holds hashes of documents it read, never their content',
 };
 
@@ -67,7 +73,8 @@ function parseArgs(argv) {
     if (!arg.startsWith('--')) throw new Error(`unexpected argument "${arg}"`);
     const value = argv[i + 1];
     if (value === undefined || value.startsWith('--')) throw new Error(`${arg} needs a value`);
-    raw[arg.slice(2)] = value;
+    if (arg === '--also') raw.also = [...(raw.also ?? []), value];
+    else raw[arg.slice(2)] = value;
     i += 1;
   }
   if (!raw.manifest) throw new Error(`missing --manifest\n\n${USAGE}`);
@@ -89,19 +96,13 @@ function tokenFrom(manifestPath) {
   return line.slice('STACK_OPERATOR_TOKEN='.length).trim();
 }
 
-async function askService(url, subject, token) {
-  const target = `${url}/api/export?subject=${encodeURIComponent(subject)}`;
-  const res = await fetch(target, { headers: { 'X-Service-Token': token } });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-  return res.json();
-}
-
 /**
  * Ask every source in the stack and assemble the answer.
  *
  * @param {any} manifest the stack's manifest.json
  * @param {{
  *   subject: string,
+ *   also?: string[],
  *   token: string,
  *   base?: string,
  *   fetchImpl?: (url: string, init?: { headers?: Record<string, string> }) =>
@@ -109,37 +110,55 @@ async function askService(url, subject, token) {
  * }} options the injectable fetch keeps the tests offline, as elsewhere here
  * @returns {Promise<{ sources: any[], gaps: any[] }>}
  */
-export async function collect(manifest, { subject, token, base, fetchImpl = fetch }) {
+export async function collect(manifest, { subject, also = [], token, base, fetchImpl = fetch }) {
   const sources = [];
   const gaps = [];
 
   for (const service of manifest.services) {
     const holds = EXPORTERS[service.id];
     if (!holds) {
-      gaps.push({
-        source: service.id,
-        kind: 'service',
-        reason: NOT_APPLICABLE[service.id] ?? 'has no subject export',
-        action: 'none — nothing here is addressable by a data subject',
-      });
+      const why = NOT_APPLICABLE[service.id];
+      // A service this file has never heard of is NOT one that holds nothing:
+      // said so, PS-12 was reported empty with the person's bank entries in it.
+      gaps.push(
+        why
+          ? { source: service.id, kind: 'service', reason: why, action: 'none — nothing here is addressable by a data subject' }
+          : { source: service.id, kind: 'service', reason: 'has no subject export this tool knows of', action: "look into this service's database by hand" },
+      );
       continue;
     }
     const url = base
       ? `${base.replace(/\/+$/, '')}${service.routePrefix}`
       : `https://${manifest.domain}${service.routePrefix}`;
+    const ask = async (who) => {
+      const org = manifest.identityOrg ? `&org_slug=${encodeURIComponent(manifest.identityOrg)}` : '';
+      const res = await fetchImpl(`${url}/api/export?subject=${encodeURIComponent(who)}${org}`, { headers: { 'X-Service-Token': token } });
+      if (res.status === 401 || res.status === 403) {
+        throw new Error(`refused STACK_OPERATOR_TOKEN (HTTP ${res.status}) — the stack was generated before this service answered it; run deploy/provision.mjs again`);
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    };
     try {
-      const res = await fetchImpl(`${url}/api/export?subject=${encodeURIComponent(subject)}`, {
-        headers: { 'X-Service-Token': token },
-      });
-      if (!res.ok) throw new Error(`${res.status}`);
-      sources.push({ source: service.id, holds, ...(await res.json()) });
+      const answer = { source: service.id, holds, ...(await ask(subject)) };
+      if (also.length > 0) answer.also = [];
+      for (const who of also) answer.also.push(await ask(who));
+      sources.push(answer);
+      if (service.id === 'ps-12-banking' && also.length === 0) {
+        gaps.push({
+          source: service.id,
+          kind: 'identifier',
+          reason: 'bank entries name people by IBAN and name, and none was given',
+          action: 'run again with --also <IBAN> --also <name>',
+        });
+      }
     } catch (err) {
       // A source that could not be asked is NOT an empty source — saying so is
       // the difference between an incomplete answer and a wrong one.
       gaps.push({
         source: service.id,
         kind: 'service',
-        reason: `could not be reached: ${err instanceof Error ? err.message : String(err)}`,
+        reason: `could not be asked: ${err instanceof Error ? err.message : String(err)}`,
         action: 'retry with the stack running, or export this service by hand',
       });
     }
@@ -177,10 +196,11 @@ function main() {
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
   const token = args.token ?? tokenFrom(manifestPath);
 
-  collect(manifest, { subject: args.subject, token, base: args.base })
+  collect(manifest, { subject: args.subject, also: args.also, token, base: args.base })
     .then(({ sources, gaps }) => {
       const report = {
         subject: args.subject,
+        ...(args.also ? { also: args.also } : {}),
         customer: manifest.customer,
         assembled_at: new Date().toISOString(),
         assembled_by: 'deploy/export-subject.mjs',

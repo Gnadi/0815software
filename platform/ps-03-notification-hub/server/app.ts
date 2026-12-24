@@ -343,13 +343,15 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   // ── Admin gate ─────────────────────────────────────────────────────
-  // One machine exception: the stack's ticker drives `/api/tick` with a token
-  // granted `tick`. Presenting a token commits the request to it — a wrong one
+  // Two machine exceptions: the stack's ticker drives `/api/tick` with a token
+  // granted `tick`, and the operator's subject export reads `/api/export` with
+  // one granted `export`. Presenting a token commits the request to it — a wrong one
   // is refused here, not retried as an admin.
   const adminGate = requireAuth(auth, { fetch: opts.identityFetch });
   app.use('/api', (req, res, next) => {
-    if (req.method === 'POST' && req.path === '/tick' && req.headers[SERVICE_HEADER] !== undefined) {
-      requireService(req, 'tick');
+    const scope = req.method === 'POST' && req.path === '/tick' ? 'tick' : req.method === 'GET' && req.path === '/export' ? 'export' : null;
+    if (scope !== null && req.headers[SERVICE_HEADER] !== undefined) {
+      requireService(req, scope);
       next();
       return;
     }

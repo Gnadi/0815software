@@ -57,6 +57,7 @@ const app = createApp({
   transport: new Transport({ egress: config.egress, record }),
   hardening: hardeningFromEnv(),
   logRequests: true,
+  exchangeRetentionDays: config.exchangeRetentionDays,
 });
 
 const transport = new Transport({ egress: config.egress, record });

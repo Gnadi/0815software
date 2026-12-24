@@ -59,6 +59,7 @@ redirect it.
 | `POST /api/connections/:id/mail/probe` | Log in, select the folder, count what is unread — the "test connection" button. |
 | `POST /api/connections/:id/mail/fetch` `{ limit? }` | The oldest unread messages (default 20, at most 100), **parsed**: sender, subject, threading ids, readable text, attachments (base64), and `automated` — why it looks machine-sent (RFC 3834 auto-reply, bounce, mailing list), or null. **Nothing is marked read.** |
 | `POST /api/connections/:id/mail/ack` `{ uidvalidity, uids }` | Mark messages read once the consumer stored them. UIDs mean something only within one UIDVALIDITY; if the folder was rebuilt since the fetch, nothing is marked and the answer is **409**. |
+| `GET /api/export?subject=` | Admin, or the operator's token (scope `export`): connected accounts, remembered sign-ins and calls of one person — never a credential. |
 
 Read and acknowledge are separate on purpose: should anything fail between
 the two, the message is still unread and comes back — and the consumer

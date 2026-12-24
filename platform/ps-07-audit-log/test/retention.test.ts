@@ -39,6 +39,22 @@ beforeEach(() => {
 });
 
 describe('retention with chain integrity', () => {
+  it('keeps fresh events when one was stamped by a clock that was years behind', async () => {
+    await record('a');
+    clock += 10 * DAY;
+    await record('b');
+    // The server rebooted without a network: 2020 until NTP answered.
+    const right = clock;
+    clock = Date.parse('2020-01-01T00:00:00Z');
+    await record('stamped 2020');
+    clock = right + DAY;
+    await record('c');
+    expect(pruneForRetention(db, 365, clock)).toMatchObject({ pruned: 0 });
+    expect(pruneForRetention(db, 5, clock)).toMatchObject({ pruned: 1 });
+    expect(verifyChain(db, { full: true }).valid).toBe(true);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE action IN ('b', 'c')").get()).toEqual({ n: 2 });
+  });
+
   it('prunes old events, advances the anchor, and still verifies', async () => {
     // Three events, ten days apart: a@day0, b@day10, c@day20.
     await record('a');

@@ -17,6 +17,8 @@ import {
 import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { MIGRATIONS } from './db.js';
+import { exportSubject } from './export.js';
+import { pruneEnded } from './retention.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
 import {
@@ -54,6 +56,8 @@ export interface AppOptions {
   hardening?: HardeningConfig;
   /** Emit one JSON log line per request (default false; index.ts passes true). */
   logRequests?: boolean;
+  /** RETENTION_DAYS; 0 (default) keeps everything. */
+  retentionDays?: number;
 }
 
 function idParam(req: Request, name = 'id'): number | null {
@@ -70,7 +74,7 @@ function body(req: Request): Record<string, unknown> {
   return (req.body ?? {}) as Record<string, unknown>;
 }
 
-export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, egress = OPEN_EGRESS, resolveHost, hardening, logRequests }: AppOptions): express.Express {
+export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, egress = OPEN_EGRESS, resolveHost, hardening, logRequests, retentionDays = 0 }: AppOptions): express.Express {
   const app = express();
   if (hardening) {
     // Behind the stack's reverse proxy every socket peer is the proxy, so the
@@ -285,8 +289,9 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
   // is refused here, not retried as an admin.
   const adminGate = requireAuth(auth, { fetch: identityFetch });
   app.use('/api', (req, res, next) => {
-    if (req.method === 'POST' && req.path === '/tick' && req.headers[SERVICE_HEADER] !== undefined) {
-      requireMachine(req, 'tick');
+    const scope = req.method === 'POST' && req.path === '/tick' ? 'tick' : req.method === 'GET' && req.path === '/export' ? 'export' : null;
+    if (scope !== null && req.headers[SERVICE_HEADER] !== undefined) {
+      requireMachine(req, scope);
       next();
       return;
     }
@@ -294,6 +299,17 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
   });
 
   // ── Workflows ──────────────────────────────────────────────────────
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs), or the admin.
+   */
+  app.get('/api/export', (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, nowIso(now())));
+  });
+
   app.get('/api/workflows', (_req, res) => {
     const rows = db
       .prepare(
@@ -506,6 +522,20 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     res.json({ instance: detail(row) });
   });
 
+  /**
+   * Erase one ended instance with its events: its input is whatever the caller
+   * put there, people included. A running one is refused — ending it is the
+   * workflow's business, not a side effect of tidying up.
+   */
+  app.delete('/api/instances/:id', (req, res) => {
+    const id = idParam(req);
+    const row = id ? (db.prepare('SELECT * FROM workflow_instances WHERE id = ?').get(id) as InstanceRow | undefined) : undefined;
+    if (!row) fail(404, 'Instance not found');
+    if (detail(row).status === 'running') fail(409, 'The instance is still running');
+    db.prepare('DELETE FROM workflow_instances WHERE id = ?').run(row.id);
+    res.json({ ok: true });
+  });
+
   app.post('/api/instances/:id/advance', (req, res) => {
     const id = idParam(req);
     const row = id ? (db.prepare('SELECT * FROM workflow_instances WHERE id = ?').get(id) as InstanceRow | undefined) : undefined;
@@ -576,7 +606,7 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
   app.post('/api/tick', async (_req, res) => {
     const scheduled = runSchedules(db, now());
     const dispatched = await dispatch(db, fetchImpl, now(), { egress, resolveHost });
-    res.json({ scheduled, ...dispatched });
+    res.json({ scheduled, ...dispatched, pruned: pruneEnded(db, retentionDays, now()) });
   });
 
   // ── Terminal error middleware ──────────────────────────────────────

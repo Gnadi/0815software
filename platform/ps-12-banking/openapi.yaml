@@ -541,6 +541,20 @@ paths:
       responses:
         '200': { description: The connection, back at its last completed step }
         '409': { description: This connection has not failed }
+  /api/export:
+    get:
+      summary: Everything held about one person (GDPR Art. 15) — by IBAN, by name, or by the address they act under
+      tags: [ps-12-banking]
+      security: [{serviceToken: []}, {adminSession: []}]
+      parameters:
+        - name: subject
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        '200': { description: "{service, subject, exported_at, records}" }
+        '401': { description: Authentication required }
+        '422': { description: subject missing }
   /api/orders:
     get:
       summary: List orders

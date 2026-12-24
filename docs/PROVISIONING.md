@@ -121,7 +121,7 @@ What it decides for you:
   MOD-01 has nothing PS-12 knows, the shop (MOD-07) may start and refund payments
   on PS-08 — its own, not MOD-04's — but not read the ledger. The ticker (`STACK_TICKER_TOKEN`, `tick`),
   alerting and the backup's ops events (`STACK_OPS_TOKEN`, `ops` on PS-03) and
-  the subject export (`STACK_OPERATOR_TOKEN`, `export` on PS-11) are callers of
+  the subject export (`STACK_OPERATOR_TOKEN`, `export` on the services that know people) are callers of
   their own; PS-01 has its own towards PS-03. Modules that call each other work the
   same way: the caller has a `MODxx_PEER_TOKEN` of its own, the module it calls
   gets `PEER_CALLERS` with only that token's SHA-256 and what the caller may ask

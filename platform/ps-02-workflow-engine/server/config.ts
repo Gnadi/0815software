@@ -8,6 +8,8 @@ export interface ServerConfig {
   auth: AuthConfig;
   /** When > 0, an internal timer drives the scheduler + dispatcher; 0 = off. */
   tickIntervalMs: number;
+  /** RETENTION_DAYS: how long ended instances and deliveries are kept; 0 (default) keeps them. */
+  retentionDays: number;
   /** Which outbound webhook targets this service is willing to call. */
   egress: EgressPolicy;
 }
@@ -61,6 +63,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     port: numberFromEnv('PORT', env.PORT, 4002, 1, 65535),
     databasePath: env.DATABASE_PATH ?? './data.db',
     tickIntervalMs: numberFromEnv('TICK_INTERVAL_MS', env.TICK_INTERVAL_MS, 0, 0, 86400000),
+    retentionDays: numberFromEnv('RETENTION_DAYS', env.RETENTION_DAYS, 0, 0, 3650),
     egress: egressPolicyFromEnv(env),
     auth: {
       username: env.ADMIN_USERNAME ?? 'admin',

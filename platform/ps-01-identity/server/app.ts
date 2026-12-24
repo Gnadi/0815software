@@ -1029,6 +1029,20 @@ export function createApp({
     }
   });
 
+  /**
+   * The same answer for the operator's token (scope `export`), which is how
+   * deploy/export-subject.mjs asks every service of a stack: no person is
+   * signed in then. The organization is named, as on every machine route.
+   */
+  app.get('/api/export', (req, res, next) => {
+    if (req.headers['x-service-token'] === undefined) return next();
+    const admission = admit(callers, req.headers['x-service-token'], 'export');
+    if (!admission.ok) fail(admission.status, admission.error);
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, orgOf(req.query.org_slug).id, subject, nowIso(now())));
+  });
+
   // ── Authentication gate (session cookie or Bearer) ─────────────────
   app.use('/api', (req, res, next) => {
     void (async () => {
@@ -1626,6 +1640,14 @@ export function createApp({
     if (recordLeavers) recordLeaver(db, { orgSlug: (orgById.get(user.org_id) as OrgRow).slug, email: user.email, reason: 'erased', at: nowIso(now()) });
     endEverything(res, user.id);
     db.prepare('DELETE FROM login_places WHERE user_id = ?').run(user.id);
+    db.prepare('DELETE FROM known_devices WHERE user_id = ?').run(user.id);
+    // A mistyped password leaves the address and the IP in the sign-in log,
+    // beside the user's id: enough to put a name back on the erased row. What
+    // happened and when stays.
+    db.prepare(
+      `UPDATE auth_events SET ip = NULL, meta = json_remove(meta, '$.email')
+        WHERE user_id = ? OR (user_id IS NULL AND org_id = ? AND json_extract(meta, '$.email') = ?)`,
+    ).run(user.id, user.org_id, user.email);
     // The factor and its recovery codes go too: nothing should be left that
     // could ever complete a sign-in to this row.
     clearSecondFactor(db, user.id);

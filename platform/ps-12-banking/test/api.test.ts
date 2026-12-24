@@ -772,7 +772,7 @@ describe('POST /api/orders', () => {
 describe('POST /api/tick', () => {
   it('is a quiet no-op on a stack with no connections', async () => {
     const res = await request(app).post('/api/tick').set(SERVICE).expect(200);
-    expect(res.body).toEqual({ downloads_fetched: 0, orders_updated: 0, statements_read: 0, problems: [] });
+    expect(res.body).toEqual({ downloads_fetched: 0, orders_updated: 0, statements_read: 0, problems: [], exchanges_pruned: 0 });
   });
 
   it('fetches what is waiting and reports what it did', async () => {

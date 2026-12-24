@@ -50,6 +50,8 @@ export interface ServerConfig {
    * `/api/directory/holders`, scope `directory`.
    */
   callers: ServiceCaller[];
+  /** AUTH_EVENT_RETENTION_DAYS: how long the sign-in log with its IP addresses is kept (default 180). */
+  authEventRetentionDays: number;
   /**
    * The customer's own organization and its first owner (OWNER_ORG,
    * OWNER_EMAIL, OWNER_PASSWORD), created on start while that organization
@@ -189,6 +191,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       : null,
     leavers: env.WORKFLOW_URL ? { url: env.WORKFLOW_URL, serviceToken: env.PLATFORM_SERVICE_TOKEN ?? 'dev-service-token' } : null,
     callers: parseServiceCallers(env.SERVICE_CALLERS, env),
+    authEventRetentionDays: numberFromEnv('AUTH_EVENT_RETENTION_DAYS', env.AUTH_EVENT_RETENTION_DAYS, 180, 1, 3650),
     oauthResources: resourcesFromEnv(env.OAUTH_RESOURCES),
     redirectAllowlist: (env.OAUTH_REDIRECT_ALLOWLIST ?? '')
       .split(',')

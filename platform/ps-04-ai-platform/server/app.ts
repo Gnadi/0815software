@@ -34,6 +34,7 @@ import {
 import { runChat, type ChatConfig } from './chat.js';
 import { EMBED_DIMS, EMBED_MODEL, embed, embedVendor, openaiEmbedProvider } from './embeddings.js';
 import { deleteDocuments, ingestDocument, search } from './rag.js';
+import { exportSubject } from './export.js';
 import { eraseCompletion } from './retention.js';
 import { MAX_STEPS_CAP, runAgent } from './agents.js';
 import { generateImage, transcribe } from './media.js';
@@ -494,6 +495,17 @@ export function createApp(opts: AppOptions): express.Express {
   // ── Completions log ────────────────────────────────────────────────
   // Paged: one row per model call. It used to stop at the newest 100 with no
   // way to reach older ones.
+  /**
+   * Subject access / portability: everything this service holds about one
+   * person (server/export.ts). A caller granted `export` — the operator's own
+   * token (deploy/export-subject.mjs), or the admin.
+   */
+  app.get('/api/export', requireCaller('export'), (req, res) => {
+    const subject = typeof req.query.subject === 'string' ? req.query.subject.trim() : '';
+    if (!subject) fail(422, 'subject query parameter is required');
+    res.json(exportSubject(db, subject, nowIso(now())));
+  });
+
   app.get('/api/completions', requireCaller('completions'), (req, res) => {
     const { limit, offset } = pageParams(req.query as Record<string, unknown>);
     const rows = db

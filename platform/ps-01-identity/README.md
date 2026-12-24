@@ -137,7 +137,7 @@ foreign tenant) · **409** (conflict).
 | `GET /api/users/:id` | `user:read` | Fetch a user (foreign tenant → 404). |
 | `PATCH /api/users/:id` | `user:write` | Update name/status. Never disables (or erases) the last active holder of `org:write` (409). Disabling an active account (and erasing one) also records **`identity.person_left`** `{org_slug, email, reason, at}` for PS-02 when `WORKFLOW_URL` is set — written in the same transaction, sent from an outbox (`person_left_outbox`, `server/leavers.ts`) every 10 s, deleted once PS-02 took it, idempotency key `ps-01:left:<id>`. MOD-18 hears it and has PS-05 delete the person's remembered browser sign-ins. |
 | `POST /api/users/:id/erase` | `user:write` | GDPR erasure: anonymizes email/name in place (row and id kept), scrambles the password, removes the second factor, ends sessions, disables the account for good, revokes the API keys it created. Not for an account above you. |
-| `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). |
+| `GET /api/export` | `user:write` | `?subject=<email>` → everything held about that person in the caller's org (subject access / portability; see `server/export.ts`). The operator's token (scope `export`) asks with `&org_slug=`. |
 | `POST /api/users/:id/password` | `user:write` (other) or self | Set password; ends everything the person has open. Changing your **own** requires `current_password`. |
 | `GET /api/roles` | `role:read` | System roles + org custom roles — whole, not paged: a role is configuration, not a growing record. |
 | `POST /api/roles` | `role:write` | Create a custom role (`{key,name,permissions[]}`). |

@@ -4,6 +4,7 @@ import { openDb } from './db.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { seed } from './seed.js';
+import { pruneEnded } from './retention.js';
 import { runSchedules } from './scheduler.js';
 import { dispatch } from './webhooks.js';
 
@@ -17,7 +18,7 @@ const db = openDb(config.databasePath);
 // Example data: always in development, in production only with DEMO_DATA=true.
 if (demoDataFromEnv()) seed(db);
 
-const app = createApp({ db, auth: config.auth, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true });
+const app = createApp({ db, auth: config.auth, egress: config.egress, retentionDays: config.retentionDays, hardening: hardeningFromEnv(), logRequests: true });
 
 app.listen(config.port, () => {
   console.log(`[ps-02] workflow engine API on http://localhost:${config.port}`);
@@ -32,6 +33,7 @@ app.listen(config.port, () => {
     const timer = setInterval(() => {
       try {
         runSchedules(db, Date.now());
+        pruneEnded(db, config.retentionDays);
       } catch (err) {
         console.error('[ps-02] schedule error', err);
       }

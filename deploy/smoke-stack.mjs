@@ -31,6 +31,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { moduleById, peersOf, resolveSelection, serviceById, servicesOf } from '../modules/registry.mjs';
+import { collect } from './export-subject.mjs';
 import { peerParticipants, planCallers, planPeers } from './provision.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
@@ -461,7 +462,7 @@ async function bootStack(stack) {
     urls.set(mod.id, url);
   }
 
-  return { smokeToken: tokenOf('SMOKE_TOKEN'), urls, secrets, modules };
+  return { smokeToken: tokenOf('SMOKE_TOKEN'), operatorToken: tokenOf('STACK_OPERATOR_TOKEN'), urls, secrets, modules };
 }
 
 // ── Assertions ───────────────────────────────────────────────────────────────
@@ -692,6 +693,22 @@ async function main(argv) {
       supplier.ok && supplierBody?.created === true && supplierBody?.party?.id !== firstBody?.party?.id,
       `status ${supplier.status}`,
     );
+  }
+
+  // Asked against the services as they run, not a stand-in: with a fake fetch in
+  // its test, the export was refused by three of its four services for months.
+  {
+    const manifest = { domain: 'stack', identityOrg: SEEDED_ORG, services: stack.services, modules: [] };
+    const { sources, gaps } = await collect(manifest, {
+      subject: SEEDED_OWNER.email,
+      token: booted.operatorToken,
+      fetchImpl: (target, init) => {
+        const service = stack.services.find((s) => target.startsWith(`https://stack${s.routePrefix}/`));
+        return fetch(target.replace(`https://stack${service.routePrefix}`, booted.urls.get(service.id)), init);
+      },
+    });
+    const refused = gaps.filter((g) => g.reason.startsWith('could not be asked'));
+    check(`the subject export is answered by every service that knows people (${sources.length})`, sources.length > 0 && refused.length === 0, refused.map((g) => `${g.source}: ${g.reason}`).join('; '));
   }
 
   if (booted.urls.has('ps-07-audit-log')) {

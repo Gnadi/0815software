@@ -119,6 +119,7 @@ Prompt management requires the admin session. Errors are `{ error, details? }`.
 | `POST /api/login` · `POST /api/logout` | none | Admin session. |
 | `POST /api/chat/completions` | caller | `{messages\|prompt_key, variables?, provider?, model?}` → `{text, usage, provider}`. |
 | `GET /api/tiers` · `GET /api/usage` | caller · admin | Model classes and their order; usage per module (see *Models on the customer's own server*). |
+| `GET /api/export` | caller or admin | `?subject=` → everything held about one person (GDPR Art. 15). Searched for in kept questions, answers and knowledge texts. Scope `export`: the operator's token, `deploy/export-subject.mjs`. |
 | `POST /api/embeddings` | caller | `{input}` → cached deterministic vectors. |
 | `GET /api/prompts`, `GET /api/prompts/:key` | caller | Prompts + version details. |
 | `POST /api/prompts` | admin | Create a prompt (v1). |

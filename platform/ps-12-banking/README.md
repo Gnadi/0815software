@@ -284,6 +284,7 @@ POST /api/orders            {connection, btf?, payload_base64, idempotency_key, 
                             stored on the order and its events instead of
                             `service` (a session is always its own user)
 GET  /api/orders[/:public_id]                      folded status + events
+GET  /api/export?subject=<IBAN|name|sign-in>       one person's entries (GDPR Art. 15); scope export
 POST /api/connections/:key/fetch                   fetch one BTF now
 GET  /api/downloads[/:public_id][/content]         what the bank sent
 POST /api/tick                                     fetch + reconcile

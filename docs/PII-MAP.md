@@ -11,23 +11,47 @@ one customer's stack.
 
 | Service | Personal data it holds | Retention / erasure lever |
 | --- | --- | --- |
-| **PS-01 Identity** | User email, name, password hash, second-factor secret and recovery-code hashes (credentials, not personal data, but erased with the person), the coarse labels of the devices a person signed in from ("Safari on iOS", to tell them about a new one), org membership, auth-event IPs, the places a person signs in from (`login_places`: an HMAC of the address, no address) | `POST /api/users/:id/erase` anonymizes email/name, scrambles the password, removes the second factor, its recovery codes, the known devices and places, bumps `token_version` (kills live sessions), **revokes every API key that person minted** and disables the account, keeping the row+id for referential integrity. Records a `user_erased` audit event carrying the number of keys revoked. With `WORKFLOW_URL`, disabling or erasing also puts `identity.person_left` (org, email) in `person_left_outbox` until PS-02 has it, then deletes the row. The keys matter: one is verified against its own hash and carries the permissions its creator held — `platform:admin` among them — so leaving them live left the erased person's authority working after every other door had been locked. A merely *disabled* account keeps its keys, deliberately: a suspension is reversible and a service account should not stop mid-pipeline. `GET /api/api-keys` reports `created_by` so an operator can see which keys a leaver minted before deciding. |
-| **PS-02 Workflow** | Whatever the caller puts in event/instance `payload`/`input` (may reference people) — among them PS-01's `identity.person_left`, which carries the leaver's email to its subscriber (MOD-18) | No dedicated PII store; payloads are caller-controlled. Bound at the source module; instances can be deleted by the operator. |
+| **PS-01 Identity** | User email, name, password hash, second-factor secret and recovery-code hashes (credentials, not personal data, but erased with the person), the coarse labels of the devices a person signed in from ("Safari on iOS", to tell them about a new one), org membership, auth-event IPs, the places a person signs in from (`login_places`: an HMAC of the address, no address) | `POST /api/users/:id/erase` anonymizes email/name, scrambles the password, removes the second factor, its recovery codes, the known devices and places, takes the address and the IPs out of their sign-in events, bumps `token_version` (kills live sessions), **revokes every API key that person minted** and disables the account, keeping the row+id for referential integrity. Records a `user_erased` audit event carrying the number of keys revoked. With `WORKFLOW_URL`, disabling or erasing also puts `identity.person_left` (org, email) in `person_left_outbox` until PS-02 has it, then deletes the row. The keys matter: one is verified against its own hash and carries the permissions its creator held — `platform:admin` among them — so leaving them live left the erased person's authority working after every other door had been locked. A merely *disabled* account keeps its keys, deliberately: a suspension is reversible and a service account should not stop mid-pipeline. `GET /api/api-keys` reports `created_by` so an operator can see which keys a leaver minted before deciding. |
+| **PS-02 Workflow** | Whatever the caller puts in event/instance `payload`/`input` (may reference people) — among them PS-01's `identity.person_left`, which carries the leaver's email to its subscriber (MOD-18) | No dedicated PII store; payloads are caller-controlled. `RETENTION_DAYS` deletes ended instances with their events, delivered and dead deliveries and the keys of ingested events; `DELETE /api/instances/:id` erases one ended instance now. Running instances and pending deliveries are never touched. |
 | **PS-03 Notification** | Recipient address (email/phone), message subject/body (often personal). **Person notifications** (docs/NOTIFICATIONS-PLAN.md): push subscriptions per person and device (the browser's push endpoint and keys, a device label), notification preferences, notifications addressed to a person (title and detail name records and people), which digests went out | `RETENTION_DAYS` prunes **sent** and **dead** messages on tick (`pruneMessages`). In-flight (`queued`/`failed`) messages are never pruned. Handled notifications are deleted after 60 days (`EVENT_RETENTION_DAYS`). A device's subscription goes when the browser drops it, after ten failed pushes, when the person signs out of the shell on it, or with `POST /api/push/subscriptions/remove {recipient}` (all their devices — the step for an erasure). |
 | **PS-04 AI Platform** | Prompt/response text and RAG documents (may contain personal data). Reading into fields (`/api/extract`) keeps **no content**: what it was given goes to the chosen model and the answer back to the caller. The `extractions` table of earlier versions is kept as it was, no longer written. Model connections hold vendor **API keys** (AES-256-GCM under `AI_ENCRYPTION_KEY`, never returned); each approved model says whether it may receive personal data, and a call flagged `personal_data` is refused by one that may not. A model of the `local` connection (PS-14) is approved for personal data by itself: what it receives stays on this server. A reading by class (`tier`) is logged with tokens, cost and routing only — not its text, not the answer. The call log names the calling module and the person it acted for, and for a call by class which models were passed over and why | Text of calls, agent transcripts and cached embeddings go after `COMPLETIONS_RETENTION_DAYS` (default 90); who, model, tokens and cost stay. MOD-18 and MOD-12 send `keep_content: false`: their text is gone after an hour, their own record is the only one. On request: `DELETE /api/completions/:id` blanks a call, `DELETE /api/rag/documents/:id` and `/api/rag/collections/:collection` remove documents with their cached embeddings. |
 | **PS-05 Integration** | Third-party **credentials** (AES-256-GCM encrypted, never returned), external account ids. A mailbox (`imap`) connection holds the mailbox password the same way; the mail itself is **passed through, not stored** — fetched, parsed and handed to the module, nothing of it kept. A failed read is recorded on the connection's events as what failed, never a message or a password | Credentials are encrypted at rest with `INTEGRATION_ENCRYPTION_KEY`; deleting a connection removes them. The messages stay in the mailbox (marked read), under the mailbox owner's own retention. |
 | **PS-05 Connector gateway** | Per connector: who requested and approved it (`gateway_events`, emails), the **sign-in of each person** who connected their own account (`gateway_accounts`: email + access/refresh token, AES-256-GCM), a pending sign-in for 10 minutes (`gateway_oauth_states`), the people allowed to use a company sign-in, and a **call log** (`gateway_calls`: person, run, action, duration, size — **never the content**: what Microsoft or a remote server answers is passed to the run, not stored) | Tokens encrypted with `INTEGRATION_ENCRYPTION_KEY`; a person removes their account in MOD-18 (`manage` anyone's), withdrawing the connector stops every use at once. The call log and events are kept as the record of who used what. A **web** connector sends each search query to the search provider the admin chose (Brave Search: processor terms with the provider), and the pages an agent reads to their sites — neither query nor page is stored here. A run that also reads company data never searches and reads only listed websites. A **browser** connector's runs open sessions at PS-13 (`gateway_browser_sessions`: person, run, session). **Remembered sign-ins** (`gateway_browser_sign_ins`: person, agent, website, the website's cookies AES-256-GCM encrypted, created and expiry dates) are kept at most 30 days, removed when expired, by their person in MOD-18 ("Meine KI-Apps"), or all of a person's at once (`DELETE /api/gateway/browser/sign-ins?person=`) — which MOD-18 calls as soon as PS-01 reports the person disabled or erased (`identity.person_left` through PS-02). |
 | **PS-06 Files** | Object contents + metadata (whatever is uploaded) | Objects deleted via `DELETE /api/objects/:bucket/:key`; buckets are operator-managed. |
-| **PS-07 Audit** | Actor ids, and before/after snapshots that may embed personal data | `POST /api/rotate` + `RETENTION_DAYS` prune events older than the window while advancing the hash-chain anchor, so the tamper-evident chain still verifies over the surviving events. |
+| **PS-07 Audit** | Actor ids, and before/after snapshots that may embed personal data | `RETENTION_DAYS` (applied hourly by the service, or at once with `POST /api/rotate`) prunes events older than the window while advancing the hash-chain anchor, so the tamper-evident chain still verifies over the surviving events. |
 | **PS-08 Payments** | Payment reference, amounts, PSP ids (pseudonymous); no card data (that stays at the PSP) | Intents/ledger are financial records — typically retained for statutory periods, not erased. No raw PAN is ever stored. |
 | **PS-09 Search** | Indexed titles/bodies/facets (mirror of source records, may be personal) | Index is an upsert mirror; `DELETE /api/index/:collection/:id` removes a document. Re-index from source is the source of truth. |
 | **PS-10 Number** | None (sequence counters only) | n/a |
 | **PS-11 Customers** | Party master data for customers **and suppliers**: name, contact person, email, VAT id, postal address, IBAN/BIC — this is the **primary** copy for the modules that consume it (MOD-04, MOD-06, MOD-10, MOD-13), not a mirror. Also the stack owner's own `self` party, which is company data rather than personal | `POST /api/parties/:id/erase` anonymizes name/contact/email/VAT id/address/bank details in place and archives the party, keeping the row, its id and its `party_refs` so every module's foreign reference stays valid (the same stance PS-01 takes for users). `POST /api/parties/:id/archive` retires a party without erasing it; archived parties are never matched by VAT id or email, and never filled in again. A merged-away party keeps its row as a redirect: erasing either id erases the whole chain, and `erased_at` keeps a later import from bringing the person back. |
+| **PS-12 Banking** | **Every movement on the company's accounts**: name, IBAN and purpose text of whoever paid or was paid (`statement_entries`), the same once more in the files as the bank sent them (`downloads`), payment files on their way to the bank inside the recorded conversations (`bank_exchanges`, signed and encrypted envelopes), and who submitted or released an order (`order_events`, `connection_events`: the person's sign-in) | Statements are accounting records (§ 147 AO, § 132 BAO) and have no erase route; the lever is the end of that period. `EBICS_EXCHANGE_RETENTION_DAYS` (default 730) deletes the conversations on every tick. |
 | **PS-13 Browser** | Per session: the person it belongs to, the caller's run reference, the pinned site rule, and its **history** (`session_events`: addresses visited or refused, element labels clicked, who took over, gave back, said yes or no, which hosts a sign-in was remembered for or loaded on, a downloaded or uploaded file's name, type, size and hash, and where it was uploaded to). **Never** what the person typed, never a password, a cookie or a file's content. `person_login_sites`: websites a person confirmed for signing in. The live picture is not stored. Remembered cookies pass through in memory only, until PS-05 takes them | Sessions close with their run or after `BROWSER_MAX_MINUTES`, and the browser's profile (cookies, cache) is deleted with it; the history stays as the record of who did what in whose browser, for `BROWSER_RETENTION_DAYS` (default 90, as MOD-18's runs), then goes with the session. |
 | **PS-14 Local Models** | **No content of any conversation**: messages, tools and answers pass through to the engine on this server and back to PS-04, and are not written anywhere — the engine keeps no history either. The call log (`calls`) names the machine (PS-04) and the **module** it called for, never a person, with model, tokens, queue and compute time and the outcome. `model_events`: who installed or removed which model (the admin's name, or `ps-01:user:<id>`). Nothing leaves the server: the engine is reachable only from PS-14 and downloads model weights, nothing else | The call log is pruned after `LOCAL_MODELS_RETENTION_DAYS` (default 90). `model_events` is append-only, the record of which weights ran. |
 | **PS-15 Document Reading** | **No content of any document**: the `readings` log holds the document's SHA-256, the route taken (e-invoice, text, model), which fields were found and how many warnings — never names, amounts or bank accounts. A document read by a model goes to PS-04 and from there to that model; which model (if any) is the calling module's admin setting (MOD-04: off by default), and every such call is flagged `personal_data` | The log is pruned after `READINGS_RETENTION_DAYS` (default 365). The bill itself, with supplier and amounts, lives in the module that owns it. |
 
 ## Modules
+
+What each module holds about people, and its lever. The paragraphs below give
+the reasons and the special cases.
+
+| Module | Personal data it holds | Lever |
+| --- | --- | --- |
+| **MOD-01 Customer Portal** | Portal accounts (name, email, password hash), their orders with free-text notes, the documents shared with them | see "Erasing a person in a module" |
+| **MOD-02 Admin Dashboard** | None of its own: it shows figures it reads from other modules, plus the sessions of who is signed in | sessions expire |
+| **MOD-03 Inventory** | Suppliers (name, email), notes on movements and who booked them | edit the supplier; movements are history |
+| **MOD-04 Invoicing** | Customers, creditors with IBAN, invoices with the parties frozen on them, bills, payments, dunning letters | erase the customer in PS-11 or here; issued documents until the end of the retention period |
+| **MOD-05 Employee Directory** | Employees (name, work contact, title, manager), private contact data, change requests | see "Erasing a person in a module" and "Private data" |
+| **MOD-06 Procurement** | Suppliers (name, contact person, email), notes, who approved what | edit or archive the supplier; approvals are history |
+| **MOD-07 Storefront** | Buyers' orders (name, email, address, company, VAT ID), withdrawals | see "Erasing a person in a module" |
+| **MOD-08 Reporting** | What its reports select — nothing of its own | `EXPORTS_DIR` rotation, see below |
+| **MOD-09 Documents** | Whatever the documents say, user accounts | disposal, see below |
+| **MOD-10 CRM** | Contacts (name, email, phone), companies, notes and activities about them | `DELETE` the contact or company |
+| **MOD-11 Time Tracking** | Employees, hours, absences (health data), expenses with receipts, payout accounts | see below |
+| **MOD-12 Ticketing** | Requesters, conversations, attachments, ratings | see below |
+| **MOD-13 Offers** | Customers (name, contact person, email, address), offers with the text sent | erase the customer in PS-11 or here; sent offers are business letters (six years, § 147 AO) |
+| **MOD-14 Grants** | Contact persons and notes on applications, who decided what | edit the application; its events are history |
+| **MOD-15 / MOD-16 shells** | A person's boards and preferences, keyed by sign-in email | deleted by the person |
+| **MOD-17 Orders & Delivery** | Orders and delivery notes (customer name, contact, email, address) | see "Erasing a person in a module" |
+| **MOD-18 AI Agents** | Goals, runs, reports, delegations | `RUN_RETENTION_DAYS`, see below |
 
 **Who changed what.** Every module with staff keeps `change_log`: for each write
 that went through, the time, the person (their sign-in name or email), the
@@ -258,20 +282,28 @@ subject-addressable personal data exposes `GET /api/export?subject=<email>`:
 | **PS-01 Identity** | The user account (never the password hash), their roles, their auth events, API keys they minted — and failed logins recorded under an address with no account, which are still a trace about that person. Scoped to the caller's organization; requires `user:write`, not the directory-level `user:read` that every role down to viewer holds. |
 | **PS-03 Notification** | Messages sent to that address, with subject and body — an invoice mail is personal data with content — plus their delivery events; their push devices (label and dates, never the endpoint or keys), notification preferences, the notifications addressed to them and which digests went out. |
 | **PS-07 Audit** | Events they caused (`actor`), and events that merely mention them: a before/after snapshot can embed someone's data without their name ever being the actor. An export never deletes; the chain is append-only, and erasure there is the retention window instead. |
+| **PS-02 Workflow** | Workflow inputs, events and webhook payloads whose text mentions them. |
+| **PS-04 AI Platform** | Questions and answers still within `COMPLETIONS_RETENTION_DAYS`, knowledge texts and embedded texts that mention them; the model approvals an admin gave. |
+| **PS-05 Integration** | Their connected accounts, remembered sign-ins and every action that ran in their name — never a token or cookie. |
 | **PS-11 Customers** | The party master record (the PRIMARY copy, not a mirror), its per-module references — which say which other systems here hold a row about the same person — and any duplicate merged into it. |
+| **PS-12 Banking** | Bank entries by **IBAN or name** — a bank knows no email address, so pass them with `--also`; a name also finds namesakes. For staff: the orders they submitted or released. |
+| **PS-13 Browser** | Browser sessions run for them, what happened in each, the sign-in websites they confirmed. |
 
-The other services hold nothing addressable by a data subject: PS-02/PS-04
-hold caller-supplied payloads bound at the source module, PS-15 hashes of
-documents it read, PS-05 holds
-third-party credentials, PS-06 opaque objects, PS-08 pseudonymous financial
-records, PS-09 a mirror of module records, PS-10 counters.
+The others hold nothing addressable by a data subject: PS-06 opaque objects,
+PS-08 pseudonymous financial records, PS-09 a mirror of module records, PS-10
+counters, PS-14 no content and no person, PS-15 hashes of documents it read.
+The operator's token (`STACK_OPERATOR_TOKEN`) is granted `export` on exactly
+the services that answer; `deploy/test/export-subject.test.ts` holds that list,
+the tool's and this map to the registry, and `deploy/smoke-stack.mjs` asks the
+running services.
 
 `deploy/export-subject.mjs` fans out across one customer's stack and assembles
 a single report:
 
 ```sh
 node deploy/export-subject.mjs --manifest ./customers/xy/manifest.json \
-  --subject ada@example.com --out ada.json
+  --subject ada@example.com --also DE89370400440532013000 --also "Ada Lovelace" \
+  --out ada.json
 ```
 
 **Read the report's `gaps` before sending it.** The modules hold the domain
@@ -283,11 +315,22 @@ source: a service that is down must not read as a service with nothing to say.
 
 ## Configuring retention
 
-Set `RETENTION_DAYS` on the services that support it (PS-03, PS-07). `0` (the
-default) keeps data indefinitely — appropriate for audit/financial records
-where statutory retention applies, but review per customer/DPA. PS-07's
-`/api/rotate` and PS-03's tick apply the window; schedule them via the
-deployment's ticker/cron.
+A generated stack writes these into its `.env`, each with a default to be
+reviewed against the customer's own deletion policy, and passes them on:
+
+| `.env` | Service | Default | What goes after that many days |
+| --- | --- | --- | --- |
+| `AUTH_EVENT_RETENTION_DAYS` | PS-01 | 180 | the sign-in log with IP addresses |
+| `WORKFLOW_RETENTION_DAYS` | PS-02 | 365 | ended workflows, delivered and dead webhook payloads |
+| `MESSAGE_RETENTION_DAYS` | PS-03 | 365 | sent and dead messages with their text |
+| `AUDIT_RETENTION_DAYS` | PS-07 | 3650 | audit events with their before/after snapshots |
+
+PS-04, PS-12, PS-13, PS-14, PS-15 and MOD-18 bring a period of their own
+(tables above). PS-07 keeps one chain and prunes only its oldest end, so there
+is one period for every event: ten years, the longest a tax audit reaches back
+(§ 147 AO; § 132 BAO: seven). Shorten it if no module of the stack keeps
+accounts. `0` keeps for ever. A service run on its own without the variable
+keeps everything in PS-02, PS-03 and PS-07.
 
 ## Deliberately deferred
 

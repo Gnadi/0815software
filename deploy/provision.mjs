@@ -63,17 +63,45 @@ const VOLUME_DIRS = {
  */
 const STACK_SCOPED_ENV = (name) => name.startsWith('SELLER_');
 
+/** Services that answer `GET /api/export?subject=` (docs/PII-MAP.md, "Subject access"). */
+export const SUBJECT_EXPORTERS = [
+  'ps-01-identity',
+  'ps-02-workflow-engine',
+  'ps-03-notification-hub',
+  'ps-04-ai-platform',
+  'ps-05-integration-hub',
+  'ps-07-audit-log',
+  'ps-11-customers',
+  'ps-12-banking',
+  'ps-13-browser',
+];
+
+/**
+ * How long a service keeps what names people, in days. On its own a service
+ * keeps it for ever (or as its README says); a stack for a customer starts
+ * with a period, written into .env where the operator sees it and changes it.
+ * The audit trail gets ten years, its longest: it is one chain and cannot be
+ * cut by subject, and among its events are those an auditor asks for
+ * (§ 147 AO: up to ten years; § 132 BAO: seven).
+ */
+export const RETENTION_SETTINGS = [
+  { service: 'ps-01-identity', name: 'AUTH_EVENT_RETENTION_DAYS', env: 'AUTH_EVENT_RETENTION_DAYS', days: 180, what: 'the sign-in log with its IP addresses' },
+  { service: 'ps-02-workflow-engine', name: 'WORKFLOW_RETENTION_DAYS', env: 'RETENTION_DAYS', days: 365, what: 'ended workflows and delivered events' },
+  { service: 'ps-03-notification-hub', name: 'MESSAGE_RETENTION_DAYS', env: 'RETENTION_DAYS', days: 365, what: 'sent messages with their text (the documents themselves stay in their module)' },
+  { service: 'ps-07-audit-log', name: 'AUDIT_RETENTION_DAYS', env: 'RETENTION_DAYS', days: 3650, what: 'the audit trail; at most 3650, 0 keeps it for ever' },
+];
+
 /**
  * Stack plumbing that calls services with a machine token of its own, and the
  * one scope each needs: the ticker drives /api/tick on every tick-driven
  * service; `ops` is Alertmanager and the backup's ops-event script reporting
- * to PS-03; `operator` is deploy/export-subject.mjs asking PS-11 for a data
- * subject's record. None of them is a module, so none is in the registry.
+ * to PS-03; `operator` is deploy/export-subject.mjs asking every service that
+ * knows people for a data subject's record. None of them is a module, so none is in the registry.
  */
 export const STACK_CALLERS = [
   { id: 'ticker', tokenVar: 'STACK_TICKER_TOKEN', grants: (service) => (service.tickDriven ? ['tick'] : null) },
   { id: 'ops', tokenVar: 'STACK_OPS_TOKEN', grants: (service) => (service.id === 'ps-03-notification-hub' ? ['ops'] : null) },
-  { id: 'operator', tokenVar: 'STACK_OPERATOR_TOKEN', grants: (service) => (service.id === 'ps-11-customers' ? ['export'] : null) },
+  { id: 'operator', tokenVar: 'STACK_OPERATOR_TOKEN', grants: (service) => (SUBJECT_EXPORTERS.includes(service.id) ? ['export'] : null) },
 ];
 
 /** What to tell the operator about a value they have to fill in themselves. */
@@ -751,6 +779,8 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   // Blank, not a placeholder: a stack without online payments is a whole one.
   if (serviceById.has('ps-08-payments')) for (const name of PAYMENT_SETTINGS) addSetting(name, '');
 
+  for (const r of RETENTION_SETTINGS) if (serviceById.has(r.service)) addSetting(r.name, String(r.days));
+
   const plannedModules = stack.modules.map((mod) => {
     const subdomain = subdomainFor(mod);
     const prefix = envPrefix(mod.id);
@@ -859,6 +889,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
       // Push services reject a VAPID token without a contact (RFC 8292 §2.1).
       env.VAPID_SUBJECT = `mailto:${options.acmeEmail ?? `ops@${options.domain}`}`;
     }
+    for (const r of RETENTION_SETTINGS) if (r.service === service.id) env[r.env] = `\${${r.name}}`;
     if (service.id === 'ps-08-payments') {
       for (const name of PAYMENT_SETTINGS) env[name] = `\${${name}}`;
       // Where a customer lands after paying when the module named no page.
@@ -1703,6 +1734,8 @@ export function renderEnv(plan) {
   for (const [name, value] of Object.entries(plan.settings)) {
     const hint = value === PLACEHOLDER ? PLACEHOLDER_HINTS[name] : undefined;
     if (hint) lines.push(`# ${hint}`);
+    const kept = RETENTION_SETTINGS.find((r) => r.name === name);
+    if (kept) lines.push(`# days to keep ${kept.what}`);
     lines.push(`${name}=${formatEnvValue(name, value)}`);
   }
 
