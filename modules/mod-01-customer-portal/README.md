@@ -73,6 +73,55 @@ fresh.
 In production it starts empty: example data loads there only with
 `DEMO_DATA=true` (a public demo) — `server/guard.ts`.
 
+## Getting data in
+
+The screens are the customers' own; the operator works with one command. In a
+deployed stack (`deploy/`) it runs in the container:
+
+```sh
+docker compose exec mod01 node dist/server/server/manage.js add-customer \
+  anna@berger.example --name "Anna Berger" --company "Berger GmbH" --by office@us.example
+docker compose exec mod01 node dist/server/server/manage.js reset-password anna@berger.example --by office@us.example
+docker compose exec mod01 node dist/server/server/manage.js list
+```
+
+(from a checkout: `npm run manage -- list`). The first two print a password
+once; hand it to the customer, who changes it under **Account**. `--by` goes on
+the audit trail.
+
+Orders and documents — and customers in bulk — come from a file your ERP writes:
+
+```sh
+docker compose cp ./export mod01:/tmp/export
+docker compose exec mod01 node dist/server/server/manage.js import /tmp/export/portal.json --by erp@us.example
+```
+
+```json
+{
+  "customers": [{ "email": "anna@berger.example", "name": "Anna Berger", "company": "Berger GmbH" }],
+  "orders": [{
+    "order_no": "SO-1001", "customer": "anna@berger.example", "currency": "EUR",
+    "items": [{ "sku": "HW-1", "description": "Label printer", "quantity": 2, "unit_price_cents": 129900 }],
+    "events": [{ "status": "placed", "at": "2026-03-01T09:30:00Z" },
+               { "status": "shipped", "at": "2026-03-03T14:00:00Z", "note": "DHL 00340…" }]
+  }],
+  "documents": [{ "customer": "anna@berger.example", "order_no": "SO-1001", "doc_type": "invoice",
+    "title": "Invoice 2026-0042", "file": "2026-0042.pdf", "created_at": "2026-03-03" }]
+}
+```
+
+`doc_type` is `invoice`, `delivery_note` or `statement`; `file` is relative to
+the JSON file. What holds, pinned by `test/import.test.ts`:
+
+- **All or nothing.** Every mistake in the file is listed and nothing is written.
+- **Repeatable.** The same file again changes nothing, so it can run every
+  night; what is left out of a file stays as it is.
+- **Never another customer's.** An order number that belongs to somebody else, or
+  a document for somebody else's order, is refused.
+- **The timeline is only added to**; an order's total comes from its items.
+- **An imported customer cannot sign in** until `reset-password` issued a
+  password. That also ends every session of the customer.
+
 ## Data model
 
 Five tables, created on demand (`server/db.ts`):
@@ -153,6 +202,7 @@ GET  /api/documents/:id/download  file download (Content-Disposition: attachment
 | `npm run dev:api` | API with reload (tsx watch)                             |
 | `npm run dev:web` | Vite dev server with `/api` proxy                       |
 | `npm run seed`    | Create/seed the SQLite database + demo document files   |
+| `npm run manage`  | Add customers, reset passwords, import data             |
 | `npm run build`   | Type-check (client + server) and build both to `dist/`  |
 | `npm start`       | Run the production server (serves API + built client)   |
 | `npm test`        | API tests (Vitest + Supertest, in-memory SQLite)        |
@@ -170,9 +220,8 @@ invalidation.
 - Set `SESSION_SECRET` (`openssl rand -hex 32`) and `COOKIE_SECURE=true`,
   and terminate TLS in front (Caddy/nginx). This portal is
   customer-facing — never run it without HTTPS.
-- Replace the seed data with your real customers/orders before going
-  live (write to the same tables from your ERP export, or commission an
-  import).
+- Bring in your customers, orders and documents with the import
+  ([Getting data in](#getting-data-in)).
 - Not a fit for serverless platforms: SQLite and the document store want
   a persistent filesystem.
 
@@ -180,12 +229,11 @@ invalidation.
 
 - **Order and document management** — this portal is read-only for
   business data. Creating orders, editing statuses and uploading
-  documents is back-office work and belongs to
-  [MOD-02 Admin Dashboard](../mod-02-admin-dashboard) or your ERP;
-  data arrives here via the seed script or your own import.
+  documents is back-office work and belongs to your ERP; it arrives here
+  through the [import](#getting-data-in). There are no screens for staff.
 - **Self-registration and password reset emails** — accounts are
-  provisioned by the operator; there is no sign-up flow and no mail
-  sending.
+  provisioned by the operator (`manage.js`); there is no sign-up flow and no
+  mail sending.
 - **Profile editing** — customers can change their password, master
   data (name, company, email) is operator-managed.
 - **Payments, carts, returns** — this is a portal, not a shop

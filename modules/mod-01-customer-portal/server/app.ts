@@ -154,7 +154,9 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       // event loop — see server/auth.ts.
       const ok = await verifyPassword(
         password,
-        customer ? customer.password_hash : await dummyPasswordHash(),
+        // Also for a customer without a password yet (import.ts): a quick "no"
+        // would tell that the account exists.
+        customer?.password_hash.startsWith('scrypt:') ? customer.password_hash : await dummyPasswordHash(),
       );
       if (!customer || !ok) {
         res.status(401).json({ error: 'Invalid email or password' });
@@ -376,11 +378,11 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       res.status(404).json({ error: 'Document not found' });
       return;
     }
-    // stored_name comes exclusively from the database (written by the
-    // seed script), never from user input.
+    // stored_name comes exclusively from the database (written by the seed
+    // and by import.ts, which makes it up), never from user input.
     const path = resolve(documentsDir, doc.stored_name);
     if (!existsSync(path)) {
-      res.status(404).json({ error: 'Document file missing — re-run the seed script' });
+      res.status(404).json({ error: 'Document file missing' });
       return;
     }
     res.download(path, doc.filename);
