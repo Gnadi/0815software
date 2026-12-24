@@ -104,7 +104,8 @@ is refused unless `BACKUP_ALLOW_SAME_DISK=yes`.
 
 **SFTP** (`sftp://user@host[:port]/path`): a NAS or a server reachable over
 SSH. Only SFTP is used, never a shell, so a transfer-only account is enough.
-It runs in batch mode — no password prompts — so log in with a key:
+It runs in batch mode — no password prompts — so log in with a key, as the user
+the job runs as (root, with a stack on release images):
 
 ```sh
 ssh-keygen -t ed25519 -f /root/.ssh/0815-backup -N ''          # once, on the host
@@ -115,7 +116,9 @@ echo 'BACKUP_SFTP_IDENTITY=/root/.ssh/0815-backup' >> backup.env
 ```
 
 An unknown host key is refused rather than accepted silently; `check` says
-which command adds it.
+which command adds it. `backup.sh` of a stack on release images shows the job
+this host's `~/.ssh/known_hosts` and the key file, both read-only; a file
+elsewhere goes into `BACKUP_SFTP_KNOWN_HOSTS`.
 
 **S3-compatible storage** (`s3://bucket/prefix`): AWS, Hetzner Object
 Storage, IONOS, Wasabi, Backblaze B2, or MinIO on your own NAS. Set
@@ -212,10 +215,50 @@ node <repo>/deploy/backup.mjs restore /opt/customers/xy --archive NAME --apply -
 
 Without `--apply`, `restore` only fetches, decrypts and unpacks the archive
 into `<stack>/restore-<stamp>/` and changes nothing that is running. With
-`--apply --yes` it then stops the stack, writes every service's snapshot into
-its volume (removing stale `-wal`/`-shm` files first — a stale WAL next to a
-restored database would be replayed into it), puts the files folders back,
-and starts the stack; pending schema migrations apply on boot.
+`--apply --yes` it then checks every database of the archive while the stack
+still runs, stops it, writes every service's snapshot into its volume (moving
+the present database with its `-wal`/`-shm` aside — a stale WAL next to a
+restored database would be replayed into it), puts the files folders back, and
+starts the stack; pending schema migrations apply on boot.
+
+**It is all or nothing.** The present data stays on the volume as
+`*.before-restore` until every service has been written. Fails one of them — a
+missing image, a full volume — all go back to what they had and the stack runs
+again as before. A new host has nothing to go back to: there the stack stays
+stopped, and the message names every service. Each volume needs room for the
+archive's data beside its own; without it the restore stops before it changes
+anything.
+
+### What the archive does not know
+
+The archive is from last night, and the world went on until the crash. Three
+things left the house since and are in none of the restored databases. Do this
+**before anybody works in the stack** — `restore` says so at the end, too:
+
+1. **Number ranges.** Invoices, credit notes, offers and orders sent since the
+   archive carry numbers the stack would now give out again. Find the last one
+   sent (sent mail, the customers, the bank) and move the range past it. With
+   PS-10, once per range, `used_through` being the last number sent — the call
+   itself takes the next one, so write down what became of it:
+
+   ```sh
+   curl -X POST https://<platform domain>/number/api/next -H "Authorization: Bearer <admin token>" \
+     -H 'Content-Type: application/json' -d '{"scope":"invoice","used_through":123,"key":"restore-2026-12-24"}'
+   ```
+
+   (`<admin token>` is the answer of `POST /number/api/login` with
+   `PS10_ADMIN_PASSWORD` from `.env`.) Without PS-10 a module numbers from its own
+   documents: enter the missing ones first, in their old order.
+2. **Payments.** A payment run handed to the bank since the archive is open
+   again, and would be paid twice if it were sent again. Compare the open runs
+   with the bank statement first, and mark as paid what the bank has.
+3. **Documents.** Enter the invoices, orders and receipts of the missing hours
+   again, with the numbers and dates they were sent with. They exist outside: a
+   customer or the tax office holds them.
+
+The services are also not from one instant: they are snapshotted one after the
+other, a few seconds to minutes apart. A document that crossed from one to
+another in that time can be in the first and not in the second.
 
 ### Erasures
 
@@ -248,7 +291,7 @@ Your current `.env` and compose file are kept; the archived copies are in
 For an even quicker rollback without any target, the last snapshots are still
 on each volume under `/data/backups/run-*`: stop the container, copy the
 `backup-*.db` over `/data/data.db` (deleting `data.db-wal` and `data.db-shm`),
-start it.
+start it — it takes the file over as its own.
 
 ### After losing the host
 

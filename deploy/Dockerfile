@@ -48,5 +48,15 @@ ENV NODE_ENV=production
 ENV DATABASE_PATH=/data/data.db
 ENV BACKUP_DIR=/data/backups
 
+# SQLite sorts on disk when memory is short. The container's own disk is
+# read-only (provision.mjs) and its /tmp is memory, so: beside the database.
+ENV SQLITE_TMPDIR=/data
+
+# Not root: run-as-node.mjs hands /data to `node` and then becomes that user
+# (why it is not simply USER node stands there).
+COPY deploy/run-as-node.mjs /run-as-node.mjs
+RUN mkdir -p /data && chown node:node /data
+ENTRYPOINT ["node", "/run-as-node.mjs"]
+
 # What `npm start` runs in every package (deploy/test/backup.test.ts holds them to it).
 CMD ["node", "dist/server/server/index.js"]

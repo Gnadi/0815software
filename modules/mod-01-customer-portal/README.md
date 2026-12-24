@@ -79,11 +79,11 @@ The screens are the customers' own; the operator works with one command. In a
 deployed stack (`deploy/`) it runs in the container:
 
 ```sh
-docker compose exec mod01 node dist/server/server/manage.js add-customer \
+docker compose exec -u node mod01 node dist/server/server/manage.js add-customer \
   anna@berger.example --name "Anna Berger" --company "Berger GmbH" --by office@us.example
-docker compose exec mod01 node dist/server/server/manage.js reset-password anna@berger.example --by office@us.example
-docker compose exec mod01 node dist/server/server/manage.js list
-docker compose exec mod01 node dist/server/server/manage.js erase anna@berger.example --by office@us.example
+docker compose exec -u node mod01 node dist/server/server/manage.js reset-password anna@berger.example --by office@us.example
+docker compose exec -u node mod01 node dist/server/server/manage.js list
+docker compose exec -u node mod01 node dist/server/server/manage.js erase anna@berger.example --by office@us.example
 ```
 
 (from a checkout: `npm run manage -- list`). The first two print a password
@@ -95,8 +95,8 @@ the next import brings them back.
 Orders and documents — and customers in bulk — come from a file your ERP writes:
 
 ```sh
-docker compose cp ./export mod01:/tmp/export
-docker compose exec mod01 node dist/server/server/manage.js import /tmp/export/portal.json --by erp@us.example
+docker compose run --rm --no-deps -v "$PWD/export:/import:ro" mod01 \
+  node dist/server/server/manage.js import /import/portal.json --by erp@us.example
 ```
 
 ```json

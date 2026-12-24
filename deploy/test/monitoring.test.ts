@@ -89,6 +89,11 @@ describe('scrape targets match the stack', () => {
   });
 });
 
+/** Not ours: what blackbox-exporter and node-exporter publish, and what backup.mjs hands the latter. */
+const FROM_EXPORTERS = new Set([
+  'up', 'probe_success', 'probe_ssl_earliest_cert_expiry', 'node_filesystem_avail_bytes', 'node_filesystem_size_bytes', 'stack_backup_last_success_timestamp_seconds',
+]);
+
 describe('alert rules mean something', () => {
   it('always covers a container being down, not ready, or erroring', () => {
     expect(alertNames(alerts)).toEqual(expect.arrayContaining(['ContainerDown', 'NotReady', 'ServerErrors']));
@@ -103,7 +108,7 @@ describe('alert rules mean something', () => {
     }));
     const domainMetrics = alertExprs(alerts)
       .flatMap((expr) => expr.match(/[a-z][a-z0-9_]*_[a-z0-9_]+/g) ?? [])
-      .filter((m) => !m.startsWith('http_requests') && !['probe_success', 'up'].includes(m));
+      .filter((m) => !m.startsWith('http_requests') && !FROM_EXPORTERS.has(m));
 
     expect(domainMetrics.length, 'no domain metric is watched at all').toBeGreaterThan(0);
     for (const metric of new Set(domainMetrics)) {
@@ -187,12 +192,44 @@ describe('alert rules mean something', () => {
   });
 });
 
+describe('what stops a stack without any service being at fault', () => {
+  it('asks for every public name through Caddy, so each certificate is seen', () => {
+    expect(targetsOf(prometheus, 'certificates')).toEqual([
+      ...plan.modules.map((m: { url: string }) => `${m.url}/api/ready`),
+      `https://demo.example.com${plan.services[0]!.service.routePrefix}/api/ready`,
+    ]);
+    // Caddy is asked by its container name; the public one goes along as the name to serve.
+    expect(prometheus).toContain("replacement: 'https://caddy$1'");
+    expect(prometheus).toContain('target_label: __param_hostname');
+    // Reported even once it has ended — that is the moment it matters.
+    expect(renderBlackbox(plan)).toMatch(/https_name:[\s\S]*insecure_skip_verify: true/);
+  });
+
+  it('warns as early as whoever renews the certificate needs', () => {
+    const seconds = (...extra: string[]) => {
+      const p = planStack(options({ network: 'internal', tls: extra[0] }));
+      return Number(/probe_ssl_earliest_cert_expiry\S* - time\(\) < (\d+)/.exec(renderAlerts(p))![1]);
+    };
+    expect(seconds('files')).toBe(21 * 86_400);
+    // Caddy's own certificates live twelve hours: days would alert for ever.
+    expect(seconds('internal')).toBe(3_600);
+  });
+
+  it('watches the disk and the age of the backup', () => {
+    expect(alertNames(alerts)).toEqual(expect.arrayContaining(['DiskFillingUp', 'DiskAlmostFull', 'BackupOverdue', 'BackupNeverRan']));
+    expect(targetsOf(prometheus, 'host')).toEqual(['node-exporter:9100']);
+    expect(compose).toContain('./monitoring/textfile:/textfile:ro');
+    const written = readFileSync(`${root}/deploy/backup.mjs`, 'utf8');
+    expect(written).toContain('stack_backup_last_success_timestamp_seconds ${');
+  });
+});
+
 describe('the monitoring containers', () => {
   it('are opt-in through a compose profile', () => {
-    for (const name of ['prometheus', 'alertmanager', 'blackbox']) {
+    for (const name of ['prometheus', 'alertmanager', 'blackbox', 'node-exporter']) {
       expect(compose).toContain(`  ${name}:`);
     }
-    expect(compose.match(/profiles:\n\s+- "monitoring"/g) ?? []).toHaveLength(3);
+    expect(compose.match(/profiles:\n\s+- "monitoring"/g) ?? []).toHaveLength(4);
   });
 
   it('persists Prometheus data, so history survives a restart', () => {

@@ -214,6 +214,7 @@ export const THIRD_PARTY_IMAGES = {
   'prom/prometheus': ['Prometheus, Apache-2.0', 'https://github.com/prometheus/prometheus'],
   'prom/alertmanager': ['Alertmanager, Apache-2.0', 'https://github.com/prometheus/alertmanager'],
   'prom/blackbox-exporter': ['Blackbox exporter, Apache-2.0', 'https://github.com/prometheus/blackbox_exporter'],
+  'prom/node-exporter': ['Node exporter, Apache-2.0', 'https://github.com/prometheus/node_exporter'],
   'ollama/ollama': ['Ollama, MIT', 'https://github.com/ollama/ollama'],
 };
 

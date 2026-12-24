@@ -6,7 +6,7 @@
  * a choice nothing is sent, and the README says so rather than leave invites
  * to vanish.
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -42,7 +42,9 @@ describe('choosing how a stack sends mail', () => {
     for (const name of MAIL_SETTINGS.smtp) expect(compose).toContain(`${name}: "\${${name}}"`);
     // Exactly one service reads them: a module given SMTP_PASSWORD would hold a secret it never uses.
     expect(compose.split('SMTP_PASSWORD: ').length - 1).toBe(1);
-    expect(compose).toMatch(/\.\/certs:\/certs:ro/);
+    // One folder of certs/, not the one with the private keys in it.
+    expect(compose).toContain('./certs/mail:/certs:ro');
+    expect(compose).not.toContain('./certs:/certs');
     expect(renderEnv(p)).toMatch(/^SMTP_HOST=FILL-ME-IN/m);
     expect(JSON.parse(renderManifest(p)).mail).toBe('smtp');
     expect(renderReadme(p)).toMatch(/## Email[\s\S]*SMTP_HOST/);
@@ -81,9 +83,23 @@ describe('choosing how a stack sends mail', () => {
     const out = mkdtempSync(join(tmpdir(), 'mail-test-'));
     tmpDirs.push(out);
     writeStack(planStack(parseArgs([...BASE.slice(0, -1), join(out, 'stack'), '--mail', 'smtp']), { secret: () => 's'.repeat(64) }), join(out, 'stack'));
-    expect(existsSync(join(out, 'stack', 'certs'))).toBe(true);
+    const certs = join(out, 'stack', 'certs');
+    // certs/ is private; the part PS-03 mounts is not, because PS-03 is not root.
+    expect(statSync(certs).mode & 0o077).toBe(0);
+    expect(statSync(join(certs, 'mail')).mode & 0o777).toBe(0o755);
     expect(readFileSync(join(out, 'stack', '.env'), 'utf8')).toMatch(/^MAIL_FROM=FILL-ME-IN/m);
   });
+});
+
+it('takes the company root of an older stack along, or PS-03 would not start after the update', () => {
+  const out = mkdtempSync(join(tmpdir(), 'mail-test-'));
+  tmpDirs.push(out);
+  const dir = join(out, 'stack');
+  mkdirSync(join(dir, 'certs'), { recursive: true });
+  writeFileSync(join(dir, 'certs', 'ca.crt'), 'COMPANY ROOT', { mode: 0o600 });
+  writeStack(planStack(parseArgs([...BASE.slice(0, -1), dir, '--mail', 'smtp']), { secret: () => 's'.repeat(64) }), dir);
+  expect(readFileSync(join(dir, 'certs', 'mail', 'ca.crt'), 'utf8')).toBe('COMPANY ROOT');
+  expect(statSync(join(dir, 'certs', 'mail', 'ca.crt')).mode & 0o777).toBe(0o644);
 });
 
 describe('the setup assistant and mail', () => {

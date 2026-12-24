@@ -365,7 +365,7 @@ Stellen sichergestellt:
 
 **1. Der Browser läuft getrennt.** PS-13 ist ein eigener Container mit
 **festen Ressourcengrenzen** (Arbeitsspeicher, CPU, Prozesse — in
-`deploy/docker-compose.yml` bzw. `provision.mjs` gesetzt, z. B. 4 GB,
+`provision.mjs` gesetzt, z. B. 4 GB,
 2 CPUs). Ein hängender oder speicherhungriger Chromium kann damit nur PS-13
 ausbremsen, nie ein Modul. Höchstzahl gleichzeitiger Browser-Sitzungen
 einstellbar (Standard 2); weitere Läufe **warten in einer Schlange** und

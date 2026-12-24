@@ -172,7 +172,7 @@ export async function collect(manifest, { subject, also = [], token, base, fetch
       source: mod.id,
       kind: 'module',
       reason: 'modules have no subject export endpoint yet',
-      action: `inspect this module's database by hand: docker compose exec ${mod.subdomain} node -e "…" — the records keyed by the subject's email or customer id`,
+      action: `inspect this module's database by hand: docker compose exec -u node ${mod.subdomain} node -e "…" — the records keyed by the subject's email or customer id`,
     });
   }
 

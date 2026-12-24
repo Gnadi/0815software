@@ -4,7 +4,7 @@ One platform stack for **one customer** — see
 [`docs/DEPLOYMENT-MODEL.md`](../docs/DEPLOYMENT-MODEL.md) for the tenancy
 stance.
 
-There are three ways in:
+There are two ways in:
 
 - **[`setup.mjs`](#the-setup-assistant) — the setup assistant.** `node
   deploy/setup.mjs` opens a wizard in the browser that walks through the whole
@@ -14,10 +14,6 @@ There are three ways in:
   a module selection.** This is the normal path: pick the modules the customer
   licensed and get a compose file, fresh secrets, TLS routing, a README and a
   manifest, with exactly the Platform Services that selection needs.
-- **`docker-compose.yml` in this directory — the reference platform stack.**
-  All eleven services, no modules, hand-maintained. It is the shape a generated
-  stack is modelled on and what you bring up to evaluate the platform alone.
-
 Read [`docs/PROVISIONING.md`](../docs/PROVISIONING.md) for the release flow
 end to end.
 
@@ -257,25 +253,29 @@ from each package's own `server/config.ts`) plus the provisioning suite
 rules, clobber refusal, and the invariant that every `${VAR}` in a generated
 artifact is defined in the generated `.env`).
 
-## Reference stack bring-up
+## What a container may do
 
-```sh
-cd deploy
-cp .env.example .env
-# Replace every CHANGE-ME (openssl rand -hex 32) and set PLATFORM_DOMAIN.
-docker compose up -d --build
-docker compose ps          # all services should become healthy
-```
+Every container of a generated stack runs behind the same fence
+(`FENCE` in `provision.mjs`, `deploy/run-as-node.mjs`):
 
-Every container runs with `NODE_ENV=production`, so the **boot guard refuses
-to start** while any secret still carries a known dev default — an
-unconfigured stack cannot come up half-secured.
+- **Not root.** The entrypoint hands the volume to the `node` user and becomes
+  it; the service runs without a single capability and cannot get one back
+  (`no-new-privileges`). A volume from a release that still ran as root is
+  handed over on the first start — nothing to do by hand.
+- **A read-only disk.** Only `/data` (the volume) and `/tmp` (memory, empty
+  after a restart) can be written, so code that gets in cannot stay in.
+- **A memory ceiling** (1 GB; PS-13 by its number of browsers) and **a log
+  ceiling** (5 × 10 MB per container): one that leaks or chatters does not take
+  the server with it. Raise either in `docker-compose.override.yml`.
 
-Routing (via Caddy on `https://$PLATFORM_DOMAIN`):
-`/identity` → PS-01, `/workflow` → PS-02, `/notify` → PS-03, `/ai` → PS-04,
-`/integrations` → PS-05, `/files` → PS-06, `/audit` → PS-07,
-`/payments` → PS-08, `/search` → PS-09, `/number` → PS-10,
-`/customers` → PS-11.
+A command inside a running container names the user, because `exec` does not
+pass the entrypoint: `docker compose exec -u node <service> node …`. Files go in
+through `docker compose run --rm -v "$PWD/dir:/import:ro" <service> …`;
+`docker compose cp` cannot write to a read-only container.
+
+Routing, on `https://<platform domain>`: `/identity` → PS-01, `/workflow` →
+PS-02, `/notify` → PS-03, … (`routePrefix` in `modules/registry.json`), and one
+subdomain per module.
 
 ## Tickers
 
@@ -297,7 +297,7 @@ request with an `X-Request-Id` that is propagated when supplied by the caller.
 ## Monitoring
 
 A generated stack ships `monitoring/` (Prometheus, Alertmanager,
-blackbox-exporter) behind a compose profile:
+blackbox-exporter, node-exporter) behind a compose profile:
 
 ```sh
 cd /opt/customers/xy
@@ -314,7 +314,10 @@ re-derives every target from the plan and every metric name from that service's
 source.
 
 The rules cover a container down or unready and sustained 5xx, plus the
-failures that are otherwise silent: a queue that stops draining (the ticker
+failures that are otherwise silent: a disk filling up, a certificate about to
+end (asked through Caddy, under every public name), a backup older than 36 hours
+or none at all (`backup.mjs` leaves the time of the last good one in
+`monitoring/textfile/`, where node-exporter reads it), a queue that stops draining (the ticker
 died, and mail is quietly not going out), dead letters, payments stuck in
 processing, and an audit chain that no longer verifies.
 

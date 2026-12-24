@@ -50,6 +50,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmdirSync,
   rmSync,
   statfsSync,
@@ -72,15 +73,17 @@ export const ARCHIVE_FORMAT = 1;
 /**
  * The stack's own files that go into an archive — what provision.mjs writes,
  * plus compose override files an operator may have added, and backup.sh —
- * on a new host it is what runs the restore. A list, not
- * "everything in the folder": the reference stack's folder is deploy/ itself,
- * with node_modules beside it, and backup.env must never be in an archive.
+ * on a new host it is what runs the restore. A list, not "everything in the
+ * folder": backup.env must never be in an archive.
  * certs/ holds the company's certificate or Caddy's own authority (a stack
  * in the company network, docs/NETWORK.md): without it a restored stack
  * either does not start or signs with a root no device trusts.
  * erasures.txt says who asked to be erased and when (erasuresToRepeat).
  */
 const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|VERFAHRENSDOKUMENTATION\.md|manifest\.json|monitoring|backup\.sh|certs|erasures\.txt)$/;
+
+/** Where node-exporter picks up this tool's metric (provision.mjs writes the folder). */
+const METRICS_DIR = join('monitoring', 'textfile');
 
 class BackupError extends Error {}
 
@@ -245,8 +248,8 @@ function lockStack(stackDir) {
 
 /**
  * The containers that hold this stack's data and so must be in every backup:
- * what provision.mjs wrote into manifest.json, or, for the reference stack,
- * the services of its compose file that are Platform Services.
+ * what provision.mjs wrote into manifest.json, or, for a compose file written
+ * by hand, its services that are Platform Services.
  */
 async function expectedServices(stackDir) {
   const file = join(stackDir, 'manifest.json');
@@ -275,14 +278,19 @@ const serviceLines = (out) => out.split('\n').map((s) => s.trim()).filter(Boolea
  * the next one be, and how much room is there for it? The size is that of what
  * scripts/backup.mjs copies: the database with its WAL, and the folders
  * scripts/backup-files.mjs names. `free` is null where Node cannot say.
+ * And whose the database is: the services run as `node` (deploy/run-as-node.mjs)
+ * while `exec` arrives as root without root's usual rights, so whatever reads
+ * or writes the volume does it as its owner — root, in an image from before.
  */
 const PROBE = `const fs=require('fs'),p=require('path');const dir=process.env.BACKUP_DIR||'./backups';
+let uid=0,gid=0;try{const s=fs.statSync(process.env.DATABASE_PATH||'./data.db');uid=s.uid;gid=s.gid}catch{}
+if(uid&&process.getuid()===0){process.setgroups([gid]);process.setgid(gid);process.setuid(uid)}
 const size=f=>{let s;try{s=fs.statSync(f)}catch{return 0}return s.isDirectory()?fs.readdirSync(f).reduce((n,e)=>n+size(p.join(f,e)),0):s.size};
 const db=process.env.DATABASE_PATH||'./data.db';let need=size(db)+size(db+'-wal');
 try{for(const n of fs.readFileSync('scripts/backup-files.mjs','utf8').match(/['"][A-Z][A-Z0-9]*_DIR['"]/g)||[]){const k=n.slice(1,-1);need+=size(process.env[k]||'./'+k.slice(0,-4).toLowerCase())}}catch{}
 let at=p.resolve(dir),free=null;while(!fs.existsSync(at)&&p.dirname(at)!==at)at=p.dirname(at);
 try{const s=fs.statfsSync(at);free=s.bavail*s.bsize}catch{}
-process.stdout.write(JSON.stringify({script:fs.existsSync('scripts/backup.mjs'),dir,need,free}))`;
+process.stdout.write(JSON.stringify({script:fs.existsSync('scripts/backup.mjs'),dir,need,free,uid,gid}))`;
 
 /** Keep the newest N run-* folders in BACKUP_DIR, delete the rest. argv[1] = N. */
 const PRUNE = `const fs=require('fs'),p=require('path');const d=process.env.BACKUP_DIR||'./backups';const keep=Number(process.argv[1]);if(!(keep>=1))process.exit(2);const runs=fs.existsSync(d)?fs.readdirSync(d).filter(n=>/^run-/.test(n)).sort().reverse():[];for(const n of runs.slice(keep))fs.rmSync(p.join(d,n),{recursive:true,force:true});`;
@@ -292,20 +300,40 @@ const DISCARD = `require('fs').rmSync(process.argv[1],{recursive:true,force:true
 
 /**
  * Put one service's snapshot back, from RESTORE_FROM into the places the
- * container's own env names. The database is written beside its target and
- * renamed over it, and the old -wal/-shm files are removed first: a stale WAL
- * left next to a restored database would be replayed into it on open. A
- * files folder "<prefix>-<stamp>" goes back to <PREFIX>_DIR — the naming every
- * module's backup.mjs uses (deploy/test/backup.test.ts pins it).
+ * container's own env names. A files folder "<prefix>-<stamp>" goes back to
+ * <PREFIX>_DIR — the naming every module's backup.mjs uses
+ * (deploy/test/backup.test.ts pins it).
+ *
+ * argv[1] says which half:
+ *  - `apply` copies everything beside its target first and only then swaps, so
+ *    a full disk or a damaged file stops it before the live data is touched.
+ *    What was there — the database with its -wal and -shm (a stale WAL beside a
+ *    restored database would be replayed into it) and the folders — is renamed
+ *    to "….before-restore" and stays. One already there is from a run that was
+ *    cut off: that is the real one, so it is never overwritten.
+ *  - `undo` puts it back (or takes away what a volume that was empty got, and
+ *    says so with exit code 6); `keep` deletes it, once every service has made it.
  */
-const RESTORE = `const fs=require('fs'),p=require('path');const src=process.env.RESTORE_FROM;const names=fs.readdirSync(src);
+const RESTORE = `const fs=require('fs'),p=require('path');const step=process.argv[1];const src=process.env.RESTORE_FROM;const names=fs.readdirSync(src);
 const db=names.filter(n=>/^backup-.*\\.db$/.test(n)).sort().pop();if(!db){console.error('no database snapshot in '+src);process.exit(3);}
-const target=process.env.DATABASE_PATH||'./data.db';fs.mkdirSync(p.dirname(target),{recursive:true});
-for(const s of ['-wal','-shm','-journal'])fs.rmSync(target+s,{force:true});
-fs.copyFileSync(p.join(src,db),target+'.restoring');fs.renameSync(target+'.restoring',target);console.log('restored '+target);
+const target=process.env.DATABASE_PATH||'./data.db';const old='.before-restore';const side=['-wal','-shm','-journal'];const put=[[p.join(src,db),target]];
 for(const n of names){const m=/^([a-z]+)-\\d/.exec(n);if(!m||n.startsWith('backup-')||!fs.statSync(p.join(src,n)).isDirectory())continue;
-const env=m[1].toUpperCase()+'_DIR';const dest=process.env[env];if(!dest){console.error(n+' needs '+env+', which this container does not set');process.exit(4);}
-fs.rmSync(dest,{recursive:true,force:true});fs.cpSync(p.join(src,n),dest,{recursive:true});console.log('restored '+dest);}`;
+const env=m[1].toUpperCase()+'_DIR';const dest=process.env[env];if(!dest){console.error(n+' needs '+env+', which this container does not set');process.exit(4);}put.push([p.join(src,n),dest]);}
+const rm=f=>fs.rmSync(f,{recursive:true,force:true});const files=t=>t===target?[t,...side.map(s=>t+s)]:[t];const kept=t=>t+old;
+if(step==='apply'){
+const size=f=>{const s=fs.statSync(f);return s.isDirectory()?fs.readdirSync(f).reduce((n,e)=>n+size(p.join(f,e)),0):s.size};
+fs.mkdirSync(p.dirname(target),{recursive:true});const s=fs.statfsSync(p.dirname(target));const need=put.reduce((n,[from])=>n+size(from),0)+67108864;
+if(s.bavail*s.bsize<need){console.error('not enough room on the volume: the archive is written beside the present data first and needs '+Math.ceil(need/1048576)+' MiB, '+Math.floor(s.bavail*s.bsize/1048576)+' are free');process.exit(5);}
+for(const [from,to] of put){rm(to+'.restoring');fs.cpSync(from,to+'.restoring',{recursive:true});}
+const empty=kept(target)+'-empty';if(!fs.existsSync(target)&&!fs.existsSync(kept(target)))fs.writeFileSync(empty,'');
+for(const [,to] of put){const again=fs.existsSync(kept(to));for(const f of files(to)){if(!fs.existsSync(f))continue;if(again)rm(f);else fs.renameSync(f,kept(to)+f.slice(to.length));}
+fs.renameSync(to+'.restoring',to);console.log('restored '+to);}
+}else if(step==='undo'){const empty=fs.existsSync(kept(target)+'-empty');
+for(const [,to] of put){rm(to+'.restoring');if(!empty&&!fs.existsSync(kept(to)))continue;
+for(const f of files(to)){rm(f);const k=kept(to)+f.slice(to.length);if(fs.existsSync(k))fs.renameSync(k,f);}}
+if(empty){rm(kept(target)+'-empty');console.error('was empty before the restore, and is again');process.exit(6);}
+}else if(step==='keep'){rm(kept(target)+'-empty');for(const [,to] of put)for(const f of files(to))rm(kept(to)+f.slice(to.length));}
+else process.exit(2);`;
 
 /** Left free beside what is written: SQLite stops at a full disk, and the stack is on it. */
 const RESERVE = 64 * 1024 * 1024;
@@ -361,13 +389,14 @@ async function snapshotContainers(stackDir, servicesDir, stamp, keepLocal) {
       continue;
     }
     const runDir = `${probe.dir.replace(/\/+$/, '')}/run-${stamp}`;
+    const asOwner = ['-u', `${probe.uid ?? 0}:${probe.gid ?? 0}`];
     let ok = false;
     try {
       const short = shortOfSpace(probe.need, probe.free);
       if (short) throw new BackupError(`no room for its snapshot in ${probe.dir}: it ${short}`);
       log(`snapshot ${svc}`);
       // node, not `npm run backup`: the release images carry no npm (deploy/Dockerfile).
-      await compose(stackDir, ['exec', '-T', '-e', `BACKUP_DIR=${runDir}`, svc, 'node', 'scripts/backup.mjs']);
+      await compose(stackDir, ['exec', '-T', ...asOwner, '-e', `BACKUP_DIR=${runDir}`, svc, 'node', 'scripts/backup.mjs']);
       // Where only the copy has no room, the snapshot in the container stays.
       const shortHere = shortOfSpace(probe.need, freeAt(servicesDir));
       if (shortHere) {
@@ -383,8 +412,8 @@ async function snapshotContainers(stackDir, servicesDir, stamp, keepLocal) {
     try {
       // After a failure too: a full volume is the likeliest reason for one, and
       // only pruning makes room for tomorrow's snapshot.
-      if (!ok) await compose(stackDir, ['exec', '-T', svc, 'node', '-e', DISCARD, runDir]);
-      await compose(stackDir, ['exec', '-T', svc, 'node', '-e', PRUNE, String(keepLocal)]);
+      if (!ok) await compose(stackDir, ['exec', '-T', ...asOwner, svc, 'node', '-e', DISCARD, runDir]);
+      await compose(stackDir, ['exec', '-T', ...asOwner, svc, 'node', '-e', PRUNE, String(keepLocal)]);
     } catch (err) {
       // Not fatal for tonight's backup, but the volume will fill up: say so.
       warn(`could not prune old snapshots in ${svc}: ${err.message}`);
@@ -407,6 +436,27 @@ function copyStackFiles(stackDir, dest) {
 
 function writeStatus(stackDir, status) {
   writeFileSync(join(stackDir, 'backup-status.json'), `${JSON.stringify(status, null, 2)}\n`);
+  if (status.ok) writeMetric(stackDir, new Date(status.finishedAt));
+}
+
+/**
+ * When the last backup succeeded, where the stack's node-exporter reads it
+ * (monitoring/, provision.mjs): the one alert that also fires when no backup
+ * ran at all. Only success is written, so the age keeps growing after a
+ * failure. Renamed into place, because the exporter may read at any moment.
+ */
+function writeMetric(stackDir, at) {
+  const dir = join(stackDir, METRICS_DIR);
+  if (!existsSync(dir)) return;
+  const file = join(dir, 'backup.prom');
+  writeFileSync(
+    `${file}.new`,
+    '# HELP stack_backup_last_success_timestamp_seconds When the last backup of this stack reached every target.\n' +
+      '# TYPE stack_backup_last_success_timestamp_seconds gauge\n' +
+      `stack_backup_last_success_timestamp_seconds ${Math.floor(at.getTime() / 1000)}\n`,
+    { mode: 0o644 },
+  );
+  renameSync(`${file}.new`, file);
 }
 
 /**
@@ -794,6 +844,70 @@ export async function restore(stackDir, { archive, from, apply = false, yes = fa
   }
 }
 
+/**
+ * What the restored stack does not know. Everything between the archive and
+ * now left the house without it: the next invoice would get a number a customer
+ * already holds, and a payment run the bank has would look unsent.
+ */
+function lostSince(date) {
+  return (
+    `the archive is from ${date.toISOString().slice(0, 16).replace('T', ' ')} UTC, and what went out after that is not in it — ` +
+    'move the number ranges past the last number sent, compare payment runs with the bank statement, enter the missing documents ' +
+    '(docs/BACKUP-RESTORE.md, "What the archive does not know")'
+  );
+}
+
+/** Everything that can be known to fail is looked at while the stack still runs. */
+async function checkBeforeApply(stackDir, dest, manifest) {
+  const problems = [];
+  const defined = serviceLines(await compose(stackDir, ['config', '--services']));
+  for (const svc of manifest.services) {
+    if (!defined.includes(svc)) problems.push(`${svc} is in the archive, but not in this stack's docker-compose.yml`);
+    const dir = join(dest, 'services', svc);
+    const db = existsSync(dir) ? readdirSync(dir).find((n) => /^backup-.*\.db$/.test(n)) : undefined;
+    if (!db) {
+      problems.push(`${svc} has no database snapshot in the archive`);
+      continue;
+    }
+    const damage = await damageOf(join(dir, db));
+    if (damage) problems.push(`${svc}/${db} ${damage}`);
+  }
+  if (problems.length > 0) throw new BackupError(`not restored, the stack was not touched:\n  - ${problems.join('\n  - ')}`);
+}
+
+/** Folders to enter and files to read, for everybody; never to write. */
+function openForReading(path) {
+  const isDir = statSync(path).isDirectory();
+  chmodSync(path, isDir ? 0o755 : 0o644);
+  if (isDir) for (const name of readdirSync(path)) openForReading(join(path, name));
+}
+
+/**
+ * One service could not be restored. Half a stack from yesterday and half from
+ * today is worse than either, so those already written go back to what they
+ * were and the stack starts as it was. Where that is not possible — a fresh
+ * host has nothing to go back to — it stays off, and this says who holds what.
+ */
+async function undoRestore(stackDir, step, touched, failed, cause) {
+  warn(`FAILED: ${failed} — ${cause.message}`);
+  const state = [];
+  for (const svc of touched) {
+    await step(svc, 'undo').then(
+      () => log(`${svc}: back to its data from before`),
+      // The sentence of the script inside, without the docker command around it.
+      (err) => state.push(`${svc}: ${err.message.trim().split('\n').pop().replace(/^docker .*? failed: /, '')}`),
+    );
+  }
+  if (state.length === 0) {
+    await compose(stackDir, ['up', '-d'], { inherit: true });
+    throw new BackupError(`${failed} could not be restored: ${cause.message}. Every service has its data from before, and the stack runs again.`);
+  }
+  throw new BackupError(
+    `${failed} could not be restored: ${cause.message}. The stack stays stopped, because not every service could go back to data it had before:\n  - ${state.join('\n  - ')}\n` +
+      'Do not start it. Mend the cause and run the same restore again: it writes every service anew.',
+  );
+}
+
 async function restoreFrom(stackDir, { archive, from, apply }) {
   const config = loadConfig(stackDir);
   const stack = stackNameOf(stackDir);
@@ -835,26 +949,55 @@ async function restoreFrom(stackDir, { archive, from, apply }) {
 
   if (!apply) {
     log(`nothing running was changed. To write the data into the stack: … restore ${stackDir} --archive ${pick.name} --apply --yes`);
+    log(`before you do: ${lostSince(pick.date)}`);
     return { dest, manifest, applied: false };
   }
+  await checkBeforeApply(stackDir, dest, manifest);
+
+  // The snapshots are read inside the containers by a user who is not root.
+  // The folder around them stays private: they are the company's data.
+  chmodSync(dest, 0o700);
+  openForReading(join(dest, 'services'));
 
   log('stopping the stack');
-  // `create` makes containers and volumes exist on a fresh host without starting anything.
   await compose(stackDir, ['stop'], { inherit: true });
-  await compose(stackDir, ['create'], { inherit: true });
-  for (const svc of manifest.services) {
-    log(`restoring ${svc}`);
-    await compose(stackDir, [
+  try {
+    // `create` makes containers and volumes exist on a fresh host without starting
+    // anything — and builds or pulls what is missing, before any data is touched.
+    await compose(stackDir, ['create'], { inherit: true });
+  } catch (err) {
+    await compose(stackDir, ['start'], { inherit: true }).catch(() => {});
+    throw new BackupError(`nothing was restored, the data is untouched — the containers could not be created: ${err.message}`);
+  }
+  // Not `--entrypoint`: the image's own hands the volume to the service's user
+  // and becomes it, so what is restored belongs to whoever has to write it.
+  const step = (svc, what) =>
+    compose(stackDir, [
       'run', '--rm', '--no-deps', '-T',
       '-v', `${join(resolve(dest), 'services', svc)}:/restore:ro`,
       '-e', 'RESTORE_FROM=/restore',
-      '--entrypoint', 'node',
-      svc, '-e', RESTORE,
+      svc, 'node', '-e', RESTORE, what,
     ], { inherit: true });
+  /** @type {string[]} */
+  const done = [];
+  for (const svc of manifest.services) {
+    log(`restoring ${svc}`);
+    try {
+      await step(svc, 'apply');
+    } catch (err) {
+      await undoRestore(stackDir, step, [...done, svc], svc, err);
+    }
+    done.push(svc);
+  }
+  for (const svc of done) {
+    await step(svc, 'keep').catch((err) =>
+      warn(`${svc} is restored, but its data from before is still on the volume (data.db.before-restore): ${err.message}`),
+    );
   }
   log('starting the stack — pending migrations apply on boot');
   await compose(stackDir, ['up', '-d'], { inherit: true });
   log(`restored ${pick.name}. Check the services' /api/health, then delete ${dest}.`);
+  log(`NOW, before anybody works in it: ${lostSince(pick.date)}`);
   const repeat = erasuresToRepeat(stackDir, pick.date);
   if (repeat.length > 0) {
     log(`ERASE AGAIN — this archive is from before these erasures, so the people are back:`);
@@ -871,7 +1014,7 @@ async function restoreFrom(stackDir, { archive, from, apply }) {
  * Ask where backups should go and write backup.env. Existing values are the
  * defaults, so running it again to add a second target changes nothing else.
  */
-async function setup(stackDir) {
+async function setup(stackDir, { check = true } = {}) {
   const file = join(stackDir, CONFIG_FILE);
   const current = existsSync(file) ? parseEnvFile(readFileSync(file, 'utf8')) : {};
   const values = { ...KEYS, ...current };
@@ -922,6 +1065,7 @@ Where should backups go?
         const user = await ask('  Account', 'backup');
         const port = await ask('  SSH port', '22');
         const path = await ask('  Folder on the NAS', '/backups/0815');
+        console.log(`  The host key must be known first, on this host: ssh-keyscan ${port === '22' ? '' : `-p ${port} `}${host} >> ~/.ssh/known_hosts — and compare its fingerprint with the NAS.`);
         values.BACKUP_SFTP_IDENTITY = await ask('  Private key file (empty = ~/.ssh default)', values.BACKUP_SFTP_IDENTITY);
         targets.push(`sftp://${encodeURIComponent(user)}@${host}${port === '22' ? '' : `:${port}`}/${path.replace(/^\/+/, '')}`);
       } else if (kind === '3') {
@@ -950,24 +1094,28 @@ Where should backups go?
 
   writeFileSync(file, renderConfig(values), { mode: 0o600 });
   chmodSync(file, 0o600);
-  console.log(`\nWrote ${file}. Testing it:\n`);
-  await checkConfig(stackDir);
-  console.log(`\nSchedule the nightly run (crontab -e):\n  0 2 * * *  ${join(HERE, 'backup.sh')} ${resolve(stackDir)} >> ${join(resolve(stackDir), 'backup.log')} 2>&1`);
+  console.log(`\nWrote ${file}.`);
+  if (check) {
+    console.log('Testing it:\n');
+    await checkConfig(stackDir);
+  }
+  // A stack on release images has a script of its own; HERE is inside its container.
+  const own = join(resolve(stackDir), 'backup.sh');
+  const job = existsSync(own) ? `${own} run` : `${join(HERE, 'backup.sh')} ${resolve(stackDir)}`;
+  console.log(`\nSchedule the nightly run (crontab -e):\n  0 2 * * *  ${job} >> ${join(resolve(stackDir), 'backup.log')} 2>&1`);
 }
 
 // ── CLI ──────────────────────────────────────────────────────────────────────
 
-const USAGE = `usage: node deploy/backup.mjs <command> [stack-dir] [options]
+const USAGE = `usage: node deploy/backup.mjs <command> <stack-dir> [options]
 
-  setup    ask where backups go, write backup.env, test it
+  setup    ask where backups go, write backup.env, test it [--no-check]
   check    validate backup.env and test every target   [--test-alert]
   run      snapshot, encrypt, upload, apply retention  [--local-only]
   list     archives on every target
   verify   fetch, decrypt and inspect the newest archive on every target
   restore  fetch an archive and unpack it beside the stack
-           [--archive NAME|latest] [--from TARGET] [--apply --yes]
-
-stack-dir defaults to the directory this script is in (the reference stack).`;
+           [--archive NAME|latest] [--from TARGET] [--apply --yes]`;
 
 export function parseCli(argv) {
   const [command, ...rest] = argv;
@@ -979,7 +1127,8 @@ export function parseCli(argv) {
     else if (!opts.stackDir) opts.stackDir = a;
     else throw new BackupError(`unexpected argument ${a}`);
   }
-  opts.stackDir = resolve(opts.stackDir ?? HERE);
+  if (!opts.stackDir && command && !/^(--)?help$/.test(command)) throw new BackupError(`which stack? ${command} <stack-dir>`);
+  opts.stackDir = resolve(opts.stackDir ?? '.');
   return opts;
 }
 
@@ -988,7 +1137,9 @@ async function main(argv) {
   if (!existsSync(stackDir)) throw new BackupError(`${stackDir} does not exist`);
   switch (command) {
     case 'setup':
-      return setup(stackDir);
+      // backup.sh checks in a container of its own: this one was started before
+      // anybody had named the folders and keys it would have to see.
+      return setup(stackDir, { check: flags['no-check'] !== true });
     case 'check':
       return checkConfig(stackDir, { testAlert: flags['test-alert'] === true });
     case 'run': {

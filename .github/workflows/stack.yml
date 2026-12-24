@@ -15,6 +15,7 @@ on:
     paths:
       - 'deploy/Dockerfile'
       - 'deploy/module.Dockerfile'
+      - 'deploy/run-as-node.mjs'
       - 'deploy/setup.Dockerfile'
       - 'deploy/provision.mjs'
       - 'deploy/images.mjs'

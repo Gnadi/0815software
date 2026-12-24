@@ -30,7 +30,9 @@ auf einem Server, SAP B1 auf HANA ein Vielfaches davon.
 - **Ein Modul oder Dienst** (Node + Express + SQLite, gebaut, im Leerlauf):
   **~70 MB** RSS (MOD-03 gemessen). Ein vollständiger Stack hat 18 Module und
   13 Dienste (PS-14 nur auf Wunsch dazu), also 31 Prozesse: **rund 2,2–3 GB**
-  inklusive Puffer für Last.
+  inklusive Puffer für Last. Jeder Container darf höchstens 1 GB belegen
+  (`mem_limit`), damit ein Speicherleck nicht den ganzen Server trifft; das ist
+  eine Obergrenze, kein Bedarf.
   Eine eigene Datenbank-Server-Instanz gibt es nicht; jede Datenbank ist eine
   SQLite-Datei im Prozess. Das ist der Hauptunterschied zu Odoo, ERPNext und
   BC, wo PostgreSQL, MariaDB oder SQL Server einen großen Teil des Speichers

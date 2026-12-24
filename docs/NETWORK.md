@@ -140,8 +140,9 @@ SMTP itself (Node's `net` and `tls`, no library):
   that takes mail from this host's address without a login, and only with
   `SMTP_ALLOW_PLAINTEXT=true` written out — a password is never sent over it.
 - **A certificate from the company's own authority** is trusted with
-  `SMTP_CA_FILE=/certs/ca.crt`: the root goes into the stack's `certs/` folder,
-  which PS-03 sees read-only. Nothing else is trusted beyond the public roots.
+  `SMTP_CA_FILE=/certs/ca.crt`: the root goes into the stack's `certs/mail/`
+  folder as `ca.crt`, readable for everyone — the only part of `certs/` PS-03
+  sees, because the private keys lie beside it. Nothing else is trusted beyond the public roots.
 - **`MAIL_FROM`** is the sender the server must let this account send as. A
   channel that names its own sender keeps it, unless that is a placeholder at
   `example.com` — then `MAIL_FROM` is used, rather than a mail the server

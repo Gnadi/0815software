@@ -185,11 +185,13 @@ included; documents need the rule's yes, everything else only "not internal"
 — the live picture and the person's input.
 
 The Chromium binary comes from the image (`CHROMIUM_PATH`, or the one
-Playwright installed). Running as root, Chromium has no sandbox of its own and
-the container is the only fence: run the service as a user where the host
-allows Chromium's sandbox. The provisioned stack (`deploy/`) installs
+Playwright installed). Chromium's own sandbox needs a user who is not root
+and a kernel that lets them open namespaces, which a container without
+capabilities does not. There `BROWSER_SANDBOX=container` starts it without, and
+the container is the only fence; outside one, run the service as a user and the
+browser keeps its own. The provisioned stack (`deploy/`) installs
 Alpine's Chromium in the image and gives the container its own ceiling
-(2 GB, 1.5 CPUs, 1 GB shared memory), no capabilities and
+(2 GB, 1.5 CPUs, 1 GB shared memory), a user who is not root, no capabilities and
 `no-new-privileges`, on a Docker network of its own with only those who drive,
 front and measure it. Blocking outgoing traffic from this container to
 private ranges at the host firewall is a further fence, for the case that a

@@ -38,7 +38,40 @@ function runScript(dir: string, args: string[]) {
   return readFileSync(log, 'utf8').trim().split('\n');
 }
 
+/** Every call, for a script that makes more than one. */
+function runCalls(dir: string, args: string[]) {
+  const bin = join(base, 'bin');
+  mkdirSync(bin, { recursive: true });
+  const log = join(base, 'docker.calls');
+  writeFileSync(join(bin, 'docker'), `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\ncase "$*" in *" setup "*) sed -i "s#^BACKUP_TARGETS=.*#BACKUP_TARGETS=/mnt/nas/0815#" ${JSON.stringify(join(dir, 'backup.env'))};; esac\n`);
+  chmodSync(join(bin, 'docker'), 0o755);
+  const res = spawnSync('sh', [join(dir, 'backup.sh'), ...args], { env: { PATH: `${bin}:/usr/bin:/bin`, HOME: join(base, 'home') }, encoding: 'utf8' });
+  expect(res.status, res.stderr).toBe(0);
+  return readFileSync(log, 'utf8').trim().split('\n');
+}
+
 describe('backup.sh', () => {
+  it('tests a new target in a container that sees it, not in the one that asked for it', () => {
+    // The folder named during setup was no mount of that container: the check
+    // always said "does not exist. Is the NAS mounted?" to an admin who had mounted it.
+    const calls = runCalls(stack(['--image-version', '1.2.0']), ['setup']);
+    expect(calls).toHaveLength(2);
+    expect(calls[0]).toMatch(/ backup setup \S+ --no-check$/);
+    expect(calls[0]).not.toContain('/mnt/nas');
+    expect(calls[1]).toMatch(/src=\/mnt\/nas\/0815,dst=\/mnt\/nas\/0815 .* backup check \S+$/);
+  });
+
+  it('shows the job the host keys this host trusts: sftp refuses an unknown server', () => {
+    const dir = stack(['--image-version', '1.2.0']);
+    expect(runScript(dir, []).filter((a) => a.includes('known_hosts'))).toEqual([]);
+    mkdirSync(join(base, 'home', '.ssh'), { recursive: true });
+    writeFileSync(join(base, 'home', '.ssh', 'known_hosts'), 'nas.local ssh-ed25519 AAAA\n');
+    expect(runScript(dir, [])).toContain(`type=bind,src=${join(base, 'home', '.ssh', 'known_hosts')},dst=/root/.ssh/known_hosts,readonly`);
+    const env = join(dir, 'backup.env');
+    writeFileSync(env, readFileSync(env, 'utf8').replace(/^BACKUP_SFTP_KNOWN_HOSTS=.*$/m, 'BACKUP_SFTP_KNOWN_HOSTS=/etc/0815/nas_host_key'));
+    expect(runScript(dir, [])).toContain('type=bind,src=/etc/0815/nas_host_key,dst=/etc/0815/nas_host_key');
+  });
+
   it('comes only with a stack on release images; one built from the checkout keeps the repository script', () => {
     expect(() => readFileSync(join(stack(), 'backup.sh'))).toThrow();
   });

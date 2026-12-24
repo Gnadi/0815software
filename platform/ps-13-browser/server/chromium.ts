@@ -34,6 +34,8 @@ export interface ChromiumOptions {
   executablePath?: string;
   /** How long one agent action may take. */
   actionTimeoutMs?: number;
+  /** BROWSER_SANDBOX=container: Chromium starts without its own sandbox. */
+  containerIsSandbox?: boolean;
 }
 
 const VIEWPORT = { width: 1280, height: 800 };
@@ -282,9 +284,10 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
         '--password-store=basic',
         'about:blank',
       ];
-      // Chromium refuses its sandbox as root; the container is then the only
-      // fence. Run the service as a user and the browser keeps its own.
-      if (process.getuid?.() === 0) args.unshift('--no-sandbox');
+      // Chromium's sandbox needs a user who is not root and a kernel that lets
+      // them open namespaces. A container gives neither or only the first; it is
+      // then the only fence. Outside one, as a user, the browser keeps its own.
+      if (opts.containerIsSandbox || process.getuid?.() === 0) args.unshift('--no-sandbox');
       const chrome = spawn(executable, args, { stdio: 'ignore' });
       let exited = false;
       chrome.on('exit', () => (exited = true));

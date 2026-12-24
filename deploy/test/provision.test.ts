@@ -35,6 +35,8 @@ import { services as registryServices } from '../../modules/registry.mjs';
 const KNOWN_DEFAULTS = [
   'dev-secret-change-me',
   'change-me',
+  'CHANGE-ME',
+  'FILL-ME-IN',
   'admin',
   'agent',
   'dev-service-token',
@@ -572,6 +574,36 @@ describe('rendered artifacts', () => {
     for (const volume of ['ps01-data', 'ps10-data', 'invoicing-data', 'offers-data']) {
       expect(compose).toContain(`${volume}:/data`);
     }
+  });
+
+  /** One container's block of the compose file. */
+  const blockOf = (compose: string, name: string) => new RegExp(`^  ${name}:\n((?: {4}.*\n)+)`, 'm').exec(compose)![1]!;
+
+  it('fences in every service and module: not root, nothing writable but the volume, bounded memory', () => {
+    const compose = files['docker-compose.yml'];
+    for (const name of [...plan.services.map((s: any) => s.name), ...plan.modules.map((m: any) => m.subdomain)]) {
+      const block = blockOf(compose, name);
+      expect(block, name).toContain('read_only: true');
+      expect(block, name).toContain('mem_limit: "1g"');
+      expect(block, name).toMatch(/cap_drop:\n\s+- "ALL"\n/);
+      // What run-as-node.mjs needs to hand the volume over and change the user; nothing more.
+      expect(block.match(/cap_add:\n((?:\s+- .*\n)+)/)![1]!.match(/"\w+"/g), name).toEqual(['"CHOWN"', '"SETUID"', '"SETGID"']);
+    }
+  });
+
+  it('bounds the log of every container, and lets none gain rights', () => {
+    const everything = renderCompose(planStack(args('--modules', 'mod-18-ai-agents,mod-04-invoice-billing', '--all-services', '--local-model', 'qwen3.5-4b')), '..');
+    const names = [...everything.slice(everything.indexOf('services:'), everything.indexOf('\nnetworks:')).matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]!);
+    expect(names).toEqual(expect.arrayContaining(['caddy', 'ticker', 'prometheus', 'node-exporter', 'ps14-engine', 'ps13']));
+    for (const name of names) {
+      const block = blockOf(everything, name);
+      expect(block, name).toMatch(/logging:\n\s+driver: "json-file"\n\s+options:\n\s+max-size: "10m"\n\s+max-file: "5"/);
+      expect(block, name).toContain('no-new-privileges:true');
+      expect(block, name).toMatch(/mem_limit: "/);
+      expect(block, name).toMatch(/cap_drop:\n\s+- "ALL"/);
+    }
+    // Chromium cannot open its own sandbox in there.
+    expect(blockOf(everything, 'ps13')).toContain('BROWSER_SANDBOX: "container"');
   });
 
   it('health-checks every service and module on /api/ready', () => {

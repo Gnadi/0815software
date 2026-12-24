@@ -36,7 +36,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   archiveName,
   checkConfig,
@@ -239,6 +239,13 @@ function s3Env(fake: Fake) {
 
 // ── the nightly run ─────────────────────────────────────────────────────────
 
+/** Changes how one container of the fake Docker behaves. */
+const setService = (root: string, svc: string, change: Record<string, unknown>) => {
+  const file = join(root, 'services.json');
+  const services = JSON.parse(readFileSync(file, 'utf8'));
+  writeFileSync(file, JSON.stringify({ ...services, [svc]: { ...services[svc], ...change } }));
+};
+
 describe('backup run → folder target and S3 target', () => {
   let fake: Fake;
   beforeEach(async () => {
@@ -425,12 +432,6 @@ describe('backup run → folder target and S3 target', () => {
     expect((await runBackup(stack, { localOnly: true })).ok).toBe(true);
   });
 
-  const setService = (root: string, svc: string, change: Record<string, unknown>) => {
-    const file = join(root, 'services.json');
-    const services = JSON.parse(readFileSync(file, 'utf8'));
-    writeFileSync(file, JSON.stringify({ ...services, [svc]: { ...services[svc], ...change } }));
-  };
-
   it.each([
     ['stopped or restarting', { running: false }, /snapshot of mod09 failed: is not running/],
     ['not answering', { node: false }, /snapshot of mod09 failed: did not answer/],
@@ -450,7 +451,7 @@ describe('backup run → folder target and S3 target', () => {
     await expect(verifyBackups(stack)).rejects.toThrow(/lacks mod09/);
   });
 
-  it('the reference stack has no manifest: its ps* services must all be there', async () => {
+  it('a compose file written by hand has no manifest: its ps* services must all be there', async () => {
     const { root } = makeContainers();
     const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
     rmSync(join(stack, 'manifest.json'));
@@ -569,7 +570,117 @@ describe('restore onto a new host', () => {
 
     const calls = readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l));
     const order = calls.map((c: string[]) => c[1]).filter((c: string) => ['stop', 'create', 'run', 'up'].includes(c));
-    expect(order).toEqual(['stop', 'create', 'run', 'run', 'up']); // stopped before written, started after
+    // Stopped before written, started after; what was there is dropped only once both made it.
+    expect(order).toEqual(['stop', 'create', 'run', 'run', 'run', 'run', 'up']);
+    expect(calls.filter((c: string[]) => c[1] === 'run').map((c: string[]) => c.at(-1))).toEqual(['apply', 'apply', 'keep', 'keep']);
+    expect(readdirSync(join(root, 'ps11', 'data')).filter((n) => n.includes('before-restore'))).toEqual([]);
+  });
+
+  /** A stack with an archive, whose data has moved on since. */
+  async function movedOn() {
+    const { root } = makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    expect((await runBackup(stack)).ok).toBe(true);
+    const now = { ps11: fakeDb('ps11-today'), mod09: fakeDb('mod09-today') };
+    writeFileSync(join(root, 'ps11', 'data', 'data.db'), now.ps11);
+    writeFileSync(join(root, 'ps11', 'data', 'data.db-wal'), 'wal of today');
+    writeFileSync(join(root, 'mod09', 'data', 'data.db'), now.mod09);
+    writeFileSync(join(root, 'mod09', 'data', 'storage', 'a', 'contract.pdf'), 'PDF-2');
+    const calls = () =>
+      readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)[1] as string).filter((c) => ['stop', 'create', 'start', 'run', 'up'].includes(c));
+    return { root, stack, now, calls };
+  }
+
+  it('puts every service back to today when one of them cannot be restored', async () => {
+    // Half a stack from yesterday and half from today: numbers given out twice,
+    // payments without their invoice — and nobody would be told which is which.
+    const { root, stack, now, calls } = await movedOn();
+    setService(root, 'mod09', { failRestore: true });
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/mod09 could not be restored[\s\S]*data from before[\s\S]*runs again/);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db')).equals(now.ps11)).toBe(true);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db-wal'), 'utf8')).toBe('wal of today');
+    expect(readFileSync(join(root, 'mod09', 'data', 'data.db')).equals(now.mod09)).toBe(true);
+    expect(readFileSync(join(root, 'mod09', 'data', 'storage', 'a', 'contract.pdf'), 'utf8')).toBe('PDF-2');
+    expect(readdirSync(join(root, 'mod09', 'data')).filter((n) => /restor/.test(n))).toEqual([]);
+    expect(calls().at(-1)).toBe('up');
+  });
+
+  it('leaves a new host stopped when a service fails, and says who holds what', async () => {
+    const { root, stack, calls } = await movedOn();
+    rmSync(join(root, 'ps11', 'data'), { recursive: true });
+    mkdirSync(join(root, 'ps11', 'data'));
+    setService(root, 'mod09', { failRestore: true });
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/stays stopped[\s\S]*ps11: was empty before the restore[\s\S]*Do not start it/);
+    expect(readdirSync(join(root, 'ps11', 'data'))).toEqual([]);
+    expect(calls()).not.toContain('up');
+  });
+
+  it('keeps the data from before the first attempt when a restore was killed in between', async () => {
+    const { root, stack } = await movedOn();
+    const original = fakeDb('the-real-one');
+    writeFileSync(join(root, 'ps11', 'data', 'data.db.before-restore'), original);
+    setService(root, 'mod09', { failRestore: true });
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/data from before/);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db')).equals(original)).toBe(true);
+  });
+
+  it('touches nothing when an image is missing, and lets the stack run on', async () => {
+    const { root, stack, now, calls } = await movedOn();
+    process.env.FAKE_DOCKER_FAIL = 'create';
+    try {
+      await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/nothing was restored/);
+    } finally {
+      delete process.env.FAKE_DOCKER_FAIL;
+    }
+    expect(calls()).toEqual(['stop', 'create', 'start']);
+    expect(readFileSync(join(root, 'ps11', 'data', 'data.db')).equals(now.ps11)).toBe(true);
+  });
+
+  it('does not stop the stack for an archive that holds a service it does not have', async () => {
+    const { root, stack, calls } = await movedOn();
+    const services = JSON.parse(readFileSync(join(root, 'services.json'), 'utf8'));
+    delete services.mod09;
+    writeFileSync(join(root, 'services.json'), JSON.stringify(services));
+    await expect(restore(stack, { apply: true, yes: true })).rejects.toThrow(/mod09 is in the archive, but not in this stack/);
+    expect(calls()).toEqual([]);
+  });
+
+  it('says what the archive does not know, before and after', async () => {
+    const { stack } = await movedOn();
+    const said: string[] = [];
+    const spy = vi.spyOn(console, 'log').mockImplementation((line) => void said.push(String(line)));
+    try {
+      await restore(stack, {});
+      const before = said.splice(0).join('\n');
+      await restore(stack, { apply: true, yes: true });
+      for (const text of [before, said.join('\n')]) {
+        expect(text).toMatch(/number ranges/);
+        expect(text).toMatch(/payment runs with the bank statement/);
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('snapshots as whoever owns the database, and leaves the time of the last good backup for the monitoring', async () => {
+    const { root } = makeContainers();
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    mkdirSync(join(stack, 'monitoring', 'textfile'), { recursive: true });
+    const from = Math.floor(Date.now() / 1000);
+    expect((await runBackup(stack)).ok).toBe(true);
+    const owner = statSync(join(root, 'ps11', 'data', 'data.db'));
+    const calls = readFileSync(join(root, 'calls.log'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as string[]);
+    const snapshots = calls.filter((c) => c.at(-1) === 'scripts/backup.mjs');
+    expect(snapshots).toHaveLength(2);
+    for (const c of snapshots) expect(c[c.indexOf('-u') + 1]).toBe(`${owner.uid}:${owner.gid}`);
+    const metric = join(stack, 'monitoring', 'textfile', 'backup.prom');
+    const at = Number(/^stack_backup_last_success_timestamp_seconds (\d+)$/m.exec(readFileSync(metric, 'utf8'))![1]);
+    expect(at).toBeGreaterThanOrEqual(from);
+    // A failed night must not look like a fresh backup.
+    const old = readFileSync(metric, 'utf8');
+    setService(root, 'mod09', { fail: true });
+    expect((await runBackup(stack)).ok).toBe(false);
+    expect(readFileSync(metric, 'utf8')).toBe(old);
   });
 
   it('brings Caddy\u2019s own certificate authority back, so devices that trust its root keep trusting the stack', async () => {

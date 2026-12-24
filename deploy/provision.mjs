@@ -21,7 +21,7 @@
  */
 import { createHash, createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
 import { PROCEDURE_DOC, renderProcedureDoc } from './lib/procedure-doc.mjs';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -144,11 +144,21 @@ export const KEY_FILE = `${CERT_DIR}/site.key`;
 /** The company's root, so the assistant's health check can trust a `files` certificate. */
 export const COMPANY_CA_FILE = `${CERT_DIR}/ca.crt`;
 /**
+ * The root PS-03 checks the company's mail server against, in a folder of its
+ * own: certs/ holds private keys — of the certificate, of Caddy's authority —
+ * and the service that talks to foreign mail servers must not be able to read
+ * them. PS-03 sees this folder, and nothing else of certs/, as /certs.
+ */
+export const MAIL_CA_DIR = `${CERT_DIR}/mail`;
+export const MAIL_CA_FILE = `${MAIL_CA_DIR}/ca.crt`;
+/**
  * Caddy's own certificate authority (`--tls internal`), kept in the stack
  * folder rather than a volume: the root every device trusts must come back
  * with a restore, or every browser of the company warns at once.
  */
 export const CADDY_CA_DIR = `${CERT_DIR}/caddy-ca`;
+/** Where backup.mjs leaves the time of the last good backup for node-exporter. */
+const TEXTFILE_DIR = 'monitoring/textfile';
 export const CADDY_ROOT_FILE = `${CADDY_CA_DIR}/root.crt`;
 
 /**
@@ -927,6 +937,9 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     if (service.id === 'ps-13-browser') {
       env.CHROMIUM_PATH = '/usr/bin/chromium-browser';
       env.BROWSER_MAX_SESSIONS = String(options.browsers ?? DEFAULT_BROWSERS);
+      // Chromium's own sandbox needs kernel rights a container does not have
+      // (it starts with "No usable sandbox"). Here the container is the fence.
+      env.BROWSER_SANDBOX = 'container';
     }
     if (service.id === 'ps-05-integration-hub' && serviceById.has('ps-13-browser')) {
       // The browser connector opens its sessions there (PS-05 server/browser.ts).
@@ -1152,6 +1165,36 @@ export function buildContextFor(outDir) {
   return rel === '' ? '.' : rel.split('\\').join('/');
 }
 
+/**
+ * Docker keeps a container's output for ever unless told otherwise, and the
+ * services log every request: on a small server the log would fill the disk the
+ * databases are on. 50 MB each, the oldest dropped first.
+ */
+const LOGGING = { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '5' } };
+
+/**
+ * A leak in one container must not take the memory of the others. A service
+ * idles at ~70 MB (docs/SERVER-SIZING.md); this leaves room for a large import
+ * or report, and V8 sizes its heap to half of it.
+ */
+const MEMORY = '1g';
+
+/**
+ * What a container of ours may do: nothing but write its volume. The three
+ * capabilities are what deploy/run-as-node.mjs needs to hand that volume to the
+ * `node` user and become it; the service itself runs with none. Its own disk is
+ * read-only, so whoever gets code to run in one cannot change the program that
+ * starts again tomorrow. /tmp is memory and empty after a restart.
+ */
+const FENCE = {
+  read_only: true,
+  tmpfs: ['/tmp'],
+  mem_limit: MEMORY,
+  cap_drop: ['ALL'],
+  cap_add: ['CHOWN', 'SETUID', 'SETGID'],
+  security_opt: ['no-new-privileges:true'],
+};
+
 const HEALTHCHECK = (port, path) => ({
   test: ['CMD', 'wget', '-qO-', `http://localhost:${port}${path}`],
   interval: '30s',
@@ -1188,19 +1231,20 @@ export function renderCompose(plan, buildContext) {
       ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
       environment: env,
-      // With the company's mail server, its root (certs/ca.crt, SMTP_CA_FILE=/certs/ca.crt)
-      // may be what signed that server's certificate.
-      volumes: service.id === 'ps-03-notification-hub' && plan.mail === 'smtp' ? [`${volume}:/data`, `./${CERT_DIR}:/certs:ro`] : [`${volume}:/data`],
+      // With the company's mail server, the company's own root (SMTP_CA_FILE=/certs/ca.crt)
+      // may be what signed that server's certificate. That folder only: MAIL_CA_DIR.
+      volumes: service.id === 'ps-03-notification-hub' && plan.mail === 'smtp' ? [`${volume}:/data`, `./${MAIL_CA_DIR}:/certs:ro`] : [`${volume}:/data`],
+      ...FENCE,
       healthcheck: HEALTHCHECK(service.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(env.IDENTITY_URL ? { depends_on: ['ps01'] } : {}),
       // Browsers must never slow 0815 down (AI-AGENTS-BROWSER § 6): PS-13 gets
       // a hard ceiling of its own, and Chromium the shared memory it needs —
       // Docker's 64 MB default makes pages crash rather than slow.
-      // Chromium runs as root without its own sandbox there, so the container
-      // is the fence: no capabilities, no privilege gained by any child.
+      // Its /tmp stays on the container's disk rather than in memory: every
+      // browser keeps its profile and downloads there until its session ends.
       ...(service.id === 'ps-13-browser'
-        ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', cap_drop: ['ALL'], security_opt: ['no-new-privileges:true'] }
+        ? { mem_limit: `${browserMemoryMb(Number(env.BROWSER_MAX_SESSIONS ?? DEFAULT_BROWSERS))}m`, cpus: 1.5, shm_size: '1gb', read_only: false, tmpfs: [] }
         : {}),
       // PS-14 is the engine's only client, over a network of their own.
       ...(service.id === LOCAL_AI ? { networks: ['platform', 'local-ai'], depends_on: [...(env.IDENTITY_URL ? ['ps01'] : []), ENGINE_NAME] } : {}),
@@ -1260,6 +1304,7 @@ export function renderCompose(plan, buildContext) {
       restart: 'unless-stopped',
       environment: env,
       volumes,
+      ...FENCE,
       healthcheck: HEALTHCHECK(mod.defaultPort, '/api/ready'),
       networks: ['platform'],
       ...(dependsOn.length > 0 || sourceSubdomain ? { depends_on: depends } : {}),
@@ -1283,6 +1328,14 @@ export function renderCompose(plan, buildContext) {
       ...(tls === 'acme' ? { ACME_EMAIL: '${ACME_EMAIL}' } : {}),
     },
     volumes: caddyVolumes,
+    // Root, but only for the two ports below 1024 and to read what the
+    // operator made private in the stack folder (certs/, mode 700).
+    read_only: true,
+    tmpfs: ['/tmp'],
+    mem_limit: '512m',
+    cap_drop: ['ALL'],
+    cap_add: ['NET_BIND_SERVICE', 'DAC_OVERRIDE'],
+    security_opt: ['no-new-privileges:true'],
     networks: ['platform'],
     depends_on: [...plan.services.map((s) => s.name), ...plan.modules.map((m) => m.subdomain)],
   };
@@ -1297,6 +1350,8 @@ export function renderCompose(plan, buildContext) {
       environment: { SERVICE_TOKEN: '${STACK_TICKER_TOKEN}' },
       networks: ['platform'],
       depends_on: plan.tickTargets.map(composeNameOf),
+      mem_limit: '64m',
+      cap_drop: ['ALL'],
       entrypoint: ['/bin/sh', '-c'],
       command: [
         `while true; do\n` +
@@ -1351,6 +1406,28 @@ export function renderCompose(plan, buildContext) {
     networks: ['platform'],
   };
 
+  // The host's disks, and the age of the last backup (backup.mjs leaves it in
+  // monitoring/textfile). Nothing else of the host: no processes, no network,
+  // and the file system read-only as the image's unprivileged user.
+  services['node-exporter'] = {
+    image: 'prom/node-exporter:v1.8.2',
+    profiles: ['monitoring'],
+    restart: 'unless-stopped',
+    volumes: ['/:/host:ro,rslave', `./${TEXTFILE_DIR}:/textfile:ro`],
+    command: [
+      '--path.rootfs=/host',
+      '--collector.disable-defaults',
+      '--collector.filesystem',
+      '--collector.textfile',
+      '--collector.textfile.directory=/textfile',
+    ],
+    networks: ['platform'],
+  };
+  for (const [name, limit] of Object.entries({ prometheus: '1g', alertmanager: '256m', blackbox: '256m', 'node-exporter': '128m' })) {
+    services[name].mem_limit = limit;
+    services[name].cap_drop = ['ALL'];
+  }
+
   // PS-13 shows whatever website an agent is sent to, so it gets a network of
   // its own: should a page ever break out of Chromium and past the service's
   // proxy, it finds those who drive the browser there, and not the services
@@ -1375,6 +1452,15 @@ export function renderCompose(plan, buildContext) {
   volumes['caddy-config'] = {};
   volumes['prometheus-data'] = {};
   volumes['alertmanager-data'] = {};
+
+  // Every container, ours or not: a bounded log, and no program that gains
+  // rights its container did not start with.
+  for (const service of Object.values(services)) {
+    service.logging = LOGGING;
+    service.security_opt ??= ['no-new-privileges:true'];
+    if (service.tmpfs?.length === 0) delete service.tmpfs;
+    if (service.read_only === false) delete service.read_only;
+  }
 
   // Offline, a missing image is an error at once rather than a pull that
   // hangs on a network that is not there.
@@ -1554,8 +1640,21 @@ const ALERT_RULES = [
   },
 ];
 
+/**
+ * How long before its end a certificate is worth a message: when whoever or
+ * whatever renews it is late, and early enough to do something about it.
+ * `files` is renewed by a person. Let's Encrypt certificates are renewed by
+ * Caddy with a third of their life left, so ten days means it has been failing
+ * for a while. Caddy's own live twelve hours and are renewed with four left.
+ */
+const CERT_WARNING = {
+  acme: { seconds: 10 * 86_400, text: 'Caddy should have renewed it long ago: check `docker compose logs caddy`, that port 80 and 443 are reachable from the internet, and the DNS records.' },
+  files: { seconds: 21 * 86_400, text: 'Nobody renews it but the company: put the new certificate and key into certs/, re-run the check (README.md), then `docker compose restart caddy`.' },
+  internal: { seconds: 3_600, text: 'Caddy signs these itself every few hours and has stopped: check `docker compose logs caddy` and that certs/caddy-ca/ is writable.' },
+};
+
 /** Rules every stack gets, whatever it contains. */
-const BASE_RULES = `      - alert: ContainerDown
+const baseRules = (plan) => `      - alert: ContainerDown
         expr: up{job="platform-services"} == 0
         for: 3m
         labels: { severity: critical }
@@ -1564,7 +1663,7 @@ const BASE_RULES = `      - alert: ContainerDown
           description: "The container is down, or its port is unreachable from the monitoring network."
 
       - alert: NotReady
-        expr: probe_success == 0
+        expr: probe_success{job="readiness"} == 0
         for: 3m
         labels: { severity: critical }
         annotations:
@@ -1577,7 +1676,55 @@ const BASE_RULES = `      - alert: ContainerDown
         labels: { severity: warning }
         annotations:
           summary: "{{ $labels.service }} is returning 5xx"
-          description: "Requests have been failing for ten minutes. Check the container's logs — every request is logged as one JSON line with a request id."`;
+          description: "Requests have been failing for ten minutes. Check the container's logs — every request is logged as one JSON line with a request id."
+
+      - alert: NotServedOverHttps
+        expr: probe_success{job="certificates"} == 0
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.instance }} is not reachable through Caddy"
+          description: "The containers may well be healthy: Caddy is down, or it has no certificate for this name. Check the caddy container's logs."
+
+      - alert: CertificateExpiring
+        expr: probe_ssl_earliest_cert_expiry{job="certificates"} - time() < ${CERT_WARNING[plan.tls ?? 'acme'].seconds}
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "The certificate of {{ $labels.instance }} is about to expire"
+          description: "Every browser refuses the stack once it has. ${CERT_WARNING[plan.tls ?? 'acme'].text}"
+
+      - alert: DiskFillingUp
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|iso9660"} / node_filesystem_size_bytes < 0.15
+        for: 30m
+        labels: { severity: warning }
+        annotations:
+          summary: "Less than 15 % free on {{ $labels.mountpoint }}"
+          description: "When it is full, no database of the stack can write any more and the backup fails with it. Look at old images (docker image prune) and restore-* folders first."
+
+      - alert: DiskAlmostFull
+        expr: node_filesystem_avail_bytes{fstype!~"tmpfs|overlay|squashfs|ramfs|iso9660"} / node_filesystem_size_bytes < 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Less than 5 % free on {{ $labels.mountpoint }}"
+          description: "The databases stop writing when it is full. Make room now."
+
+      - alert: BackupOverdue
+        expr: time() - stack_backup_last_success_timestamp_seconds > 129600
+        for: 15m
+        labels: { severity: critical }
+        annotations:
+          summary: "No successful backup for more than 36 hours"
+          description: "The nightly run failed or did not run at all. Check backup-status.json and backup.log in the stack folder, and the cron line."
+
+      - alert: BackupNeverRan
+        expr: absent(stack_backup_last_success_timestamp_seconds)
+        for: 2160m
+        labels: { severity: critical }
+        annotations:
+          summary: "This stack has never been backed up"
+          description: "Set a target (README.md, Backups) and the nightly cron line. Until then a broken disk takes everything with it."`;
 
 export function renderPrometheus(plan) {
   const scrape = plan.services.map(({ name, service }) => `${name}:${service.defaultPort}`);
@@ -1585,15 +1732,25 @@ export function renderPrometheus(plan) {
     ...plan.services.map(({ name, service }) => `http://${name}:${service.defaultPort}/api/ready`),
     ...plan.modules.map(({ subdomain, mod }) => `http://${subdomain}:${mod.defaultPort}/api/ready`),
   ];
+  // Every name a browser asks for, each with a certificate of its own.
+  const names = [
+    ...plan.modules.map(({ url }) => `${url}/api/ready`),
+    ...plan.services.slice(0, 1).map(({ service }) => `https://${plan.domain}${service.routePrefix}/api/ready`),
+  ];
   return `# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — do not hand-edit.
 #
-# Two jobs, because the two halves of the stack expose different things:
+# What is asked, and by which way:
 #   platform-services — the services publish Prometheus metrics themselves
 #                       (request counters plus domain gauges: queue depths,
 #                       dead letters, the audit chain verdict).
 #   readiness         — the modules publish no Prometheus metrics, so their
 #                       health is probed through blackbox-exporter against the
 #                       same /api/ready the container healthcheck uses.
+#   certificates      — the same question the way a browser asks it: through
+#                       Caddy, under the public name, for the certificate's
+#                       end. Asked of the caddy container itself, because the
+#                       public address may not be reachable from inside.
+#   host              — the server's disks and the age of the last backup.
 global:
   scrape_interval: 30s
   evaluation_interval: 30s
@@ -1627,6 +1784,32 @@ ${probes.map((t) => `          - '${t}'`).join('\n')}
         target_label: instance
       - target_label: __address__
         replacement: blackbox:9115
+
+  - job_name: certificates
+    metrics_path: /probe
+    scrape_interval: 5m
+    params:
+      module: [https_name]
+    static_configs:
+      - targets:
+${names.map((t) => `          - '${t}'`).join('\n')}
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+      - source_labels: [__address__]
+        regex: 'https://([^/]+)/.*'
+        target_label: __param_hostname
+      - source_labels: [__address__]
+        regex: 'https://[^/]+(/.*)'
+        target_label: __param_target
+        replacement: 'https://caddy$1'
+      - target_label: __address__
+        replacement: blackbox:9115
+
+  - job_name: host
+    static_configs:
+      - targets:
+          - 'node-exporter:9100'
 `;
 }
 
@@ -1654,7 +1837,7 @@ export function renderAlerts(plan) {
 groups:
   - name: platform
     rules:
-${BASE_RULES}${rendered}
+${baseRules(plan)}${rendered}
 `;
 }
 
@@ -1709,8 +1892,11 @@ ${plan.services.some((s) => s.service.id === 'ps-03-notification-hub') ? `  - na
 export function renderBlackbox(plan) {
   return `# GENERATED by deploy/provision.mjs on ${plan.generatedAt} — do not hand-edit.
 #
-# One probe: does /api/ready answer 200? That is what "this module is usable"
+# http_2xx: does /api/ready answer 200? That is what "this module is usable"
 # means here — the endpoint reports 503 while schema migrations are pending.
+# https_name: the same through Caddy. The certificate is not checked against a
+# trust store (the company's own authority is in none here): what matters is
+# when it ends, and that must still be reported once it has.
 modules:
   http_2xx:
     prober: http
@@ -1718,6 +1904,15 @@ modules:
     http:
       valid_status_codes: [200]
       preferred_ip_protocol: ip4
+  https_name:
+    prober: http
+    timeout: 10s
+    http:
+      valid_status_codes: [200]
+      preferred_ip_protocol: ip4
+      fail_if_not_ssl: true
+      tls_config:
+        insecure_skip_verify: true
 `;
 }
 
@@ -2005,7 +2200,9 @@ Mail goes out through the company's own mail server (PS-03, \`SMTP_*\` in \`.env
 - \`MAIL_FROM\` — the sender, e.g. \`Firma GmbH <rechnung@firma.de>\`: an address
   the server lets this account send as;
 - \`SMTP_CA_FILE=/certs/ca.crt\` — when the company's own authority signed the
-  mail server's certificate: put its root into \`${COMPANY_CA_FILE}\`.
+  mail server's certificate: put its root into \`${MAIL_CA_FILE}\`, readable for
+  everyone (\`chmod 644\`). PS-03 sees that one folder, none of the private keys
+  beside it.
 
 PS-03 refuses to start on a half configuration, so a mistake shows in
 \`docker compose logs ps03\` at once rather than as invoices that never arrive.
@@ -2314,19 +2511,24 @@ $EDITOR monitoring/alertmanager.yml     # put a real receiver in first
 docker compose --profile monitoring up -d
 \`\`\`
 
-Prometheus, Alertmanager and blackbox-exporter are generated into
+Prometheus, Alertmanager, blackbox-exporter and node-exporter are generated into
 \`monitoring/\` and start only with that profile, so they cost nothing until you
 want them. What they watch:
 
 - **every service's own metrics** (\`/api/metrics\`): request counters plus the
   domain gauges — queue depths, dead letters, and PS-07's chain verdict;
 - **every service AND module's readiness** (\`/api/ready\`, probed through
-  blackbox-exporter, since the modules publish no Prometheus metrics).
+  blackbox-exporter, since the modules publish no Prometheus metrics);
+- **every public name through Caddy**: is it served, and when does its
+  certificate end;
+- **the host's disks**, read-only and without privileges, and the **age of the
+  last successful backup**.
 
 The rules in \`monitoring/alerts.yml\` are generated for THIS selection — a rule
 watching a metric no service here publishes would never fire, and silence that
 looks like health is worse than no rule. They cover a container being down or
-unready, sustained 5xx, and the failures that are otherwise invisible: a queue
+unready, sustained 5xx, and the failures that are otherwise invisible: a disk
+filling up, a certificate nobody renewed, a backup that has not run, a queue
 that stops draining (the ticker died and mail is quietly not going out), dead
 letters, payments stuck in processing, and an audit chain that no longer
 verifies.
@@ -2413,7 +2615,13 @@ node <repo>/deploy/backup.mjs restore "$(pwd)" --apply --yes    # …and write i
 \`\`\``
 }
 
-Full runbook: \`docs/BACKUP-RESTORE.md\` in the repository.
+It is all or nothing: if one service cannot be written, every one goes back to
+the data it had. **Before anybody works in a restored stack**, do what the
+archive cannot know: move the number ranges past the last invoice, credit note,
+offer and order sent since, and compare open payment runs with the bank
+statement — otherwise numbers go out twice and suppliers are paid twice.
+
+Full runbook, with the commands: \`docs/BACKUP-RESTORE.md\` in the repository.
 ${
   plan.services.some(({ service }) => service.secrets.includes('EBICS_KEY_SECRET'))
     ? `
@@ -2576,8 +2784,8 @@ export function checkStackCertificate(plan, dir, now = Date.now()) {
  * container gets the socket (it must `docker compose exec` into every
  * service, as the host script did) and the stack folder at the SAME path —
  * compose resolves ./Caddyfile and the restore's bind mounts on the host,
- * where the daemon runs. Folder targets, the SFTP key, a passphrase file and
- * the scratch folder from backup.env are mounted the same way, with --mount, which refuses a
+ * where the daemon runs. Folder targets, the SFTP key and host keys, a passphrase
+ * file and the scratch folder from backup.env are mounted the same way, with --mount, which refuses a
  * missing source: `-v` would create an empty /mnt/nas on the system disk and
  * hide an unmounted NAS behind a backup that "worked".
  */
@@ -2604,7 +2812,7 @@ COMMAND="\${1:-run}"
 
 MOUNTS="--mount type=bind,src=$STACK,dst=$STACK"
 if [ -f "$STACK/backup.env" ]; then
-  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|PASSPHRASE_FILE|WORK_DIR)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
+  for value in $(grep -E '^BACKUP_(TARGETS|SFTP_IDENTITY|SFTP_KNOWN_HOSTS|PASSPHRASE_FILE|WORK_DIR)=' "$STACK/backup.env" | cut -d= -f2- | tr -d "'\\\""); do
     case "$value" in
       file://*) value="\${value#file://}" ;;
       /*) ;;
@@ -2618,13 +2826,22 @@ fi
 if [ -f "\${HOME:-/root}/.docker/config.json" ]; then
   MOUNTS="$MOUNTS --mount type=bind,src=\${HOME:-/root}/.docker/config.json,dst=/root/.docker/config.json,readonly"
 fi
+# The host keys this host already trusts: sftp asks nobody at 2 a.m., so an
+# unknown server is refused, and the job container would know none.
+if [ -f "\${HOME:-/root}/.ssh/known_hosts" ]; then
+  MOUNTS="$MOUNTS --mount type=bind,src=\${HOME:-/root}/.ssh/known_hosts,dst=/root/.ssh/known_hosts,readonly"
+fi
+# setup only learns now which folders and keys the job needs, and this
+# container was started without them: write backup.env here, test it in another.
+if [ "$COMMAND" = setup ]; then set -- --no-check "$@"; fi
 TTY=-i
 [ -t 0 ] && [ -t 1 ] && TTY=-it
 
 # shellcheck disable=SC2086 # MOUNTS is a list of options
-exec docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --hostname "$(hostname)" \
+docker run --rm $TTY${plan.offline ? ' --pull never' : ''} --user root --hostname "$(hostname)" \
   -v /var/run/docker.sock:/var/run/docker.sock $MOUNTS \
   "$IMAGE" backup "$COMMAND" "$STACK" "$@"
+if [ "$COMMAND" = setup ]; then exec sh "$0" check; fi
 `;
 }
 
@@ -2677,6 +2894,8 @@ export function writeStack(plan, outDir, { force = false } = {}) {
       writeFileSync(join(abs, previousEnv), old, { mode: 0o600, flag: 'wx' });
     }
   }
+  // Before Docker does: a mount whose folder is missing is created as root's.
+  mkdirSync(join(abs, TEXTFILE_DIR), { recursive: true });
   const alertmanager = join(abs, ALERTMANAGER_FILE);
   // The one generated file the operator is asked to edit: once a receiver is
   // in it, it is theirs, and overwriting it would silence every alert.
@@ -2700,8 +2919,18 @@ export function writeStack(plan, outDir, { force = false } = {}) {
   // Caddy's authority with its root key (`internal`). Private like .env, and
   // never emptied by a re-provision — it is not a generated file.
   const tls = plan.tls ?? 'acme';
-  // PS-03 mounts certs/ too when it sends through the company's mail server.
   if (tls !== 'acme' || plan.mail === 'smtp') mkdirSync(join(abs, CERT_DIR), { recursive: true, mode: 0o700 });
+  if (plan.mail === 'smtp') {
+    // PS-03 is not root and mounts this folder: certs/ around it stays private.
+    mkdirSync(join(abs, MAIL_CA_DIR), { recursive: true });
+    chmodSync(join(abs, MAIL_CA_DIR), 0o755);
+    // A stack from before this folder had the root in certs/ itself. Left there
+    // alone, PS-03 would refuse to start: SMTP_CA_FILE names a file it cannot see.
+    if (existsSync(join(abs, COMPANY_CA_FILE)) && !existsSync(join(abs, MAIL_CA_FILE))) {
+      copyFileSync(join(abs, COMPANY_CA_FILE), join(abs, MAIL_CA_FILE));
+      chmodSync(join(abs, MAIL_CA_FILE), 0o644);
+    }
+  }
   if (tls !== 'acme') {
     if (tls === 'internal') mkdirSync(join(abs, CADDY_CA_DIR), { recursive: true, mode: 0o700 });
   }

@@ -20,6 +20,8 @@ export interface ServerConfig {
   previewOrigins: string[];
   /** CHROMIUM_PATH: the browser binary; unset, the one Playwright installed. */
   chromiumPath?: string;
+  /** The container is Chromium's sandbox; its own cannot start there. */
+  containerIsSandbox: boolean;
 }
 
 /**
@@ -75,6 +77,13 @@ function identityOrgFromEnv(env: NodeJS.ProcessEnv): string | undefined {
   return env.IDENTITY_ORG || undefined;
 }
 
+/** A typo must not switch the sandbox off, nor leave it on where it cannot start. */
+function sandboxFromEnv(raw: string | undefined): boolean {
+  if (!raw || raw === 'chromium') return false;
+  if (raw === 'container') return true;
+  throw new Error(`BROWSER_SANDBOX must be "chromium" or "container", got ${JSON.stringify(raw)}`);
+}
+
 export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   return {
     port: numberFromEnv('PORT', env.PORT, 4013, 1, 65535),
@@ -96,5 +105,6 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     retentionDays: numberFromEnv('BROWSER_RETENTION_DAYS', env.BROWSER_RETENTION_DAYS, 90, 1, 3650),
     previewOrigins: originsFromEnv('BROWSER_PREVIEW_ORIGINS', env.BROWSER_PREVIEW_ORIGINS),
     chromiumPath: env.CHROMIUM_PATH || undefined,
+    containerIsSandbox: sandboxFromEnv(env.BROWSER_SANDBOX),
   };
 }

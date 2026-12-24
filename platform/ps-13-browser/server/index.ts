@@ -19,7 +19,7 @@ const app = createApp({
   auth: config.auth,
   hardening: hardeningFromEnv(),
   logRequests: true,
-  engine: chromiumEngine({ executablePath: config.chromiumPath }),
+  engine: chromiumEngine({ executablePath: config.chromiumPath, containerIsSandbox: config.containerIsSandbox }),
   maxSessions: config.maxSessions,
   previewOrigins: config.previewOrigins,
   maxMinutes: config.maxMinutes,

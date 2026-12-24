@@ -3,7 +3,7 @@
  *
  * CI has no Docker, and the backup tool's whole job is talking to it. So this
  * script answers the handful of compose commands backup.mjs uses — ps, config, exec,
- * cp, run, stop, create, up — against plain folders: FAKE_DOCKER_ROOT/<svc>/
+ * cp, run, stop, create, start, up — against plain folders: FAKE_DOCKER_ROOT/<svc>/
  * is a container's filesystem, and a container path under /data maps into it.
  * `node -e …` runs for real, with the container's env, so the code backup.mjs
  * sends into containers is exercised, not mocked. `node scripts/backup.mjs` does what
@@ -81,7 +81,9 @@ function parseOpts(args) {
   for (; i < args.length; i++) {
     const a = args[i];
     if (a === '-T' || a === '--rm' || a === '--no-deps') continue;
-    if (a === '-e') {
+    if (a === '-u') {
+      i++;
+    } else if (a === '-e') {
       const [k, ...v] = args[++i].split('=');
       env[k] = v.join('=');
     } else if (a === '-v') {
@@ -93,6 +95,10 @@ function parseOpts(args) {
   return { env, binds, entrypoint, svc: args[i], command: args.slice(i + 1) };
 }
 
+if (process.env.FAKE_DOCKER_FAIL === cmd) {
+  process.stderr.write(`cannot ${cmd}: no such image\n`);
+  process.exit(1);
+}
 let code = 0;
 switch (cmd) {
   case 'ps':
@@ -109,7 +115,8 @@ switch (cmd) {
   }
   case 'run': {
     const o = parseOpts(rest);
-    code = runIn(o.svc, [o.entrypoint, ...o.command], o.env, o.binds);
+    code = runIn(o.svc, [...(o.entrypoint ? [o.entrypoint] : []), ...o.command], o.env, o.binds);
+    if (services[o.svc]?.failRestore && o.command.at(-1) === 'apply') code = 1;
     break;
   }
   case 'cp': {
@@ -122,6 +129,7 @@ switch (cmd) {
     break;
   }
   case 'stop':
+  case 'start':
   case 'create':
   case 'up':
     break;
