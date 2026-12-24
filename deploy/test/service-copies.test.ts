@@ -37,6 +37,19 @@ describe('files the services carry as copies', () => {
     for (const copy of copies) expect(copy.text === module, `${copy.path} differs from MOD-03's`).toBe(true);
   });
 
+  it('append-only.ts is the modules’ copy-in, wherever a service has history to hold', () => {
+    const module = readFileSync(join(ROOT, 'modules/mod-03-inventory-management/server/append-only.ts'), 'utf8');
+    const copies = copiesOf('server/append-only.ts');
+    expect(copies.length).toBeGreaterThanOrEqual(7);
+    for (const copy of copies) expect(copy.text === module, `${copy.path} differs from MOD-03's`).toBe(true);
+  });
+
+  it('callers.ts — who may call a service — is the same in every service', () => {
+    const [first, ...rest] = copiesOf('server/callers.ts');
+    expect(rest).toHaveLength(services.length - 1);
+    for (const copy of rest) expect(copy.text === first!.text, `${copy.path} differs from ${first!.path}`).toBe(true);
+  });
+
   it('every module and service answers a refused request through request-errors.ts, and ends when told to', () => {
     const packages = [...services.map((s) => `platform/${s}`), ...readdirSync(join(ROOT, 'modules')).filter((d) => /^mod-\d\d-/.test(d)).map((m) => `modules/${m}`)];
     for (const p of packages) {

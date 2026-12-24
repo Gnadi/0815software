@@ -2,6 +2,7 @@ import { leaverSchema } from './leavers.js';
 import Database from 'better-sqlite3';
 import { authorizationSchema } from './authorization.js';
 import { delegationSchema } from './delegations.js';
+import { appendOnly } from './append-only.js';
 import { runMigrations, type Migration } from './migrations.js';
 
 /**
@@ -419,5 +420,11 @@ export function openDb(path: string): Database.Database {
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
+  keepHistory(db);
   return db;
+}
+
+/** The sign-in log is written once; an erasure takes the address out, the retention period the row. */
+export function keepHistory(db: Database.Database): void {
+  appendOnly(db, { auth_events: { mayChange: ['ip', 'meta'], deletable: true } });
 }

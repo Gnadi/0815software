@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { bmdExport, bookingsFor, datevExport, readSettings, writeSettings } from '../server/accounting-export.js';
 import { issueCreditNote } from '../server/credit-notes.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { createDraft, DomainError, finalizeInvoice, invoiceDetail, listInvoices } from '../server/invoices.js';
 import { importTransfer } from '../server/transfer-import.js';
 import { renderCii } from '../shared/einvoice.js';
@@ -175,7 +176,9 @@ it('an existing database takes 4.9 % on invoices and credit notes, and keeps eve
     const upgraded = openDb(file);
     expect(upgraded.prepare('SELECT id, description, quantity, unit, vat_rate FROM invoice_lines').all()).toEqual([{ id: 1, description: 'Beratung', quantity: 2, unit: 'HUR', vat_rate: 20 }]);
     expect(upgraded.prepare('SELECT id, unit, vat_rate FROM credit_note_lines').all()).toEqual([{ id: 1, unit: 'HUR', vat_rate: 20 }]);
-    for (const table of ['invoice_lines', 'credit_note_lines']) upgraded.prepare(`UPDATE ${table} SET vat_rate = 4.9`).run();
+    rewriteHistory(upgraded, () => {
+      for (const table of ['invoice_lines', 'credit_note_lines']) upgraded.prepare(`UPDATE ${table} SET vat_rate = 4.9`).run();
+    });
     expect((upgraded.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name IN ('idx_lines_invoice', 'idx_credit_note_lines_note')").all())).toHaveLength(2);
     upgraded.close();
     openDb(file).close();

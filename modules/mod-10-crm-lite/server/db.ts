@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -132,4 +133,8 @@ function schema(db: Database.Database): void {
     db.exec('ALTER TABLE companies ADD COLUMN party_id INTEGER');
     db.exec('CREATE INDEX IF NOT EXISTS idx_companies_party ON companies (party_id)');
   }
+  appendOnly(db, {
+    deal_stage_events: { goesWith: ['deals', 'deal_id'] },
+    deal_assignments: { goesWith: ['deals', 'deal_id'] },
+  });
 }

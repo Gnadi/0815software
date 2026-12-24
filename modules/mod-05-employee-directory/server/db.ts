@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -109,4 +110,7 @@ function schema(db: Database.Database): void {
       intro_meeting_booked INTEGER NOT NULL DEFAULT 0 CHECK (intro_meeting_booked IN (0, 1))
     );
   `);
+  appendOnly(db, {
+    profile_changes: { erasable: ['actor'] },
+  });
 }

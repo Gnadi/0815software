@@ -740,8 +740,9 @@ pruned**: what expires is the evidence, not the record of what happened.
 the keys, who confirmed the bank's digests, who suspended it.
 
 **The chain — would we know if somebody changed it.** The three tables above
-plus `downloads` are append-only by convention, and a convention is not
-evidence. So every appended record is linked into one hash chain, in the same
+plus `downloads` are append-only — triggers refuse an UPDATE (the first two and
+the chain itself, `server/append-only.ts`), which stops our own mistakes — but
+whoever holds the file can drop a trigger, and then it is no evidence. So every appended record is linked into one hash chain, in the same
 transaction as the insert. PS-07 Audit Log does this for the catalogue and
 PS-12 deliberately does not call it: a platform service that needs a second
 service running to answer for its own records is not independent, and "the

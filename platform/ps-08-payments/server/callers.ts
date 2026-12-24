@@ -19,7 +19,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
  * modules/registry.json by deploy/provision.mjs.
  *
  * This file is identical in every Platform Service
- * (deploy/test/service-callers.test.ts holds them to that).
+ * (deploy/test/service-copies.test.ts holds them to that).
  */
 
 /** The token every service accepts when SERVICE_CALLERS is unset — local development only. */

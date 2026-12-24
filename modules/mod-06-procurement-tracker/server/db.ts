@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -217,4 +218,10 @@ function schema(db: Database.Database): void {
       updated_by TEXT NOT NULL
     );
   `);
+  appendOnly(db, {
+    approvals: { goesWith: ['purchase_orders', 'po_id'] },
+    po_submissions: { goesWith: ['purchase_orders', 'po_id'] },
+    goods_receipts: { mayChange: ['stock_status', 'stock_warehouse', 'stock_error'] },
+    goods_receipt_lines: {},
+  });
 }

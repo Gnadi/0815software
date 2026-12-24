@@ -285,6 +285,8 @@ describe('schema migrations', () => {
         CREATE TABLE sync_jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, connection_id INTEGER NOT NULL,
           kind TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', cursor TEXT,
           created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+        CREATE TABLE connections (id INTEGER PRIMARY KEY, status TEXT NOT NULL, credentials_encrypted TEXT NOT NULL);
+        CREATE TABLE connection_events (id INTEGER PRIMARY KEY, connection_id INTEGER NOT NULL);
         CREATE TABLE schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL);
         INSERT INTO schema_migrations VALUES (1, 'baseline', '2026-01-01T00:00:00Z');
       `);

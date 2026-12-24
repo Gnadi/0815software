@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import type { AuthConfig } from '../server/auth.js';
 import { serviceCaller } from '../server/callers.js';
 
@@ -65,7 +66,7 @@ describe('telemetry', () => {
       .set(svc)
       .send({ actor: 'user:1', action: 'thing.done', resource: 'thing:2' })
       .expect(201);
-    db.prepare("UPDATE audit_events SET action = 'tampered' WHERE id = 2").run();
+    withTheFile(db).prepare("UPDATE audit_events SET action = 'tampered' WHERE id = 2").run();
     // Verdict is cached for a minute — still reported valid…
     expect((await request(app).get('/api/metrics')).text).toContain('audit_chain_valid{service="ps-07"} 1');
     // …until the cache expires.

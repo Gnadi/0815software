@@ -5,6 +5,7 @@ import type { Express } from 'express';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import { noopPlatform, type DunningNoticeInfo } from '../server/platform.js';
@@ -172,7 +173,7 @@ describe('the parties on the letter', () => {
   it('are those of the invoice for a notice from before they were kept', async () => {
     const id = await overdueInvoice(40);
     const notice = issueDunningNotice(db, id, 'ada', seller, today);
-    db.prepare('UPDATE dunning_notices SET seller_snapshot = NULL, buyer_snapshot = NULL').run();
+    rewriteHistory(db, () => db.prepare('UPDATE dunning_notices SET seller_snapshot = NULL, buyer_snapshot = NULL').run());
     db.prepare("UPDATE customers SET name = 'Ganz Anders AG'").run();
     const text = await letter(notice.id);
     expect(text).toContain('(Kunde GmbH)');

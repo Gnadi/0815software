@@ -8,6 +8,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { seed } from '../server/seed.js';
 import { accountsOverCap, flexAccount, flexBalance, flexDays, flexMonthCsv, flexOverview } from '../server/flextime.js';
 import { addSchedule, dailyTarget, listSchedules } from '../server/schedules.js';
@@ -52,7 +53,7 @@ const leave = async (values: Record<string, unknown>) => {
 beforeEach(async () => {
   db = openDb(':memory:');
   seed(db);
-  db.exec('DELETE FROM leave_events; DELETE FROM leave_requests; DELETE FROM leave_entitlements; DELETE FROM flex_entries; DELETE FROM work_schedules;');
+  rewriteHistory(db, () => db.exec('DELETE FROM leave_events; DELETE FROM leave_requests; DELETE FROM leave_entitlements; DELETE FROM flex_entries; DELETE FROM work_schedules;'));
   anna = (db.prepare("SELECT id FROM employees WHERE email = 'anna@0815software.example'").get() as { id: number }).id;
   project = (db.prepare('SELECT id FROM projects ORDER BY id LIMIT 1').get() as { id: number }).id;
   app = createApp({ db, auth });
@@ -332,7 +333,7 @@ describe('somebody who left', () => {
 describe('the overview adds up without walking the days', () => {
   it('and comes to the figure the account comes to, whatever the days hold', () => {
     const admin = { actor: 'admin', access: 'manage' as const };
-    db.exec('DELETE FROM work_schedules; DELETE FROM time_entries');
+    rewriteHistory(db, () => db.exec('DELETE FROM work_schedules; DELETE FROM time_entries'));
     // A small fixed-seed generator: the same accounts on every run.
     let state = 7;
     const pick = (n: number): number => (state = (state * 48271) % 2147483647) % n;

@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import { pruneForRetention, verifyChain } from '../server/audit.js';
 import type { AuthConfig } from '../server/auth.js';
 import { serviceCaller } from '../server/callers.js';
@@ -193,7 +194,7 @@ describe('retention with chain integrity', () => {
 
     // Tamper with a surviving event.
     const survivor = db.prepare('SELECT id FROM audit_events ORDER BY id DESC LIMIT 1').get() as { id: number };
-    db.prepare("UPDATE audit_events SET action = 'tampered' WHERE id = ?").run(survivor.id);
+    withTheFile(db).prepare("UPDATE audit_events SET action = 'tampered' WHERE id = ?").run(survivor.id);
     expect(verifyChain(db).valid).toBe(false);
   });
 });

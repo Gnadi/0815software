@@ -1,3 +1,4 @@
+import { appendOnly } from './append-only.js';
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -471,6 +472,7 @@ export function mountMcp(app: Express, options: McpOptions): void {
   const problems = catalogueProblems(tools, policy);
   if (problems.length > 0) throw new Error(`server/mcp-tools.ts breaks the MCP rules:\n  ${problems.join('\n  ')}`);
   schema(db);
+  appendOnly(db, { mcp_settings_history: {} });
   const secret = sessions.config.secret;
   const interval = (sessions.config.revalidateSeconds ?? 60) * 1000;
   const grace = (sessions.config.revalidateGraceSeconds ?? 900) * 1000;

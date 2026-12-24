@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -231,4 +232,10 @@ function schema(db: Database.Database): void {
     UNIQUE (target, document_id, version_no)
   )`);
   add('matters', columns('matters'), 'retention_class_id', 'INTEGER REFERENCES retention_classes(id)');
+  appendOnly(db, {
+    document_events: { deletable: true },
+    share_events: { deletable: true },
+    user_events: {},
+    disposals: { mayChange: ['mirrors'] },
+  });
 }

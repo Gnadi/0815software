@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -162,4 +163,8 @@ function schema(db: Database.Database): void {
       ALTER TABLE orders ADD COLUMN reservation_at TEXT;
     `);
   }
+  appendOnly(db, {
+    order_events: { erasable: ['detail'] },
+    delivery_note_lines: {},
+  });
 }

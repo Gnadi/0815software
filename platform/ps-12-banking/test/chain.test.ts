@@ -7,6 +7,7 @@ import type { Express } from 'express';
 import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import { Transport } from '../server/transport.js';
 import { loadKeySecret } from '../server/keystore.js';
 import { chainHead, verifyChain } from '../server/chain.js';
@@ -213,7 +214,7 @@ describe('an edited history', () => {
   it('catches a rejection quietly turned into an acceptance', async () => {
     await history();
     // The single most valuable edit: make a refused payment look accepted.
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
 
     const verdict = verifyChain(db);
     expect(verdict.valid).toBe(false);
@@ -224,13 +225,13 @@ describe('an edited history', () => {
 
   it('catches an actor rewritten to somebody else', async () => {
     await history();
-    db.prepare("UPDATE order_events SET actor = 'somebody-else' WHERE type = 'accepted'").run();
+    withTheFile(db).prepare("UPDATE order_events SET actor = 'somebody-else' WHERE type = 'accepted'").run();
     expect(verifyChain(db).broken_kind).toBe('content');
   });
 
   it('catches a step deleted from the middle', async () => {
     await history();
-    db.prepare("DELETE FROM order_events WHERE type = 'segment_sent'").run();
+    withTheFile(db).prepare("DELETE FROM order_events WHERE type = 'segment_sent'").run();
     const verdict = verifyChain(db);
     expect(verdict.valid).toBe(false);
     expect(verdict.broken_kind).toBe('missing');
@@ -273,8 +274,8 @@ describe('an edited history', () => {
       seq: number;
       source_id: number;
     };
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE id = ?").run(row.source_id);
-    db.prepare("UPDATE event_chain SET digest = ? WHERE seq = ?").run('0'.repeat(64), row.seq);
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE id = ?").run(row.source_id);
+    withTheFile(db).prepare("UPDATE event_chain SET digest = ? WHERE seq = ?").run('0'.repeat(64), row.seq);
     expect(verifyChain(db).valid).toBe(false);
   });
 
@@ -290,8 +291,8 @@ describe('an edited history', () => {
       source: string;
       source_id: number;
     };
-    db.prepare(`DELETE FROM ${tail.source} WHERE id = ?`).run(tail.source_id);
-    db.prepare('DELETE FROM event_chain WHERE seq = ?').run(tail.seq);
+    withTheFile(db).prepare(`DELETE FROM ${tail.source} WHERE id = ?`).run(tail.source_id);
+    withTheFile(db).prepare('DELETE FROM event_chain WHERE seq = ?').run(tail.seq);
 
     const verdict = verifyChain(db);
     expect(verdict.valid).toBe(false);
@@ -300,7 +301,7 @@ describe('an edited history', () => {
 
   it('catches the whole chain being wiped while the records stay', async () => {
     await history();
-    db.prepare('DELETE FROM event_chain').run();
+    withTheFile(db).prepare('DELETE FROM event_chain').run();
     expect(verifyChain(db).valid).toBe(false);
   });
 });
@@ -478,7 +479,7 @@ describe('verifying without re-reading every stored body', () => {
   it('still catches a rewritten link', async () => {
     await history();
     const tail = db.prepare('SELECT seq FROM event_chain ORDER BY seq DESC LIMIT 1').get() as { seq: number };
-    db.prepare('UPDATE event_chain SET digest = ? WHERE seq = ?').run('0'.repeat(64), tail.seq);
+    withTheFile(db).prepare('UPDATE event_chain SET digest = ? WHERE seq = ?').run('0'.repeat(64), tail.seq);
     expect(verifyChain(db, { content: false }).valid).toBe(false);
   });
 
@@ -493,7 +494,7 @@ describe('verifying without re-reading every stored body', () => {
 
   it('does NOT catch an edited record — and says so in the verdict', async () => {
     await history();
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
 
     const cheap = verifyChain(db, { content: false });
     expect(cheap.valid).toBe(true);
@@ -539,7 +540,7 @@ describe('routine verification from the last verified checkpoint', () => {
   it('leaves an edit before the checkpoint to the full pass — which still catches it', async () => {
     await history();
     expect(verifyChain(db).valid).toBe(true);
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
 
     // The routine pass vouches only for what it walked, and says from where.
     const routine = verifyChain(db);
@@ -557,7 +558,7 @@ describe('routine verification from the last verified checkpoint', () => {
   it('catches the checkpoint link itself being rewritten', async () => {
     await history();
     expect(verifyChain(db).valid).toBe(true);
-    db.prepare("UPDATE event_chain SET hash = 'forged' WHERE seq = (SELECT MAX(seq) FROM event_chain)").run();
+    withTheFile(db).prepare("UPDATE event_chain SET hash = 'forged' WHERE seq = (SELECT MAX(seq) FROM event_chain)").run();
     const verdict = verifyChain(db);
     expect(verdict.valid).toBe(false);
     expect(verdict.broken_kind).toBe('link');
@@ -566,7 +567,7 @@ describe('routine verification from the last verified checkpoint', () => {
   it('does not let a links-only pass move the checkpoint', async () => {
     await history();
     expect(verifyChain(db, { content: false }).valid).toBe(true);
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
     // No content-checked pass has held yet, so the routine one walks it all.
     expect(verifyChain(db).broken_kind).toBe('content');
   });
@@ -597,7 +598,7 @@ describe('asking the service whether its own history holds', () => {
 
   it('names the break instead of just saying no', async () => {
     await history();
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
     const res = await request(app).get('/api/audit/chain').set('Authorization', `Bearer ${session}`).expect(200);
     expect(res.body.valid).toBe(false);
     expect(res.body.broken_kind).toBe('content');
@@ -628,7 +629,7 @@ describe('asking the service whether its own history holds', () => {
   it('re-verifies everything on ?full=1, at most once a minute', async () => {
     await history();
     await request(app).get('/api/audit/chain').set('Authorization', `Bearer ${session}`).expect(200);
-    db.prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
+    withTheFile(db).prepare("UPDATE order_events SET type = 'accepted' WHERE type = 'queued'").run();
 
     const full = await request(app).get('/api/audit/chain?full=1').set('Authorization', `Bearer ${session}`).expect(200);
     expect(full.body.valid).toBe(false);

@@ -4,6 +4,7 @@ import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { COOKIE_NAME, openSessions } from '../server/auth.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import type { People, PersonEvent } from '../server/people.js';
 
 let db: Database.Database;
@@ -62,7 +63,7 @@ describe('MOD-14', () => {
   });
 
   it('one that names nobody is told to the managers, before the deadline too', () => {
-    db.prepare("UPDATE application_events SET actor = 'applicant'").run();
+    rewriteHistory(db, () => db.prepare("UPDATE application_events SET actor = 'applicant'").run());
     obligation('2026-11-11');
     expect(collectInbox(db, 'boss@acme.test', 'manage', NOW).count).toBe(1);
     expect(collectInbox(db, 'bob@acme.test', 'edit', NOW).count).toBe(0);

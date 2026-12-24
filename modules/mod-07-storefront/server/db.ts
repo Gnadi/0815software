@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { bringForward } from './migrate.js';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -222,4 +223,9 @@ export function openDb(path: string): Database.Database {
 function schema(db: Database.Database): void {
   bringForward(db, SCHEMA, FILL);
   db.exec(SCHEMA);
+  appendOnly(db, {
+    order_events: { erasable: ['note'], goesWith: ['orders', 'order_id'] },
+    order_refunds: {},
+    mails_sent: {},
+  });
 }

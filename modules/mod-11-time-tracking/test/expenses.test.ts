@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
@@ -72,9 +73,9 @@ beforeEach(() => {
   db = openDb(':memory:');
   seed(db);
   // The seed brings example expenses; these tests count from empty.
-  db.exec(
+  rewriteHistory(db, () => db.exec(
     'DELETE FROM expense_claim_events; DELETE FROM expense_claim_items; DELETE FROM expense_claims; DELETE FROM expense_files; DELETE FROM expense_receipts; DELETE FROM expense_mileage; DELETE FROM expense_trips; DELETE FROM expense_bank_accounts;',
-  );
+  ));
   const id = (email: string) => (db.prepare('SELECT id FROM employees WHERE email = ?').get(email) as { id: number }).id;
   anna = id('anna@0815software.example');
   bob = id('bob@0815software.example');
@@ -551,7 +552,7 @@ describe('paid by bank transfer, through the invoicing module', () => {
 describe('the person stays with their expenses', () => {
   it('an employee with expense records cannot be deleted', async () => {
     await post(ANNA, '/api/expenses/trips', TRIP).expect(201);
-    db.exec(`DELETE FROM time_entries WHERE employee_id = ${anna}; DELETE FROM leave_events WHERE request_id IN (SELECT id FROM leave_requests WHERE employee_id = ${anna}); DELETE FROM leave_requests WHERE employee_id = ${anna}; DELETE FROM leave_entitlements WHERE employee_id = ${anna}; DELETE FROM work_schedules WHERE employee_id = ${anna}; DELETE FROM flex_entries WHERE employee_id = ${anna}; DELETE FROM timer_events WHERE employee_id = ${anna}; DELETE FROM timers WHERE employee_id = ${anna}; DELETE FROM reminders_sent WHERE employee_id = ${anna}; UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ${anna}; DELETE FROM timesheet_events WHERE employee_id = ${anna}; DELETE FROM timesheets WHERE employee_id = ${anna};`);
+    rewriteHistory(db, () => db.exec(`DELETE FROM time_entries WHERE employee_id = ${anna}; DELETE FROM leave_events WHERE request_id IN (SELECT id FROM leave_requests WHERE employee_id = ${anna}); DELETE FROM leave_requests WHERE employee_id = ${anna}; DELETE FROM leave_entitlements WHERE employee_id = ${anna}; DELETE FROM work_schedules WHERE employee_id = ${anna}; DELETE FROM flex_entries WHERE employee_id = ${anna}; DELETE FROM timer_events WHERE employee_id = ${anna}; DELETE FROM timers WHERE employee_id = ${anna}; DELETE FROM reminders_sent WHERE employee_id = ${anna}; UPDATE tasks SET assignee_id = NULL WHERE assignee_id = ${anna}; DELETE FROM timesheet_events WHERE employee_id = ${anna}; DELETE FROM timesheets WHERE employee_id = ${anna};`));
     expect((await request(app).delete(`/api/employees/${anna}`).set('Cookie', BOSS).expect(409)).body.error).toBe('Employee has expense records and cannot be deleted');
   });
 });

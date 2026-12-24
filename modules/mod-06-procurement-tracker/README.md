@@ -15,7 +15,7 @@ suite proves each of them:
    strictly in tier order (tier 2 before tier 1 → 422), and only a fully
    approved PO can be marked ordered (anything pending → 422).
 2. **Approval history is append-only** (MOD-03's ledger philosophy).
-   Approval rows are never updated or deleted. A rejection — or a manual
+   Approval rows are never updated or deleted (triggers refuse it). A rejection — or a manual
    return-to-draft — puts the PO back into `draft`, which makes the
    current submission's approvals *void by derivation*; every row stays
    in the timeline forever, labelled VOIDED. Re-submitting starts a

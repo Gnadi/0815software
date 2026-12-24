@@ -4,6 +4,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import type { AuthConfig } from '../server/auth.js';
 import { serviceCaller } from '../server/callers.js';
 
@@ -72,8 +73,9 @@ describe('hash chain integrity', () => {
   it('detects tampering with a past event', async () => {
     await emit();
     await emit({ action: 'thing.updated' });
-    // Tamper directly in the DB — the audit service would never do this.
-    db.prepare("UPDATE audit_events SET action = 'thing.forged' WHERE id = 1").run();
+    // Tamper directly in the DB — the audit service would never do this, and its triggers refuse it.
+    expect(() => db.exec("UPDATE audit_events SET action = 'thing.forged'")).toThrow('append-only');
+    withTheFile(db).prepare("UPDATE audit_events SET action = 'thing.forged' WHERE id = 1").run();
 
     const t = await token();
     const verify = await request(app).get('/api/verify').set(as(t));

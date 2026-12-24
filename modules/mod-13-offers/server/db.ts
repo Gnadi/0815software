@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -202,4 +203,7 @@ function schema(db: Database.Database): void {
       UNIQUE (offer_id, kind, reference)
     );
   `);
+  appendOnly(db, {
+    offer_events: { goesWith: ['offers', 'offer_id'] },
+  });
 }

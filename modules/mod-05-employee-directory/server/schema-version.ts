@@ -4,4 +4,4 @@
  * test/schema-version.test.ts says when, and what the hash has become.
  */
 export const SCHEMA_VERSION = 1;
-export const SCHEMA_HASH = '15c10687950eb127';
+export const SCHEMA_HASH = 'd16955542e0427fb';

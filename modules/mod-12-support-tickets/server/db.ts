@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -168,4 +169,7 @@ function schema(db: Database.Database): void {
       received_at   TEXT NOT NULL
     );
   `);
+  appendOnly(db, {
+    ticket_events: { goesWith: ['tickets', 'ticket_id'] },
+  });
 }

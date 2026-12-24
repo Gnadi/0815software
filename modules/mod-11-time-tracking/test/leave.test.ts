@@ -5,6 +5,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { rewriteHistory } from './rewrite-history.js';
 import { flexDays } from '../server/flextime.js';
 import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
@@ -41,7 +42,7 @@ beforeEach(async () => {
   db = openDb(':memory:');
   seed(db);
   // The seed brings example absences and schedules; these tests count from empty ledgers.
-  db.exec('DELETE FROM leave_events; DELETE FROM leave_requests; DELETE FROM leave_entitlements; DELETE FROM flex_entries; DELETE FROM work_schedules;');
+  rewriteHistory(db, () => db.exec('DELETE FROM leave_events; DELETE FROM leave_requests; DELETE FROM leave_entitlements; DELETE FROM flex_entries; DELETE FROM work_schedules;'));
   const id = (email: string) => (db.prepare('SELECT id FROM employees WHERE email = ?').get(email) as { id: number }).id;
   anna = id('anna@0815software.example');
   bob = id('bob@0815software.example');

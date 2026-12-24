@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { installExpensePresets } from './expense-presets.js';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -607,4 +608,13 @@ function schema(db: Database.Database): void {
        WHERE s.removed = 0
          AND NOT EXISTS (SELECT 1 FROM work_schedules n WHERE n.employee_id = s.employee_id AND n.valid_from = s.valid_from AND n.id > s.id);
   `);
+  appendOnly(db, {
+    expense_claim_events: { erasable: ['note', 'actor'] },
+    flex_entries: { erasable: ['note'] },
+    leave_events: { erasable: ['note', 'actor'] },
+    timesheet_events: { erasable: ['note', 'actor'] },
+    time_entry_events: { erasable: ['before', 'after', 'actor'], goesWith: ['employees', 'employee_id'] },
+    timer_events: { erasable: ['actor'] },
+    task_events: { goesWith: ['tasks', 'task_id'] },
+  });
 }

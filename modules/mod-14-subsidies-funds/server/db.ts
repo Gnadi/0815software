@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -175,4 +176,9 @@ function schema(db: Database.Database): void {
       `);
     })();
   }
+  appendOnly(db, {
+    application_events: { goesWith: ['applications', 'application_id'] },
+    disbursements: { goesWith: ['applications', 'application_id'] },
+    award_corrections: {},
+  });
 }

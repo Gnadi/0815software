@@ -14,6 +14,7 @@ import type { Express } from 'express';
 import Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import { pruneForRetention, recordEvent, verifyChain } from '../server/audit.js';
 import type { AuthConfig } from '../server/auth.js';
 import { serviceCaller } from '../server/callers.js';
@@ -42,17 +43,17 @@ describe('tamper evidence', () => {
   // These edits land BEFORE the checkpoint the verification in beforeEach
   // left behind, so they are the full pass's to catch.
   it('catches a rewritten event', () => {
-    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 3").run();
+    withTheFile(db).prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 3").run();
     expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 3, broken_kind: 'link' });
   });
 
   it('catches an event removed from the middle', () => {
-    db.prepare('DELETE FROM audit_events WHERE id = 3').run();
+    withTheFile(db).prepare('DELETE FROM audit_events WHERE id = 3').run();
     expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 4, broken_kind: 'link' });
   });
 
   it('catches reordered events', () => {
-    db.prepare('UPDATE audit_events SET id = 99 WHERE id = 2').run();
+    withTheFile(db).prepare('UPDATE audit_events SET id = 99 WHERE id = 2').run();
     expect(verifyChain(db).valid).toBe(false);
   });
 
@@ -62,12 +63,12 @@ describe('tamper evidence', () => {
     expect(verifyChain(db)).toMatchObject({ valid: true, count: 6, checked_from_id: 6, full: false });
     // A rewrite among the new events is caught by the routine pass itself.
     recordEvent(db, { actor: 'u7', action: 'invoice.issued', resource: 'invoice/7' }, START + 7000);
-    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 7").run();
+    withTheFile(db).prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 7").run();
     expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 7 });
   });
 
   it('leaves an edit before the checkpoint to the full pass, and then stops skipping it', () => {
-    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 3").run();
+    withTheFile(db).prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 3").run();
     // The routine pass vouches only for what it walked — nothing, here — and says so.
     expect(verifyChain(db)).toMatchObject({ valid: true, checked_from_id: null, full: false });
     expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 3, checked_from_id: 1, full: true });
@@ -76,19 +77,19 @@ describe('tamper evidence', () => {
   });
 
   it('catches the checkpoint event itself being rewritten', () => {
-    db.prepare("UPDATE audit_events SET hash = 'forged' WHERE id = 5").run();
+    withTheFile(db).prepare("UPDATE audit_events SET hash = 'forged' WHERE id = 5").run();
     expect(verifyChain(db)).toMatchObject({ valid: false, broken_at: 5, broken_kind: 'link' });
   });
 
   it('catches a truncated tail — the edit that covers the attacker’s tracks', () => {
-    db.prepare('DELETE FROM audit_events WHERE id >= 4').run();
+    withTheFile(db).prepare('DELETE FROM audit_events WHERE id >= 4').run();
     const verdict = verifyChain(db);
     // The three survivors chain flawlessly; only the head marker gives it away.
     expect(verdict).toMatchObject({ valid: false, count: 3, broken_kind: 'truncated' });
   });
 
   it('catches the whole log being wiped', () => {
-    db.prepare('DELETE FROM audit_events').run();
+    withTheFile(db).prepare('DELETE FROM audit_events').run();
     expect(verifyChain(db)).toMatchObject({ valid: false, count: 0, broken_kind: 'truncated' });
   });
 
@@ -111,7 +112,7 @@ describe('tamper evidence', () => {
     const before = await request(app).get('/api/verify').set({ Authorization: `Bearer ${token}` });
     expect(before.body.valid).toBe(true);
 
-    db.prepare('DELETE FROM audit_events WHERE id >= 4').run();
+    withTheFile(db).prepare('DELETE FROM audit_events WHERE id >= 4').run();
     const after = await request(app).get('/api/verify').set({ Authorization: `Bearer ${token}` });
     expect(after.body).toMatchObject({ valid: false, broken_kind: 'truncated' });
   });
@@ -122,7 +123,7 @@ describe('tamper evidence', () => {
     const token = (await request(app).post('/api/login').send({ username: 'admin', password: 'test-pass' })).body
       .token as string;
     const as = { Authorization: `Bearer ${token}` };
-    db.prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 2").run();
+    withTheFile(db).prepare("UPDATE audit_events SET actor = 'mallory' WHERE id = 2").run();
 
     const full = await request(app).get('/api/verify?full=1').set(as).expect(200);
     expect(full.body).toMatchObject({ valid: false, broken_at: 2, full: true });

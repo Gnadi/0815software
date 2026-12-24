@@ -1,5 +1,6 @@
 import Database from 'better-sqlite3';
 import { businessDaySql } from './business-date.js';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -809,6 +810,15 @@ function schema(db: Database.Database): void {
   if (!columns('payments').includes('actor')) db.exec('ALTER TABLE payments ADD COLUMN actor TEXT');
 
   ensureReportViews(db);
+  appendOnly(db, {
+    payments: {},
+    payment_reversals: {},
+    credit_notes: {},
+    credit_note_lines: {},
+    credit_note_vat_rounding: {},
+    dunning_notices: {},
+    bill_match_releases: {},
+  });
 }
 
 /**

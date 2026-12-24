@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -204,4 +205,9 @@ function schema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_movements_product_qty ON movements (product_id, warehouse_id, quantity);
     DROP INDEX IF EXISTS idx_movements_product;
   `);
+  appendOnly(db, {
+    movements: {},
+    goods_receipts: {},
+    goods_issues: { mayChange: ['cancelled_at', 'cancelled_by'] },
+  });
 }

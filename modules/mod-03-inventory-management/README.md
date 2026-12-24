@@ -75,7 +75,9 @@ reservations          source, order reference, product, warehouse, quantity need
                       actor, released_at                 UNIQUE (source, reference, product)
 ```
 
-**The ledger.** `movements` is append-only. Quantities are signed and
+**The ledger.** `movements` is append-only, and the database refuses the rest:
+an UPDATE or DELETE fails by trigger (`server/append-only.ts`,
+`test/append-only.test.ts`). Quantities are signed and
 each entry has one of six types:
 
 | Type           | Sign | Meaning                                          |

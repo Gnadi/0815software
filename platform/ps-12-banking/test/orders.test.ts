@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
+import { withTheFile } from './with-the-file.js';
 import { Transport } from '../server/transport.js';
 import { loadKeySecret } from '../server/keystore.js';
 import {
@@ -433,7 +434,7 @@ describe('a payment file is submitted at most once', () => {
     // the bank answering. The guard used to read "replay unless rejected or
     // failed", which returned this as a cheerful success for ever, so the file
     // could never be sent while MOD-04 reported the run as submitted.
-    db.prepare("DELETE FROM order_events WHERE type != 'queued'").run();
+    withTheFile(db).prepare("DELETE FROM order_events WHERE type != 'queued'").run();
     expect(orderDetail(db, listOrders(db)[0]!.public_id).status).toBe('queued');
 
     await expect(submitOrder(ctx, { connection: 'main', btf: BTF, payload })).rejects.toThrow(/is queued/);
@@ -444,7 +445,7 @@ describe('a payment file is submitted at most once', () => {
     const cutOff = async (msgId: string) => {
       const input = { connection: 'main', btf: BTF, payload: pain001({ msgId, total: '10.00', count: 1 }), idempotencyKey: `payment-run:${msgId}` };
       const { order } = await submitOrder(ctx, input);
-      db.prepare("DELETE FROM order_events WHERE type NOT IN ('queued', 'initialised')").run();
+      withTheFile(db).prepare("DELETE FROM order_events WHERE type NOT IN ('queued', 'initialised')").run();
       return { input, id: order.public_id };
     };
     // The key used to replay the order in any state, so MOD-04 heard a

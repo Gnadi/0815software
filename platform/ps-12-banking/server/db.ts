@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { runMigrations, type Migration } from './migrations.js';
 
 /**
@@ -520,5 +521,10 @@ export function openDb(path: string): Database.Database {
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');
   runMigrations(db, MIGRATIONS);
+  appendOnly(db, {
+    order_events: { goesWith: ['orders', 'order_id'] },
+    connection_events: { goesWith: ['bank_connections', 'connection_id'] },
+    event_chain: { mayChange: ['pruned_at'] },
+  });
   return db;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MIGRATIONS, openDb } from '../server/db.js';
+import { keepHistory, MIGRATIONS, openDb } from '../server/db.js';
 import { pendingCount, runMigrations } from '../server/migrations.js';
 import { seed } from '../server/seed.js';
 /**
@@ -51,6 +51,7 @@ describe('upgrading an existing installation', () => {
     const stepwise = openDb(':memory:');
     stepwise.prepare('DELETE FROM schema_migrations').run();
     for (const migration of MIGRATIONS) runMigrations(stepwise, [migration]);
+    keepHistory(stepwise);
 
     const oneShot = openDb(':memory:');
 

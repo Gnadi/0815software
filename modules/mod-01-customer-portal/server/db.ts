@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3';
+import { appendOnly } from './append-only.js';
 import { bringUp } from './schema.js';
 import { SCHEMA_VERSION } from './schema-version.js';
 
@@ -71,4 +72,7 @@ function schema(db: Database.Database): void {
     CREATE INDEX IF NOT EXISTS idx_documents_customer ON documents(customer_id);
     CREATE INDEX IF NOT EXISTS idx_documents_order    ON documents(order_id);
   `);
+  appendOnly(db, {
+    order_events: { deletable: true },
+  });
 }
