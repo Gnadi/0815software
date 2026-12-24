@@ -5,6 +5,7 @@ import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import {
   APPLICATION_STATUSES,
+  CORRECTION_KINDS,
   CATEGORIES,
   PROGRAM_STATUSES,
   isApplicationStatus,
@@ -43,6 +44,7 @@ import {
   dashboard,
   deleteApplication,
   listApplicationsPage,
+  recordCorrection,
   recordTranche,
   toggleObligation,
   transitionApplication,
@@ -97,7 +99,9 @@ function optText(raw: unknown, field: string, errors: FieldError[], maxLength = 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 function reqDate(raw: unknown, field: string, errors: FieldError[]): string {
-  if (typeof raw !== 'string' || !DATE_RE.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`))) {
+  // Date.parse rolls 30 February over into March instead of refusing it.
+  const day = typeof raw === 'string' && DATE_RE.test(raw) ? new Date(`${raw}T00:00:00Z`) : null;
+  if (typeof raw !== 'string' || !day || Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== raw) {
     errors.push({ field, message: `${field} must be a date in YYYY-MM-DD format` });
     return '';
   }
@@ -555,6 +559,31 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     if (errors.length > 0) fail(errors);
     recordTranche(db, Number(req.params.id), { disbursedOn, amountCents, reference, note, at: stamp() });
     void platform.audit({ actor: actorOf(res, auth), action: 'tranche.recorded', resource: `application:${req.params.id}`, metadata: { disbursed_on: disbursedOn, amount_cents: amountCents } });
+    res.json(applicationDetail(db, Number(req.params.id), now()));
+  });
+
+  app.post('/api/applications/:id/corrections', (req, res) => {
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const kind = CORRECTION_KINDS.find((k) => k === input.kind);
+    if (!kind) errors.push({ field: 'kind', message: `kind must be one of: ${CORRECTION_KINDS.join(', ')}` });
+    const withAmount = kind === 'reduction' || kind === 'repayment';
+    const amountCents = withAmount ? posCents(input.amount_cents, 'amount_cents', errors) : null;
+    const effectiveOn = reqDate(input.effective_on, 'effective_on', errors);
+    const reason = reqText(input.reason, 'reason', errors, 500);
+    if (errors.length > 0 || !kind) fail(errors);
+    const actor = actorOf(res, auth);
+    recordCorrection(db, Number(req.params.id), {
+      kind,
+      amountCents,
+      trancheId: kind === 'tranche_cancelled' ? Number(input.tranche_id) : null,
+      correctionId: kind === 'cancelled' ? Number(input.correction_id) : null,
+      effectiveOn,
+      reason,
+      actor,
+      at: stamp(),
+    });
+    void platform.audit({ actor, action: `award.${kind}`, resource: `application:${req.params.id}`, metadata: { effective_on: effectiveOn, amount_cents: amountCents } });
     res.json(applicationDetail(db, Number(req.params.id), now()));
   });
 

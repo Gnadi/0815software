@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type {
+  AwardCorrection,
   ApplicationDetail as ApplicationDetailData,
   ApplicationEvent,
   ApplicationStatus,
@@ -24,6 +25,20 @@ function eventLine(ev: ApplicationEvent): string {
   return base;
 }
 
+function correctionLine(c: AwardCorrection, app: ApplicationDetailData): string {
+  if (c.kind === 'reduction') return 'Grant reduced';
+  if (c.kind === 'repayment') return 'Paid back to the funding body';
+  if (c.kind === 'tranche_cancelled') {
+    const tranche = app.tranches.find((t) => t.id === c.disbursement_id);
+    return `Tranche of ${tranche ? fmtDate(tranche.disbursed_on) : ''} cancelled — entered wrongly`;
+  }
+  const wrong = app.corrections.find((x) => x.id === c.correction_id);
+  return `Taken back: “${wrong ? correctionLine(wrong, app) : ''}”`;
+}
+
+/** What the form at the bottom of the award is about to record. */
+type Correcting = { kind: 'reduction' | 'repayment' } | { kind: 'tranche_cancelled'; tranche_id: number } | { kind: 'cancelled'; correction_id: number };
+
 export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) {
   const [app, setApp] = useState<ApplicationDetailData | null>(null);
   const [error, setError] = useState('');
@@ -33,6 +48,8 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
   // Whether an obligation is done stays visible; only an editor may tick it.
   const canEdit = useCan();
   const [tranche, setTranche] = useState({ on: localToday(), amount: '', reference: '', note: '' });
+  const [correcting, setCorrecting] = useState<Correcting | null>(null);
+  const [correction, setCorrection] = useState({ on: localToday(), amount: '', reason: '' });
   const [obligation, setObligation] = useState({ title: '', due: '' });
 
   const load = useCallback(async () => {
@@ -106,6 +123,28 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
       setTranche({ on: localToday(), amount: '', reference: '', note: '' });
     } catch {
       /* error already surfaced (e.g. over-disbursement 422) */
+    }
+  }
+
+  function startCorrecting(what: Correcting, amount = '') {
+    setCorrecting(what);
+    setCorrection({ on: localToday(), amount, reason: '' });
+  }
+
+  async function submitCorrection(event: FormEvent) {
+    event.preventDefault();
+    if (!correcting) return;
+    const withAmount = correcting.kind === 'reduction' || correcting.kind === 'repayment';
+    const cents = withAmount ? eurosToCents(correction.amount) : null;
+    if (withAmount && cents === null) {
+      setError('The amount must be an amount like 2000 or 2000.00');
+      return;
+    }
+    try {
+      await act(() => api.addCorrection(applicationId, { ...correcting, amount_cents: cents, effective_on: correction.on, reason: correction.reason }));
+      setCorrecting(null);
+    } catch {
+      /* error already surfaced */
     }
   }
 
@@ -183,13 +222,30 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
             {app.tranches.map((t) => (
               <div className="linerow" key={t.id}>
                 <div className="linerow__main">
-                  <span className="linerow__title">{fmtDate(t.disbursed_on)}</span>
+                  <span className="linerow__title">
+                    {fmtDate(t.disbursed_on)}
+                    {t.cancelled ? ' · CANCELLED' : ''}
+                  </span>
                   <span className="linerow__meta mono">
                     {t.reference ?? 'no reference'}
                     {t.note ? ` · ${t.note}` : ''}
                   </span>
                 </div>
-                <span className="linerow__amount">{fmtEur(t.amount_cents)}</span>
+                <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                  <span className="linerow__amount" style={t.cancelled ? { textDecoration: 'line-through' } : undefined}>{fmtEur(t.amount_cents)}</span>
+                  {!t.cancelled && (
+                    <Can>
+                      <button
+                        className="chooser__btn"
+                        aria-label={`Cancel the tranche of ${fmtDate(t.disbursed_on)}`}
+                        disabled={busy}
+                        onClick={() => startCorrecting({ kind: 'tranche_cancelled', tranche_id: t.id })}
+                      >
+                        CANCEL
+                      </button>
+                    </Can>
+                  )}
+                </span>
               </div>
             ))}
             {app.tranches.length === 0 && <div className="rows__empty mono">NO TRANCHES RECORDED</div>}
@@ -220,6 +276,92 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                 </div>
               </form>
             </Can>
+          )}
+
+          {approved && (
+            <>
+              <div className="section-title mono">CHANGES TO THE GRANT · APPEND-ONLY</div>
+              <div className="rows">
+                {app.corrections.map((c) => (
+                  <div className="linerow" key={c.id}>
+                    <div className="linerow__main">
+                      <span className="linerow__title">
+                        {correctionLine(c, app)}
+                        {c.cancelled ? ' · TAKEN BACK' : ''}
+                      </span>
+                      <span className="linerow__meta mono">
+                        {fmtDate(c.effective_on)} · {c.reason} · {c.actor}
+                      </span>
+                    </div>
+                    <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+                      <span className="linerow__amount" style={c.cancelled ? { textDecoration: 'line-through' } : undefined}>{fmtEur(c.amount_cents)}</span>
+                      {c.kind !== 'cancelled' && !c.cancelled && (
+                        <Can>
+                          <button
+                            className="chooser__btn"
+                            aria-label={`Take back: ${correctionLine(c, app)}, ${fmtDate(c.effective_on)}`}
+                            disabled={busy}
+                            onClick={() => startCorrecting({ kind: 'cancelled', correction_id: c.id })}
+                          >
+                            TAKE BACK
+                          </button>
+                        </Can>
+                      )}
+                    </span>
+                  </div>
+                ))}
+                {app.corrections.length === 0 && <div className="rows__empty mono">NONE</div>}
+              </div>
+              <Can>
+                <div className="chooser" style={{ marginTop: 16 }}>
+                  <button className="chooser__btn" disabled={busy || app.granted_cents === 0} onClick={() => startCorrecting({ kind: 'reduction' })}>
+                    REDUCE THE GRANT
+                  </button>
+                  {app.repayable_cents > 0 && (
+                    <button className="chooser__btn" disabled={busy} onClick={() => startCorrecting({ kind: 'repayment' }, centsToInput(app.repayable_cents))}>
+                      RECORD REPAYMENT
+                    </button>
+                  )}
+                </div>
+                {correcting && (
+                  <form className="form" style={{ marginTop: 16 }} onSubmit={(e) => void submitCorrection(e)}>
+                    <div className="form__hint mono">
+                      {correcting.kind === 'reduction'
+                        ? 'THE FUNDING BODY GRANTS LESS THAN IT APPROVED — the whole amount if it was revoked.'
+                        : correcting.kind === 'repayment'
+                          ? `OWED BACK ${fmtEur(app.repayable_cents)}`
+                          : correcting.kind === 'tranche_cancelled'
+                            ? 'THE TRANCHE WAS ENTERED WRONGLY. It stays readable and no longer counts.'
+                            : 'THE ENTRY WAS WRONG. It stays readable and no longer counts.'}
+                    </div>
+                    <div className="form__grid">
+                      {(correcting.kind === 'reduction' || correcting.kind === 'repayment') && (
+                        <label className="field">
+                          <span className="field__label mono">{correcting.kind === 'reduction' ? 'REDUCED BY (EUR)' : 'PAID BACK (EUR)'}</span>
+                          <input className="field__input" value={correction.amount} onChange={(e) => setCorrection({ ...correction, amount: e.target.value })} required />
+                        </label>
+                      )}
+                      <label className="field">
+                        <span className="field__label mono">DATE</span>
+                        <input className="field__input" type="date" value={correction.on} onChange={(e) => setCorrection({ ...correction, on: e.target.value })} required />
+                      </label>
+                      <label className="field">
+                        <span className="field__label mono">REASON</span>
+                        <input className="field__input" value={correction.reason} onChange={(e) => setCorrection({ ...correction, reason: e.target.value })} required maxLength={500} />
+                      </label>
+                    </div>
+                    <div className="form__actions">
+                      <button className="btn btn--primary" type="submit" disabled={busy}>
+                        RECORD →
+                      </button>
+                      <button className="btn btn--ghost" type="button" onClick={() => setCorrecting(null)}>
+                        CANCEL
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </Can>
+            </>
           )}
 
           <div className="section-title mono">REPORTING OBLIGATIONS</div>
@@ -279,7 +421,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <span className="num mono">{fmtEur(app.eligible_costs_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">FUNDING CAP · {app.program_funding_rate}%</span>
+              <span className="mono">FUNDING CAP · {app.funding_rate}%</span>
               <span className="num mono">{fmtEur(app.funding_cap_cents)}</span>
             </div>
             <div className="panel__row">
@@ -290,6 +432,12 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <span className="mono">APPROVED</span>
               <span className="num mono">{app.approved_amount_cents === null ? '—' : fmtEur(app.approved_amount_cents)}</span>
             </div>
+            {app.granted_cents !== app.approved_amount_cents && (
+              <div className="panel__row">
+                <span className="mono">GRANTED NOW</span>
+                <span className="num mono">{app.granted_cents === null ? '—' : fmtEur(app.granted_cents)}</span>
+              </div>
+            )}
             <div className="panel__row">
               <span className="mono">DISBURSED</span>
               <span className="num mono">{approved ? fmtEur(app.disbursed_cents) : '—'}</span>
@@ -298,7 +446,13 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <span className="mono">REMAINING</span>
               <span className="num mono">{app.remaining_cents === null ? '—' : fmtEur(app.remaining_cents)}</span>
             </div>
-            {app.fully_disbursed && <div className="form__hint mono" style={{ color: 'var(--ok)' }}>FULLY DISBURSED ✓</div>}
+            {app.repayable_cents > 0 && (
+              <div className="panel__row panel__row--strong">
+                <span className="mono">OWED BACK</span>
+                <span className="num mono">{fmtEur(app.repayable_cents)}</span>
+              </div>
+            )}
+            {app.fully_disbursed && (app.granted_cents ?? 0) > 0 && <div className="form__hint mono" style={{ color: 'var(--ok)' }}>FULLY DISBURSED ✓</div>}
           </div>
 
           <div className="panel">
@@ -328,7 +482,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                     <span className="field__label mono">APPROVED AMOUNT (EUR)</span>
                     <input className="field__input" value={approveAmount} onChange={(e) => setApproveAmount(e.target.value)} placeholder={centsToInput(app.requested_amount_cents)} autoFocus />
                   </label>
-                  <div className="form__hint mono">MAX GRANT {fmtEur(app.program_max_grant_cents)} — above it is rejected (422).</div>
+                  <div className="form__hint mono">MAX GRANT {fmtEur(app.max_grant_cents)} — above it is rejected (422).</div>
                   <div className="chooser">
                     <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>
                       APPROVE →

@@ -11,13 +11,45 @@
  */
 
 /**
- * The maximum grant a program's funding rate justifies for the given
- * eligible costs: floor(eligible_costs × funding_rate / 100). This is the
- * ceiling the requested amount is checked against (server/applications.ts).
- * Integer maths only — no floats leak into cents.
+ * The most an application can ask for: what the funding rate gives for the
+ * eligible costs — floor(eligible_costs × funding_rate / 100) — and never more
+ * than the program grants at all. Integer maths only — no floats leak into
+ * cents.
  */
-export function fundingCapCents(eligibleCostsCents: number, fundingRatePercent: number): number {
-  return Math.floor((eligibleCostsCents * fundingRatePercent) / 100);
+export function fundingCapCents(eligibleCostsCents: number, fundingRatePercent: number, maxGrantCents: number): number {
+  return Math.min(Math.floor((eligibleCostsCents * fundingRatePercent) / 100), maxGrantCents);
+}
+
+/** What the rows of one award add up to. */
+export interface AwardSums {
+  approved_amount_cents: number | null;
+  /** Reductions in force. */
+  reduced_cents: number;
+  /** Tranches received, without the cancelled ones. */
+  received_cents: number;
+  /** Money paid back to the funding body. */
+  repaid_cents: number;
+}
+
+export interface AwardState {
+  /** Approved less reductions; null while not approved. */
+  granted: number | null;
+  /** Received less repaid. */
+  disbursed: number;
+  remaining: number | null;
+  repayable: number;
+}
+
+/**
+ * Where a grant stands. A reduction lowers what is granted; money received
+ * beyond that is owed back until it is repaid. So an award waits for money or
+ * owes some, never both.
+ */
+export function awardState(sums: AwardSums): AwardState {
+  const disbursed = sums.received_cents - sums.repaid_cents;
+  if (sums.approved_amount_cents === null) return { granted: null, disbursed, remaining: null, repayable: 0 };
+  const granted = sums.approved_amount_cents - sums.reduced_cents;
+  return { granted, disbursed, remaining: Math.max(0, granted - disbursed), repayable: Math.max(0, disbursed - granted) };
 }
 
 /** "1.234,56 €" from integer cents — deterministic de-AT formatting. */

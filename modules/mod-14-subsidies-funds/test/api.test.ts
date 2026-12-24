@@ -157,7 +157,7 @@ describe('requested-vs-cap rule', () => {
     const h = await harness();
     const p = await makeProgram(h, { funding_rate: 40 });
     // cap = 100_000_00 × 40% = 40_000_00; ask for one cent more.
-    const cap = fundingCapCents(100_000_00, 40);
+    const cap = fundingCapCents(100_000_00, 40, 50_000_00);
     const over = await request(h.app)
       .post('/api/applications')
       .set('Cookie', h.cookie)

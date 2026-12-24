@@ -140,7 +140,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
                       <StatusBadge status={a.status} />
                     </td>
                     <td className="num mono">{fmtEur(a.requested_amount_cents)}</td>
-                    <td className="num mono">{a.approved_amount_cents === null ? '—' : fmtEur(a.approved_amount_cents)}</td>
+                    <td className="num mono">{a.granted_cents === null ? '—' : fmtEur(a.granted_cents)}</td>
                     <td className="num mono">{a.remaining_cents === null ? '—' : fmtEur(a.remaining_cents)}</td>
                   </tr>
                 ))}

@@ -88,10 +88,10 @@ export function moduleSummary(
 
   const open = applications.filter(isOpen);
   const approved = applications.filter((a) => a.status === 'approved');
-  const awaitingMoney = approved.filter((a) => !a.fully_disbursed);
+  const awaitingMoney = approved.filter((a) => (a.remaining_cents ?? 0) > 0);
 
   const requested = open.reduce((acc, a) => acc + a.requested_amount_cents, 0);
-  const secured = approved.reduce((acc, a) => acc + (a.approved_amount_cents ?? 0), 0);
+  const secured = approved.reduce((acc, a) => acc + (a.granted_cents ?? 0), 0);
   const outstanding = approved.reduce((acc, a) => acc + (a.remaining_cents ?? 0), 0);
 
   // A deadline that has passed is not a deadline to chase — and a program left

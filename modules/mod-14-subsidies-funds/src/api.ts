@@ -107,6 +107,8 @@ export const api = {
     request<ApplicationDetail>(`/api/applications/${id}/transition`, post(values)),
   addTranche: (id: number, values: Record<string, unknown>) =>
     request<ApplicationDetail>(`/api/applications/${id}/tranches`, post(values)),
+  addCorrection: (id: number, values: Record<string, unknown>) =>
+    request<ApplicationDetail>(`/api/applications/${id}/corrections`, post(values)),
   addObligation: (id: number, values: Record<string, unknown>) =>
     request<ApplicationDetail>(`/api/applications/${id}/obligations`, post(values)),
   toggleObligation: (obligationId: number) =>

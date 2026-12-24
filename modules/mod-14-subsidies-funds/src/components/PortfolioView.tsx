@@ -35,8 +35,8 @@ export function PortfolioView({ config, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">§ SUB.04 · PORTFOLIO</div>
           <h1 className="resource__title">Portfolio</h1>
           <p className="resource__desc">
-            Every figure is derived: requested is the sum across all applications, approved and disbursed come
-            from approved applications and their append-only tranches, and remaining is approved − disbursed.
+            Every figure is derived: requested is the sum across all applications, approved is what
+            is granted after any reduction, disbursed what was received less what was paid back, and remaining is still to come.
           </p>
         </div>
         <div className="resource__actions">
@@ -68,6 +68,7 @@ export function PortfolioView({ config, onAuthLost }: Props) {
             <div className="stat stat--warn">
               <div className="stat__label mono">REMAINING</div>
               <div className="stat__value stat__value--money num">{fmtEur(p.remaining_cents)}</div>
+              {p.repayable_cents > 0 && <div className="stat__sub mono">OWED BACK {fmtEur(p.repayable_cents)}</div>}
             </div>
           </div>
 
