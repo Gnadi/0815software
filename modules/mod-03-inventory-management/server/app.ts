@@ -25,7 +25,7 @@ import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from '.
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { stockCsv } from './csv.js';
-import { recordGoodsIssue } from './goods-issues.js';
+import { cancelGoodsIssue, recordGoodsIssue } from './goods-issues.js';
 import { recordGoodsReceipt } from './goods-receipts.js';
 import { pageOr422 } from './paging.js';
 import { listReservations, releaseReservations, setReservations } from './reservations.js';
@@ -337,6 +337,28 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       void platform.audit({ actor, action: 'stock.goods_issue', resource: `goods_issue:${source}:${reference}`, metadata: { warehouse: warehouseCode, lines: issue.lines } });
     }
     res.status(replayed ? 200 : 201).json({ ...issue, replayed });
+  });
+
+  // The delivery note was cancelled in MOD-17: its goods go back on the shelf.
+  app.post('/api/goods-issues/cancel', (req, res) => {
+    requireServiceToken(req, 'transfer');
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const text = (field: string, max: number): string => {
+      const v = input[field];
+      if (typeof v !== 'string' || v.trim() === '' || v.length > max) {
+        errors.push({ field, message: `${field} is required (max ${max} characters)` });
+        return '';
+      }
+      return v.trim();
+    };
+    const [source, reference, actor] = [text('source', 60), text('reference', 60), text('actor', 200)];
+    if (errors.length > 0) fail(errors);
+    const { booked, issue, replayed } = cancelGoodsIssue(db, { source, reference, actor });
+    if (issue && !replayed) {
+      void platform.audit({ actor, action: 'stock.goods_issue_cancelled', resource: `goods_issue:${source}:${reference}`, metadata: { warehouse: issue.warehouse_code, lines: issue.lines } });
+    }
+    res.json({ booked, replayed });
   });
 
   // Receive goods for a purchase order in another module (MOD-06). The mirror

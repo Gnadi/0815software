@@ -131,6 +131,21 @@ export function openDb(path: string): Database.Database {
     `);
   }
 
+  // A note that was wrong is cancelled, never edited: who, when, why — and
+  // whether MOD-03 took the goods back. `request_key` is the form's own: the
+  // same submission twice (a retry after a timeout) is one delivery.
+  if (!columns('delivery_notes').includes('cancelled_at')) {
+    db.exec(`
+      ALTER TABLE delivery_notes ADD COLUMN cancelled_at TEXT;
+      ALTER TABLE delivery_notes ADD COLUMN cancelled_by TEXT;
+      ALTER TABLE delivery_notes ADD COLUMN cancel_reason TEXT;
+      ALTER TABLE delivery_notes ADD COLUMN stock_returned_at TEXT;
+      ALTER TABLE delivery_notes ADD COLUMN stock_return_error TEXT;
+      ALTER TABLE delivery_notes ADD COLUMN request_key TEXT;
+    `);
+  }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_delivery_notes_request ON delivery_notes(order_id, request_key) WHERE request_key IS NOT NULL');
+
   // The order's reservation in MOD-03, as MOD-03 last answered: what is still
   // reserved is MOD-03's to derive; this records only whether asking worked.
   if (!columns('orders').includes('reservation_status')) {

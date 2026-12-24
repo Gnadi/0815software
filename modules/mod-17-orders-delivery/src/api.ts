@@ -67,12 +67,13 @@ export const api = {
   /** Confirm an accepted MOD-13 offer as an order — 501 when no offer source is configured. */
   importOffer: (offerNumber: string) => request<OrderDetail & { imported: boolean }>('/api/orders/import-offer', send('POST', { offer_number: offerNumber })),
   cancelOrder: (id: number, reason: string) => request<OrderDetail>(`/api/orders/${id}/cancel`, send('POST', { reason })),
-  deliver: (id: number, values: { delivered_on?: string; note?: string; lines: { order_line_id: number; quantity: number }[] }) =>
+  deliver: (id: number, values: { delivered_on?: string; note?: string; request_key: string; lines: { order_line_id: number; quantity: number }[] }) =>
     request<DeliveryNote>(`/api/orders/${id}/delivery-notes`, send('POST', values)),
   setSku: (orderId: number, lineId: number, sku: string) =>
     request<OrderDetail>(`/api/orders/${orderId}/lines/${lineId}/sku`, send('PUT', { sku })),
   /** Reserve (again) an order's articles in MOD-03. */
   reserveStock: (orderId: number) => request<OrderDetail>(`/api/orders/${orderId}/reserve-stock`, send('POST')),
+  cancelDelivery: (noteId: number, reason: string) => request<DeliveryNote>(`/api/delivery-notes/${noteId}/cancel`, send('POST', { reason })),
   /** Book (again) the goods issue of a delivery note in MOD-03. */
   bookStock: (noteId: number) => request<DeliveryNote>(`/api/delivery-notes/${noteId}/book-stock`, send('POST')),
   /** What the seller's country charges, and the rate a new line starts with. */

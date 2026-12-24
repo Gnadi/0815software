@@ -29,11 +29,13 @@ import type { PlatformSeller } from './seller.js';
 import { eraseCustomer } from './erase.js';
 import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import { effectiveSeller, readSettings, settingsStamp, validateSettings, writeSettings } from './settings.js';
-import { bookStock, releaseForOrder, reserveForOrder, settleReservation } from './stock.js';
+import { bookStock, releaseForOrder, reserveForOrder, settleCancelledDelivery, settleReservation } from './stock.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
   cancelOrder,
+  cancelDeliveryNote,
   createDeliveryNote,
+  deliveryOfRequest,
   createOrder,
   DomainError,
   getDeliveryNote,
@@ -508,6 +510,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const deliveredOn = optDate(input.delivered_on, 'delivered_on', errors);
     const note = optText(input.note, 'note', errors, 500);
+    const requestKey = optText(input.request_key, 'request_key', errors, 80);
     const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const orderLineId = Number(line.order_line_id);
@@ -516,12 +519,32 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
-    const delivery = createDeliveryNote(db, id, { deliveredOn, note, lines }, actor, today());
+    const delivered = { deliveredOn, note, lines, requestKey };
+    const before = deliveryOfRequest(db, id, delivered);
+    if (before) {
+      res.json(before);
+      return;
+    }
+    const delivery = createDeliveryNote(db, id, delivered, actor, today());
     void platform.audit({ actor, action: 'order.delivered', resource: `order:${delivery.order_number}`, metadata: { delivery_note: delivery.number } });
     // The delivery note stands whatever MOD-03 answers; the outcome is on it.
     const booked = await bookStock(db, platform, delivery.id, actor);
     await settleReservation(db, platform, id, actor);
     res.status(201).json(booked);
+  });
+
+  // Written wrongly: taken back, with its goods. The order is open for them again.
+  app.post('/api/delivery-notes/:id/cancel', async (req, res) => {
+    const id = idParam(req, 'Delivery note');
+    const errors: FieldError[] = [];
+    const reason = optText(body(req).reason, 'reason', errors, 300);
+    if (!reason) errors.push({ field: 'reason', message: 'A cancellation names its reason' });
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    const note = cancelDeliveryNote(db, id, reason!, actor);
+    void platform.audit({ actor, action: 'order.delivery_cancelled', resource: `order:${note.order_number}`, metadata: { delivery_note: note.number, reason } });
+    await settleCancelledDelivery(db, platform, id, actor);
+    res.json(getDeliveryNote(db, id));
   });
 
   // Book (again) what failed or was not booked yet — e.g. after stock arrived

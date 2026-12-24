@@ -43,8 +43,8 @@ export function eraseCustomer(db: Database.Database, subject: string, opts: { to
                 customer_party_id = NULL, customer_source = NULL, customer_external_id = NULL, customer_reference = NULL, note = NULL,
                 cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE @e END WHERE id = @id`,
       ).run({ e: ERASED, id: order.id });
-      db.prepare("UPDATE order_events SET detail = ? WHERE order_id = ? AND type = 'cancelled'").run(ERASED, order.id);
-      db.prepare('UPDATE delivery_notes SET note = NULL WHERE order_id = ?').run(order.id);
+      db.prepare("UPDATE order_events SET detail = ? WHERE order_id = ? AND type IN ('cancelled', 'delivery_cancelled')").run(ERASED, order.id);
+      db.prepare('UPDATE delivery_notes SET note = NULL, cancel_reason = CASE WHEN cancel_reason IS NULL THEN NULL ELSE ? END WHERE order_id = ?').run(ERASED, order.id);
     }
     return report;
   })();

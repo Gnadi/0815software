@@ -244,7 +244,7 @@ export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, se
     ['ORDER NO', order.number],
   ];
   if (order.customer_reference) meta.push(['YOUR ORDER', truncate(order.customer_reference, 24)]);
-  let y = head(page, seller, 'DELIVERY NOTE', order, meta);
+  let y = head(page, seller, note.cancelled_at ? 'DELIVERY NOTE - CANCELLED' : 'DELIVERY NOTE', order, meta);
 
   const COL = { ordered: 420, qty: R };
   const tableHead = (p: Page, at: number): number => {
@@ -271,6 +271,10 @@ export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, se
   }
   page.line(M, y - 6, R, 0.5, 0.6);
   y += 18;
+  if (note.cancelled_at) {
+    page.text('F1', 8.5, M, y, truncate(`Cancelled on ${deDate(note.cancelled_at.slice(0, 10))}: ${note.cancel_reason ?? ''}`, 100));
+    y += 18;
+  }
   if (note.note) {
     page.text('F1', 8.5, M, y, truncate(note.note, 100), 0.3);
     y += 18;

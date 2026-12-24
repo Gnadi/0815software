@@ -83,6 +83,8 @@ export interface PlatformHooks {
   inventoryWarehouses(): Promise<{ code: string; name: string }[]>;
   /** Book a goods issue in MOD-03; throws `PeerError` with MOD-03's own reason when refused. */
   issueGoods(request: GoodsIssueRequest): Promise<void>;
+  /** Take a goods issue back; `booked` says whether MOD-03 had one. Idempotent in MOD-03. */
+  returnGoods(request: { reference: string; actor: string }): Promise<{ booked: boolean }>;
   /** Set what an order reserves in MOD-03; answers what the warehouse cannot cover. */
   reserveStock(request: ReservationRequest): Promise<{ short: { sku: string; missing: number }[] }>;
   /** Release an order's reservation (it was cancelled). Idempotent in MOD-03. */
@@ -120,6 +122,9 @@ export const noopPlatform: PlatformHooks = {
   },
   async issueGoods() {
     NO_INVENTORY();
+  },
+  async returnGoods() {
+    return NO_INVENTORY();
   },
   async reserveStock() {
     return NO_INVENTORY();
@@ -192,6 +197,13 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           order_reference: request.orderReference,
         }),
       });
+    },
+    async returnGoods(request: { reference: string; actor: string }) {
+      const outcome = (await inventory('/api/goods-issues/cancel', {
+        method: 'POST',
+        body: JSON.stringify({ source: 'mod-17-orders-delivery', reference: request.reference, actor: request.actor }),
+      })) as { booked?: unknown };
+      return { booked: outcome.booked === true };
     },
     async reserveStock(request: ReservationRequest) {
       const outcome = (await inventory('/api/reservations', {

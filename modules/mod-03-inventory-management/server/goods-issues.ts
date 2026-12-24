@@ -17,6 +17,8 @@ import { usableFor } from './reservations.js';
  *   the goods twice.
  * - **Ledger only.** One negative `goods_issue` movement per product, with
  *   the delivery note number as reference. Levels stay `SUM(quantity)`.
+ * - **Taken back, not deleted.** A cancelled delivery note writes the opposite
+ *   movements, once; its number cannot be issued again.
  */
 
 export interface GoodsIssueInput {
@@ -54,6 +56,7 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
     const existing = db
       .prepare('SELECT id FROM goods_issues WHERE source = ? AND reference = ?')
       .get(input.source, input.reference) as { id: number } | undefined;
+    if (existing && isCancelled(db, existing.id)) throw new DomainError(409, `${input.reference} was cancelled — it issues nothing any more`);
     if (existing) return { issue: issueById(db, existing.id), replayed: true };
 
     const errors: FieldError[] = [];
@@ -104,5 +107,39 @@ export function recordGoodsIssue(db: Database.Database, input: GoodsIssueInput):
       insert.run(productId, warehouse!.id, -line.quantity, input.reference, `${input.source} · ${input.actor}`, input.actor, at);
     }
     return { issue: issueById(db, Number(info.lastInsertRowid)), replayed: false };
+  })();
+}
+
+const isCancelled = (db: Database.Database, id: number): boolean =>
+  db.prepare('SELECT cancelled_at FROM goods_issues WHERE id = ?').pluck().get(id) !== null;
+
+/**
+ * Take a goods issue back because its delivery note was cancelled: one opposite
+ * movement per product, into the warehouse it left. `booked` is false when no
+ * such issue was ever booked — nothing to do, and no error: the caller may not
+ * know whether its booking arrived.
+ */
+export function cancelGoodsIssue(
+  db: Database.Database,
+  input: { source: string; reference: string; actor: string },
+): { booked: boolean; issue: GoodsIssue | null; replayed: boolean } {
+  return db.transaction(() => {
+    const row = db
+      .prepare('SELECT id, warehouse_id FROM goods_issues WHERE source = ? AND reference = ?')
+      .get(input.source, input.reference) as { id: number; warehouse_id: number } | undefined;
+    if (!row) return { booked: false, issue: null, replayed: false };
+    const issue = issueById(db, row.id);
+    if (isCancelled(db, row.id)) return { booked: true, issue, replayed: true };
+    const at = nowIso();
+    const insert = db.prepare(
+      `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
+       VALUES (?, ?, 'goods_issue', ?, ?, ?, ?, ?)`,
+    );
+    // Its own note: `issueById` and the reservations read what LEFT by the issue's.
+    for (const line of issue.lines) {
+      insert.run(line.product_id, row.warehouse_id, line.quantity, input.reference, `${input.source} · cancelled · ${input.actor}`, input.actor, at);
+    }
+    db.prepare('UPDATE goods_issues SET cancelled_at = ?, cancelled_by = ? WHERE id = ?').run(at, input.actor, row.id);
+    return { booked: true, issue, replayed: false };
   })();
 }

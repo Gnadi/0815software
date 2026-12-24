@@ -64,6 +64,13 @@ Local dev login: `admin` / `admin`.
   gapless — a refused document consumes no number. No route edits or
   deletes an order or a delivery note. A delivery note is dated when the
   goods left: not in the future, not before the order.
+- **A wrong delivery note is cancelled, not edited** (`manage`,
+  `test/cancel-delivery.test.ts`). It keeps number and lines, with the reason
+  and the person, and prints as cancelled; its quantities are open again, it can
+  no longer be billed, and MOD-03 takes the goods back — tried again every five
+  minutes while MOD-03 is away, and by *Book back*. Billed already, the draft or
+  invoice in MOD-04 goes first. The same form sent twice (a retry after a
+  timeout, `request_key`) writes one note.
 - **Cancelling stops what is still open** (`manage`): written delivery notes
   stay valid and billable; a fully delivered order has nothing to cancel.
 - **A customer can be erased, an order cannot** (`test/erase.test.ts`): name,
@@ -159,10 +166,11 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/orders` | edit | confirm an order entered by hand |
 | `GET /api/vat-rates` | view | what the seller's country charges (`shared/vat.ts`), and its standard rate |
 | `POST /api/orders/import-offer` | edit | `{offer_number}` — confirm an accepted MOD-13 offer (501 without `OFFERS_URL`) |
-| `POST /api/orders/:id/delivery-notes` | edit | `{lines:[{order_line_id, quantity}], delivered_on?, note?}` |
+| `POST /api/orders/:id/delivery-notes` | edit | `{lines:[{order_line_id, quantity}], delivered_on?, note?, request_key?}` |
 | `GET /api/delivery-notes/:id/pdf` | view | the delivery note, without prices |
 | `POST /api/orders/:id/reserve-stock` | edit | reserve (again) the order's articles in MOD-03 (501 without `INVENTORY_URL`) |
-| `POST /api/delivery-notes/:id/book-stock` | edit | book (again) its goods issue in MOD-03 (501 without `INVENTORY_URL`) |
+| `POST /api/delivery-notes/:id/cancel` | manage | `{reason}` — 409 once billed |
+| `POST /api/delivery-notes/:id/book-stock` | edit | book (again) its goods issue in MOD-03, or its return once cancelled (501 without `INVENTORY_URL`) |
 | `PUT /api/orders/:id/lines/:lineId/sku` | edit | `{sku}` — map a line to a MOD-03 article (empty = service) |
 | `GET /api/settings` | view | letterhead (with each field's source), stock booking, MOD-03's warehouses |
 | `PUT /api/settings` | manage | `{seller_name, seller_address[], seller_vat_id, stock_booking, stock_warehouse}` |
@@ -199,8 +207,9 @@ nothing is sent.
 - **Several warehouses per order.** One warehouse per installation reserves
   and issues the goods; picking lists and backorder automation are
   commissioned work.
-- **Returns and corrections of a delivery.** A delivery note is a fact; goods
-  coming back are a credit note in MOD-04 (and, later, a return document).
+- **Returns.** Goods that were delivered and come back are a credit note in
+  MOD-04 (and, later, a return document); cancelling a delivery note is for one
+  that was wrong.
 - **Changing an order.** Lines are fixed once confirmed. A different order is
   a cancellation of the rest and a new order.
 - **Prices other than the order's.** A delivery is billed at the price

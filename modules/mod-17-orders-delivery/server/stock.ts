@@ -1,6 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { DeliveryNote } from '../shared/types.js';
-import { getDeliveryNote, getOrderStored, orderDetail, recordReservation, recordStock } from './orders.js';
+import { getDeliveryNote, getOrderStored, orderDetail, recordReservation, recordStock, recordStockReturn } from './orders.js';
 import { PeerError, type PlatformHooks } from './platform.js';
 import { readSettings } from './settings.js';
 
@@ -25,6 +25,7 @@ export async function bookStock(
   { force = false }: { force?: boolean } = {},
 ): Promise<DeliveryNote> {
   const note = getDeliveryNote(db, noteId);
+  if (note.cancelled_at !== null) return returnStock(db, platform, noteId, actor);
   const settings = readSettings(db);
   if (note.stock_status === 'booked') return note;
   // A retry asked for by a person runs even with automatic booking off.
@@ -36,11 +37,35 @@ export async function bookStock(
   }
   try {
     await platform.issueGoods({ orderReference: note.order_number, reference: note.number, warehouseCode: settings.stock_warehouse, actor, lines });
-    return recordStock(db, noteId, { status: 'booked', warehouse: settings.stock_warehouse }, actor);
+    const booked = recordStock(db, noteId, { status: 'booked', warehouse: settings.stock_warehouse }, actor);
+    // Cancelled while MOD-03 was answering: there was nothing to take back yet.
+    return booked.cancelled_at === null ? booked : await returnStock(db, platform, noteId, actor);
   } catch (err) {
     const error = err instanceof PeerError || err instanceof Error ? err.message : String(err);
     return recordStock(db, noteId, { status: 'failed', warehouse: settings.stock_warehouse, error }, actor);
   }
+}
+
+/**
+ * A cancelled note's goods go back to the shelf in MOD-03. Asked for a booking
+ * that failed too: its answer may only have got lost. Recorded either way.
+ */
+export async function returnStock(db: Database.Database, platform: PlatformHooks, noteId: number, actor: string): Promise<DeliveryNote> {
+  const note = getDeliveryNote(db, noteId);
+  if (note.cancelled_at === null || note.stock_status === null || note.stock_returned_at !== null || !platform.inventoryConfigured) return note;
+  try {
+    return recordStockReturn(db, noteId, await platform.returnGoods({ reference: note.number, actor }), actor);
+  } catch (err) {
+    return recordStockReturn(db, noteId, { error: err instanceof Error ? err.message : String(err) }, actor);
+  }
+}
+
+/** After a delivery note was cancelled: its goods back, and reserved for the order again. */
+export async function settleCancelledDelivery(db: Database.Database, platform: PlatformHooks, noteId: number, actor: string): Promise<void> {
+  const note = await returnStock(db, platform, noteId, actor);
+  const order = getOrderStored(db, note.order_id);
+  // Delivered in full, the order had given its reservation back.
+  if (order.status !== 'cancelled') await reserveForOrder(db, platform, note.order_id, actor, { force: order.reservation_status !== null });
 }
 
 /**
@@ -69,8 +94,8 @@ export async function reserveForOrder(
   if ((!settings.stock_reservation && !force) || !platform.inventoryConfigured) return;
   const order = orderDetail(db, orderId);
   if (order.status === 'cancelled') return releaseForOrder(db, platform, orderId, actor);
-  const unasked = new Set(order.delivery_notes.filter((n) => n.stock_status === null).map((n) => n.id));
-  if (order.status === 'delivered' && !order.delivery_notes.some((n) => n.stock_status === 'failed')) {
+  const unasked = new Set(order.delivery_notes.filter((n) => n.stock_status === null && n.cancelled_at === null).map((n) => n.id));
+  if (order.status === 'delivered' && !order.delivery_notes.some((n) => n.stock_status === 'failed' && n.cancelled_at === null)) {
     return releaseForOrder(db, platform, orderId, actor);
   }
   const bySku = new Map<string, number>();
@@ -152,8 +177,29 @@ export async function retryReleases(db: Database.Database, platform: PlatformHoo
   return released;
 }
 
+/** The same for the goods of cancelled delivery notes MOD-03 has not taken back. */
+export async function retryReturns(db: Database.Database, platform: PlatformHooks): Promise<number> {
+  if (!platform.inventoryConfigured) return 0;
+  const rows = db
+    .prepare(
+      `SELECT id, number, cancelled_by AS actor FROM delivery_notes
+        WHERE cancelled_at IS NOT NULL AND stock_status IS NOT NULL AND stock_returned_at IS NULL ORDER BY id LIMIT 100`,
+    )
+    .all() as { id: number; number: string; actor: string }[];
+  let returned = 0;
+  for (const note of rows) {
+    try {
+      recordStockReturn(db, note.id, await platform.returnGoods({ reference: note.number, actor: note.actor }), note.actor);
+    } catch {
+      return returned;
+    }
+    returned += 1;
+  }
+  return returned;
+}
+
 export function startReleaseRetry(db: Database.Database, platform: PlatformHooks): void {
-  const run = () => void retryReleases(db, platform).catch((err) => console.warn('[mod-17] releasing stock failed:', err));
+  const run = () => void retryReleases(db, platform).then(() => retryReturns(db, platform)).catch((err) => console.warn('[mod-17] releasing stock failed:', err));
   run();
   setInterval(run, RELEASE_RETRY_MS).unref();
 }

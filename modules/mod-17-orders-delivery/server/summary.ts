@@ -65,7 +65,7 @@ export function moduleSummary(
   const { n: unbilled } = db
     .prepare(
       `SELECT COUNT(*) AS n FROM delivery_notes dn JOIN orders o ON o.id = dn.order_id
-        WHERE dn.invoiced_at IS NULL AND (? IS NULL OR o.order_date >= ?) AND (? IS NULL OR o.order_date <= ?)`,
+        WHERE dn.invoiced_at IS NULL AND dn.cancelled_at IS NULL AND (? IS NULL OR o.order_date >= ?) AND (? IS NULL OR o.order_date <= ?)`,
     )
     .get(context.from ?? null, context.from ?? null, context.to ?? null, context.to ?? null) as { n: number };
 

@@ -42,7 +42,7 @@ function issuedFor(db: Database.Database, source: string, orderReference: string
          FROM goods_issues g
          JOIN movements m ON m.type = 'goods_issue' AND m.reference = g.reference AND m.warehouse_id = g.warehouse_id
                          AND m.created_at = g.created_at AND m.note = g.source || ' · ' || g.actor
-        WHERE g.source = ? AND g.order_reference = ? AND m.product_id = ? AND g.warehouse_id = ?`,
+        WHERE g.source = ? AND g.order_reference = ? AND g.cancelled_at IS NULL AND m.product_id = ? AND g.warehouse_id = ?`,
     )
     .get(source, orderReference, productId, warehouseId) as { issued: number };
   return round3(row.issued);
@@ -112,7 +112,7 @@ const ISSUED_SQL = `(SELECT COALESCE(-SUM(m.quantity), 0)
                  FROM goods_issues g
                  JOIN movements m ON m.type = 'goods_issue' AND m.reference = g.reference AND m.warehouse_id = g.warehouse_id
                                  AND m.created_at = g.created_at AND m.note = g.source || ' · ' || g.actor
-                WHERE g.source = r.source AND g.order_reference = r.reference AND m.product_id = r.product_id AND g.warehouse_id = r.warehouse_id)`;
+                WHERE g.source = r.source AND g.order_reference = r.reference AND g.cancelled_at IS NULL AND m.product_id = r.product_id AND g.warehouse_id = r.warehouse_id)`;
 
 /**
  * Still reserved per product over all warehouses — for the stock overview.

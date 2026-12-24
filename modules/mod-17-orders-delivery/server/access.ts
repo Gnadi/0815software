@@ -34,6 +34,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Cancelling the rest of an order is a decision with the customer, not
   // warehouse routine: confirming and delivering are `edit`, this is `manage`.
   { method: 'POST', path: '/api/orders/:id/cancel', access: 'manage' },
+  // The same for a delivery note taken back: it moves stock and what is billed.
+  { method: 'POST', path: '/api/delivery-notes/:id/cancel', access: 'manage' },
   // Taking a person out of the records cannot be undone.
   { method: 'POST', path: '/api/erasures', access: 'manage' },
   // The letterhead and where stock is issued from are the admin's settings.

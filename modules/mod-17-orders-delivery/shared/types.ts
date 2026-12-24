@@ -113,6 +113,13 @@ export interface DeliveryNote {
   stock_warehouse: string | null;
   stock_at: string | null;
   stock_error: string | null;
+  /** Written wrongly and taken back: it delivers and bills nothing, and keeps its number. */
+  cancelled_at: string | null;
+  cancelled_by: string | null;
+  cancel_reason: string | null;
+  /** Of a cancelled note: when MOD-03 took its goods back, or why it has not yet. */
+  stock_returned_at: string | null;
+  stock_return_error: string | null;
 }
 
 /** Where a letterhead field comes from: this screen, PS-11's `self` party, or the environment. */

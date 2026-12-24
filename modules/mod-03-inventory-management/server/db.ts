@@ -122,6 +122,10 @@ export function openDb(path: string): Database.Database {
   // Which order a goods issue delivers, so it draws down that order's reservation.
   const issueColumns = (db.prepare('PRAGMA table_info(goods_issues)').all() as { name: string }[]).map((c) => c.name);
   if (!issueColumns.includes('order_reference')) db.exec('ALTER TABLE goods_issues ADD COLUMN order_reference TEXT');
+  // The delivery note was cancelled: the goods are back, and when, by whom.
+  if (!issueColumns.includes('cancelled_at')) {
+    db.exec('ALTER TABLE goods_issues ADD COLUMN cancelled_at TEXT; ALTER TABLE goods_issues ADD COLUMN cancelled_by TEXT');
+  }
   // What an order's issues took is looked up by (source, order_reference) —
   // UNIQUE (source, reference) cannot serve that, so every reservation read
   // scanned all goods issues.

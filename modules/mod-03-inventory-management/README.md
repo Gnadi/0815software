@@ -188,6 +188,8 @@ DELETE /api/purchase-orders/:id          drafts only (otherwise 409)
 
 POST   /api/goods-issues                 machine token — {source, reference, warehouse_code,
                                          actor, lines: [{sku, quantity}]}; 201, or 200 on replay
+POST   /api/goods-issues/cancel          machine token — {source, reference, actor}: its delivery
+                                        note was cancelled, the goods go back (once)
 GET    /api/goods-issues/warehouses      machine token — codes to issue from (and receive into)
 POST   /api/goods-receipts               machine token — {source, reference, warehouse_code,
                                          actor, lines: [{sku, quantity}]}; idempotent
@@ -325,6 +327,9 @@ pinned by `test/goods-issues.test.ts`):
   Stock never goes below zero here, as with an adjustment.
 - **Once per delivery.** UNIQUE (source, reference) — a retry returns the
   first booking (200) instead of issuing the goods twice.
+- **Taken back once.** `POST /api/goods-issues/cancel` writes the opposite
+  movements when the delivery note was cancelled; the order's reservation counts
+  the goods as open again, and the number issues nothing any more (409).
 - **Names the person** who wrote the delivery note, on the issue, the
   movement note and the audit trail — never a service account.
 - One negative `goods_issue` movement per product, with the delivery note
