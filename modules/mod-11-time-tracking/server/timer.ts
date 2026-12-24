@@ -2,7 +2,7 @@ import type Database from 'better-sqlite3';
 import type { FieldError, RunningTimer, TimerSettings, TimerStopResult } from '../shared/types.js';
 import { businessTimeZone, DEFAULT_BUSINESS_TIMEZONE, setBusinessTimeZone } from './business-date.js';
 import { readLeaveSettings } from './leave.js';
-import { createEntry, DomainError, getEntry, getEmployee, nowIso } from './tracking.js';
+import { assertEmployed, createEntry, DomainError, getEntry, nowIso, todayIso } from './tracking.js';
 
 /**
  * The timer: start it on a project, work, stop it — and the stop writes an
@@ -196,7 +196,7 @@ export interface TimerInput {
 }
 
 function assertRefs(db: Database.Database, input: TimerInput): void {
-  getEmployee(db, input.employeeId);
+  assertEmployed(db, input.employeeId, todayIso(), 'employee_id');
   const project = db.prepare('SELECT active FROM projects WHERE id = ?').get(input.projectId) as { active: number } | undefined;
   if (!project) throw new DomainError(404, 'Project not found');
   if (project.active !== 1) throw new DomainError(422, 'Validation failed', [{ field: 'project_id', message: 'The project is archived' }]);
@@ -248,6 +248,7 @@ export function stopTimer(db: Database.Database, employeeId: number, actor: stri
       minutes,
       billable: row.billable === null ? null : row.billable === 1,
       note: row.note,
+      projectMayBeArchived: true,
     }, actor);
     db.prepare('UPDATE time_entries SET timer_started_at = ?, timer_stopped_at = ?, timer_capped = ? WHERE id = ?').run(
       row.started_at,

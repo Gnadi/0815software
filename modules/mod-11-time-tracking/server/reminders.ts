@@ -50,12 +50,12 @@ export function dueReminders(db: Database.Database, now = Date.now()): DueRemind
   if (w.enabled && (local.weekday > w.weekday || (local.weekday === w.weekday && local.hour >= w.hour))) {
     const lastWeek = addDays(weekStartOf(local.date), -7);
     const lastWeekEnd = addDays(lastWeek, 6);
-    const people = db.prepare("SELECT id, name, email FROM employees WHERE email IS NOT NULL AND trim(email) <> ''").all() as { id: number; name: string; email: string }[];
+    const people = db.prepare("SELECT id, name, email FROM employees WHERE email IS NOT NULL AND trim(email) <> '' AND (left_on IS NULL OR left_on >= ?)").all(lastWeek) as { id: number; name: string; email: string }[];
     for (const p of people) {
       if (timesheetStatus(db, p.id, lastWeek) !== 'draft' || alreadySent(db, 'week_not_submitted', p.id, lastWeek)) continue;
       const booked = (db.prepare('SELECT COALESCE(SUM(minutes), 0) AS m FROM time_entries WHERE employee_id = ? AND entry_date BETWEEN ? AND ?').get(p.id, lastWeek, lastWeekEnd) as { m: number }).m;
       const target = db
-        .prepare('SELECT weekly_minutes FROM work_schedules WHERE employee_id = ? AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1')
+        .prepare('SELECT weekly_minutes FROM work_schedules_in_force WHERE employee_id = ? AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1')
         .get(p.id, lastWeekEnd) as { weekly_minutes: number | null } | undefined;
       if (booked === 0 && !(target?.weekly_minutes && target.weekly_minutes > 0)) continue;
       due.push({

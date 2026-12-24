@@ -63,6 +63,7 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // flexitime account besides the days themselves (opening balance,
   // corrections, overtime paid out) is the office's decision.
   { method: 'POST', path: '/api/employees/:id/schedules', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/schedules/remove', access: 'manage' },
   { method: 'POST', path: '/api/employees/:id/flex-entries', access: 'manage' },
   // Planning: who does what by when, estimates and milestones are the office's.
   // Moving a task across the board is `edit` — and only one's own task, which

@@ -28,6 +28,7 @@ import type {
   TimeEntry,
   TimesheetDetail,
   TimesheetRow,
+  ScheduleCorrection,
   WorkSchedule,
 } from '../shared/types';
 import type { BankAccount, ClaimDetail, ExpenseClaim, ExpenseMileage, ExpenseRate, ExpenseReceipt, ExpenseSettings, ExpenseTrip } from '../shared/expense-types';
@@ -180,7 +181,8 @@ export const api = {
   saveLeaveSettings: (v: LeaveSettings) =>
     request<{ settings: LeaveSettings; updated_at: string | null; updated_by: string | null }>('/api/leave/settings', put({ ...v })),
 
-  schedules: (employeeId: number) => request<{ schedules: WorkSchedule[] }>(`/api/employees/${employeeId}/schedules`),
+  schedules: (employeeId: number) => request<{ schedules: WorkSchedule[]; corrections: ScheduleCorrection[] }>(`/api/employees/${employeeId}/schedules`),
+  removeSchedule: (employeeId: number, v: { valid_from: string; note: string | null }) => request<unknown>(`/api/employees/${employeeId}/schedules/remove`, post(v)),
   addSchedule: (employeeId: number, v: Record<string, unknown>) =>
     request<WorkSchedule>(`/api/employees/${employeeId}/schedules`, post(v)),
   flexAccount: (employeeId: number) => request<FlexAccount>(`/api/flex/account?employee_id=${employeeId}`),
@@ -189,7 +191,7 @@ export const api = {
   flexOverview: () =>
     request<{
       as_of: string;
-      rows: { employee_id: number; employee_name: string; balance: number; over_cap: number; under_floor: number; days_over_max: number }[];
+      rows: { employee_id: number; employee_name: string; balance: number; over_cap: number; under_floor: number; days_over_max: number; left_on: string | null }[];
     }>('/api/flex/overview'),
   flexEntries: (employeeId: number) => request<{ entries: FlexEntry[] }>(`/api/employees/${employeeId}/flex-entries`),
   addFlexEntry: (employeeId: number, v: Record<string, unknown>) =>

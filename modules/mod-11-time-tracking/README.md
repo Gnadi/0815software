@@ -57,7 +57,8 @@ suite proves each of them:
    append-only; a claim fixes the rates known, the per diem mode and the
    time zone when it is submitted, so a correction never re-prices what
    was decided or paid. Claimed items are locked, nobody decides their own
-   claim, and one till receipt is claimed once. See [Expenses](#expenses).
+   claim, one till receipt is claimed once, and nobody is on two trips at
+   the same time (409) or paid for one that has not ended (422). See [Expenses](#expenses).
 
 ## Stack
 
@@ -122,7 +123,7 @@ tasks             project, name, active, status, assignee?, due_date?,
 milestones        project, name, due_date                              (reached is derived)
 task_events       task, from/to status, actor, note                    (append-only history)
 employees         name, email                                          (email = the person's login)
-work_schedules    employee, valid_from, weekly_minutes?, work_days     (append-only, one row per change)
+work_schedules    employee, valid_from, weekly_minutes?, work_days, removed   (append-only; the newest row for a date holds — view work_schedules_in_force)
 flex_entries      employee, kind, minutes, effective_date, note, actor (append-only ledger)
 time_entries      employee, project, task?, entry_date, minutes,
                   billable, note                                       (minutes = positive integer)
@@ -347,14 +348,15 @@ GET    /api/my-tasks                     ?done=1 → the signed-in person's task
 GET    /api/employees
 POST   /api/employees                    {name, email?, work_days?}   work_days "12345" = Mon–Fri
 GET    /api/employees/:id
-PUT    /api/employees/:id
+PUT    /api/employees/:id                {name, email?, left_on?}  left_on: the last day; null takes it back, left out it stays
 DELETE /api/employees/:id                409 if the employee has entries or leave on record
 POST   /api/employees/:id/erase          take the person out, keep hours and amounts; 409 with the date
                                          while the retention period runs, or with an open claim  (manage)
 GET    /api/employees/:id/entitlements    ?year= → the ledger
 POST   /api/employees/:id/entitlements    {year, kind: allowance|carryover|adjustment, days, note?}  (manage)
-GET    /api/employees/:id/schedules       the working-time models, oldest first
-POST   /api/employees/:id/schedules       {valid_from, weekly_minutes|null, work_days, note?}  (manage)
+GET    /api/employees/:id/schedules       the working-time models in force, oldest first, and what was corrected
+POST   /api/employees/:id/schedules       {valid_from, weekly_minutes|null, work_days, note?, correct?}  (manage; correct: replaces the one from that date, note required)
+POST   /api/employees/:id/schedules/remove {valid_from, note}  (manage; one entered from the wrong date)
 GET    /api/employees/:id/flex-entries    the flexitime ledger
 POST   /api/employees/:id/flex-entries    {kind: opening|adjustment|payout, minutes, effective_date?, note?}  (manage)
 
@@ -423,7 +425,7 @@ GET    /api/expenses/trips                ?employee_id=&open=1&limit=&offset=  (
                                           → {trips, total, limit, offset}
 POST   /api/expenses/trips                {purpose, destination, country?, start_local, end_local, border_out?, border_in?,
                                            meals: [0..2 per period], nights_flat, project_id?, note?, client_id?, employee_id?}
-                                           → 201, or 200 with the first row for a known client_id
+                                           → 201, or 200 with the first row for a known client_id; 409 while another trip covers the time
 GET|PUT|DELETE /api/expenses/trips/:id    409 while a claim holds it; never deleted once claimed
 GET    /api/expenses/mileage              (as trips)
 POST   /api/expenses/mileage              {travel_date, from_place, to_place, purpose, km_tenths, vehicle: car|motorbike|bicycle,
@@ -779,6 +781,13 @@ own screens' functions, own only, no flexitime account).
   its date — never an edit — so last year's leave and flexitime keep their
   price. Without a schedule a person works Monday to Friday and has no
   flexitime account; a schedule without weekly hours sets only the days.
+  One entered *wrongly* never held: it is corrected or taken away by a newer
+  row for the same date, with the reason, and the old one stays readable.
+- **The last day.** `left_on` on the employee ends the account: nothing is
+  due after it, no hours or leave can be entered after it, no reminder goes
+  out, and the balance stands until it is settled. It is refused while hours
+  or leave lie after it. MOD-05's offboarding does not set it — the two
+  modules do not know each other.
 - **What a day asks for.** The weekly hours spread over the work days;
   minutes that do not divide go one each to the first days, so a week adds
   up exactly (37.5 h on four days: 9:23, 9:23, 9:22, 9:22). Holidays and
@@ -793,14 +802,15 @@ own screens' functions, own only, no flexitime account).
   the floor −20 h; the daily maximum 10 h — the shape of a common
   flexitime agreement, AZG § 4b / Betriebsvereinbarung, not law, so the
   office sets them). A payout takes hours out of the account and is
-  refused beyond what is in it; the monthly CSV gives payroll the hours.
+  refused beyond what is in it — on its date and on that of every payout
+  already booked for later, so one dated back cannot pay the same hours twice; the monthly CSV gives payroll the hours.
 - **Only the office books** what the days cannot say: an opening balance,
   a correction (which says why), a payout. People see their own account;
   sick days show as `absent` to colleagues here too.
 
 Pinned by `test/flextime.test.ts` (target distribution, balance, holidays,
-absence credit and comp time, schedule changes, daily maximum, cap and
-payout, floor, who may book, own account, payroll CSV, team overview) and
+absence credit and comp time, schedule changes and corrections, the last
+day, daily maximum, cap and payout, a payout dated back, floor, who may book, own account, payroll CSV, team overview) and
 the part-time case in `test/leave.test.ts`.
 
 ## The shell contract — appearing on a dashboard

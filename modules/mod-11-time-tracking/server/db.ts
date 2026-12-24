@@ -561,5 +561,41 @@ export function openDb(path: string): Database.Database {
     })();
   }
 
+  // The last day of employment: from the day after, nothing is due.
+  if (!columns('employees').includes('left_on')) db.exec('ALTER TABLE employees ADD COLUMN left_on TEXT');
+
+  // A model entered wrongly is corrected by another row for the same date, or
+  // one that takes it away (`removed`); the newest row for a date holds. The
+  // table refused that with a UNIQUE, which SQLite cannot drop: rebuilt once.
+  if (!columns('work_schedules').includes('removed')) {
+    db.transaction(() => {
+      db.exec(`
+        CREATE TABLE work_schedules_next (
+          id             INTEGER PRIMARY KEY AUTOINCREMENT,
+          employee_id    INTEGER NOT NULL REFERENCES employees(id),
+          valid_from     TEXT    NOT NULL,
+          weekly_minutes INTEGER CHECK (weekly_minutes IS NULL OR (weekly_minutes > 0 AND weekly_minutes <= 4200)),
+          work_days      TEXT    NOT NULL,
+          note           TEXT,
+          actor          TEXT    NOT NULL,
+          created_at     TEXT    NOT NULL,
+          removed        INTEGER NOT NULL DEFAULT 0 CHECK (removed IN (0, 1))
+        );
+        INSERT INTO work_schedules_next SELECT id, employee_id, valid_from, weekly_minutes, work_days, note, actor, created_at, 0 FROM work_schedules;
+        DROP TABLE work_schedules;
+        ALTER TABLE work_schedules_next RENAME TO work_schedules;
+      `);
+    })();
+  }
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_work_schedules_date ON work_schedules (employee_id, valid_from, id);
+    -- The models that count. Everything derived reads these, never the table.
+    CREATE VIEW IF NOT EXISTS work_schedules_in_force AS
+      SELECT s.id, s.employee_id, s.valid_from, s.weekly_minutes, s.work_days, s.note, s.actor, s.created_at
+        FROM work_schedules s
+       WHERE s.removed = 0
+         AND NOT EXISTS (SELECT 1 FROM work_schedules n WHERE n.employee_id = s.employee_id AND n.valid_from = s.valid_from AND n.id > s.id);
+  `);
+
   return db;
 }

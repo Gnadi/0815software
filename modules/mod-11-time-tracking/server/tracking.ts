@@ -253,6 +253,7 @@ interface EmployeeStored {
   id: number;
   name: string;
   email: string | null;
+  left_on: string | null;
   created_at: string;
 }
 
@@ -260,7 +261,7 @@ function toEmployee(db: Database.Database, row: EmployeeStored): Employee {
   // Today's working-time model (server/schedules.ts); Monday to Friday and no
   // flexitime account for someone who has none yet.
   const schedule = db
-    .prepare('SELECT work_days, weekly_minutes FROM work_schedules WHERE employee_id = ? AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1')
+    .prepare('SELECT work_days, weekly_minutes FROM work_schedules_in_force WHERE employee_id = ? AND valid_from <= ? ORDER BY valid_from DESC LIMIT 1')
     .get(row.id, todayIso()) as { work_days: string; weekly_minutes: number | null } | undefined;
   return {
     ...row,
@@ -285,7 +286,7 @@ export function getEmployee(db: Database.Database, id: number): Employee {
 /**
  * Every employee with today's schedule and entry count — three queries in
  * all, not two per person. The schedule is the newest one in force today,
- * as in `toEmployee` (UNIQUE (employee_id, valid_from) leaves no tie).
+ * as in `toEmployee` (the view has one per person and date, so no tie).
  */
 export function listEmployees(db: Database.Database): Employee[] {
   const rows = db.prepare('SELECT * FROM employees ORDER BY name').all() as EmployeeStored[];
@@ -294,8 +295,8 @@ export function listEmployees(db: Database.Database): Employee[] {
     (
       db
         .prepare(
-          `SELECT s.employee_id, s.work_days, s.weekly_minutes FROM work_schedules s
-            WHERE s.valid_from = (SELECT MAX(x.valid_from) FROM work_schedules x WHERE x.employee_id = s.employee_id AND x.valid_from <= ?)`,
+          `SELECT s.employee_id, s.work_days, s.weekly_minutes FROM work_schedules_in_force s
+            WHERE s.valid_from = (SELECT MAX(x.valid_from) FROM work_schedules_in_force x WHERE x.employee_id = s.employee_id AND x.valid_from <= ?)`,
         )
         .all(today) as { employee_id: number; work_days: string; weekly_minutes: number | null }[]
     ).map((s) => [s.employee_id, s]),
@@ -317,13 +318,15 @@ export function listEmployees(db: Database.Database): Employee[] {
 export interface EmployeeInput {
   name: string;
   email: string | null;
+  /** The last day of employment; null takes it back, undefined leaves it as it is. */
+  leftOn?: string | null;
 }
 
 export function createEmployee(db: Database.Database, input: EmployeeInput): number {
   assertEmailFree(db, input.email, null);
   const info = db
-    .prepare('INSERT INTO employees (name, email, created_at) VALUES (?, ?, ?)')
-    .run(input.name, input.email, nowIso());
+    .prepare('INSERT INTO employees (name, email, left_on, created_at) VALUES (?, ?, ?, ?)')
+    .run(input.name, input.email, input.leftOn ?? null, nowIso());
   return Number(info.lastInsertRowid);
 }
 
@@ -347,7 +350,25 @@ export function updateEmployee(db: Database.Database, id: number, input: Employe
     }
     assertEmailFree(db, input.email, id);
   }
-  db.prepare('UPDATE employees SET name = ?, email = ? WHERE id = ?').run(input.name, input.email, id);
+  const leftOn = input.leftOn === undefined ? before.left_on : input.leftOn;
+  if (leftOn !== null && leftOn !== before.left_on) assertNothingAfter(db, id, leftOn);
+  db.prepare('UPDATE employees SET name = ?, email = ?, left_on = ? WHERE id = ?').run(input.name, input.email, leftOn, id);
+}
+
+/** Hours or leave after the last day contradict it: one of the two is wrong, and only a person knows which. */
+function assertNothingAfter(db: Database.Database, id: number, leftOn: string): void {
+  const worked = (db.prepare('SELECT MAX(entry_date) AS last FROM time_entries WHERE employee_id = ? AND entry_date > ?').get(id, leftOn) as { last: string | null }).last;
+  if (worked) throw new DomainError(409, `Hours are recorded up to ${worked} — correct them first, or give that day as the last one`);
+  const away = (
+    db.prepare("SELECT MAX(end_date) AS last FROM leave_requests WHERE employee_id = ? AND status IN ('requested', 'approved') AND end_date > ?").get(id, leftOn) as { last: string | null }
+  ).last;
+  if (away) throw new DomainError(409, `Leave is entered up to ${away} — withdraw or correct it first`);
+}
+
+/** Nothing is recorded for somebody after their last day. */
+export function assertEmployed(db: Database.Database, employeeId: number, date: string, field: string): void {
+  const { name, left_on: leftOn } = getEmployee(db, employeeId);
+  if (leftOn !== null && date > leftOn) throw new DomainError(422, 'Validation failed', [{ field, message: `${name}'s last day was ${leftOn}` }]);
 }
 
 export function deleteEmployee(db: Database.Database, id: number): void {
@@ -487,15 +508,24 @@ export interface EntryInput {
   billable: boolean | null;
   note: string | null;
   createdAt?: string;
+  /** Set by the timer: it was started while the project still ran, and the work was done. */
+  projectMayBeArchived?: boolean;
 }
 
-/** Resolve project/task references and the effective billable flag, or throw 422/404. */
-function resolveRefs(db: Database.Database, input: EntryInput): { billable: boolean } {
-  getEmployee(db, input.employeeId);
+/**
+ * Resolve project/task references and the effective billable flag, or throw
+ * 422/404. Nothing new is booked to an archived project; an entry it already
+ * has (`staysOn`) can still be corrected.
+ */
+function resolveRefs(db: Database.Database, input: EntryInput, staysOn: number | null = null): { billable: boolean } {
+  assertEmployed(db, input.employeeId, input.entryDate, 'entry_date');
   const project = db
-    .prepare('SELECT billable_default FROM projects WHERE id = ?')
-    .get(input.projectId) as { billable_default: number } | undefined;
+    .prepare('SELECT billable_default, active FROM projects WHERE id = ?')
+    .get(input.projectId) as { billable_default: number; active: number } | undefined;
   requireRow(project, 'Project');
+  if (project!.active !== 1 && input.projectId !== staysOn && !input.projectMayBeArchived) {
+    throw new DomainError(422, 'Validation failed', [{ field: 'project_id', message: 'The project is archived' }]);
+  }
   if (input.taskId !== null) {
     const task = db.prepare('SELECT project_id FROM tasks WHERE id = ?').get(input.taskId) as
       | { project_id: number }
@@ -582,7 +612,7 @@ export function updateEntry(db: Database.Database, id: number, input: EntryInput
     | EntryStored
     | undefined;
   requireRow(existing, 'Time entry');
-  const { billable } = resolveRefs(db, input);
+  const { billable } = resolveRefs(db, input, existing!.project_id);
   db.transaction(() => {
     // Both the entry's current week and its target week must be unlocked:
     // you can neither pull an entry out of an approved week nor push one in.

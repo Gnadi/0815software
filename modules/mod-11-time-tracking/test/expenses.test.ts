@@ -50,17 +50,20 @@ const till = (no: string, normal = '23,40', reduced = '0,00', at = '2026-10-05T1
 const upload = (cookie: string, id: number, data: Buffer) =>
   request(app).put(`/api/expenses/receipts/${id}/file`).set('Cookie', cookie).set('Content-Type', 'application/octet-stream').send(data);
 
+/** A week after TRIP: two at once are refused. */
+const LATER = { start_local: '2026-10-12T07:00', end_local: '2026-10-13T19:00' };
+
 /** Anna's trip, drive and pictured receipt, ready to claim. */
-async function annasItems() {
-  const trip = (await post(ANNA, '/api/expenses/trips', TRIP).expect(201)).body;
+async function annasItems(when: Record<string, unknown> = {}) {
+  const trip = (await post(ANNA, '/api/expenses/trips', { ...TRIP, ...when }).expect(201)).body;
   const drive = (await post(ANNA, '/api/expenses/mileage', { travel_date: '2026-10-05', from_place: 'Wien', to_place: 'Linz', purpose: 'Workshop', km_tenths: 1850, vehicle: 'car', passengers: 1 }).expect(201)).body;
   const receipt = (await post(ANNA, '/api/expenses/receipts', { merchant: 'Parkgarage Linz', category: 'parking', receipt_date: '2026-10-05', gross_cents: 1200, vat_lines: [{ rate_bp: 2000, gross_cents: 1200 }] }).expect(201)).body;
   await upload(ANNA, receipt.id, JPEG).expect(200);
   return { trip, drive, receipt };
 }
 
-async function annasClaim(extra: Record<string, unknown> = {}) {
-  const { trip, drive, receipt } = await annasItems();
+async function annasClaim(extra: Record<string, unknown> = {}, when: Record<string, unknown> = {}) {
+  const { trip, drive, receipt } = await annasItems(when);
   const res = await post(ANNA, '/api/expenses/claims', { trip_ids: [trip.id], mileage_ids: [drive.id], receipt_ids: [receipt.id], ...extra }).expect(201);
   return { trip, drive, receipt, detail: res.body };
 }
@@ -311,6 +314,25 @@ describe('a receipt', () => {
   });
 });
 
+describe('a trip is paid once', () => {
+  it('refuses a second one at the same time, whatever it is called', async () => {
+    const first = (await post(ANNA, '/api/expenses/trips', TRIP).expect(201)).body;
+    const again = await post(ANNA, '/api/expenses/trips', { ...TRIP, destination: 'Graz', start_local: '2026-10-06T10:00', end_local: '2026-10-07T10:00', meals: [], nights_flat: 0 }).expect(409);
+    expect(again.body.error).toBe('A trip to Linz from 2026-10-05 07:00 to 2026-10-06 19:00 is already recorded for that time');
+    // Home and off again at the same minute, and a colleague on the same train, are fine.
+    const next = (await post(ANNA, '/api/expenses/trips', { ...TRIP, start_local: '2026-10-06T19:00', end_local: '2026-10-07T19:00', meals: [], nights_flat: 0 }).expect(201)).body;
+    await post(BOB, '/api/expenses/trips', TRIP).expect(201);
+    // Nor can one be moved onto another; saved as it stands it does not collide with itself.
+    await put(ANNA, `/api/expenses/trips/${next.id}`, { start_local: '2026-10-06T18:00', meals: [] }).expect(409);
+    await put(ANNA, `/api/expenses/trips/${first.id}`, { purpose: 'Workshop, day two' }).expect(200);
+  });
+
+  it('refuses one that has not ended', async () => {
+    const res = await post(ANNA, '/api/expenses/trips', { ...TRIP, start_local: '2126-10-05T07:00', end_local: '2126-10-06T19:00' }).expect(422);
+    expect(res.body.details).toEqual([{ field: 'end_local', message: 'The trip has not ended yet' }]);
+  });
+});
+
 describe('a claim', () => {
   it('gathers items and adds them up; a receipt without its picture holds it back', async () => {
     const { trip, drive, receipt } = await annasItems();
@@ -371,7 +393,7 @@ describe('a claim', () => {
     expect(after.claim.totals).toEqual(detail.claim.totals);
     expect(after.trips[0].per_diem_cents).toBe(4500);
     // A trip not yet claimed is priced with what is known now.
-    expect((await post(ANNA, '/api/expenses/trips', { ...TRIP, meals: [], nights_flat: 0 }).expect(201)).body.per_diem_cents).toBe(12000);
+    expect((await post(ANNA, '/api/expenses/trips', { ...TRIP, ...LATER, meals: [], nights_flat: 0 }).expect(201)).body.per_diem_cents).toBe(12000);
   });
 
   it('returned with a reason: the items are free again, the claim keeps what it asked for', async () => {
@@ -513,7 +535,7 @@ describe('paid by bank transfer, through the invoicing module', () => {
     expect(sent.at(-1)).toMatchObject({ subject: `Your expense claim ${claim.number} is paid` });
     // A claim the office set to payroll is never handed over.
     await put(BOSS, '/api/expenses/settings', { payout_mode: 'payroll' }).expect(200);
-    const second = await annasClaim();
+    const second = await annasClaim({}, LATER);
     await post(BOSS, `/api/expenses/claims/${second.detail.claim.id}/approve`).expect(200);
     expect((await machine('get', `/api/transfer/expense-claims/${second.detail.claim.number}`).expect(409)).body.error).toMatch(/paid with the salary/);
   });

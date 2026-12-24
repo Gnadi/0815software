@@ -149,6 +149,16 @@ describe('the rules a typed entry keeps', () => {
     expect((await request(app).post('/api/timer/start').set('Cookie', as('edit', 'stranger@example.com')).send({ project_id: project }).expect(404)).body.error).toMatch(/No employee record/);
   });
 
+  it('nothing new is booked to an archived project; what it has can be corrected, and a timer still stops', async () => {
+    const entry = (await request(app).post('/api/entries').set('Cookie', ANNA).send({ project_id: project, employee_id: anna, entry_date: '2026-10-21', minutes: 60 }).expect(201)).body;
+    start(anna, '2026-10-22T07:00:00Z');
+    db.prepare('UPDATE projects SET active = 0 WHERE id = ?').run(project);
+    const refused = await request(app).post('/api/entries').set('Cookie', ANNA).send({ project_id: project, employee_id: anna, entry_date: '2026-10-21', minutes: 30 }).expect(422);
+    expect(refused.body.details).toEqual([{ field: 'project_id', message: 'The project is archived' }]);
+    await request(app).put(`/api/entries/${entry.id}`).set('Cookie', ANNA).send({ project_id: project, employee_id: anna, entry_date: '2026-10-21', minutes: 45 }).expect(200);
+    expect(stopTimer(db, anna, 'anna@example.com', at('2026-10-22T08:00:00Z')).minutes).toBe(60);
+  });
+
   it('what it is for can change while it runs; an archived project or a foreign task is refused', async () => {
     const other = createProject(db, { name: 'Old', client: null, billableDefault: false, rateCents: 0, active: false });
     await request(app).post('/api/timer/start').set('Cookie', ANNA).send({ project_id: other }).expect(422);

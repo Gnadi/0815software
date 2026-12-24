@@ -187,7 +187,7 @@ export function seed(db: Database.Database): void {
       [clara, 120],
     ] as const) {
       const opening = wanted - flexAccount(db, person, today, admin).balance;
-      if (opening !== 0) addFlexEntry(db, person, { kind: 'opening', minutes: opening, effectiveDate: priorWeek, note: 'Carried over from the old system' }, 'admin', admin);
+      if (opening !== 0) addFlexEntry(db, person, { kind: 'opening', minutes: opening, effectiveDate: priorWeek, note: 'Carried over from the old system' }, 'admin');
     }
 
     // ── Absences ───────────────────────────────────────────────────────

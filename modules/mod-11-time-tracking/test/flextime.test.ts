@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
@@ -6,8 +9,8 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
-import { accountsOverCap, flexAccount, flexBalance, flexDays, flexOverview } from '../server/flextime.js';
-import { dailyTarget } from '../server/schedules.js';
+import { accountsOverCap, flexAccount, flexBalance, flexDays, flexMonthCsv, flexOverview } from '../server/flextime.js';
+import { addSchedule, dailyTarget, listSchedules } from '../server/schedules.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { FlexDay, WorkSchedule } from '../shared/types.js';
 
@@ -210,6 +213,122 @@ describe('the month for payroll', () => {
   });
 });
 
+describe('a second payout', () => {
+  it('dated before the first cannot take the same hours again', async () => {
+    await work('2030-03-04', 1080); // +10:00
+    for (const d of ['2030-03-05', '2030-03-06', '2030-03-07', '2030-03-08']) await work(d, 480);
+    await book({ kind: 'payout', minutes: 400, effective_date: '2030-03-08' }).expect(201);
+    const twice = await book({ kind: 'payout', minutes: 400, effective_date: '2030-03-05' }).expect(409);
+    expect(twice.body.error).toBe('Only 3.33 h are in the account on 2030-03-08, after the payout booked for that day');
+    await book({ kind: 'payout', minutes: 200, effective_date: '2030-03-05' }).expect(201);
+    expect((await account('2030-03-08')).balance).toBe(0);
+    // The days after, not booked yet, are no reason to refuse.
+    await work('2030-03-11', 540);
+    await book({ kind: 'payout', minutes: 60, effective_date: '2030-03-11' }).expect(201);
+  });
+});
+
+describe('a schedule entered wrongly', () => {
+  const list = async () => (await request(app).get(`/api/employees/${anna}/schedules`).set('Cookie', ADMIN).expect(200)).body;
+  const remove = (values: Record<string, unknown>, cookie = ADMIN) => request(app).post(`/api/employees/${anna}/schedules/remove`).set('Cookie', cookie).send(values);
+
+  it('is corrected from its own date on, with the reason, and the wrong row stays readable', async () => {
+    await schedule({ valid_from: '2030-03-04', weekly_minutes: 1200, work_days: '12345' }).expect(409);
+    const said = { valid_from: '2030-03-04', weekly_minutes: 1200, work_days: '12345', correct: true };
+    expect((await schedule(said).expect(422)).body.details[0].field).toBe('note');
+    await schedule({ ...said, note: '20 h, not 40' }).expect(201);
+    expect((await days('2030-03')).find((d) => d.date === '2030-03-04')!.target).toBe(240);
+    expect(await list()).toMatchObject({
+      schedules: [{ valid_from: '2030-03-04', weekly_minutes: 1200, note: '20 h, not 40', actor: 'admin' }],
+      corrections: [{ valid_from: '2030-03-04', weekly_minutes: 2400, removed: 0 }],
+    });
+    // Corrected again: the newest holds.
+    await schedule({ ...said, weekly_minutes: 1500, note: '25 h' }).expect(201);
+    expect((await request(app).get(`/api/employees/${anna}`).set('Cookie', ADMIN)).body.weekly_minutes).toBeNull(); // starts in 2030
+    expect((await days('2030-03')).find((d) => d.date === '2030-03-04')!.target).toBe(300);
+    await schedule({ ...said, valid_from: '2030-04-01', note: 'x' }).expect(404);
+  });
+
+  it('is taken away when it should not start on that date at all — and can be entered again', async () => {
+    await schedule({ valid_from: '2030-01-07', weekly_minutes: 2400, work_days: '12345' }).expect(201);
+    expect((await account('2030-03-08')).start).toBe('2030-01-07');
+    await remove({ valid_from: '2030-01-07' }).expect(422);
+    await remove({ valid_from: '2030-01-08', note: 'x' }).expect(404);
+    await remove({ valid_from: '2030-01-07', note: 'started in March' }, ANNA).expect(403);
+    await remove({ valid_from: '2030-01-07', note: 'started in March' }).expect(200);
+    expect((await account('2030-03-08')).start).toBe('2030-03-04');
+    expect((await list()).corrections.map((c: { removed: number }) => c.removed)).toEqual([0, 1]);
+    await schedule({ valid_from: '2030-01-07', weekly_minutes: 2310, work_days: '12345' }).expect(201);
+    expect((await account('2030-03-08')).start).toBe('2030-01-07');
+  });
+
+  it('an older database gets the corrections, its rows unchanged', () => {
+    const work = mkdtempSync(join(tmpdir(), 'schedules-'));
+    try {
+      const path = join(work, 'data.db');
+      const old = openDb(path);
+      old.exec(`
+        DROP VIEW work_schedules_in_force; DROP TABLE work_schedules;
+        CREATE TABLE work_schedules (id INTEGER PRIMARY KEY AUTOINCREMENT, employee_id INTEGER NOT NULL REFERENCES employees(id), valid_from TEXT NOT NULL,
+          weekly_minutes INTEGER, work_days TEXT NOT NULL, note TEXT, actor TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE (employee_id, valid_from));
+        INSERT INTO employees (id, name, created_at) VALUES (1, 'A', 'x');
+        INSERT INTO work_schedules VALUES (7, 1, '2026-01-01', 1200, '12345', NULL, 'office', 'x');
+      `);
+      old.close();
+      const db2 = openDb(path);
+      addSchedule(db2, 1, { validFrom: '2026-01-01', weeklyMinutes: 2400, workDays: '12345', note: 'typo', correct: true }, 'office');
+      expect(listSchedules(db2, 1).map((s) => [s.id, s.weekly_minutes])).toEqual([[8, 2400]]);
+      db2.close();
+    } finally {
+      rmSync(work, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('somebody who left', () => {
+  const save = (values: Record<string, unknown>) =>
+    request(app).put(`/api/employees/${anna}`).set('Cookie', ADMIN).send({ name: 'Anna', email: 'anna@0815software.example', ...values });
+
+  it('owes nothing after the last day; the balance stands and can still be settled', async () => {
+    for (const d of ['2030-03-04', '2030-03-05', '2030-03-06']) await work(d, 500);
+    await save({ left_on: '2030-03-06' }).expect(200);
+    expect((await account('2030-12-31')).balance).toBe(60);
+    expect((await account('2030-12-31')).months.map((m: { month: string }) => m.month)).toEqual(['2030-03']);
+    expect(flexOverview(db, '2030-12-31').find((r) => r.employee_id === anna)).toMatchObject({ balance: 60, left_on: '2030-03-06' });
+    await book({ kind: 'payout', minutes: 60, effective_date: '2030-05-31' }).expect(201);
+    expect((await account('2030-12-31')).months.at(-1)).toMatchObject({ month: '2030-05', paid_out: 60, balance_end: 0 });
+    // Settled: off the team's list, and in payroll only for the months something was booked.
+    expect(flexOverview(db, '2030-12-31').some((r) => r.employee_id === anna)).toBe(false);
+    const admin = { actor: 'admin', access: 'manage' as const };
+    expect(flexMonthCsv(db, '2030-05', admin, '2030-12-31')).toContain('anna@');
+    expect(flexMonthCsv(db, '2030-06', admin, '2030-12-31')).not.toContain('anna@');
+  });
+
+  it('records nothing after it, and cannot leave before what is recorded', async () => {
+    await work('2030-03-05', 480);
+    expect((await save({ left_on: '2030-03-04' }).expect(409)).body.error).toContain('Hours are recorded up to 2030-03-05');
+    await leave({ type: 'unpaid', start_date: '2030-03-11', end_date: '2030-03-12' });
+    expect((await save({ left_on: '2030-03-08' }).expect(409)).body.error).toContain('Leave is entered up to 2030-03-12');
+    await save({ left_on: '2030-03-12' }).expect(200);
+    const late = await request(app).post('/api/entries').set('Cookie', ADMIN).send({ employee_id: anna, project_id: project, entry_date: '2030-03-13', minutes: 60 }).expect(422);
+    expect(late.body.details).toEqual([{ field: 'entry_date', message: "Anna's last day was 2030-03-12" }]);
+    await request(app).post('/api/leave/requests').set('Cookie', ADMIN).send({ employee_id: anna, type: 'unpaid', start_date: '2030-03-12', end_date: '2030-03-14' }).expect(422);
+    // Left out it stays, sent empty it is taken back.
+    expect((await save({}).expect(200)).body.left_on).toBe('2030-03-12');
+    expect((await save({ left_on: null }).expect(200)).body.left_on).toBeNull();
+    await save({ left_on: '2030-02-30' }).expect(422);
+  });
+
+  it('is not known to colleagues as having an end date', async () => {
+    await save({ left_on: '2030-06-30' }).expect(200);
+    const seen = async (cookie: string) =>
+      (await request(app).get('/api/employees').set('Cookie', cookie).expect(200)).body.employees.find((e: { id: number }) => e.id === anna).left_on;
+    expect(await seen(BOB)).toBeNull();
+    expect(await seen(ANNA)).toBe('2030-06-30');
+    expect(await seen(ADMIN)).toBe('2030-06-30');
+  });
+});
+
 describe('the overview adds up without walking the days', () => {
   it('and comes to the figure the account comes to, whatever the days hold', () => {
     const admin = { actor: 'admin', access: 'manage' as const };
@@ -244,6 +363,8 @@ describe('the overview adds up without walking the days', () => {
           ['approved', 'approved', 'requested'][pick(3)],
         );
       }
+      // Every other person left on some day, not always before the date looked at.
+      if (pick(2) === 0) db.prepare('UPDATE employees SET left_on = ? WHERE id = ?').run(day(250 + pick(400)), person);
       db.prepare("INSERT INTO flex_entries (employee_id, kind, minutes, effective_date, actor, created_at) VALUES (?, 'adjustment', ?, ?, 'a', 'x')").run(person, pick(5000) - 2500, day(pick(700)));
     }
     let compared = 0;
@@ -260,6 +381,7 @@ describe('the overview adds up without walking the days', () => {
           over_cap: account.over_cap,
           under_floor: account.under_floor,
           days_over_max: days.filter((d) => d.over_max).length,
+          left_on: (db.prepare('SELECT left_on FROM employees WHERE id = ?').get(row.employee_id) as { left_on: string | null }).left_on,
         });
         compared += 1;
       }

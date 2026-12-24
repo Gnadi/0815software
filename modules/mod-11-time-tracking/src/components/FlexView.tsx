@@ -291,6 +291,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                       <button type="button" className="linklike" onClick={() => setEmployeeId(r.employee_id)}>
                         {r.employee_name}
                       </button>
+                      {r.left_on && <span className="table__id"> · last day {r.left_on}</span>}
                     </td>
                     <td className={`table__num mono ${tone(r.balance)}`}>{fmtSignedHm(r.balance)}</td>
                     <td className="table__num mono">{r.over_cap ? fmtHm(r.over_cap) : ''}</td>

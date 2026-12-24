@@ -82,6 +82,8 @@ export interface Employee {
   work_days: string;
   /** Derived from today's work schedule: the weekly target, null without a flexitime account — and for a colleague, whose contract it is. */
   weekly_minutes: number | null;
+  /** The last day of employment, null while none is known — and for a colleague, whose business it is. */
+  left_on: string | null;
   created_at: string;
   /** Derived: number of time entries booked by this employee. */
   entry_count: number;
@@ -295,6 +297,11 @@ export interface WorkSchedule {
   note: string | null;
   actor: string;
   created_at: string;
+}
+
+/** A schedule row that no longer counts, or one that took another away. */
+export interface ScheduleCorrection extends WorkSchedule {
+  removed: number;
 }
 
 export const FLEX_KINDS = ['opening', 'adjustment', 'payout'] as const;

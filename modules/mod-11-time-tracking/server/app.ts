@@ -103,7 +103,7 @@ import {
   type Viewer,
 } from './leave.js';
 import { FLEX_KINDS, LEAVE_STATUSES, LEAVE_TYPES, TASK_STATUSES, type FlexKind, type LeaveStatus, type LeaveType, type TaskStatus } from '../shared/types.js';
-import { addSchedule, listSchedules } from './schedules.js';
+import { addSchedule, listSchedules, removeSchedule, scheduleCorrections } from './schedules.js';
 import { board, createMilestone, deleteMilestone, getBoardTask, moveTask, planTask, portfolio, taskEvents, tasksOf, updateMilestone } from './planning.js';
 import { addFlexEntry, flexAccount, flexDays, flexMonthCsv, flexOverview, listFlexEntries, monthEnd } from './flextime.js';
 import {
@@ -234,8 +234,9 @@ function validateEmployee(input: Record<string, unknown>): EmployeeInput {
   if (email !== null && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email)) {
     errors.push({ field: 'email', message: 'Email must look like an email address' });
   }
+  const leftOn = input.left_on === undefined ? undefined : input.left_on === null || input.left_on === '' ? null : reqDate(input.left_on, 'left_on', errors);
   if (errors.length > 0) fail(errors);
-  return { name, email };
+  return { name, email, leftOn };
 }
 
 function validateEntry(input: Record<string, unknown>): EntryInput {
@@ -711,11 +712,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   });
 
   // ── Employees ────────────────────────────────────────────────────────
-  /** Everyone's name and work days — a colleague's contract hours are theirs and the office's. */
+  /** Everyone's name and work days — a colleague's contract hours and last day are theirs and the office's. */
   const shownEmployee = (res: Response) => {
     const { actor, access } = viewerOf(res);
     const own = employeeOf(db, actor);
-    return (e: Employee): Employee => (access === 'manage' || e.id === own ? e : { ...e, weekly_minutes: null });
+    return (e: Employee): Employee => (access === 'manage' || e.id === own ? e : { ...e, weekly_minutes: null, left_on: null });
   };
   /** Before any row of one person's hours is read (server/ownership.ts). */
   const mayRead = (res: Response, employeeId: number): number => {
@@ -900,7 +901,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
   app.get('/api/employees/:id/schedules', (req, res) => {
-    res.json({ schedules: listSchedules(db, mayRead(res, Number(req.params.id))) });
+    const id = mayRead(res, Number(req.params.id));
+    res.json({ schedules: listSchedules(db, id), corrections: scheduleCorrections(db, id) });
   });
 
   app.post('/api/employees/:id/schedules', (req, res) => {
@@ -922,9 +924,24 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
     assertNotSelf(db, actor, Number(req.params.id), 'sets their own contract hours');
-    const schedule = addSchedule(db, Number(req.params.id), { validFrom, weeklyMinutes, workDays: [...raw].sort().join(''), note }, actor);
-    void platform.audit({ actor, action: 'worktime.schedule', resource: `employee:${req.params.id}`, metadata: { valid_from: validFrom, weekly_minutes: weeklyMinutes } });
+    const schedule = addSchedule(db, Number(req.params.id), { validFrom, weeklyMinutes, workDays: [...raw].sort().join(''), note, correct: input.correct === true }, actor);
+    void platform.audit({ actor, action: 'worktime.schedule', resource: `employee:${req.params.id}`, metadata: { valid_from: validFrom, weekly_minutes: weeklyMinutes, corrected: input.correct === true } });
     res.status(201).json(schedule);
+  });
+
+  // Entered from the wrong date: taken away again, the row itself stays.
+  app.post('/api/employees/:id/schedules/remove', (req, res) => {
+    const input = body(req);
+    const errors: FieldError[] = [];
+    const validFrom = reqDate(input.valid_from, 'valid_from', errors);
+    const note = optText(input.note, 'note', errors, 300);
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    const id = Number(req.params.id);
+    assertNotSelf(db, actor, id, 'sets their own contract hours');
+    removeSchedule(db, id, validFrom, note, actor);
+    void platform.audit({ actor, action: 'worktime.schedule_removed', resource: `employee:${id}`, metadata: { valid_from: validFrom } });
+    res.json({ schedules: listSchedules(db, id), corrections: scheduleCorrections(db, id) });
   });
 
   /** Whose account: the query's employee, or the signed-in person's own. */
@@ -970,7 +987,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (errors.length > 0) fail(errors);
     const actor = actorOf(res, auth);
     assertNotSelf(db, actor, Number(req.params.id), 'books their own flexitime');
-    const entry = addFlexEntry(db, Number(req.params.id), { kind, minutes, effectiveDate, note }, actor, viewerOf(res));
+    const entry = addFlexEntry(db, Number(req.params.id), { kind, minutes, effectiveDate, note }, actor);
     void platform.audit({ actor, action: `worktime.${kind}`, resource: `employee:${req.params.id}`, metadata: { minutes: entry.minutes, effective_date: effectiveDate } });
     res.status(201).json(entry);
   });

@@ -615,7 +615,18 @@ interface TripFields {
   note: string | null;
 }
 
-function validateTrip(db: Database.Database, input: Record<string, unknown>, pricing: Pricing): TripFields {
+/** Two trips at once is one trip entered twice — and paid twice. Ending and leaving again at the same minute is fine. */
+function assertNoOverlap(db: Database.Database, employeeId: number, f: TripFields, except: number | null): void {
+  const other = db
+    .prepare('SELECT destination, start_local, end_local FROM expense_trips WHERE employee_id = ? AND id IS NOT ? AND start_local < ? AND end_local > ? ORDER BY start_local LIMIT 1')
+    .get(employeeId, except, f.end_local, f.start_local) as { destination: string; start_local: string; end_local: string } | undefined;
+  if (other) {
+    const at = (t: string) => t.replace('T', ' ');
+    throw new DomainError(409, `A trip to ${other.destination} from ${at(other.start_local)} to ${at(other.end_local)} is already recorded for that time`);
+  }
+}
+
+function validateTrip(db: Database.Database, input: Record<string, unknown>, pricing: Pricing, today: string): TripFields {
   const errors: FieldError[] = [];
   const purpose = text(input, 'purpose', errors, 200, true);
   const destination = text(input, 'destination', errors, 160, true);
@@ -632,6 +643,8 @@ function validateTrip(db: Database.Database, input: Record<string, unknown>, pri
   if (validLocal(start) && validLocal(end)) {
     if (end <= start) errors.push({ field: 'end_local', message: 'The trip ends before it starts' });
     else if (nightsSpanned(start, end) > MAX_TRIP_DAYS) errors.push({ field: 'end_local', message: `A trip runs for at most ${MAX_TRIP_DAYS} days` });
+    // Like a receipt or a drive: claimed once it has happened, as it happened.
+    else if (end.slice(0, 10) > today) errors.push({ field: 'end_local', message: 'The trip has not ended yet' });
     if (country === null && (borderOut !== null || borderIn !== null)) errors.push({ field: 'border_out', message: 'Border crossings belong to a trip abroad' });
     if ((borderOut === null) !== (borderIn === null)) errors.push({ field: borderOut === null ? 'border_out' : 'border_in', message: 'Give both border crossings, or neither' });
     if (validLocal(borderOut) && validLocal(borderIn)) {
@@ -749,7 +762,7 @@ export function getTrip(db: Database.Database, id: number, viewer: Viewer): Expe
   return toTrip(db, row);
 }
 
-export function createTrip(db: Database.Database, input: Record<string, unknown>, viewer: Viewer): { trip: ExpenseTrip; created: boolean } {
+export function createTrip(db: Database.Database, input: Record<string, unknown>, viewer: Viewer, now = Date.now()): { trip: ExpenseTrip; created: boolean } {
   return db.transaction(() => {
     const employeeId = subjectOf(db, viewer, input.employee_id);
     employeeRow(db, employeeId);
@@ -761,7 +774,8 @@ export function createTrip(db: Database.Database, input: Record<string, unknown>
       const existing = db.prepare('SELECT * FROM expense_trips WHERE employee_id = ? AND client_id = ?').get(employeeId, cid) as TripStored | undefined;
       if (existing) return { trip: toTrip(db, existing), created: false };
     }
-    const f = validateTrip(db, input, livePricing(db));
+    const f = validateTrip(db, input, livePricing(db), localToday(db, now));
+    assertNoOverlap(db, employeeId, f, null);
     const at = nowIso();
     const info = db
       .prepare(
@@ -773,13 +787,14 @@ export function createTrip(db: Database.Database, input: Record<string, unknown>
   })();
 }
 
-export function updateTrip(db: Database.Database, id: number, input: Record<string, unknown>, viewer: Viewer): ExpenseTrip {
+export function updateTrip(db: Database.Database, id: number, input: Record<string, unknown>, viewer: Viewer, now = Date.now()): ExpenseTrip {
   return db.transaction(() => {
     const row = tripRow(db, id);
     assertMaySee(db, viewer, row.employee_id, 'Trip');
     assertMayActFor(db, viewer, row.employee_id);
     assertUnlocked(db, 'trip', id);
-    const f = validateTrip(db, { ...row, meals: JSON.parse(row.meals), ...input }, livePricing(db));
+    const f = validateTrip(db, { ...row, meals: JSON.parse(row.meals), ...input }, livePricing(db), localToday(db, now));
+    assertNoOverlap(db, row.employee_id, f, id);
     db.prepare(
       `UPDATE expense_trips SET purpose = ?, destination = ?, country = ?, start_local = ?, end_local = ?, border_out = ?, border_in = ?, meals = ?, nights_flat = ?, project_id = ?, note = ?, updated_at = ? WHERE id = ?`,
     ).run(f.purpose, f.destination, f.country, f.start_local, f.end_local, f.border_out, f.border_in, JSON.stringify(f.meals), f.nights_flat, f.project_id, f.note, nowIso(), id);

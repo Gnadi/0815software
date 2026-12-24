@@ -16,6 +16,7 @@ export function EmployeesView({ onAuthLost }: Props) {
   const [error, setError] = useState('');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [leftOn, setLeftOn] = useState('');
   const [ledgerFor, setLedgerFor] = useState<Employee | null>(null);
   const [scheduleFor, setScheduleFor] = useState<Employee | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -38,10 +39,11 @@ export function EmployeesView({ onAuthLost }: Props) {
     setError('');
     try {
       const values = { name, email: email || null };
-      if (editing) await api.updateEmployee(editing, values);
+      if (editing) await api.updateEmployee(editing, { ...values, left_on: leftOn || null });
       else await api.createEmployee(values);
       setName('');
       setEmail('');
+      setLeftOn('');
       setEditing(null);
       await load();
     } catch (err) {
@@ -101,6 +103,12 @@ export function EmployeesView({ onAuthLost }: Props) {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
+          {editing && (
+            <label className="field__label" title="The flexitime account, reminders and leave end with this day">
+              Last day{' '}
+              <input className="field__input field__input--narrow" type="date" value={leftOn} onChange={(e) => setLeftOn(e.target.value)} />
+            </label>
+          )}
           <button className="btn btn--primary" onClick={() => void save()} disabled={!name.trim()}>
             {editing ? 'SAVE' : 'ADD'}
           </button>
@@ -111,6 +119,7 @@ export function EmployeesView({ onAuthLost }: Props) {
                 setEditing(null);
                 setName('');
                 setEmail('');
+                setLeftOn('');
               }}
             >
               CANCEL
@@ -133,7 +142,10 @@ export function EmployeesView({ onAuthLost }: Props) {
           <tbody>
             {employees?.map((emp) => (
               <tr key={emp.id}>
-                <td>{emp.name}</td>
+                <td>
+                  {emp.name}
+                  {emp.left_on && <span className="table__id"> · last day {emp.left_on}</span>}
+                </td>
                 <td className="mono">{emp.email ?? '—'}</td>
                 <td className="mono">
                   {fmtWorkDays(emp.work_days)}
@@ -149,6 +161,7 @@ export function EmployeesView({ onAuthLost }: Props) {
                           setEditing(emp.id);
                           setName(emp.name);
                           setEmail(emp.email ?? '');
+                          setLeftOn(emp.left_on ?? '');
                         }}
                       >
                         EDIT

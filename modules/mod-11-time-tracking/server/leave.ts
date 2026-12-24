@@ -13,7 +13,7 @@ import type {
   LeaveType,
   ShownLeaveType,
 } from '../shared/types.js';
-import { DomainError, nowIso, todayIso } from './tracking.js';
+import { assertEmployed, DomainError, nowIso, todayIso } from './tracking.js';
 import { employeeOf, isSelf } from './ownership.js';
 import { listSchedules, worksOn } from './schedules.js';
 
@@ -507,6 +507,7 @@ export function createRequest(db: Database.Database, input: RequestInput, viewer
     }
     if (input.halfDay && input.startDate !== input.endDate) errors.push({ field: 'half_day', message: 'A half day is a single day' });
     if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
+    assertEmployed(db, person.id, input.endDate, 'end_date');
 
     const days = workingDays(db, person.id, input.startDate, input.endDate, input.halfDay);
     if (days === 0) throw new DomainError(422, 'Validation failed', [{ field: 'start_date', message: 'There is no working day in that range' }]);
@@ -670,7 +671,7 @@ export function calendar(db: Database.Database, month: string, viewer: Viewer): 
   for (let d = first; d <= last; d = addDaysIso(d, 1)) {
     days.push({ date: d, weekday: isoWeekday(d), holiday: holidays.get(d) ?? null });
   }
-  const people = db.prepare('SELECT id, name FROM employees ORDER BY name').all() as { id: number; name: string }[];
+  const people = db.prepare('SELECT id, name FROM employees WHERE left_on IS NULL OR left_on >= ? ORDER BY name').all(first) as { id: number; name: string }[];
   const me = employeeOf(db, viewer.actor);
   const rows = db
     .prepare(

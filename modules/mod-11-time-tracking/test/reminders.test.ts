@@ -75,6 +75,11 @@ describe('last week not submitted', () => {
     const first = await runReminders(db, ps03, WEDNESDAY);
     expect(first.map((r) => r.employee_name)).toEqual(['Anna', 'Carla']);
     expect(sent[0]).toEqual({ to: 'anna@example.com', subject: 'Your timesheet for the week of 2026-10-12 is not submitted yet', idempotencyKey: `mod-11:week_not_submitted:${anna}:2026-10-12`, channel: 'staff-mail' });
+    // Somebody who left before that week is not chased for it.
+    db.prepare("UPDATE employees SET left_on = '2026-10-11' WHERE id = ?").run(anna);
+    db.exec('DELETE FROM reminders_sent');
+    expect(dueReminders(db, WEDNESDAY).map((d) => d.name)).toEqual(['Carla']);
+    await runReminders(db, { ...ps03, notify: async () => {} }, WEDNESDAY);
     // The next tick sends nothing again.
     expect(await runReminders(db, ps03, WEDNESDAY + 600_000)).toEqual([]);
     expect(sent).toHaveLength(2);

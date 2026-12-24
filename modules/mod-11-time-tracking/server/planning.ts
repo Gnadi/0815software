@@ -3,7 +3,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import type { BoardTask, Milestone, ProjectProgress, TaskEvent, TaskStatus } from '../shared/types.js';
 import { TASK_STATUSES } from '../shared/types.js';
 import { employeeOf, mayMoveTask, mayMoveTaskAs } from './ownership.js';
-import { DomainError, getProject, listProjects, nowIso, TASK_SELECT, todayIso, toTask, type TaskStored } from './tracking.js';
+import { assertEmployed, DomainError, getProject, listProjects, nowIso, TASK_SELECT, todayIso, toTask, type TaskStored } from './tracking.js';
 import type { Project } from '../shared/types.js';
 
 /**
@@ -153,8 +153,12 @@ export interface PlanInput {
 /** Set a task's plan: who, by when, how long, which milestone. */
 export function planTask(db: Database.Database, id: number, input: PlanInput): void {
   const task = taskRow(db, id);
-  if (input.assigneeId !== null && !db.prepare('SELECT 1 FROM employees WHERE id = ?').get(input.assigneeId)) {
-    throw new DomainError(422, 'Validation failed', [{ field: 'assignee_id', message: 'No such employee' }]);
+  if (input.assigneeId !== null) {
+    if (!db.prepare('SELECT 1 FROM employees WHERE id = ?').get(input.assigneeId)) {
+      throw new DomainError(422, 'Validation failed', [{ field: 'assignee_id', message: 'No such employee' }]);
+    }
+    // Whoever has it already keeps it: the rest of the plan can still change.
+    if (input.assigneeId !== task.assignee_id) assertEmployed(db, input.assigneeId, todayIso(), 'assignee_id');
   }
   if (input.milestoneId !== null) {
     const m = db.prepare('SELECT project_id FROM milestones WHERE id = ?').get(input.milestoneId) as { project_id: number } | undefined;
