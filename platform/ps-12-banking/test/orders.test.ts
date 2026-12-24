@@ -267,6 +267,49 @@ describe('submitting a payment file', () => {
 
 // ── Submitted at most once ────────────────────────────────────────────
 
+/**
+ * `failed` and `rejected` are not two words for one thing: MOD-04 pays the
+ * invoices of a `rejected` file again. An answer nobody can attribute to the
+ * bank, or a fault that says nothing about the file, must stay `failed`.
+ */
+describe('an answer that settles nothing leaves the order `failed`, never `rejected`', () => {
+  const PAYLOAD = () => pain001({ msgId: 'M-doubt', total: '10.00', count: 1 });
+  /** Tamper with the bank's nth answer to an order (1 = initialisation, 2 = transfer). */
+  const tampering = (nth: number, change: (answer: string) => string) => {
+    let seen = 0;
+    ctx.transport = new Transport({
+      post: async (_url, body) => {
+        const res = await bank.post(body);
+        seen += 1;
+        return seen === nth ? { ...res, body: change(res.body) } : res;
+      },
+    });
+  };
+  const submit = async () => (await submitOrder(ctx, { connection: 'main', btf: BTF, payload: PAYLOAD() })).order;
+
+  it.each([
+    ['unsigned', 1, (xml: string) => xml.replace(/<e:AuthSignature>.*<\/e:AuthSignature>/s, ''), /AuthSignature/],
+    ['signed over something else', 1, (xml: string) => xml.replace('MOCKTX-1', 'MOCKTX-9'), /digest/],
+    ['unsigned', 2, (xml: string) => xml.replace(/<e:AuthSignature>.*<\/e:AuthSignature>/s, ''), /AuthSignature/],
+    ['signed over something else', 2, (xml: string) => xml.replace('OK</e:ReportText>', 'Okay</e:ReportText>'), /digest/],
+  ])('%s, answer %i', async (_what, nth, change, why) => {
+    await bringUp();
+    tampering(nth, change);
+    const order = await submit();
+    expect(order.status).toBe('failed');
+    expect(order.events.at(-1)).toMatchObject({ type: 'failed', meta: { message: expect.stringMatching(why) } });
+    expect(order.events.map((e) => e.type)).not.toContain('transferred');
+  });
+
+  it('a technical fault the bank may not have next time', async () => {
+    await bringUp();
+    bank.configure({ technicalFaultWith: '061099' });
+    const order = await submit();
+    expect(order.status).toBe('failed');
+    expect(order.events.at(-1)).toMatchObject({ type: 'failed', ebics_code: '061099' });
+  });
+});
+
 describe('a payment file is submitted at most once', () => {
   it('returns the first order for a repeated idempotency key', async () => {
     await bringUp();

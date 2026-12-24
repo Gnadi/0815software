@@ -246,6 +246,27 @@ describe('fetching what the bank has', () => {
 
 // ── The receipt, and its ordering ─────────────────────────────────────
 
+describe('an answer the bank did not sign', () => {
+  const STATEMENT = `<?xml version="1.0"?><Document xmlns="urn:iso:std:iso:20022:tech:xsd:camt.053.001.04">${'x'.repeat(4000)}</Document>`;
+
+  it.each([1, 2])('stores nothing when it is answer %i of a download', async (nth) => {
+    await bringUp();
+    bank.configure({ downloadSegmentLimit: 40 });
+    bank.enqueue({ serviceName: 'EOP', msgName: 'camt.053' }, STATEMENT);
+    let seen = 0;
+    ctx.transport = new Transport({
+      post: async (_url, body) => {
+        const res = await bank.post(body);
+        seen += 1;
+        return seen === nth ? { ...res, body: res.body.replace('OK</e:ReportText>', 'Okay</e:ReportText>') } : res;
+      },
+    });
+    await expect(fetchOne(ctx, 'main', EOP)).rejects.toMatchObject({ status: 502, message: expect.stringMatching(/could not be verified/) });
+    expect(seen).toBe(nth);
+    expect(listDownloads(db)).toEqual([]);
+  });
+});
+
 describe('the positive receipt', () => {
   it('is what takes the file out of the bank’s queue', async () => {
     await bringUp();
@@ -395,6 +416,16 @@ describe('folding a report back into its order', () => {
     const order = orderDetail(db, id);
     expect(order.status).toBe('settled');
     expect(order.events.at(-1)!.type).toBe('settled');
+  });
+
+  it('leaves another connection’s order with the same MsgId alone', async () => {
+    await bringUp();
+    await bringUp('second');
+    const mine = await submitted('MOD04-1');
+    bank.enqueue({ serviceName: 'REP', msgName: 'pain.002' }, pain002('MOD04-1', 'ACSC'));
+    await fetchOne(ctx, 'second', PSR);
+    applyReports(db, ctx.now!);
+    expect(orderDetail(db, mine).status).toBe('accepted');
   });
 
   it('rejects an order the bank later refuses, overriding the acceptance', async () => {

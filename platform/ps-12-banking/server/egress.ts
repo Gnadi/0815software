@@ -170,9 +170,25 @@ export async function checkEgressTarget(
     return { allowed: false, reason: `protocol ${url.protocol} is not allowed` };
   }
 
-  const hostname = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (policy.allowHosts.has(hostname) || policy.allowHosts.has(`${hostname}:${url.port}`)) {
-    return { allowed: true };
+  const { allowed, reason } = await checkEgressHost(url.hostname, url.port, policy, resolve);
+  return allowed ? { allowed } : { allowed, reason };
+}
+
+/**
+ * Judge one host and port — the part of the check that is not about HTTP, so
+ * a mailbox (IMAP) connection goes through the same gate. Returns the address
+ * the check approved: a caller that opens its own socket connects to exactly
+ * that address, which closes the rebinding gap `fetch` leaves open.
+ */
+export async function checkEgressHost(
+  rawHost: string,
+  port: string | number,
+  policy: EgressPolicy,
+  resolve: ResolveHost = defaultResolve,
+): Promise<EgressVerdict & { address?: string }> {
+  const hostname = rawHost.toLowerCase().replace(/^\[|\]$/g, '');
+  if (policy.mode === 'off' || policy.allowHosts.has(hostname) || policy.allowHosts.has(`${hostname}:${port}`)) {
+    return { allowed: true, address: hostname };
   }
 
   // A literal address needs no lookup — and must not get one, or a resolver
@@ -180,18 +196,18 @@ export async function checkEgressTarget(
   if (isIP(hostname) !== 0) {
     return addressIsInternal(hostname)
       ? { allowed: false, reason: `${hostname} is an internal address` }
-      : { allowed: true };
+      : { allowed: true, address: hostname };
   }
 
   let addresses: string[];
   try {
     addresses = await resolve(hostname);
   } catch {
-    return { allowed: true }; // unresolvable: nothing to reach, let fetch fail
+    return { allowed: true, address: hostname }; // unresolvable: nothing to reach, let the connect fail
   }
   const internal = addresses.find((address) => addressIsInternal(address));
   return internal === undefined
-    ? { allowed: true }
+    ? { allowed: true, address: addresses[0] ?? hostname }
     : { allowed: false, reason: `${hostname} resolves to the internal address ${internal}` };
 }
 
@@ -219,6 +235,8 @@ export interface EgressResponse {
   status: number;
   body: Buffer;
   text: () => Promise<string>;
+  /** Response headers by lower-case name: an MCP server's session id and its sign-in hint live there. */
+  headers: { get(name: string): string | null };
 }
 
 export interface EgressRequest {
@@ -227,6 +245,11 @@ export interface EgressRequest {
   body?: string | Uint8Array;
   /** Aborts the request — connect, send and the whole response. */
   signal?: AbortSignal;
+  /**
+   * Refuse a response body larger than this: a web page an agent asked for
+   * must not stream gigabytes into this process before anyone can cut it.
+   */
+  maxBytes?: number;
 }
 
 /**
@@ -315,13 +338,29 @@ export function egressFetch(
         },
         (res) => {
           const chunks: Buffer[] = [];
-          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          let received = 0;
+          res.on('data', (chunk: Buffer) => {
+            received += chunk.byteLength;
+            if (init.maxBytes !== undefined && received > init.maxBytes) {
+              req.destroy();
+              reject(new Error(`the response is larger than ${init.maxBytes} bytes`));
+              return;
+            }
+            chunks.push(chunk);
+          });
           res.on('error', reject);
           res.on('aborted', () => reject(new Error('the response was cut off')));
           res.on('end', () => {
             const status = res.statusCode ?? 0;
             const all = Buffer.concat(chunks);
-            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8') });
+            const raw = res.headers;
+            const headers = {
+              get: (name: string): string | null => {
+                const value = raw[name.toLowerCase()];
+                return value === undefined ? null : Array.isArray(value) ? value.join(', ') : String(value);
+              },
+            };
+            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8'), headers });
           });
         },
       );

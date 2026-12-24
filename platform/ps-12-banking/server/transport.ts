@@ -47,6 +47,12 @@ export interface TransportOptions {
 }
 
 /**
+ * One answer of a bank. H005 caps a segment at 1 MB and everything else is
+ * smaller; the slack is for banks that count differently.
+ */
+const MAX_RESPONSE_BYTES = 16 * 1024 * 1024;
+
+/**
  * The real thing: an HTTPS POST of an EBICS envelope. Redirects are not
  * followed — the egress check vetted this URL, not wherever a 302 points, and
  * signed payment files must not be bounced on to a host nobody checked. A 3xx
@@ -63,6 +69,7 @@ export function httpPostVia(egress: EgressPolicy = OPEN_EGRESS, resolveHost?: Re
       headers: { 'content-type': 'text/xml; charset=UTF-8' },
       body,
       signal,
+      maxBytes: MAX_RESPONSE_BYTES,
     });
     return { status: response.status, body: await response.text() };
   };

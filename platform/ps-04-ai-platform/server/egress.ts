@@ -235,6 +235,8 @@ export interface EgressResponse {
   status: number;
   body: Buffer;
   text: () => Promise<string>;
+  /** Response headers by lower-case name: an MCP server's session id and its sign-in hint live there. */
+  headers: { get(name: string): string | null };
 }
 
 export interface EgressRequest {
@@ -243,6 +245,11 @@ export interface EgressRequest {
   body?: string | Uint8Array;
   /** Aborts the request — connect, send and the whole response. */
   signal?: AbortSignal;
+  /**
+   * Refuse a response body larger than this: a web page an agent asked for
+   * must not stream gigabytes into this process before anyone can cut it.
+   */
+  maxBytes?: number;
 }
 
 /**
@@ -331,13 +338,29 @@ export function egressFetch(
         },
         (res) => {
           const chunks: Buffer[] = [];
-          res.on('data', (chunk: Buffer) => chunks.push(chunk));
+          let received = 0;
+          res.on('data', (chunk: Buffer) => {
+            received += chunk.byteLength;
+            if (init.maxBytes !== undefined && received > init.maxBytes) {
+              req.destroy();
+              reject(new Error(`the response is larger than ${init.maxBytes} bytes`));
+              return;
+            }
+            chunks.push(chunk);
+          });
           res.on('error', reject);
           res.on('aborted', () => reject(new Error('the response was cut off')));
           res.on('end', () => {
             const status = res.statusCode ?? 0;
             const all = Buffer.concat(chunks);
-            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8') });
+            const raw = res.headers;
+            const headers = {
+              get: (name: string): string | null => {
+                const value = raw[name.toLowerCase()];
+                return value === undefined ? null : Array.isArray(value) ? value.join(', ') : String(value);
+              },
+            };
+            settle({ ok: status >= 200 && status < 300, status, body: all, text: async () => all.toString('utf8'), headers });
           });
         },
       );

@@ -147,7 +147,10 @@ takes days.
 checks the algorithms (an attacker who picks the algorithm picks a weak one),
 insists on exactly one `Reference` whose URI is the EBICS xpointer (a valid
 signature over a *different* fragment is the signature-wrapping attack), and
-only then verifies the RSA signature. The test suite includes each of those as
+only then verifies the RSA signature. `parseResponse` also holds the signed
+elements to the places the response schema gives them (`misplacedIn`): a signed
+refusal moved into a child, with an unsigned "OK" where it stood, keeps every
+signed byte and is refused all the same. The test suite includes each of those as
 a failing case.
 
 ## The lifecycle, and the one step that is a human

@@ -5,8 +5,55 @@ import { buildAuthSignature } from '../server/ebics/dsig.js';
 import { HEV_NS, NS } from '../server/ebics/envelopes.js';
 import { allReturnCodes, parseHev, parseHpbOrderData, parseResponse, ResponseError, spkiPemFromParts } from '../server/ebics/parse.js';
 import { codeInfo, EBICS_OK, verdictOf } from '../server/ebics/codes.js';
-import { publicKeyDigest, publicKeyParts } from '../server/ebics/crypto.js';
+import { newTransactionKey, packOrderData, publicKeyDigest, publicKeyParts, unpackOrderData } from '../server/ebics/crypto.js';
+import { MAX_TOTAL_BYTES } from '../server/zip.js';
 import { BANK_AUTH, BANK_ENC } from './fixtures/keys.js';
+
+/**
+ * Moving signed elements aside and putting others where they stood: the bytes
+ * the bank signed are all still there, and the digest over them still holds.
+ */
+describe('a signed answer, rearranged on the way', () => {
+  const genuine = () => bankResponse({ technical: '091005', business: '090004', reportText: 'rejected', transactionId: 'AAAA' });
+  const signed = (xml: string, name: string) => new RegExp(`<e:${name} authenticate="true".*?</e:${name}>`, 's').exec(xml)![0];
+  const refused = (xml: string) => {
+    const res = parseResponse(xml, BANK_AUTH.publicPem);
+    expect(res.verified).toBe(false);
+    return res.verificationError;
+  };
+
+  it('is believed as the bank sent it', () => {
+    expect(parseResponse(genuine(), BANK_AUTH.publicPem)).toMatchObject({ verified: true, transactionId: 'AAAA', verdict: { ok: false } });
+  });
+
+  it('is not once a refusal has been wrapped away behind an unsigned OK', () => {
+    const xml = genuine();
+    const header = signed(xml, 'header');
+    const forged = header.replace(' authenticate="true"', '').replace('091005', '000000').replace('</e:header>', `<e:x>${header}</e:x></e:header>`);
+    expect(refused(xml.replace(header, forged))).toMatch(/header is not covered/);
+    const code = signed(xml, 'ReturnCode');
+    expect(refused(xml.replace(code, `<e:ReturnCode>000000</e:ReturnCode><e:x>${code}</e:x>`))).toMatch(/ReturnCode is not covered/);
+    // Nothing unsigned is read here, but the signed code is hidden and an absent one reads as OK.
+    expect(refused(xml.replace(code, `<e:x>${code}</e:x>`))).toMatch(/stands where the protocol has none/);
+  });
+
+  it('is not with two of anything, whichever one a reader would take', () => {
+    const xml = genuine();
+    const header = signed(xml, 'header');
+    expect(refused(xml.replace(header, header.replace('091005', '000000') + header))).toMatch(/header more than once/);
+    expect(refused(xml.replace('<e:body>', '<e:body/><e:body>'))).toMatch(/body more than once/);
+  });
+});
+
+/** The bank's answer is unpacked before anyone has looked at it. */
+describe('order data that unpacks to far more than it is', () => {
+  it('stops at the ceiling instead of filling the memory', () => {
+    const key = newTransactionKey();
+    const packed = packOrderData(key, Buffer.alloc(MAX_TOTAL_BYTES + 1024));
+    expect(packed.length).toBeLessThan(1_000_000);
+    expect(() => unpackOrderData(key, packed)).toThrow(/larger than/);
+  });
+});
 
 /**
  * The response side: what the bank said, and whether to believe it.
@@ -59,12 +106,12 @@ function bankResponse(parts: ResponseParts = {}): string {
       parts.orderData !== undefined || parts.transactionKey !== undefined
         ? el('e:DataTransfer', {}, [
             parts.transactionKey !== undefined
-              ? el('e:DataEncryptionInfo', {}, [el('e:TransactionKey', {}, [parts.transactionKey])])
+              ? el('e:DataEncryptionInfo', { authenticate: 'true' }, [el('e:TransactionKey', {}, [parts.transactionKey])])
               : null,
             parts.orderData !== undefined ? el('e:OrderData', {}, [parts.orderData]) : null,
           ])
         : null,
-      el('e:ReturnCode', {}, [business]),
+      el('e:ReturnCode', { authenticate: 'true' }, [business]),
     ]),
   ]);
 

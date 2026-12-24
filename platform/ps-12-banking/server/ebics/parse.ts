@@ -1,7 +1,7 @@
 import { at, attrOf, childrenOf, findAll, parse, textOf, type XmlElement } from './xml.js';
 import { EBICS_NS, HEV_NS } from './envelopes.js';
 import { verdictOf, type Verdict } from './codes.js';
-import { DS_NS, verifyAuthSignature } from './dsig.js';
+import { DS_NS, misplacedIn, verifyAuthSignature } from './dsig.js';
 import { publicKeyDigest, publicKeyParts } from './crypto.js';
 import { certificateFromBase64, publicPemFromCertificate } from './x509.js';
 import { derBitString, derInteger, derNull, derOid, derSequence, pem } from './der.js';
@@ -92,7 +92,10 @@ export function parseResponse(xml: string, bankAuthPublicPem?: string): EbicsRes
   let verified = false;
   let verificationError: string | undefined;
   if (bankAuthPublicPem !== undefined) {
-    const result = verifyAuthSignature({ root, bankAuthPublicPem });
+    // Two questions: did the bank sign this, and is what it signed what the
+    // lines below read? A signed header moved aside answers only the first.
+    const wrong = misplacedIn(root);
+    const result = wrong === null ? verifyAuthSignature({ root, bankAuthPublicPem }) : { ok: false, reason: wrong };
     verified = result.ok;
     verificationError = result.reason;
   }
