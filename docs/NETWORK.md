@@ -241,6 +241,7 @@ scratch container and volume are removed either way. The bundle:
 | `images.txt`, `bundle.json` | what is in it: references, release, digests, model |
 | `SHA256SUMS` | checksums over all of the above, `sha256sum -c` format |
 | `load.sh` | the loader for the offline host |
+| `LICENSES.txt` | whose software the bundle carries, and where its source is ([LICENSING](./LICENSING.md)) |
 
 **Loading** — on the offline host, which needs Docker and a shell, nothing
 else:

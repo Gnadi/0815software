@@ -30,6 +30,7 @@ Changing one of these binds every module: issue first (see
 | [BACKUP-RESTORE](./BACKUP-RESTORE.md) | Backups, off-host targets, restore |
 | [SERVER-SIZING](./SERVER-SIZING.md) | Server size for a customer (German) |
 | [LOCAL-AI](./LOCAL-AI.md) | AI on the customer's own server (German) |
+| [LICENSING](./LICENSING.md) | Third-party software and documents: what the images carry, what handing them on asks |
 | [PII-MAP](./PII-MAP.md) | What personal data lives where, retention |
 | [VERFAHRENSDOKUMENTATION](./VERFAHRENSDOKUMENTATION.md) | Procedure documentation for a tax audit: what the stack writes, and the template for the company's half (German) |
 

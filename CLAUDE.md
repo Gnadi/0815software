@@ -147,6 +147,7 @@ bundle (`deploy/bundle.mjs`, `--offline`).
 | Deploying a customer stack | `docs/PROVISIONING.md`, `deploy/` |
 | Internet or company network only, certificates, what leaves the network | `docs/NETWORK.md` |
 | Server size for a customer, vs. other SME products | `docs/SERVER-SIZING.md` |
+| Licences of what the images and test schemas carry | `docs/LICENSING.md`, `deploy/lib/notices.mjs` |
 | Backups, off-host targets, restore | `docs/BACKUP-RESTORE.md`, `deploy/backup.mjs` |
 | What personal data lives where | `docs/PII-MAP.md` |
 | Procedure documentation (GoBD) | `docs/VERFAHRENSDOKUMENTATION.md`, `deploy/lib/procedure-doc.mjs` |

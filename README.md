@@ -152,4 +152,5 @@ go to [Discussions](https://github.com/Gnadi/0815software/discussions)
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+MIT — see [LICENSE](./LICENSE). What the images carry from others, and the
+schemas used in tests: [docs/LICENSING.md](./docs/LICENSING.md).

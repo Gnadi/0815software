@@ -19,3 +19,7 @@
 **/.backup-work
 customers
 stacks
+# Tests build nothing and run in no image — and their schemas and samples are
+# other publishers' documents, which we do not pass on (docs/LICENSING.md).
+platform/*/test
+modules/*/test

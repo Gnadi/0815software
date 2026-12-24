@@ -38,6 +38,11 @@ RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack 
       /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
       /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-*
 
+# The licences of what is in the image ask that their notices travel with it
+# (deploy/lib/notices.mjs). Last, so it lists what is really left.
+COPY deploy/lib/notices.mjs /tmp/notices.mjs
+RUN node /tmp/notices.mjs /app /THIRD-PARTY-NOTICES.txt && rm /tmp/notices.mjs
+
 ENV NODE_ENV=production
 # Databases (and backups) live on the mounted volume.
 ENV DATABASE_PATH=/data/data.db

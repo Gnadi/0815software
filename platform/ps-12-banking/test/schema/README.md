@@ -10,11 +10,14 @@ validates every message this service builds against them.
 The suite is offline and deterministic by design, like every other package in
 this catalogue — a test that downloads a schema is a test that fails on a train.
 
-They carry no licence notice of their own (`xmldsig-core-schema.xsd` is the
-exception, and is under the permissive W3C Software License). If vendoring them
-is not wanted, **delete this directory**: `schema.test.ts` skips itself with a
-message saying where to put them back, and nothing else in the suite depends on
-them. Nothing here is shipped or imported by `server/`.
+The files carry no licence notice of their own (`xmldsig-core-schema.xsd` is the
+exception, and is under the permissive W3C Software License); each publisher's
+terms are in [docs/LICENSING.md](../../../../docs/LICENSING.md#schemas-and-samples-in-the-tests).
+They stay unmodified — EBICS SC's terms allow copies, not changed ones. If
+vendoring them is not wanted, **delete this directory**: `schema.test.ts` skips
+itself with a message saying where to put them back, and nothing else in the
+suite depends on them. Nothing here is imported by `server/`, and `test/` is in
+no image (`.dockerignore`).
 
 ## Why it matters that they are here at all
 

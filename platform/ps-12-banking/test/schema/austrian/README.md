@@ -86,3 +86,9 @@ against it before `server/payload.ts` is tested on it. It is
 here because finding it again is the hard part, and because the shape of the
 work is now visible: the schema is in hand, and what is missing is the mandate
 model, not the format.
+
+## Terms
+
+These files are their publishers' documents, unmodified, not part of this
+repository's MIT licence: [docs/LICENSING.md](../../../../../docs/LICENSING.md#schemas-and-samples-in-the-tests).
+They are read by tests only; `test/` is in no image (`.dockerignore`).

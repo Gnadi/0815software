@@ -57,6 +57,11 @@ COPY deploy/image.mjs deploy/setup.mjs deploy/provision.mjs deploy/images.mjs de
 COPY deploy/lib ./deploy/lib
 COPY deploy/setup ./deploy/setup
 
+# The licences of what is in the image ask that their notices travel with it
+# (deploy/lib/notices.mjs). Last, so it lists what is really left.
+COPY deploy/lib/notices.mjs /tmp/notices.mjs
+RUN node /tmp/notices.mjs /app /THIRD-PARTY-NOTICES.txt && rm /tmp/notices.mjs
+
 RUN mkdir -p /stacks && chown node:node /stacks
 # Not root: it writes customer secrets, and nothing it does needs more.
 USER node

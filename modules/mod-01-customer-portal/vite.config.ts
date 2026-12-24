@@ -8,7 +8,8 @@ export default defineConfig({
   // further up and finds the site's tsconfig, which needs the site's node_modules.
   tsconfig: './tsconfig.json',
   plugins: [react(), serviceWorker()],
-  build: { outDir: 'dist/client' },
+  // React's and every other bundled package's licence asks that its notice travels with the code.
+  build: { outDir: 'dist/client', license: { fileName: 'THIRD-PARTY-LICENSES.md' } },
   server: {
     port: 5191,
     proxy: {

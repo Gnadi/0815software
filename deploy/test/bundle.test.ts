@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { BundleError, createBundle, FILES, imagesOfStack, renderLoadScript, sha256Hex } from '../bundle.mjs';
+import { BundleError, createBundle, FILES, imagesOfStack, renderLicences, renderLoadScript, sha256Hex } from '../bundle.mjs';
 import { ENGINE_IMAGE, LOCAL_MODELS } from '../local-models.mjs';
 import { egressOf, parseArgs, planStack, renderCompose, renderReadme, writeStack } from '../provision.mjs';
 
@@ -134,12 +134,19 @@ describe('making a bundle', () => {
     expect(result.meta.images.find((i: { ref: string }) => i.ref === `${mod}:1.2.3`)!.digest).toMatch(/^sha256:/);
   });
 
+  it('names whose software it hands over, and refuses an image it cannot name', () => {
+    const refs = [`${REGISTRY}-ps-01-identity:1.2.3`, 'caddy:2-alpine', ENGINE_IMAGE];
+    const text = renderLicences(refs, `${REGISTRY}-`, LOCAL_MODELS[0]);
+    for (const part of [`${REGISTRY}-ps-01-identity:1.2.3`, 'Caddy, Apache-2.0', 'Ollama, MIT', LOCAL_MODELS[0].engineModel, '/THIRD-PARTY-NOTICES.txt', 'three years']) expect(text).toContain(part);
+    expect(() => renderLicences(['unknown/thing:1'], `${REGISTRY}-`, null)).toThrow(/name its licence/);
+  });
+
   it('writes checksums sha256sum can check, and a loader that is executable', async () => {
     const out = offlineStack();
     const bundle = join(out, 'bundle');
     await createBundle({ stack: out, out: bundle, docker: recorder().docker });
     const sums = readFileSync(join(bundle, FILES.sums), 'utf8').trim().split('\n');
-    expect(sums.map((l) => l.split('  ')[1])).toEqual([FILES.images, FILES.list, FILES.meta, FILES.loader]);
+    expect(sums.map((l) => l.split('  ')[1])).toEqual([FILES.images, FILES.list, FILES.meta, FILES.loader, FILES.licences]);
     for (const line of sums) {
       const [hex, name] = line.split('  ');
       expect(await sha256Hex(join(bundle, name))).toBe(hex);

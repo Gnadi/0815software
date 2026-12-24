@@ -32,3 +32,9 @@ validating — nothing else.
 
 The `dml-*.xsd` files are here only because `sml.xsd` imports them (a
 worksheet may hold drawings); this module writes none.
+
+## Terms
+
+These files are their publishers' documents, unmodified, not part of this
+repository's MIT licence: [docs/LICENSING.md](../../../../../docs/LICENSING.md#schemas-and-samples-in-the-tests).
+They are read by tests only; `test/` is in no image (`.dockerignore`).
