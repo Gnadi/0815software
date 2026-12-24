@@ -40,6 +40,7 @@ export default {
     'Failed to load suppliers': 'Die Lieferanten konnten nicht geladen werden',
     'GOODS ISSUE': 'WARENAUSGANG',
     'HW-1004': 'HW-1004',
+    'INVENTORY MANAGEMENT': 'LAGERVERWALTUNG',
     'LINE {value} · PRODUCT': 'POSITION {value} · ARTIKEL',
     'LOW': 'KNAPP',
     'LOW STOCK ONLY': 'NUR KNAPPE BESTÄNDE',

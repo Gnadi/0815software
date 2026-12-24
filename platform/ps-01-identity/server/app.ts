@@ -76,6 +76,7 @@ import {
   type UserMfaRow,
 } from './mfa.js';
 import { base32Decode, matchStep, newTotpSecret, otpauthUri } from './totp.js';
+import { day, readerOf, said, t, tn } from './language.js';
 import { deviceLabel, noopSecurityNotifier, rememberDevice, type SecurityNotifier } from './security-notify.js';
 import { exportSubject } from './export.js';
 import {
@@ -434,7 +435,7 @@ export function createApp({
         securityNotify({
           kind: 'recovery-code-used',
           email: user.email,
-          detail: `${left} recovery ${left === 1 ? 'code is' : 'codes are'} left.${left <= 2 ? ' Create new ones in your account.' : ''}`,
+          detail: [tn(left, '{n} recovery code is left.', '{n} recovery codes are left.'), left <= 2 && t('Create new ones in your account.')].filter(Boolean).join(' '),
           key: `${user.id}:${verdict.codeId}`,
         });
       }
@@ -479,7 +480,7 @@ export function createApp({
     securityNotify({
       kind: 'login-throttled',
       email: user.email,
-      detail: `${throttle.threshold} failed sign-ins in a row. If that was not you, change your password and turn on two-factor sign-in.`,
+      detail: t('{n} failed sign-ins in a row. If that was not you, change your password and turn on two-factor sign-in.', { n: throttle.threshold }),
       key: `${user.id}:${Math.floor(now() / throttle.windowMs)}`,
     });
   };
@@ -493,10 +494,11 @@ export function createApp({
     if (!rememberDevice(db, user.id, label, now())) return;
     const ip = typeof h.ip === 'string' && h.ip.length <= 64 ? h.ip : req.ip;
     logEvent('new_device', user.org_id, user.id, req, { device: label });
+    const at = nowIso(now());
     securityNotify({
       kind: 'new-device',
       email: user.email,
-      detail: `${label}${ip ? ` · ${ip}` : ''} · ${nowIso(now())}. If that was not you, change your password.`,
+      detail: [said(label), ip, `${day(at)} ${at.slice(11, 16)} UTC. ${t('If that was not you, change your password.')}`].filter(Boolean).join(' · '),
       key: `${user.id}:${label}`,
     });
   };
@@ -941,36 +943,41 @@ export function createApp({
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
       const verdict = await checkAuthorizeRequest(req.query as Record<string, unknown>, { resolveClient, resources, issuer });
+      const reader = await readerOf(req);
       if (!verdict.ok) {
         if ('redirect' in verdict) return void res.redirect(303, verdict.redirect);
-        return void res.status(400).type('html').send(errorPage(verdict.show));
+        return void res.status(400).type('html').send(errorPage(reader, verdict.show));
       }
       const user = cookieUser(req);
       if (!user) {
         // One organization on this stack: no need to make the person type its slug.
         const orgs = db.prepare("SELECT slug FROM organizations WHERE status = 'active' LIMIT 2").all() as { slug: string }[];
-        return void res.type('html').send(signInPage(verdict.request, orgs.length === 1 ? orgs[0]!.slug : null));
+        return void res.type('html').send(signInPage(reader, verdict.request, orgs.length === 1 ? orgs[0]!.slug : null));
       }
-      res.type('html').send(consentPage(verdict.request, user.email, signRequest(session.secret, verdict.request, user.id, now())));
+      res.type('html').send(consentPage(reader, verdict.request, user.email, signRequest(session.secret, verdict.request, user.id, now())));
     })().catch(next);
   });
 
-  app.post('/oauth/authorize/decision', (req, res) => {
-    if (asOff(res)) return;
-    res.setHeader('Cache-Control', 'no-store');
-    // Only the consent page itself may agree: a cross-site form cannot set
-    // the JSON content type without a preflight, and its Origin would differ.
-    if (req.headers.origin !== new URL(issuer).origin) return void res.status(403).json({ error: 'Agree on the consent page' });
-    const user = cookieUser(req);
-    if (!user) return void res.status(401).json({ error: 'Die Anmeldung ist abgelaufen — bitte in der App neu beginnen.' });
-    const request = openRequest(session.secret, body(req).ticket, user.id, now());
-    if (!request) return void res.status(400).json({ error: 'Die Anfrage ist abgelaufen — bitte in der App neu beginnen.' });
-    if (body(req).approve !== true) {
-      return void res.json({ redirect_to: errorRedirect(request.redirect_uri, issuer, 'access_denied', 'The person declined', request.state) });
-    }
-    const { grant, redirect } = approve(db, session.secret, request, user, issuer, now());
-    logEvent('token_issued', user.org_id, user.id, req, { oauth_grant: grant.id, client_id: grant.client_id, resource: grant.resource });
-    res.json({ redirect_to: redirect });
+  app.post('/oauth/authorize/decision', (req, res, next) => {
+    void (async () => {
+      if (asOff(res)) return;
+      res.setHeader('Cache-Control', 'no-store');
+      // The page shows these as they come: it is the reader's language already.
+      const reader = await readerOf(req);
+      // Only the consent page itself may agree: a cross-site form cannot set
+      // the JSON content type without a preflight, and its Origin would differ.
+      if (req.headers.origin !== new URL(issuer).origin) return void res.status(403).json({ error: reader.t('Please decide on the page itself.') });
+      const user = cookieUser(req);
+      if (!user) return void res.status(401).json({ error: reader.t('You are no longer signed in. Please start again in the app.') });
+      const request = openRequest(session.secret, body(req).ticket, user.id, now());
+      if (!request) return void res.status(400).json({ error: reader.t('This request has expired. Please start again in the app.') });
+      if (body(req).approve !== true) {
+        return void res.json({ redirect_to: errorRedirect(request.redirect_uri, issuer, 'access_denied', 'The person declined', request.state) });
+      }
+      const { grant, redirect } = approve(db, session.secret, request, user, issuer, now());
+      logEvent('token_issued', user.org_id, user.id, req, { oauth_grant: grant.id, client_id: grant.client_id, resource: grant.resource });
+      res.json({ redirect_to: redirect });
+    })().catch(next);
   });
 
   const formOrJson = express.urlencoded({ extended: false, limit: '16kb' });

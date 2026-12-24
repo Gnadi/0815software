@@ -92,12 +92,12 @@ describe('a check agent’s browser', () => {
     const first = (await act(id, 'screenshot', { caption: 'Schritt 1/Summe' })).body.result;
     expect(first.text).toMatch(/Screenshot “Schritt 1_Summe\.jpg” of http:\/\/preview\.firma\.internal:3000\/: it is attached to the report/);
     expect((await act(id, 'screenshot', { caption: 'Schritt 1/Summe' })).body.result.text).toMatch(/“Schritt 1_Summe \(2\)\.jpg”/);
-    expect((await act(id, 'screenshot')).body.result.text).toMatch(/“Bildschirmfoto 3\.jpg”/);
+    expect((await act(id, 'screenshot')).body.result.text).toMatch(/“Screenshot 3\.jpg”/);
     const files = (await request(app).post(`/api/sessions/${id}/files/take`).set(AGENT).expect(200)).body.files as { name: string; type: string }[];
     expect(files.map((f) => [f.name, f.type])).toEqual([
       ['Schritt 1_Summe.jpg', 'image/jpeg'],
       ['Schritt 1_Summe (2).jpg', 'image/jpeg'],
-      ['Bildschirmfoto 3.jpg', 'image/jpeg'],
+      ['Screenshot 3.jpg', 'image/jpeg'],
     ]);
     const events = (await request(app).get(`/api/sessions/${id}`).set(AGENT).expect(200)).body.session.events.filter((e: { type: string }) => e.type === 'screenshot');
     expect(events).toHaveLength(3);

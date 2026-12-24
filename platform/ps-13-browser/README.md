@@ -135,6 +135,14 @@ and what the approved rule says. Notifying the person is the caller's job.
    are recorded by name, address and hash. *Pinned by* “takes screenshots as
    evidence” in `test/previews.test.ts`.
 
+## Language
+
+The person is asked in the company's language, `DEFAULT_LANGUAGE` (`en`, `de`;
+an unknown code refuses to start). The history stores the question in English,
+as the agent gets it, and translates it when it is read. Texts:
+`shared/locales/`, held complete by `test/i18n.test.ts`
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+
 ## API
 
 All routes need `X-Service-Token`; the admin session reaches only health,

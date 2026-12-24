@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import { fill, msg } from '../shared/i18n.js';
 import { nowIso } from './auth.js';
+import { said } from './language.js';
 
 /**
  * Tell a person when something happens to their account that they did not
@@ -33,20 +35,21 @@ export type SecurityKind =
   | 'login-throttled';
 
 const TITLES: Record<SecurityKind, string> = {
-  'new-device': 'New sign-in to your account',
-  'mfa-disabled': 'Two-factor sign-in was turned off',
-  'mfa-reset': 'An administrator reset your two-factor sign-in',
-  'mfa-enabled': 'Two-factor sign-in was turned on',
-  'recovery-code-used': 'A recovery code was used to sign in',
-  'password-changed': 'Your password was changed',
-  'password-reset': 'An administrator set a new password for you',
-  'sessions-revoked': 'You were signed out everywhere',
-  'login-throttled': 'Someone keeps trying to sign in as you',
+  'new-device': msg('New sign-in to your account'),
+  'mfa-disabled': msg('Two-factor sign-in was turned off'),
+  'mfa-reset': msg('An administrator reset your two-factor sign-in'),
+  'mfa-enabled': msg('Two-factor sign-in was turned on'),
+  'recovery-code-used': msg('A recovery code was used to sign in'),
+  'password-changed': msg('Your password was changed'),
+  'password-reset': msg('An administrator set a new password for you'),
+  'sessions-revoked': msg('You were signed out everywhere'),
+  'login-throttled': msg('Someone keeps trying to sign in as you'),
 };
 
 export type SecurityNotifier = (input: {
   kind: SecurityKind;
   email: string;
+  /** In the company's language already. */
   detail: string | null;
   /** Makes repeats of one occurrence one notification. */
   key: string;
@@ -72,7 +75,8 @@ export function buildSecurityNotifier(cfg: SecurityNotifyConfig | null, doFetch?
             urgency: 'now',
             security: true,
             recipients: [email],
-            title: TITLES[kind],
+            // In the company's language: nobody can ask who reads it (server/language.ts).
+            title: said(TITLES[kind]),
             detail,
             href: null,
             idempotency_key: `identity:${kind}:${key}`,
@@ -107,7 +111,7 @@ export function deviceLabel(userAgent: string | undefined | null): string | null
             ? 'ChromeOS'
             : /Linux/i.test(ua)
               ? 'Linux'
-              : 'unknown system';
+              : msg('unknown system');
   const browser = /Edg\//.test(ua)
     ? 'Edge'
     : /SamsungBrowser/.test(ua)
@@ -118,8 +122,8 @@ export function deviceLabel(userAgent: string | undefined | null): string | null
           ? 'Chrome'
           : /Safari\//.test(ua)
             ? 'Safari'
-            : 'unknown browser';
-  return `${browser} on ${os}`;
+            : msg('unknown browser');
+  return fill(msg('{browser} on {os}'), { browser, os });
 }
 
 /**

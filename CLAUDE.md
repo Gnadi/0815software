@@ -151,6 +151,7 @@ bundle (`deploy/bundle.mjs`, `--offline`).
 | Module ↔ shell (dashboards) | `docs/SHELL-CONTRACT.md`, `shared/summary.ts` |
 | Module ↔ AI assistants (MCP) | `docs/MCP-CONTRACT.md`, `server/mcp.ts`, `server/mcp-tools.ts` |
 | Users, roles, access levels | `docs/ACCESS-LEVELS.md`, `server/access.ts`, PS-01 |
+| Languages: adding a text or a language, services that write to people | `docs/LANGUAGES.md`, `shared/locales/`, `server/language.ts` |
 | Customer master data | `docs/CUSTOMER-MASTER-DATA.md`, PS-11 |
 | Reporting views (`report_*`) | `docs/REPORTING-CONTRACT.md` |
 | Deploying a customer stack | `docs/PROVISIONING.md`, `deploy/` |

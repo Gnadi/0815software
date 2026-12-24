@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { openDb } from './db.js';
 import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
@@ -15,6 +16,8 @@ assertProductionConfig([
   { name: 'INTEGRATION_ENCRYPTION_KEY', value: process.env.INTEGRATION_ENCRYPTION_KEY ?? '0'.repeat(64) },
   ...(config.browser ? [{ name: 'PLATFORM_SERVICE_TOKEN', value: config.browser.token }] : []),
 ]); // throws fast if INTEGRATION_ENCRYPTION_KEY is malformed
+// What people read from here is written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // Example data: always in development, in production only with DEMO_DATA=true.

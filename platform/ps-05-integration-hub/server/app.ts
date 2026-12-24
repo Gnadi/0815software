@@ -53,6 +53,7 @@ import {
   listConnectors,
   loadConnector,
   mapConnector,
+  shownAction,
   requestConnector,
   withdrawConnector,
   type GatewayDeps,
@@ -590,7 +591,7 @@ export function createApp(opts: AppOptions): express.Express {
     const b = body(req);
     const actor = actorOf(b);
     const offered = await discover(gateway, idParam(req) ?? fail(404, 'Connector not found'), b.person === undefined ? actor : personOf(b.person), actor);
-    res.json({ offered });
+    res.json({ offered: offered.map(shownAction) });
   });
   app.post('/api/gateway/connectors/:id/test', async (req, res) => {
     const b = body(req);

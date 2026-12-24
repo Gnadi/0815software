@@ -93,6 +93,21 @@ describe('what the generator writes', () => {
     expect(read('test/fixture.ts')).toContain('export function buildApp(');
   });
 
+  it('speaks every language from the start, with nothing left to translate', async () => {
+    const { check, languagesOf, textsOfModule } = await import(join(root, 'modules/mod-03-inventory-management/scripts/messages.mjs'));
+    const texts = textsOfModule(out);
+    expect(texts.past).toEqual([]);
+    for (const language of languagesOf(out) as string[]) {
+      const { missing, unused, wrong } = await check(language, out, texts);
+      expect({ language, missing, unused, wrong }).toEqual({ language, missing: { messages: [], server: [] }, unused: { messages: [], server: [] }, wrong: [] });
+    }
+    expect(read('server/index.ts')).toContain('await speakAtHome(languageFromEnv());');
+    expect(read('server/app.ts')).toContain("app.use(['/api/summary', '/api/inbox'], inReadersLanguage);");
+    for (const rel of ['src/App.tsx', 'src/components/Login.tsx']) expect(read(rel)).toContain('<LanguagePicker');
+    expect(read('.env.example')).toMatch(/^# DEFAULT_LANGUAGE=/m);
+    expect(JSON.parse(read('package.json')).scripts.messages).toBe('node scripts/messages.mjs');
+  });
+
   it('takes a title with an apostrophe, an ampersand or a brace', async () => {
     const tricky = join(scratch, 'tricky');
     scaffold({ ...options, title: "People's {R&D} `${x}` \\", description: 'Says "hello".' }, tricky);
@@ -103,6 +118,9 @@ describe('what the generator writes', () => {
     expect(JSON.parse(file('package.json')).description).toBe('MOD-42 People\'s {R&D} `${x}` \\ — Says "hello".');
     expect(file('server/mcp-tools.ts')).toContain("title: 'MOD-42 People\\'s");
     expect(file('README.md')).toContain("People's {R&D}");
+    // The title is a text of the screens, so the catalogue has it as its key.
+    const { default: de } = await import(join(tricky, 'shared/locales/de.ts'));
+    expect(de.messages).toHaveProperty(["PEOPLE'S {R&D} `${X}` \\"]);
   });
 
   it('only registers a module that is there already', () => {

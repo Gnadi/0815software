@@ -30,7 +30,7 @@ import { get as httpsGet } from 'node:https';
 import { rootCertificates } from 'node:tls';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { modules as allModules, services as allServices, stackServicesOf } from '../modules/registry.mjs';
+import { languages, modules as allModules, services as allServices, stackServicesOf } from '../modules/registry.mjs';
 import {
   browserMemoryMb,
   CADDY_ROOT_FILE,
@@ -97,6 +97,7 @@ function slugOfService(service) {
 export function catalogue(copy = readCopy()) {
   const pick = (key) => ({ en: copy.en[key] ?? '', de: copy.de[key] ?? copy.en[key] ?? '' });
   return {
+    languages,
     modules: allModules.map((mod) => ({
       id: mod.id,
       n: mod.n,
@@ -167,6 +168,7 @@ export function argvOf(form) {
   add('--tls', form.tls);
   add('--bind', form.bind);
   if (form.mail && form.mail !== 'none') add('--mail', form.mail);
+  add('--language', form.language);
   add('--owner-email', form.ownerEmail);
   add('--source-db', form.sourceDb);
   add('--browsers', form.browsers);
@@ -183,7 +185,7 @@ export function argvOf(form) {
 /** Which form field an error from provision.mjs is about. */
 function fieldOf(message) {
   const flag = /--([a-z-]+)/.exec(message)?.[1];
-  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind', mail: 'mail', offline: 'offline' };
+  const map = { customer: 'customer', modules: 'modules', domain: 'domain', out: 'out', org: 'org', 'acme-email': 'acmeEmail', 'owner-email': 'ownerEmail', 'source-db': 'sourceDb', browsers: 'browsers', 'image-version': 'imageVersion', 'image-registry': 'imageRegistry', 'image-digests': 'imageDigests', 'local-model': 'localModel', 'local-model-gpu': 'localModel', network: 'network', tls: 'tls', bind: 'bind', mail: 'mail', language: 'language', offline: 'offline' };
   if (flag && map[flag]) return map[flag];
   if (/^module "/.test(message) || /unknown module/i.test(message)) return 'modules';
   if (/^ACME_EMAIL/.test(message)) return 'acmeEmail';
@@ -254,7 +256,7 @@ export function fieldErrors(form) {
   } catch {
     reachValid = false;
   }
-  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel', 'network', 'tls', 'bind', 'mail']) {
+  for (const field of ['customer', 'domain', 'org', 'browsers', 'imageVersion', 'imageRegistry', 'imageDigests', 'localModel', 'network', 'tls', 'bind', 'mail', 'language']) {
     const value = form[field];
     if (field !== 'customer' && field !== 'domain' && (value === undefined || value === null || value === '')) continue;
     if ((field === 'imageRegistry' || field === 'imageDigests') && !form.imageVersion) continue;
@@ -471,6 +473,8 @@ export function loadStack(dir) {
     bind: manifest.bind ?? '',
     // A stack from before the choice sent no mail.
     mail: manifest.mail ?? 'none',
+    // …and one from before the language wrote English.
+    language: manifest.language ?? languages[0].code,
     offline: manifest.offline === true,
     out: abs,
   };

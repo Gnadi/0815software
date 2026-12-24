@@ -38,6 +38,18 @@ describe('files the services carry as copies', () => {
     for (const copy of copies) expect(copy.text === module, `${copy.path} differs from MOD-03's`).toBe(true);
   });
 
+  it('a service that writes to people carries the same language layer as every other (docs/LANGUAGES.md)', () => {
+    const module = readFileSync(join(ROOT, 'modules/mod-03-inventory-management/shared/i18n.ts'), 'utf8');
+    const layers = copiesOf('shared/i18n.ts');
+    expect(layers.length).toBeGreaterThanOrEqual(6);
+    for (const copy of layers) expect(copy.text === module, `${copy.path} differs from MOD-03's`).toBe(true);
+    for (const file of ['server/language.ts', 'shared/locales/index.ts', 'test/i18n.test.ts']) {
+      const [first, ...rest] = copiesOf(file);
+      expect(rest, file).toHaveLength(layers.length - 1);
+      for (const copy of rest) expect(copy.text === first!.text, `${copy.path} differs from ${first!.path}`).toBe(true);
+    }
+  });
+
   it('append-only.ts is the modules’ copy-in, wherever a service has history to hold', () => {
     const module = readFileSync(join(ROOT, 'modules/mod-03-inventory-management/server/append-only.ts'), 'utf8');
     const copies = copiesOf('server/append-only.ts');

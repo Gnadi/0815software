@@ -209,6 +209,15 @@ implication (`manage` ⊃ `edit` ⊃ `view`, `*` covers every slug,
 [`shared/module-access.ts`](./shared/module-access.ts); the contract the modules
 build on it is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+## Language
+
+The page where a person connects an AI app (`/oauth/authorize`) is in the
+language of their browser, else in the company's. What this service tells a
+person about their account (new device, password reset …) is in the company's
+language, `DEFAULT_LANGUAGE` (`en`, `de`; an unknown code refuses to start).
+Errors and the sign-in log stay English. Texts: `shared/locales/`, held complete
+by `test/i18n.test.ts` ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+
 ## Consumed by
 
 PS-01 tells PS-02 who left (`WORKFLOW_URL`, its own `PLATFORM_SERVICE_TOKEN`, scope `events` there); nothing waits on it: a PS-02 outage delays the event, never the disabling.

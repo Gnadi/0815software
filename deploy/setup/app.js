@@ -31,6 +31,7 @@ const T = {
     'customer.company': 'Firmenname', 'customer.companyHelp': 'Nur als Vorlage für den Kurznamen und die Rechnungsangaben.',
     'customer.slug': 'Kurzname', 'customer.slugHelp': 'Benennt den Stack und den Ordner. Nur Kleinbuchstaben, Ziffern und Bindestriche, z. B. „blaustern“.',
     'customer.domain': 'Domain', 'customer.domainHelp': 'Unter dieser Domain erreicht der Kunde alles. Jedes Modul bekommt eine eigene Subdomain, z. B. invoicing.{d}.',
+    'customer.language': 'Sprache der Firma', 'customer.languageHelp': 'In dieser Sprache schreibt der Stack von selbst: Benachrichtigungen, E-Mails, Dokumente. Auf den Bildschirmen wählt jede Person ihre eigene.', 'generate.language': 'Sprache',
     'customer.acme': 'E-Mail für Zertifikate', 'customer.acmeHelp': 'Let’s Encrypt schreibt hierhin, wenn ein HTTPS-Zertifikat Probleme macht. Eine Adresse Ihres Betriebs, nicht des Kunden.',
     'customer.owner': 'Anmeldung des ersten Owners', 'customer.ownerHelp': 'Mit dieser Adresse meldet sich der Kunde das erste Mal an und legt alle weiteren Personen an. Standard: admin@{d}. Es wird nichts dorthin gesendet.',
     'generate.owner': 'Erste Anmeldung', 'generate.ownerHelp': 'Die Benutzerverwaltung legt diesen Owner beim ersten Start an — Demo-Konten gibt es im Betrieb nicht. Mit diesem Zugang in einem Modul anmelden, das Passwort ändern und die übrigen Personen anlegen.',
@@ -189,6 +190,7 @@ const T = {
     'customer.company': 'Company name', 'customer.companyHelp': 'Only used to suggest the short name and the invoice details.',
     'customer.slug': 'Short name', 'customer.slugHelp': 'Names the stack and its folder. Lowercase letters, digits and dashes only, e.g. “blaustern”.',
     'customer.domain': 'Domain', 'customer.domainHelp': 'The customer reaches everything under this domain. Each module gets a subdomain of its own, e.g. invoicing.{d}.',
+    'customer.language': 'The company’s language', 'customer.languageHelp': 'What the stack writes by itself is in this language: notifications, mails, documents. On the screens everybody chooses their own.', 'generate.language': 'Language',
     'customer.acme': 'Email for certificates', 'customer.acmeHelp': 'Let’s Encrypt writes here when an HTTPS certificate has a problem. An address of yours, not the customer’s.',
     'customer.owner': 'First owner’s sign-in', 'customer.ownerHelp': 'The customer signs in with this address the first time and adds everyone else. Default: admin@{d}. Nothing is sent to it.',
     'generate.owner': 'First sign-in', 'generate.ownerHelp': 'Identity management creates this owner on its first start — a live stack has no demo accounts. Sign in to a module with it, change the password and add everyone else.',
@@ -328,10 +330,12 @@ const T = {
 // ── State ────────────────────────────────────────────────────────────────────
 
 const STORE = 'setup-state-v1';
-const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, mail: 'none', offline: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
+const assistantLanguage = () => ((navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en');
+// The company's language starts as the assistant's: whoever sets a stack up in German mostly does it for one that writes German.
+const blankForm = () => ({ network: 'public', tls: '', bind: '', company: '', customer: '', domain: '', acmeEmail: '', ownerEmail: '', org: '', modules: [], sourceDb: '', browsers: 2, allServices: false, localModel: '', localModelGpu: false, mail: 'none', language: assistantLanguage(), offline: false, imageVersion: '', imageRegistry: '', imageDigests: '', out: '' });
 
 const S = {
-  lang: (navigator.language || 'de').toLowerCase().startsWith('de') ? 'de' : 'en',
+  lang: assistantLanguage(),
   token: '',
   step: 'welcome',
   form: blankForm(),
@@ -691,12 +695,16 @@ function renderCustomer(root) {
   });
   const domain = field({ id: 'domain', label: t('customer.domain'), errorField: 'domain', input: textInput('domain', S.form.domain, (v) => { S.form.domain = v.trim().toLowerCase(); changed(); }, { placeholder: 'erp.beispiel.at', inputmode: 'url' }) });
   domain.insertBefore(domainHelp, domain.querySelector('.error'));
+  const language = h('select', { id: 'language', onchange: (e) => { S.form.language = e.target.value; changed(); } },
+    CAT.languages.map((l) => h('option', { value: l.code }, l.name)));
+  language.value = S.form.language || 'en';
   root.append(
     h('h1', {}, t('customer.title')),
     h('p', { class: 'lead' }, t('customer.lead')),
     field({ id: 'company', label: t('customer.company'), help: t('customer.companyHelp'), input: company, optional: true }),
     field({ id: 'customer', label: t('customer.slug'), help: t('customer.slugHelp'), errorField: 'customer', input: slug }),
     domain,
+    field({ id: 'language', label: t('customer.language'), help: t('customer.languageHelp'), errorField: 'language', input: language }),
     field({ id: 'acme', label: t('customer.acme'), help: t('customer.acmeHelp'), errorField: 'acmeEmail', input: h('input', { id: 'acme', type: 'email', value: S.form.acmeEmail, placeholder: 'it@ihre-firma.at', oninput: (e) => { S.form.acmeEmail = e.target.value.trim(); changed(); } }) }),
     ownerField,
     h('details', {}, h('summary', { class: 'muted' }, t('customer.advanced')),
@@ -1019,6 +1027,7 @@ function renderGenerate(root) {
     review.replaceChildren(h('div', { class: 'table-wrap' }, h('table', {}, h('tbody', {},
       row(t('generate.customer'), `${S.form.company ? `${S.form.company} · ` : ''}${p.customer}`),
       row(t('generate.domain'), p.domain),
+      row(t('generate.language'), CAT.languages.find((l) => l.code === S.form.language)?.name ?? CAT.languages[0].name),
       row(t('generate.modules'), h('div', { class: 'chips' }, p.modules.map((m) => h('span', { class: 'badge accent', title: m.url }, m.n)))),
       row(t('generate.services'), h('div', { class: 'chips' }, p.services.map((s) => h('span', { class: 'badge', title: s.label }, s.n)))),
       row(t('generate.folder'), h('span', { class: 'mono small' }, hostPath(p.out))),

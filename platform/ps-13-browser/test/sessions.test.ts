@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
+import { speakAtHome } from '../server/language.js';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { serviceCaller } from '../server/callers.js';
@@ -601,5 +602,31 @@ describe('sign-in websites people confirmed (§ 6: the admin sees each and can b
 
     await request(app).post('/api/login-sites/unblock').set(VIEW).send({ host: 'fake-login.example' }).expect(200);
     expect((await person(again, 'takeover', { confirm_site: true })).status).toBe(200);
+  });
+});
+
+describe('the company’s language (DEFAULT_LANGUAGE)', () => {
+  beforeEach(() => speakAtHome('de'));
+  afterEach(() => speakAtHome('en'));
+
+  it('is what the person is asked in; the agent and the stored history stay in English', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    const asked = (await act(id, 'click', { ref: 'e3' })).body.result;
+    expect(asked.text).toContain('Pay or order: “Buy now”');
+    const seen = await view(id);
+    expect(seen.waiting.what).toMatch(/^Bezahlen oder bestellen: „Buy now“/);
+    expect(seen.events.at(-1)).toMatchObject({ type: 'confirm_asked', detail: { what: seen.waiting.what } });
+    await person(id, 'confirm', { approve: false });
+    // A question asked under another setting reads in the language of today.
+    await speakAtHome('en');
+    expect((await view(id)).events.filter((e: { type: string }) => e.type === 'declined')[0].detail.what).toMatch(/^Pay or order: “Buy now”/);
+  });
+
+  it('leaves what the agent wrote itself as it wrote it', async () => {
+    const id = await open();
+    await act(id, 'open', { url: 'https://shop.example/' });
+    await act(id, 'request_help', { reason: 'stuck', note: 'Download “x”' });
+    expect((await view(id)).waiting.what).toBe('Download “x”');
   });
 });

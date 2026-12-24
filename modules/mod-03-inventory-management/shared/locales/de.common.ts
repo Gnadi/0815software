@@ -67,7 +67,6 @@ export default {
     'GROSS': 'BRUTTO',
     'HISTORY': 'VERLAUF',
     'I HAVE SAVED THEM →': 'ICH HABE SIE GESPEICHERT →',
-    'INVENTORY MANAGEMENT': 'LAGERVERWALTUNG',
     'In the assistant, add a custom connector with the address {address} and this key as API key (Bearer token).': 'Legen Sie im Assistenten einen eigenen Connector mit der Adresse {address} an, mit diesem Schlüssel als API-Key (Bearer-Token).',
     'Kind': 'Art',
     'LEDGER MOVEMENT': 'LAGERBEWEGUNG',

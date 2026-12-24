@@ -81,6 +81,16 @@ subscription), `VAPID_SUBJECT` (`mailto:` or `https:`), `PUSH_ALLOWED_HOSTS`.
 Runtime dependencies: `express`, `better-sqlite3`. The Resend and webhook
 providers use the built-in `fetch`.
 
+## Language
+
+The briefing, the wrap-up, the neutral lock-screen line and what the stack
+reports about itself (`server/ops-texts.ts`: Prometheus rules and backups
+arrive in English and are translated here) are in the company's language,
+`DEFAULT_LANGUAGE` (`en`, `de`; an unknown code refuses to start). What modules
+send arrives in that language already and is passed on as it came. Texts:
+`shared/locales/`, held complete by `test/i18n.test.ts`
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)).
+
 ## Quickstart
 
 Requires Node 22.13+.

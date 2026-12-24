@@ -1,6 +1,16 @@
 {
   "$schema": "./registry.schema.json",
   "schemaVersion": 1,
+  "languages": [
+    {
+      "code": "en",
+      "name": "English"
+    },
+    {
+      "code": "de",
+      "name": "Deutsch"
+    }
+  ],
   "services": [
     {
       "id": "ps-01-identity",
@@ -15,6 +25,7 @@
         "OWNER_PASSWORD"
       ],
       "callsModules": false,
+      "writesToPeople": true,
       "grants": {
         "ps-02-workflow-engine": [
           "events"
@@ -51,7 +62,8 @@
         "ADMIN_PASSWORD",
         "VAPID_PRIVATE_KEY"
       ],
-      "callsModules": true
+      "callsModules": true,
+      "writesToPeople": true
     },
     {
       "id": "ps-04-ai-platform",
@@ -88,6 +100,7 @@
         "INTEGRATION_ENCRYPTION_KEY"
       ],
       "callsModules": false,
+      "writesToPeople": true,
       "grants": {
         "ps-13-browser": [
           "sessions"
@@ -198,7 +211,8 @@
         "ADMIN_PASSWORD",
         "EBICS_KEY_SECRET"
       ],
-      "callsModules": false
+      "callsModules": false,
+      "writesToPeople": true
     },
     {
       "id": "ps-13-browser",
@@ -212,7 +226,8 @@
         "SESSION_SECRET",
         "ADMIN_PASSWORD"
       ],
-      "callsModules": false
+      "callsModules": false,
+      "writesToPeople": true
     },
     {
       "id": "ps-14-local-models",
@@ -242,6 +257,7 @@
         "ADMIN_PASSWORD"
       ],
       "callsModules": false,
+      "writesToPeople": true,
       "grants": {
         "ps-04-ai-platform": [
           "extract"

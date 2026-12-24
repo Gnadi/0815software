@@ -1,4 +1,5 @@
 import type { ExtractedFields, FieldConfidence } from '../shared/types.js';
+import { t } from './language.js';
 
 /**
  * Reading a supplier invoice from its text — the PDF a supplier's software
@@ -182,7 +183,7 @@ export function readInvoiceText(whole: string, own: OwnIdentity = {}): Found {
 
   if (/\b(?:gutschrift|credit\s+note|rechnungskorrektur|storno)\b/i.test(text)) {
     fields.document_type = 'credit_note';
-    warnings.push('This reads as a credit note, not an invoice — it is money owed to you');
+    warnings.push(t('This reads as a credit note, not an invoice — it is money owed to you'));
   }
 
   // The supplier's IBAN: the first whose check digits hold and which is not ours.
@@ -190,9 +191,9 @@ export function readInvoiceText(whole: string, own: OwnIdentity = {}): Found {
   const validIbans = ibanCandidates.filter((c) => ibanValid(c) && !ownIban.has(c));
   set('iban', validIbans[0] ?? null);
   if (validIbans.length === 0 && ibanCandidates.some((c) => !ownIban.has(c) && /^[A-Z]{2}\d{2}/.test(c) && c.length >= 15)) {
-    warnings.push('An IBAN is printed but its check digits do not hold — type it from the invoice and compare');
+    warnings.push(t('An IBAN is printed but its check digits do not hold — type it from the invoice and compare'));
   }
-  if (new Set(validIbans).size > 1) warnings.push('The invoice names more than one bank account — the first one was taken');
+  if (new Set(validIbans).size > 1) warnings.push(t('The invoice names more than one bank account — the first one was taken'));
   set('bic', LABEL.bic.exec(text)?.[1] ?? null);
 
   // VAT ID: a labelled one first, else any well-formed one that is not ours.

@@ -4,6 +4,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
 import { stopCleanly } from './shutdown.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { ensureMailChannel, seed } from './seed.js';
 import { tick } from './queue.js';
 import { notifyTick } from './notify.js';
@@ -15,6 +16,8 @@ assertProductionConfig([
   { name: 'ADMIN_PASSWORD', value: config.auth.password },
   { name: 'VAPID_PRIVATE_KEY', value: process.env.VAPID_PRIVATE_KEY },
 ]);
+// Notifications, briefings and mails are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // Example data: always in development, in production only with DEMO_DATA=true.

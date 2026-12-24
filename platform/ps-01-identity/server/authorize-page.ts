@@ -1,7 +1,9 @@
+import type { Translator } from '../shared/i18n.js';
 import type { AuthorizeRequest } from './authorization.js';
 
 /**
- * The one page PS-01 shows people: "Eine KI-App möchte zugreifen". Signing
+ * The one page PS-01 shows people: an AI app asks for access. It is in the
+ * language of their browser (server/language.ts, `readerOf`). Signing
  * in goes through `POST /api/login` from this page — the same throttle,
  * second factor and audit as everywhere else, no second sign-in to harden.
  *
@@ -20,9 +22,9 @@ const escapeHtml = (text: string) =>
 /** JSON for a data block: `<` escaped, so no value can close the script element. */
 const dataBlock = (value: unknown) => JSON.stringify(value).replace(/</g, '\\u003c');
 
-function shell(title: string, body: string, data: unknown = {}): string {
+function shell({ language }: Translator, title: string, body: string, data: unknown = {}): string {
   return `<!doctype html>
-<html lang="de">
+<html lang="${escapeHtml(language)}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -40,51 +42,74 @@ ${body}
 </html>`;
 }
 
-export function errorPage(message: string): string {
-  return shell('Verbindung nicht möglich', `<h1>Verbindung nicht möglich</h1>\n<p>${escapeHtml(message)}</p>\n<p class="muted">Schließe dieses Fenster und versuche es in der App noch einmal. Hilft das nicht, gib der Administration Bescheid.</p>`);
+/** A text with markup around its holes: the text is escaped, `html` is not. */
+function rich(text: string, html: Record<string, string>): string {
+  return escapeHtml(text).replace(/\{(\w+)\}/g, (hole, name: string) => html[name] ?? hole);
 }
 
-function what(request: AuthorizeRequest): string {
+export function errorPage(reader: Translator, message: string): string {
+  const { t, said } = reader;
+  const title = t('The connection is not possible');
+  return shell(reader, title, `<h1>${escapeHtml(title)}</h1>
+<p>${escapeHtml(said(message))}</p>
+<p class="muted">${escapeHtml(t('Close this window and try again in the app. If that does not help, tell your administrator.'))}</p>`);
+}
+
+function what({ t }: Translator, request: AuthorizeRequest): string {
   return `<p class="app"><strong>${escapeHtml(request.client_name)}</strong> <span class="muted">(${escapeHtml(request.client_host)})</span></p>
-<p>möchte in deinem Namen auf die Firmensoftware zugreifen:</p>
+<p>${escapeHtml(t('wants to use the company’s software on your behalf:'))}</p>
 <p class="mono">${escapeHtml(request.resource)}</p>`;
 }
 
-export function signInPage(request: AuthorizeRequest, orgHint: string | null): string {
+export function signInPage(reader: Translator, request: AuthorizeRequest, orgHint: string | null): string {
+  const { t } = reader;
   return shell(
-    'Anmelden',
-    `<h1>Anmelden, um eine KI-App zu verbinden</h1>
-${what(request)}
+    reader,
+    t('Sign in'),
+    `<h1>${escapeHtml(t('Sign in to connect an AI app'))}</h1>
+${what(reader, request)}
 <form id="signin" novalidate>
-  <label>Organisation<input name="org_slug" autocomplete="organization" required value="${escapeHtml(orgHint ?? '')}"></label>
-  <label>E-Mail<input name="email" type="email" autocomplete="username" required></label>
-  <label>Passwort<input name="password" type="password" autocomplete="current-password" required></label>
-  <label id="otp-field" hidden>Code aus der Authenticator-App<input name="otp" inputmode="numeric" autocomplete="one-time-code"></label>
+  <label>${escapeHtml(t('Organization'))}<input name="org_slug" autocomplete="organization" required value="${escapeHtml(orgHint ?? '')}"></label>
+  <label>${escapeHtml(t('Email'))}<input name="email" type="email" autocomplete="username" required></label>
+  <label>${escapeHtml(t('Password'))}<input name="password" type="password" autocomplete="current-password" required></label>
+  <label id="otp-field" hidden>${escapeHtml(t('Code from your authenticator app'))}<input name="otp" inputmode="numeric" autocomplete="one-time-code"></label>
   <p id="error" class="error" role="alert" hidden></p>
-  <button type="submit">Anmelden</button>
+  <button type="submit">${escapeHtml(t('Sign in'))}</button>
 </form>`,
-    { step: 'signin' },
+    {
+      step: 'signin',
+      say: {
+        mfa: t('Set up two-factor sign-in first, in the company’s software, then try again.'),
+        code: t('Please enter the code from your authenticator app.'),
+        wrongCode: t('That code is not right.'),
+        wait: t('Too many attempts. Please wait a moment.'),
+        wrong: t('The organization, email or password is not right.'),
+        offline: t('No connection to the server.'),
+      },
+    },
   );
 }
 
-export function consentPage(request: AuthorizeRequest, email: string, ticket: string): string {
+export function consentPage(reader: Translator, request: AuthorizeRequest, email: string, ticket: string): string {
+  const { t } = reader;
   return shell(
-    'KI-App verbinden',
-    `<h1>KI-App verbinden?</h1>
-${what(request)}
+    reader,
+    t('Connect an AI app'),
+    `<h1>${escapeHtml(t('Connect this AI app?'))}</h1>
+${what(reader, request)}
 <ul>
-  <li>Sie liest, was <strong>du</strong> in den freigegebenen Modulen sehen darfst — nicht mehr, und nur solange du diese Rechte hast.</li>
-  <li>Sie ändert nichts: kein Senden, kein Buchen, kein Löschen.</li>
-  <li>Was sie liest, geht an den Anbieter der App. Ob diese App erlaubt ist, entscheidet die Administration.</li>
-  <li>Trennen kannst du jederzeit unter „Meine KI-Apps“ im Modul KI-Agenten.</li>
+  <li>${rich(t('It reads what {you} may see in the modules that were released for it, no more, and only while you have these rights.'), { you: `<strong>${escapeHtml(t('you'))}</strong>` })}</li>
+  <li>${escapeHtml(t('It changes nothing: it cannot send, post or delete.'))}</li>
+  <li>${escapeHtml(t('What it reads goes to the app’s provider. Your administrator decides whether this app is allowed.'))}</li>
+  <li>${escapeHtml(t('You can disconnect it at any time under “My AI apps” in the AI Agents module.'))}</li>
 </ul>
-<p class="muted">Angemeldet als ${escapeHtml(email)}. <button type="button" id="switch" class="linklike">Andere Person?</button></p>
+<p class="muted">${escapeHtml(t('Signed in as {email}.', { email }))} <button type="button" id="switch" class="linklike">${escapeHtml(t('Someone else?'))}</button></p>
 <p id="error" class="error" role="alert" hidden></p>
 <div class="actions">
-  <button type="button" id="deny" class="secondary">Ablehnen</button>
-  <button type="button" id="allow">Verbinden</button>
+  <button type="button" id="deny" class="secondary">${escapeHtml(t('Decline'))}</button>
+  <button type="button" id="allow">${escapeHtml(t('Connect'))}</button>
 </div>`,
-    { step: 'consent', ticket },
+    { step: 'consent', ticket, say: { failed: t('That did not work. Please start again in the app.'), offline: t('No connection to the server.') } },
   );
 }
 
@@ -106,10 +131,11 @@ button.linklike { background: none; color: inherit; padding: 0; text-decoration:
 .error { color: #b3261e; }
 `;
 
-/** The page's behaviour, served from this origin so the CSP needs no inline script. */
+/** The page's behaviour, served from this origin so the CSP needs no inline script. Its texts come with the page (`say`). */
 export const PAGE_JS = `
 (function () {
   var data = JSON.parse(document.getElementById('data').textContent || '{}');
+  var say = data.say || {};
   var error = document.getElementById('error');
   function show(message) { if (error) { error.textContent = message; error.hidden = false; } }
   function post(url, body) {
@@ -126,21 +152,21 @@ export const PAGE_JS = `
       post('/api/login', body).then(function (r) {
         if (r.status === 200) return location.reload();
         var details = (r.body && r.body.details) || [];
-        if (r.body && r.body.mfa_setup) return show('Richte zuerst die Zwei-Faktor-Anmeldung ein (in der Firmensoftware) und versuche es dann noch einmal.');
+        if (r.body && r.body.mfa_setup) return show(say.mfa);
         if (details.some(function (d) { return d.field === 'otp'; })) {
           document.getElementById('otp-field').hidden = false;
-          return show(f.get('otp') ? 'Der Code stimmt nicht.' : 'Bitte den Code aus der Authenticator-App eingeben.');
+          return show(f.get('otp') ? say.wrongCode : say.code);
         }
-        show(r.status === 429 ? 'Zu viele Versuche — bitte kurz warten.' : 'Organisation, E-Mail oder Passwort stimmen nicht.');
-      }, function () { show('Keine Verbindung zum Server.'); });
+        show(r.status === 429 ? say.wait : say.wrong);
+      }, function () { show(say.offline); });
     });
   }
   if (data.step === 'consent') {
     function decide(approve) {
       post('/oauth/authorize/decision', { ticket: data.ticket, approve: approve }).then(function (r) {
         if (r.body && r.body.redirect_to) return location.assign(r.body.redirect_to);
-        show((r.body && r.body.error) || 'Das hat nicht geklappt — bitte in der App neu beginnen.');
-      }, function () { show('Keine Verbindung zum Server.'); });
+        show((r.body && r.body.error) || say.failed);
+      }, function () { show(say.offline); });
     }
     document.getElementById('allow').addEventListener('click', function () { decide(true); });
     document.getElementById('deny').addEventListener('click', function () { decide(false); });

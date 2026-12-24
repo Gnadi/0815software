@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
+import { houseLanguage, t } from './language.js';
 
 /**
  * Idempotent demo data: one channel per type (all on the console provider,
@@ -55,12 +56,12 @@ export function seed(db: Database.Database, opts: { from?: string } = {}): void 
     const template = (key: string, version: number, channelType: string, subject: string | null, bodyText: string): void => {
       db.prepare(
         'INSERT INTO templates (key, version, channel_type, locale, subject, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      ).run(key, version, channelType, 'en', subject, bodyText, at);
+      ).run(key, version, channelType, houseLanguage(), subject, bodyText, at);
     };
-    template('welcome-email', 1, 'email', 'Welcome, {{name}}', '<p>Hi {{name}}, welcome to {{org}}.</p>');
-    template('welcome-email', 2, 'email', 'Welcome aboard, {{name}}', '<p>Hi {{name}}, welcome to {{org}}!</p>');
-    template('ticket-updated', 1, 'email', 'Ticket {{ref}} updated', 'Your ticket {{ref}} is now {{status}}.');
-    template('password-reset', 1, 'email', 'Reset your password', 'Use this link: {{link}}');
+    template('welcome-email', 1, 'email', t('Welcome, {{name}}'), t('<p>Hi {{name}}, welcome to {{org}}.</p>'));
+    template('welcome-email', 2, 'email', t('Welcome aboard, {{name}}'), t('<p>Hi {{name}}, welcome to {{org}}!</p>'));
+    template('ticket-updated', 1, 'email', t('Ticket {{ref}} updated'), t('Your ticket {{ref}} is now {{status}}.'));
+    template('password-reset', 1, 'email', t('Reset your password'), t('Use this link: {{link}}'));
 
     const message = (status: string, subject: string, bodyText: string): void => {
       db.prepare(
@@ -96,6 +97,8 @@ const { pathToFileURL } = await import('node:url');
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { openDb } = await import('./db.js');
   const { configFromEnv } = await import('./config.js');
+  const { languageFromEnv, speakAtHome } = await import('./language.js');
+  await speakAtHome(languageFromEnv());
   const config = configFromEnv();
   const db = openDb(config.databasePath);
   seed(db);

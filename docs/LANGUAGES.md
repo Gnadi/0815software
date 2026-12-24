@@ -1,7 +1,8 @@
 # Languages
 
-Every module speaks English and German. A further language is two catalogues
-per module and no code.
+Every module speaks English and German, and so does every service that writes
+to people. A further language is two catalogues per module, one per service, and
+no code.
 
 ## Who reads which language
 
@@ -10,8 +11,12 @@ per module and no code.
 | The screens | the reader's: chosen in the menu or on the sign-in page, else the first of the browser's languages there is, else English |
 | A module inside a shell (MOD-15, MOD-16) | the shell's: it opens the module with `?lang=` and asks for summaries and inboxes with it |
 | Notifications, mails, documents | the company's: `DEFAULT_LANGUAGE` (`en` by default), because nobody can ask their reader. `deploy/provision.mjs --language de` sets it for the whole stack |
+| A page a service shows in the browser (PS-01: connecting an AI app) | the browser's, else the company's |
 | Texts a company writes itself (dunning letters, canned answers, agent instructions) | as written |
 | History, audit events, change log, CSV headers, e-invoices, AI tools (MCP) | English or the standard's codes, whatever the setting: programs and later readers rely on one form |
+
+What a service answers a module — errors, details of a refused request — is
+English and shown as it came.
 
 The language is no setting of the person's account: the modules without PS-01
 have no place for it, and a browser keeps the choice.
@@ -45,6 +50,19 @@ verbatim('MOD-03')                                  // on purpose not a text
   written in English where they arise and translated when they leave
   (`server/people.ts`).
 
+- **A platform service that writes to people itself** carries a small copy of
+  the same: `shared/i18n.ts` (MOD-03's), `shared/locales/index.ts`,
+  `server/language.ts` and `test/i18n.test.ts` are one file in all of them
+  (`deploy/test/service-copies.test.ts`), `shared/locales/de.ts` is its own.
+  These are PS-01 (the page that connects an AI app, security notices), PS-03
+  (briefing, wrap-up, alerts of the stack), PS-05 (names of connector actions),
+  PS-12 (the INI and HIA letters), PS-13 (what an agent's person is asked) and
+  PS-15 (warnings beside a read invoice); the registry marks them
+  `writesToPeople`. What is stored, hashed or handed to a program stays English
+  and is translated where a person sees it. The alerts `deploy/provision.mjs`
+  writes are English too; PS-03 knows them all (`server/ops-texts.ts`, held by
+  `deploy/test/company-language.test.ts`).
+
 The catalogues are in `shared/locales/`: `de.common.ts` for the shared files
 and what three or more modules say (the same file everywhere, a guarded
 copy-in: change it in MOD-03, then `node scripts/new-module.mjs --sync`), and
@@ -73,9 +91,12 @@ the shared catalogue, and one English text translated the same way everywhere
 node scripts/new-language.mjs fr --name Français --date DD/MM/YYYY
 ```
 
-enters it in every `shared/locales/index.ts` and writes both catalogues with
-every key, empty, with the plural forms that language has. Then translate:
-`fr.common.ts` once (in MOD-03, then `--sync`), `fr.ts` in each module. Until a
+enters it in every `shared/locales/index.ts` and in `modules/registry.json` (what
+`deploy/provision.mjs --language` accepts), and writes the catalogues with every
+key, empty, with the plural forms that language has. Then translate:
+`fr.common.ts` once (in MOD-03, then `--sync`), `fr.ts` in each module, in each
+service that writes to people and in `scripts/module-template/` (what a new
+module starts with). Until a
 suite is green its module mixes French with English, so ship a language when all
 are. Afterwards look at it: `node deploy/mobile-check.mjs --lang fr` measures
 every screen on a phone and a desktop with the longer words.

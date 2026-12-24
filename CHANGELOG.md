@@ -32,9 +32,15 @@ operator has to do. From 1.0, they need a major version.
 - Every module records who made which change (`GET /api/change-log`).
 - Every screen has an address: Back, reload and links to a record work.
 - `npm run typecheck` in every package.
+- What the platform services write to people — briefing, alerts, security
+  notices, INI letters, an agent's questions — in German or English:
+  `deploy/provision.mjs --language de`. See `docs/LANGUAGES.md`.
 
 ### Changed
 
+- The built-in connectors (web, browser, Microsoft 365) have to be **approved
+  once more** in MOD-18: the names of their actions are now translated, and the
+  approval covers the text they are translated from.
 - The images run on Node 26 instead of Node 22.
 - **Stacks have to be provisioned again** (`deploy/provision.mjs`; it keeps
   what was filled in). New in `.env`: `IDENTITY_ORG` for the services, a token

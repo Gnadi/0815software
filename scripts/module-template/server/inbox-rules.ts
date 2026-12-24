@@ -10,6 +10,9 @@ import type { People } from './people.js';
  * from the rows (never a stored counter), and the log rows (`consume` from
  * ./watch.js) that should tell someone. Until then nothing waits and nobody
  * is told — the honest default for a module that has not decided yet.
+ *
+ * Titles and details are written in English: `people.notify` sends them in the
+ * company's language, the inbox answers in the reader's (docs/LANGUAGES.md).
  */
 
 export function collectInbox(_db: Database.Database, _person: string, _level: AccessLevel): { count: number; items: InboxItem[] } {

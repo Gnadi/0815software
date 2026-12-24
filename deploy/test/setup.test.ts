@@ -114,6 +114,11 @@ describe('previewOf', () => {
     expect(preview.errors.map((e: { field: string }) => e.field).sort()).toEqual(['acmeEmail', 'customer', 'domain', 'modules']);
   });
 
+  it('offers the languages there are, and refuses another', () => {
+    expect(catalogue().languages.map((l: { code: string }) => l.code)).toEqual(expect.arrayContaining(['en', 'de']));
+    expect(previewOf({ ...FORM, language: 'xx' }).errors).toEqual([expect.objectContaining({ field: 'language' })]);
+  });
+
   it('refuses a module the registry does not have', () => {
     const preview = previewOf({ ...FORM, modules: ['mod-99-nope'] });
     expect(preview.errors[0]).toMatchObject({ field: 'modules' });
@@ -207,9 +212,9 @@ describe('generate', () => {
 
   it('reads a generated stack back into the form', () => {
     const out = join(tmp(), 'stack');
-    generate({ ...FORM, out }, { settings: SELLER });
+    generate({ ...FORM, language: 'de', out }, { settings: SELLER });
     const { form, settings } = loadStack(out);
-    expect(form).toMatchObject({ customer: 'blaustern', domain: 'blaustern.example.com', acmeEmail: 'ops@example.com', modules: FORM.modules, out });
+    expect(form).toMatchObject({ language: 'de', customer: 'blaustern', domain: 'blaustern.example.com', acmeEmail: 'ops@example.com', modules: FORM.modules, out });
     expect(settings).toMatchObject(SELLER);
   });
 });

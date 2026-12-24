@@ -73,6 +73,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `SESSION_TTL_HOURS` | `12` | session lifetime |
 | `SESSION_REVALIDATE_SECONDS` / `SESSION_REVALIDATE_GRACE_SECONDS` | `60` / `900` | with PS-01: how often a session is checked again there, and how long it outlives a PS-01 that does not answer |
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
+| `DEFAULT_LANGUAGE` | `en` | language of notifications, mails and documents; the screens follow their reader ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)) |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
@@ -93,7 +94,8 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
 ## Scripts
 
-`dev:api`, `dev:web`, `seed`, `build`, `start`, `backup`, `test`.
+`dev:api`, `dev:web`, `seed`, `build`, `start`, `backup`, `test`, and `messages`: which
+texts are not translated yet (`-- --write` enters them in `shared/locales/`).
 
 ## MCP tools
 

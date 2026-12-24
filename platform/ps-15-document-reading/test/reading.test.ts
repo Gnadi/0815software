@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
+import { speakAtHome } from '../server/language.js';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import type { AuthConfig } from '../server/auth.js';
@@ -263,7 +264,7 @@ describe('scans and models', () => {
     it('leaves empty what is nowhere on the document, and says so', async () => {
       const r = await readBy({ invoice_number: 'R-77', gross: '12000.00', net: '1000.00', iban: 'DE89 3704 0044 0532 0130 00', due_date: '2026-10-15' });
       expect(r.fields).toMatchObject({ gross_cents: null, iban: null, net_cents: 100_000, invoice_number: 'R-77' });
-      expect(r.warnings.join('\n')).toMatch(/12000\.00 as gross amount, which is not on the document/);
+      expect(r.warnings.join('\n')).toMatch(/12,000\.00 as gross amount, which is not on the document/);
       expect(r.warnings.join('\n')).toMatch(/DE89370400440532013000 as IBAN, which is not on the document/);
       expect(r.confidence).not.toHaveProperty('gross_cents');
     });
@@ -272,7 +273,7 @@ describe('scans and models', () => {
       const r = await readBy({ invoice_number: 'R-77', gross: '1000.00', iban: 'AT611904300234573201', due_date: '2026-10-01' });
       expect(r.fields).toMatchObject({ gross_cents: 100_000, due_date: '2026-10-01' });
       expect(r.confidence).toMatchObject({ gross_cents: 'doubtful', due_date: 'doubtful', iban: 'model', invoice_number: 'model' });
-      expect(r.warnings.join('\n')).toMatch(/the label on the invoice says 1200\.00/);
+      expect(r.warnings.join('\n')).toMatch(/the label on the invoice says 1,200\.00/);
     });
 
     it('never takes our own account for the supplier\'s, and accepts amounts however they are printed', async () => {
@@ -384,5 +385,22 @@ describe('the call to PS-04', () => {
     await expect(aiPlatform('http://ai', 't', 1000, answering(503, { error: 'busy' })).extract(call)).rejects.toMatchObject({ status: 502 });
     const down: AiFetch = async () => Promise.reject(new Error('ECONNREFUSED'));
     await expect(aiPlatform('http://ai', 't', 1000, down).extract(call)).rejects.toMatchObject({ status: 502, message: expect.stringContaining('unreachable') });
+  });
+});
+
+describe('the company’s language (DEFAULT_LANGUAGE)', () => {
+  beforeEach(() => speakAtHome('de'));
+  afterEach(() => speakAtHome('en'));
+
+  it('is what the warnings are written in — amounts, dates and field names too', async () => {
+    const r = (await extract({ text: 'Gutschrift\nNettobetrag 1.100,00\nMwSt 20,00\nGesamtbetrag 1.250,00' }).expect(200)).body as InvoiceExtraction;
+    expect(r.warnings).toEqual([
+      'Das liest sich wie eine Gutschrift, nicht wie eine Rechnung – das Geld steht Ihnen zu',
+      'Netto 1.100,00 + Steuer 20,00 ergibt nicht brutto 1.250,00',
+      'Nicht im Dokument oder nicht lesbar: Rechnungsnummer, Fälligkeitsdatum',
+    ]);
+    const { ai } = fakeAi({ data: { invoice_number: 'R-9', gross: '100.00', due_date: '2026-10-01' } });
+    const m = (await extract({ text: 'Rechnungsnummer: R-9\nFällig am: 15.10.2026\nGesamtbetrag 100,00', tier: 'small' }, createApp({ db, auth, ai })).expect(200)).body as InvoiceExtraction;
+    expect(m.warnings).toEqual(['Das Modell hat als Fälligkeitsdatum 01.10.2026 gelesen, auf der Rechnung steht 15.10.2026 – bitte vor dem Bezahlen vergleichen']);
   });
 });

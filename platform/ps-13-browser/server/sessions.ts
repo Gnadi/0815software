@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { admit, safeName, type KeptFile } from './files.js';
 import type Database from 'better-sqlite3';
+import { fill, msg } from '../shared/i18n.js';
+import { said, t } from './language.js';
 import type { ActResult, HelpReason, PersonInput, SessionState, SessionView, SiteRule } from '../shared/types.js';
 import type { Engine, PageState, Tab, Target } from './engine.js';
 import { DomainError } from './errors.js';
@@ -50,6 +52,12 @@ export interface SessionsOptions {
 /** Screenshots in one session, and the largest one: evidence, not a film. */
 const MAX_SHOTS = 30;
 const MAX_SHOT_BYTES = 2 * 1024 * 1024;
+
+/**
+ * A question in the history as its person reads it. Stored — and told to the
+ * agent — in English: the record must not depend on the company's language.
+ */
+const forPeople = (detail: Record<string, unknown>) => (typeof detail.what === 'string' ? { ...detail, what: said(detail.what) } : detail);
 
 /** The longest page text handed to the agent. */
 const MAX_TEXT = 20_000;
@@ -335,7 +343,7 @@ export class Sessions {
     const shown = live && state === 'taken_over' ? await live.tab.shown().catch(() => []) : [];
     const signInHosts = [...new Set(shown.filter(asksForSignIn).map((p) => hostOf(p.url) ?? ''))].filter(Boolean);
     const events = (this.db.prepare('SELECT type, detail, actor, at FROM session_events WHERE session_id = ? ORDER BY id').all(row.id) as { type: string; detail: string | null; actor: string; at: string }[]).map(
-      (e) => ({ ...e, detail: e.detail ? (JSON.parse(e.detail) as Record<string, unknown>) : null }),
+      (e) => ({ ...e, detail: e.detail ? forPeople(JSON.parse(e.detail) as Record<string, unknown>) : null }),
     );
     return {
       id: row.id,
@@ -348,7 +356,7 @@ export class Sessions {
         ? {
             reason: wait.reason,
             host: wait.host,
-            what: wait.what,
+            what: wait.reason === 'confirm' && wait.what ? said(wait.what) : wait.what,
             login_allowed: wait.reason === 'confirm' || wait.host === null ? null : this.maySignIn(row, wait.host),
             sending: wait.shown ? { to: wait.shown.sends.to, method: wait.shown.sends.method, fields: wait.shown.sends.fields } : null,
           }
@@ -494,7 +502,7 @@ export class Sessions {
           throw new DomainError(403, `Not opened: ${refusal}`);
         }
         if (row.company_data !== 1 && this.mustAsk(id, url, rule, live.gate, effectivePreviews(rule, this.opts.previewOrigins ?? []))) {
-          return this.ask(row, live, `Open ${url.slice(0, 500)} — this browser is signed in, and an address can carry away what was read there`, { action, args: { url } }, null);
+          return this.ask(row, live, fill(msg('Open {url} — this browser is signed in, and an address can carry away what was read there'), { url: url.slice(0, 500) }), { action, args: { url } }, null);
         }
         this.event(id, 'visited', { url: url.slice(0, 300) }, caller);
         await live.tab.navigate(url);
@@ -528,7 +536,7 @@ export class Sessions {
         if (submit) {
           const { sends, ...is } = target;
           // The text is not in the field yet: shown as what it will be, compared as what it is.
-          const wait = await this.ask(row, live, `Send the form with “${target.label || r}”${this.whereTo(target)}`, { action, args: { ref: r, text, submit } }, target);
+          const wait = await this.ask(row, live, this.sendTheForm(target, target.label || r), { action, args: { ref: r, text, submit } }, target);
           live.wait!.shown = { ...is, sends: { ...sends, fields: [...sends.fields, { name: target.label || r, value: text }] } };
           return wait;
         }
@@ -552,7 +560,7 @@ export class Sessions {
         const target = await live.tab.inspect(r);
         if (!target.upload) throw new DomainError(422, `${target.label || r} is not a file field`);
         const page = await live.tab.state();
-        return this.ask(row, live, `Upload “${file.name}” (${Math.ceil(file.size / 1024)} KB) to ${hostOf(page.url) ?? 'this page'}`, { action, args: { ref: r, file: handle } }, target);
+        return this.ask(row, live, fill(msg('Upload “{name}” ({kb} KB) to {host}'), { name: file.name, kb: Math.ceil(file.size / 1024), host: hostOf(page.url) ?? '?' }), { action, args: { ref: r, file: handle } }, target);
       }
       case 'screenshot': {
         // Evidence for a check (§ 4a): what the page shows now, for the report —
@@ -560,7 +568,7 @@ export class Sessions {
         if (!live.tab.screenshot) throw new DomainError(422, 'This browser takes no screenshots');
         if (live.shots.length >= MAX_SHOTS) throw new DomainError(422, `At most ${MAX_SHOTS} screenshots in one run`);
         const caption = typeof args.caption === 'string' ? safeName(args.caption.replace(/[\\/]/g, '_')).replace(/\.[a-z0-9]{1,8}$/i, '').slice(0, 60) : '';
-        const base = caption && caption !== 'download' ? caption : `Bildschirmfoto ${live.shots.length + 1}`;
+        const base = caption && caption !== 'download' ? caption : t('Screenshot {n}', { n: live.shots.length + 1 });
         let name = `${base}.jpg`;
         for (let n = 2; live.shots.some((s) => s.name === name); n++) name = `${base} (${n}).jpg`;
         const bytes = await live.tab.screenshot();
@@ -582,17 +590,18 @@ export class Sessions {
   }
 
   /** Sending, downloading, paying: what the person is asked, or null. */
-  private needsYes(t: Target): string | null {
-    if (t.pays) return `Pay or order: “${t.label}”${this.whereTo(t)}`;
-    if (t.submits) return `Send the form with “${t.label}”${this.whereTo(t)}`;
-    if (t.download) return `Download “${t.label}”${this.whereTo(t)}`;
+  private needsYes(target: Target): string | null {
+    // The website it goes to, where the page names one.
+    const v = { label: target.label, host: hostOf(target.sends.to) ?? '' };
+    if (target.pays) return fill(v.host ? msg('Pay or order: “{label}” to {host}') : msg('Pay or order: “{label}”'), v);
+    if (target.submits) return this.sendTheForm(target, target.label);
+    if (target.download) return fill(v.host ? msg('Download “{label}” to {host}') : msg('Download “{label}”'), v);
     return null;
   }
 
-  /** The website it goes to, where the page names one. */
-  private whereTo(t: Target): string {
-    const host = hostOf(t.sends.to);
-    return host ? ` to ${host}` : '';
+  private sendTheForm(target: Target, label: string): string {
+    const host = hostOf(target.sends.to);
+    return host ? fill(msg('Send the form with “{label}” to {host}'), { label, host }) : fill(msg('Send the form with “{label}”'), { label });
   }
 
   /** What the agent is told about an address the browser held back, once. */

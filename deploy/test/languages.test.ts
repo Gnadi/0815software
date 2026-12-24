@@ -79,7 +79,10 @@ describe('scripts/new-language.mjs', () => {
   for (const id of two) {
     for (const part of ['shared', 'scripts/messages.mjs']) cpSync(join(root, 'modules', id, part), join(scratch, 'modules', id, part), { recursive: true });
   }
+  cpSync(join(root, 'platform/ps-03-notification-hub/shared'), join(scratch, 'platform/ps-03-notification-hub/shared'), { recursive: true });
+  cpSync(join(root, 'modules/registry.json'), join(scratch, 'modules/registry.json'));
   mkdirSync(join(scratch, 'scripts'));
+  cpSync(join(root, 'scripts/module-template/shared'), join(scratch, 'scripts/module-template/shared'), { recursive: true });
   cpSync(join(root, 'scripts', 'new-module.mjs'), join(scratch, 'scripts', 'new-module.mjs'));
   cpSync(join(root, 'modules', REFERENCE, 'node_modules'), join(scratch, 'node_modules'), { recursive: true, filter: (from) => !from.includes('platform-clients') });
 
@@ -90,8 +93,8 @@ describe('scripts/new-language.mjs', () => {
   });
 
   it('writes a catalogue with every text and every plural form, and lists the language', async () => {
-    const { modules: n, texts: count } = await newLanguage({ code: 'cs', name: 'Čeština', date: 'DD.MM.YYYY' }, scratch);
-    expect(n).toBe(2);
+    const { modules: n, services, texts: count } = await newLanguage({ code: 'cs', name: 'Čeština', date: 'DD.MM.YYYY' }, scratch);
+    expect([n, services]).toEqual([2, 1]);
     expect(count).toBeGreaterThan(500);
     for (const id of two) {
       const at = (f: string) => join(scratch, 'modules', id, 'shared', 'locales', f);
@@ -104,6 +107,13 @@ describe('scripts/new-language.mjs', () => {
       expect(Object.keys(LANGUAGES)).toEqual(['en', 'de', 'cs']);
       expect((await LANGUAGES.cs.load()).length).toBe(2);
     }
+    const service = (f: string) => join(scratch, 'platform/ps-03-notification-hub/shared/locales', f);
+    const [de, cs] = [(await import(service('de.ts'))).default, (await import(service('cs.ts'))).default];
+    for (const section of ['messages', 'server'] as const) expect(Object.keys(cs[section]).sort()).toEqual(Object.keys(de[section]).sort());
+    expect((await (await import(service('index.ts'))).LANGUAGES.cs.load()).length).toBe(1);
+    expect(readFileSync(join(scratch, 'scripts/module-template/shared/locales/cs.ts'), 'utf8')).toContain("'Items': ''");
+    const before = JSON.parse(readFileSync(join(root, 'modules/registry.json'), 'utf8'));
+    expect(JSON.parse(readFileSync(join(scratch, 'modules/registry.json'), 'utf8'))).toEqual({ ...before, languages: [...before.languages, { code: 'cs', name: 'Čeština' }] });
     expect(readFileSync(join(scratch, 'scripts', 'new-module.mjs'), 'utf8').match(/'shared\/locales\/cs\.common\.ts'/g)).toHaveLength(2);
   });
 

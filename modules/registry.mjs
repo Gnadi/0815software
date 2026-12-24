@@ -12,10 +12,12 @@ import { fileURLToPath } from 'node:url';
 
 const REGISTRY_PATH = fileURLToPath(new URL('./registry.json', import.meta.url));
 
-/** @type {{ schemaVersion: number, services: any[], modules: any[] }} */
+/** @type {{ schemaVersion: number, languages: { code: string, name: string }[], services: any[], modules: any[] }} */
 export const registry = JSON.parse(readFileSync(REGISTRY_PATH, 'utf8'));
 
 export const schemaVersion = registry.schemaVersion;
+/** What a stack can be set to (`--language`): code and name of each, English first. */
+export const languages = registry.languages;
 export const modules = registry.modules;
 export const services = registry.services;
 

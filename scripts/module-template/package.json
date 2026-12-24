@@ -12,6 +12,7 @@
     "build": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json && vite build",
     "start": "node dist/server/server/index.js",
     "backup": "node scripts/backup.mjs",
+    "messages": "node scripts/messages.mjs",
     "test": "vitest run",
     "preview": "npm run build && npm start"
   },

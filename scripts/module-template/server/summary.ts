@@ -7,13 +7,15 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
 import { listItems } from './items.js';
-import type { Item } from '../shared/types.js';
+import type { Item, ItemStatus } from '../shared/types.js';
 
 /**
  * What {{N}} tells a shell about itself (`shared/summary.ts`,
  * `docs/SHELL-CONTRACT.md`). The figures come from the same functions the
  * module's own screens read, so a widget cannot disagree with the module.
+ * The words are English here and translated on the way out (`inReadersLanguage`).
  */
 
 export const MODULE_ID = '{{ID}}';
@@ -27,12 +29,14 @@ const SUPPORTED: ContextFilter[] = ['from', 'to'];
 
 const LIST_LIMIT = 8;
 
+const BADGES: Record<ItemStatus, string> = { open: msg('OPEN'), done: msg('DONE'), archived: msg('ARCHIVED') };
+
 function item(row: Item): SummaryItem {
   return {
     id: String(row.id),
     title: row.title,
     subtitle: row.notes,
-    badge: row.status.toUpperCase(),
+    badge: BADGES[row.status],
     tone: row.status === 'done' ? 'good' : 'neutral',
     at: row.updated_at,
     href: `/items/${row.id}`,
