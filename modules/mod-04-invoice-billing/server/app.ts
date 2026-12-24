@@ -77,12 +77,15 @@ import {
   deleteDraft,
   DomainError,
   assertFinalizable,
+  assertIssueDate,
   finalizeInvoice,
   getCustomer,
   getInvoice,
+  highestNumberOf,
   invoiceDetail,
   listInvoicesPage,
   nowIso,
+  numberTaken,
   recordPayment,
   reversePayment,
   todayIso,
@@ -1077,7 +1080,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
 
   app.post('/api/invoices/:id/finalize', async (req, res) => {
     const errors: FieldError[] = [];
-    const issueDate = optDate(body(req).issue_date, 'issue_date', errors);
+    const issueDate = optDate(body(req).issue_date, 'issue_date', errors) ?? todayIso();
     if (errors.length > 0) fail(errors);
     // Every path to an issued invoice passes here — a draft from an imported
     // offer included — so the seller's rates are checked once more at issue.
@@ -1089,19 +1092,27 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     assertFinalizable(db, id);
     const pending = invoiceDetail(db, id);
     assertSellerRates(pending.lines.map((l) => l.vat_rate), (i) => `lines[${i}].vat_rate`);
-    assertIssuable(db, pending.id, seller, issueDate ?? undefined);
+    assertIssueDate(db, issueDate, body(req).confirm_backdated === true);
+    assertIssuable(db, pending.id, seller, issueDate);
     // When PS-10 Number is configured, source the invoice number from it
     // (authoritative, gapless); otherwise the local per-year counter assigns it.
     finalizing.add(id);
     let numberOverride: string | null;
     try {
-      numberOverride = await platform.nextInvoiceNumber();
+      // created_at with the id: after a restore the same id can be another draft.
+      const draw = { date: issueDate, key: `invoice:${id}:${pending.created_at}`, usedThrough: highestNumberOf(db, Number(issueDate.slice(0, 4))) };
+      numberOverride = await platform.nextInvoiceNumber(draw);
+      // A number drawn for this draft earlier, and given locally since (PS-10
+      // was unwired in between): draw another one rather than refuse for good.
+      if (numberOverride !== null && numberTaken(db, numberOverride)) {
+        numberOverride = await platform.nextInvoiceNumber({ ...draw, key: `${draw.key}:instead-of:${numberOverride}` });
+      }
     } finally {
       finalizing.delete(id);
     }
     // Checked again (inside finalizeInvoice) after the wait; nothing above can
     // have changed the draft meanwhile, so this only fires on a real conflict.
-    finalizeInvoice(db, id, issueDate ?? undefined, numberOverride ?? undefined, (invoiceId) =>
+    finalizeInvoice(db, id, issueDate, numberOverride ?? undefined, (invoiceId) =>
       freezeParties(db, invoiceId, seller),
     );
     const detail = invoiceDetail(db, Number(req.params.id));

@@ -48,5 +48,12 @@ describe('NumberClient ↔ PS-10 contract', () => {
 
     const state = await numbers.get('invoice');
     expect(state.current.last_value).toBe(b.value);
+
+    const draw = { date: '2026-12-31', key: 'invoice:1', used_through: 9 };
+    const drawn = await numbers.next('invoice', draw);
+    expect(await numbers.next('invoice', draw)).toEqual(drawn);
+    const log = await numbers.allocations('invoice', { limit: 1 });
+    expect(log.allocations[0]).toMatchObject({ key: 'invoice:1', caller: 'test', formatted: drawn.formatted });
+    expect(log.total).toBe(3);
   });
 });

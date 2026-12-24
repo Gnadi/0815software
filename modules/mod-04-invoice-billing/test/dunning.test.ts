@@ -62,7 +62,7 @@ async function overdueInvoice(overdue: number): Promise<number> {
   await request(app)
     .post(`/api/invoices/${draft.body.id}/finalize`)
     .set('Cookie', as('manage'))
-    .send({ issue_date: addDays(today, -(overdue + 14)) })
+    .send({ issue_date: addDays(today, -(overdue + 14)), confirm_backdated: true })
     .expect(200);
   return draft.body.id as number;
 }
@@ -223,6 +223,13 @@ describe('settings', () => {
       const fields = (err as { details: { field: string }[] }).details.map((d) => d.field);
       expect(fields).toEqual(expect.arrayContaining(['levels', 'levels[1].days_after_due', 'min_days_between', 'interest_rate_percent']));
     }
+  });
+
+  it('takes every rate of two decimals, those floating point cannot hold included', () => {
+    const base = defaultDunningSettings();
+    // 8.62 % was the statutory consumer rate of early 2024; 8.62 * 100 is 861.99….
+    for (const rate of [8.62, 8.37, 9.12, 6.27, 10.27]) expect(validateDunningSettings({ ...base, interest_rate_percent: rate }).interest_rate_percent).toBe(rate);
+    expect(() => validateDunningSettings({ ...base, interest_rate_percent: 8.625 })).toThrow(/invalid/);
   });
 
   it('ships sensible defaults: three levels, no fee, no interest', () => {

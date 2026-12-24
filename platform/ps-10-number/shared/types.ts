@@ -27,3 +27,14 @@ export interface NextNumber {
   /** The rendered number, e.g. "INV-2026-0001". */
   formatted: string;
 }
+
+/** One number given out — the answer to "where is INV-2026-0042?". */
+export interface Allocation extends NextNumber {
+  /** What the caller calls the document the number was drawn for. */
+  key: string | null;
+  /** First number the caller had already used itself; the counter went on after them. */
+  skipped_from: number | null;
+  /** The module that asked, or "admin". */
+  caller: string;
+  allocated_at: string;
+}

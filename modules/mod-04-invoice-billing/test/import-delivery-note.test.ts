@@ -117,6 +117,14 @@ const note = (n: string) => ({ delivery_note_number: n });
 const OFFER = { offer_number: 'AN-2026-0007' };
 
 describe('one offer, two ways to bill it', () => {
+  it('takes the day of delivery as the day of supply', async () => {
+    notes['LS-2026-0009'] = delivery('LS-2026-0009');
+    db = openDb(':memory:');
+    const app = appWith(db);
+    const res = await post(app, '/api/invoices/import-delivery-note', note('LS-2026-0009')).expect(201);
+    expect(res.body.delivery_date).toBe('2026-10-20');
+  });
+
   it('refuses the delivery note once the offer is billed, and tells MOD-17 it is covered', async () => {
     const { app, offersTold } = appWithOffer();
     const whole = await post(app, '/api/invoices/import-offer', OFFER).expect(201);

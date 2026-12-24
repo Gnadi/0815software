@@ -8,6 +8,8 @@ import {
   QUANTITY_DECIMALS,
   type LineRounding,
   type Totals,
+  type VatRounding,
+  withVatRounding,
 } from '../shared/money.js';
 import type {
   CreditNote,
@@ -176,7 +178,8 @@ function toCreditNote(db: Database.Database, note: CreditNoteStoredRow, invoiceN
     invoice_id: note.invoice_id,
     net_cents: lineNetCents(row, rounding),
   }));
-  const totals = computeTotals(lines, rounding);
+  const vatRounding = creditNoteVatRounding(db, note.id);
+  const totals = withVatRounding(computeTotals(lines, rounding), vatRounding);
   return {
     id: note.id,
     invoice_id: note.invoice_id,
@@ -186,12 +189,17 @@ function toCreditNote(db: Database.Database, note: CreditNoteStoredRow, invoiceN
     reason: note.reason,
     lines,
     vat_breakdown: totals.by_rate,
+    vat_rounding: vatRounding,
     net_cents: totals.net_cents,
     vat_cents: totals.vat_cents,
     gross_cents: totals.gross_cents,
     actor: note.actor,
     created_at: note.created_at,
   };
+}
+
+export function creditNoteVatRounding(db: Database.Database, creditNoteId: number): VatRounding[] {
+  return db.prepare('SELECT vat_rate, cents FROM credit_note_vat_rounding WHERE credit_note_id = ? ORDER BY vat_rate').all(creditNoteId) as VatRounding[];
 }
 
 export function getCreditNote(db: Database.Database, id: number): CreditNote {
@@ -326,7 +334,8 @@ function invoiceListSql(opts: ListOptions, today: string, ids?: number[]): { sql
       WHERE cn.invoice_id IN (SELECT id FROM picked)
       GROUP BY cn.invoice_id, l.credit_note_id, l.vat_rate
     ), credited AS (
-      SELECT invoice_id, SUM(base + CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER)) AS cents
+      SELECT invoice_id, SUM(base + CAST(ROUND(base * ROUND(vat_rate * 100) / 10000.0) AS INTEGER) + COALESCE(
+               (SELECT vr.cents FROM credit_note_vat_rounding vr WHERE vr.credit_note_id = cn_rate.credit_note_id AND vr.vat_rate = cn_rate.vat_rate), 0)) AS cents
       FROM cn_rate GROUP BY invoice_id
     ), paid AS (
       SELECT invoice_id, SUM(amount_cents) AS cents FROM (${PAYMENT_MOVEMENTS_SQL}) WHERE invoice_id IN (SELECT id FROM picked) GROUP BY invoice_id
@@ -664,6 +673,50 @@ export function assertFinalizable(db: Database.Database, id: number): InvoiceSto
   return invoice;
 }
 
+/** Whether an invoice already carries this number — PS-10's answer is checked before it is used. */
+export function numberTaken(db: Database.Database, number: string): boolean {
+  return db.prepare('SELECT 1 FROM invoices WHERE number = ?').get(number) !== undefined;
+}
+
+/**
+ * The highest INV-<year>-<n> given so far, whoever counted: this module's own
+ * counter or PS-10. Whichever of the two counts next goes on after it, so
+ * wiring PS-10 in (or out) in the middle of a year issues no number twice.
+ */
+export function highestNumberOf(db: Database.Database, year: number): number {
+  const prefix = `INV-${year}-`;
+  const issued = db
+    .prepare(`SELECT MAX(CAST(substr(number, ?) AS INTEGER)) AS n FROM invoices WHERE number GLOB ? AND number NOT GLOB ?`)
+    .get(prefix.length + 1, `${prefix}[0-9]*`, `${prefix}*[^0-9]*`) as { n: number | null };
+  const counter = db.prepare('SELECT last_seq FROM invoice_counters WHERE year = ?').get(year) as { last_seq: number } | undefined;
+  return Math.max(issued.n ?? 0, counter?.last_seq ?? 0);
+}
+
+/**
+ * An issued invoice cannot be changed, so a slip in its date — 2035, 1999 —
+ * would sit in the wrong VAT period for good, in a number range of its own.
+ * A future date is refused; one before the last invoice's, or more than a
+ * year back, needs to be meant: numbers and dates would run apart.
+ */
+export function assertIssueDate(db: Database.Database, date: string, backdatingConfirmed: boolean, today = todayIso()): void {
+  if (date > today) {
+    throw new DomainError(422, 'Validation failed', [{ field: 'issue_date', message: `An invoice cannot be dated in the future (today is ${today})` }]);
+  }
+  if (backdatingConfirmed) return;
+  const last = db.prepare("SELECT number, issue_date FROM invoices WHERE status <> 'draft' ORDER BY issue_date DESC, id DESC LIMIT 1").get() as
+    | { number: string; issue_date: string }
+    | undefined;
+  const why =
+    last && date < last.issue_date
+      ? `${last.number} is already dated ${last.issue_date}; an earlier date puts numbers and dates out of order`
+      : date < addDays(today, -365)
+        ? 'It is more than a year ago'
+        : null;
+  if (why) {
+    throw new DomainError(409, `Date this invoice ${date}? ${why}. Send confirm_backdated: true if the date is right.`);
+  }
+}
+
 /**
  * Finalize ("send") a draft: assign the next gapless sequential number
  * for the issue year and flip to `sent` — atomically, in ONE transaction.
@@ -701,16 +754,15 @@ export function finalizeInvoice(
     // local gapless per-year counter assigns it.
     let number: string;
     if (numberOverride) {
+      if (numberTaken(db, numberOverride)) throw new DomainError(409, `Number ${numberOverride} is already on another invoice — nothing was issued`);
       number = numberOverride;
     } else {
-      const counter = db
-        .prepare(
-          `INSERT INTO invoice_counters (year, last_seq) VALUES (?, 1)
-           ON CONFLICT (year) DO UPDATE SET last_seq = last_seq + 1
-           RETURNING last_seq`,
-        )
-        .get(year) as { last_seq: number };
-      number = `INV-${year}-${String(counter.last_seq).padStart(4, '0')}`;
+      const seq = highestNumberOf(db, year) + 1;
+      db.prepare(
+        `INSERT INTO invoice_counters (year, last_seq) VALUES (?, ?)
+         ON CONFLICT (year) DO UPDATE SET last_seq = excluded.last_seq`,
+      ).run(year, seq);
+      number = `INV-${year}-${String(seq).padStart(4, '0')}`;
     }
     db.prepare(
       "UPDATE invoices SET number = ?, status = 'sent', issue_date = ?, due_date = ?, line_rounding = ? WHERE id = ?",

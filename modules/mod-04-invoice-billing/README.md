@@ -18,7 +18,9 @@ suite proves each of them:
    the Austrian/German legal expectation. Numbers are assigned
    atomically at the moment a draft is finalized — drafts have no
    number, deleted drafts leave no gap, and a cancelled invoice keeps
-   its number forever.
+   its number forever. An invoice cannot be dated in the future, and dating
+   one before the last issued (or more than a year back) has to be confirmed
+   (`confirm_backdated`, else 409): numbers and dates run together.
 3. **Sent invoices are immutable.** Any edit or delete of a sent invoice
    is a 409; corrections happen via cancellation (which keeps the
    number) plus a new invoice. "Overdue" and payment status are derived
@@ -654,7 +656,17 @@ and nothing below runs ([`server/online-payments.ts`](./server/online-payments.t
 Pinned by `test/platform.test.ts` ("pay-an-invoice via PS-08").
 
 With `NUMBER_URL` set, invoice numbers are sourced from **PS-10 Number**
-(authoritative, gapless) instead of the local per-year counter.
+(authoritative, gapless) instead of the local per-year counter. Pinned by
+`test/ps10-numbering.test.ts`:
+
+- **An outage of PS-10 stops issuing** — the one exception to "a service outage
+  never fails the local operation": two counters for one sequence would issue
+  a number twice. The answer is a `503` saying so; the invoice stays a draft.
+- **A lost answer leaves no gap.** The draft is named to PS-10, which returns
+  the number already drawn for it when asked again.
+- **The invoice date decides the year**, not the clock of PS-10.
+- **Switching over in the middle of a year** — in or out — goes on after the
+  highest `INV-<year>-…` issued so far, whichever side counted it.
 
 With `CUSTOMERS_URL` set, an imported customer is resolved against
 **PS-11 Customers** — the stack's party master data — instead of being copied
@@ -908,7 +920,10 @@ on the invoice issues a document of its own (`server/credit-notes.ts`).
   the credit note (§ 16 UStG-AT, § 17 UStG-DE), which is where the DATEV /
   BMD export books it.
 - **Never more than was invoiced, per VAT rate** — base and VAT, across all
-  credit notes. A rate the invoice does not carry cannot be credited.
+  credit notes. A rate the invoice does not carry cannot be credited. The one
+  that takes the rest of a rate's base takes the rest of its VAT: two halves
+  of 1.00 € at 19 % state 0.10 € and 0.09 €, together what was charged.
+  Pinned by `test/credit-notes.test.ts` ("returns exactly the VAT charged").
 - **Derived effect.** Owed = gross − credited − paid, on every read: the open
   amount, the payment cap, *paid*, *overdue*, dunning, the dashboard and the
   ledger all follow. Credited in full and unpaid is *sent* with nothing open.

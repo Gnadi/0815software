@@ -610,6 +610,16 @@ export function openDb(path: string): Database.Database {
       vat_rate         NUMERIC NOT NULL CHECK (vat_rate IN (0, 4.9, 7, 10, 13, 19, 20))
     );
     CREATE INDEX IF NOT EXISTS idx_credit_note_lines_note ON credit_note_lines(credit_note_id);
+
+    -- The cents of VAT a credit note states beyond the rounding of its own
+    -- base, so that all of them together take back exactly the invoice's VAT.
+    -- Written with the document and part of it, never changed.
+    CREATE TABLE IF NOT EXISTS credit_note_vat_rounding (
+      credit_note_id INTEGER NOT NULL REFERENCES credit_notes(id),
+      vat_rate       NUMERIC NOT NULL,
+      cents          INTEGER NOT NULL CHECK (cents <> 0),
+      PRIMARY KEY (credit_note_id, vat_rate)
+    );
   `);
   widenVatRates(db, 'credit_note_lines');
 
@@ -878,8 +888,8 @@ function ensureReportViews(db: Database.Database): void {
       c.id                                               AS customer_id,
       c.name                                             AS customer_name,
       COALESCE(t.net_cents, 0)                           AS net_cents,
-      COALESCE(t.vat_cents, 0)                           AS vat_cents,
-      COALESCE(t.net_cents, 0) + COALESCE(t.vat_cents, 0) AS gross_cents,
+      COALESCE(t.vat_cents, 0) + COALESCE(vr.cents, 0)   AS vat_cents,
+      COALESCE(t.net_cents, 0) + COALESCE(t.vat_cents, 0) + COALESCE(vr.cents, 0) AS gross_cents,
       i.status                                           AS invoice_status,
       CASE WHEN i.status = 'cancelled' THEN 1 ELSE 0 END  AS invoice_is_cancelled
     FROM credit_notes cn
@@ -901,7 +911,10 @@ function ensureReportViews(db: Database.Database): void {
         GROUP BY l.credit_note_id, l.vat_rate
       )
       GROUP BY credit_note_id
-    ) t ON t.credit_note_id = cn.id;
+    ) t ON t.credit_note_id = cn.id
+    LEFT JOIN (
+      SELECT credit_note_id, SUM(cents) AS cents FROM credit_note_vat_rounding GROUP BY credit_note_id
+    ) vr ON vr.credit_note_id = cn.id;
 
     -- One row per non-draft invoice: the header, the customer, the money.
     -- Key: invoice_number (unique, immutable — kept even when cancelled).

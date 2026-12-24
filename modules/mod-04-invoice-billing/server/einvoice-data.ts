@@ -277,6 +277,7 @@ export function eInvoiceModel(
     return {
       ...base,
       lines: modelLines(note.lines),
+      ...(note.vat_rounding.length > 0 ? { vat_rounding: note.vat_rounding } : {}),
       type_code: '381',
       number: note.number,
       issue_date: note.issue_date,

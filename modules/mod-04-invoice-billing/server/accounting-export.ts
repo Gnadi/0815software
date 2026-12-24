@@ -1,10 +1,10 @@
 import type Database from 'better-sqlite3';
-import { computeTotals, LINE_ROUNDING, type LineAmounts, type LineRounding } from '../shared/money.js';
+import { computeTotals, LINE_ROUNDING, withVatRounding, type LineAmounts, type LineRounding } from '../shared/money.js';
 import { BUCHUNGSSTAPEL_COLUMNS } from '../shared/datev-columns.js';
 import type { TaxExemptionCategory } from '../shared/types.js';
 import { countryOfVatId } from '../shared/address.js';
 import { isEuCountry } from '../shared/countries.js';
-import { DomainError, nowIso } from './invoices.js';
+import { creditNoteVatRounding, DomainError, nowIso } from './invoices.js';
 
 /**
  * Bookkeeping exports: the issued invoices of a period as a booking batch the
@@ -425,7 +425,8 @@ export function bookingsFor(
   const creditLines = db.prepare('SELECT quantity, unit_price_cents, vat_rate FROM credit_note_lines WHERE credit_note_id = ? ORDER BY position, id');
   for (const cn of credits) {
     const buyer = cn.buyer_snapshot ? (JSON.parse(cn.buyer_snapshot) as { name: string; vat_id: string | null }) : null;
-    for (const r of computeTotals(creditLines.all(cn.credit_note_id) as LineAmounts[], cn.line_rounding ?? LINE_ROUNDING).by_rate) {
+    const totals = computeTotals(creditLines.all(cn.credit_note_id) as LineAmounts[], cn.line_rounding ?? LINE_ROUNDING);
+    for (const r of withVatRounding(totals, creditNoteVatRounding(db, cn.credit_note_id)).by_rate) {
       out.push({
         kind: 'credit_note',
         date: cn.credit_date,

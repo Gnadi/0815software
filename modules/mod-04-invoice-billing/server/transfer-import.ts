@@ -243,6 +243,9 @@ export function importTransfer(
       customerId,
       paymentTermsDays: ctx.paymentTermsDays ?? 14,
       note: transfer.note,
+      // The day of delivery is the day of supply (§ 14 Abs. 4 Nr. 6 UStG) and
+      // decides the VAT period; left out, the invoice date would stand for it.
+      deliveryDate: kind === 'delivery' && /^\d{4}-\d{2}-\d{2}$/.test(transfer.origin.issued_at ?? '') ? transfer.origin.issued_at : null,
       lines: transfer.lines.map(toInvoiceLine),
       createdAt: ctx.createdAt,
     });

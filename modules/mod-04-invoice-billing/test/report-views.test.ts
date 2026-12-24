@@ -306,6 +306,7 @@ describe('the views exist and the migration is idempotent', () => {
       'bill_reading_settings',
       'bills',
       'credit_note_lines',
+      'credit_note_vat_rounding',
       'credit_notes',
       'creditor_history',
       'creditors',

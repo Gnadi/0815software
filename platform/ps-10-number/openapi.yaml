@@ -50,12 +50,14 @@ paths:
         '200': { description: Success }
   /api/next:
     post:
-      summary: Create next
+      summary: Allocate the next number; with `key` a repeated request gets the same one
       tags: [ps-10-number]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:
         '201': { description: Success }
         '401': { description: Authentication required }
+        '409': { description: The document already has a number in another period }
+        '422': { description: Invalid scope, date, key or used_through }
   /api/sequences:
     post:
       summary: Create sequences
@@ -79,6 +81,19 @@ paths:
         schema: { type: string }
     get:
       summary: Get sequences by scope
+      tags: [ps-10-number]
+      security: [{serviceToken: []}, {adminSession: []}]
+      responses:
+        '200': { description: Success }
+        '401': { description: Authentication required }
+  /api/sequences/{scope}/allocations:
+    parameters:
+      - name: scope
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      summary: Every number given out in a scope, newest first (`limit`, `offset`)
       tags: [ps-10-number]
       security: [{serviceToken: []}, {adminSession: []}]
       responses:

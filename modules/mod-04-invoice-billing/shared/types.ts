@@ -230,6 +230,12 @@ export interface CreditNote {
   reason: string;
   lines: InvoiceLine[];
   vat_breakdown: VatBreakdownRow[];
+  /**
+   * Cents of VAT in `vat_breakdown` beyond the rounding of its own base. Two
+   * halves of 1.00 € at 19 % round to 0.10 € each while the invoice charged
+   * 0.19 €: the credit note taking the rest states 0.09 €. Mostly empty.
+   */
+  vat_rounding: { vat_rate: number; cents: number }[];
   net_cents: number;
   vat_cents: number;
   gross_cents: number;

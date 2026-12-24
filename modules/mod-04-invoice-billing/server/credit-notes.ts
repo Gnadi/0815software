@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { computeTotals } from '../shared/money.js';
+import { computeTotals, creditVatRounding } from '../shared/money.js';
 import type { CreditNote } from '../shared/types.js';
 import { DEFAULT_UNIT } from '../shared/units.js';
 import {
@@ -31,8 +31,9 @@ import {
  *   next document, not by an edit.
  * - **Never more than was invoiced, per VAT rate.** Each rate's base and VAT
  *   on all credit notes together stay within the invoice's; a rate the
- *   invoice does not carry cannot be credited at all. That keeps the VAT
- *   correction exact, which is the point of the document.
+ *   invoice does not carry cannot be credited at all. The credit note that
+ *   takes the rest of a rate's base takes the rest of its VAT, whatever its
+ *   own rounding says: all of them together return exactly what was charged.
  * - **Derived effect.** What is still owed is gross − credited − paid on
  *   every read. A credit on an invoice that was already paid leaves the
  *   customer in credit — the ledger shows it; the refund itself is a bank
@@ -86,11 +87,8 @@ export function issueCreditNote(
     for (const row of credit.by_rate) {
       const left = remaining.find((r) => r.rate === row.rate);
       if (!left || !invoiced.has(row.rate)) continue;
-      if (row.base_cents > left.base_cents || row.vat_cents > left.vat_cents) {
-        errors.push({
-          field: 'lines',
-          message: `At ${row.rate} % only ${left.base_cents} cents net (${left.vat_cents} cents VAT) are left to credit, not ${row.base_cents} (${row.vat_cents})`,
-        });
+      if (row.base_cents > left.base_cents) {
+        errors.push({ field: 'lines', message: `At ${row.rate} % only ${left.base_cents} cents net are left to credit, not ${row.base_cents}` });
       }
     }
     if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
@@ -111,6 +109,8 @@ export function issueCreditNote(
     input.lines.forEach((line, i) => {
       insert.run(creditNoteId, i + 1, line.description, line.quantity, line.unit ?? DEFAULT_UNIT, line.unitPriceCents, line.vatRate);
     });
+    const round = db.prepare('INSERT INTO credit_note_vat_rounding (credit_note_id, vat_rate, cents) VALUES (?, ?, ?)');
+    for (const r of creditVatRounding(credit, remaining)) round.run(creditNoteId, r.vat_rate, r.cents);
     return getCreditNote(db, creditNoteId);
   })();
 }

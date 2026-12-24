@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
-import { computeTotals } from '../../shared/money';
+import { computeTotals, creditVatRounding, withVatRounding } from '../../shared/money';
 import type { CreditNote, InvoiceDetail as Detail, Payment, PaymentReversalKind } from '../../shared/types';
 import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoiceAccountPdfUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
@@ -753,7 +753,7 @@ function CreditNoteForm({
   );
   const setLine = (i: number, patch: Partial<CreditLine>) => setLines(lines.map((l, j) => (j === i ? { ...l, ...patch } : l)));
   const chosen = lines.filter((l) => l.include);
-  const totals = computeTotals(
+  const own = computeTotals(
     chosen.map((l) => ({
       quantity: parseDecimal(l.quantity) ?? 0,
       unit_price_cents: parseEurToCents(l.unitPrice) ?? 0,
@@ -762,6 +762,7 @@ function CreditNoteForm({
     // The server rounds the credit note as its invoice; so does the preview.
     invoice.line_rounding,
   );
+  const totals = withVatRounding(own, creditVatRounding(own, invoice.creditable));
 
   return (
     <Modal onClose={onClose}>

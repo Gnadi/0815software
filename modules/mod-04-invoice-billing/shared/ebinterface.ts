@@ -27,7 +27,7 @@
  */
 import { ADDRESS_HINT } from './address.js';
 import { isCountryCode } from './countries.js';
-import { computeTotals, lineNetCents } from './money.js';
+import { computeTotals, lineNetCents, withVatRounding } from './money.js';
 import { standardVatRate } from './vat.js';
 import { normalizeBic } from './sepa.js';
 import { DEFAULT_UNIT } from './units.js';
@@ -191,7 +191,7 @@ function address(
 export function renderEbInterface(model: EInvoiceModel): string {
   const xml = new Xml();
   const { seller, buyer, exemption } = model;
-  const totals = computeTotals(model.lines, model.line_rounding);
+  const totals = withVatRounding(computeTotals(model.lines, model.line_rounding), model.vat_rounding ?? []);
   const creditNote = model.type_code === '381';
   const exemptionComment = exemption ? (exemption.reason ?? EXEMPTION_DEFAULT_REASON[exemption.category]) : null;
 

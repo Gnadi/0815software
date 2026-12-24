@@ -22,6 +22,17 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
   `month`; plus `{DD}` for `day`) or it is refused (422), and a scope's
   period cannot change once a number has been issued (409) — either would
   issue the same number twice.
+- **The document's date decides the year** — pass `date`: an invoice dated
+  31 December gets a number of that year, also when it is numbered on
+  1 January. Without it, the clock (UTC) decides.
+- **A lost answer costs no number** — pass a `key` naming the document. Asking
+  again with it returns the number already drawn. The same key dated in another
+  period is refused (409), naming the number that is waiting.
+- **Taking over from a module's own counter** — `used_through` is the highest
+  number the caller has given itself in that year; the counter goes on after it.
+- **Every number is accounted for** — `allocations` keeps each one with its
+  key, the calling module and the time, append-only (triggers). A number missing
+  in a module's books can be explained from it.
 - Auto-creates a sensible default (`{YYYY}-{seq:0000}`) for an unknown scope.
 
 ## Stack
@@ -62,8 +73,9 @@ curl -s -X POST localhost:4010/api/next \
 | ------------- | ---- | ------- |
 | `GET /api/health` | public | Liveness. |
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
-| `POST /api/next` | caller | `{scope}` → the next gapless number. |
+| `POST /api/next` | caller | `{scope, date?, key?, used_through?}` → the next gapless number. |
 | `POST /api/sequences` | caller | Configure `{scope, format, period?}`. |
+| `GET /api/sequences/:scope/allocations` | caller | Every number given out, newest first (`limit`, `offset`). |
 | `GET /api/sequences` · `GET /api/sequences/:scope` | caller | List / inspect (peek without incrementing). |
 
 A **caller** is the admin session or a module presenting `X-Service-Token`.

@@ -24,7 +24,18 @@ import {
   type PaymentIntent,
 } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
+import { DomainError } from './invoices.js';
 import { bookingKey, type BankBooking } from '../shared/matching.js';
+
+/** What PS-10 is told about the invoice it numbers. */
+export interface NumberDraw {
+  /** The invoice date: its year decides which numbers it belongs to. */
+  date: string;
+  /** Names the draft, so asking again after a lost answer returns the same number. */
+  key: string;
+  /** The highest number already given in that year (`highestNumberOf`). */
+  usedThrough: number;
+}
 
 /** Which period of bookings to ask the bank for. */
 export interface BookingRange {
@@ -295,8 +306,11 @@ export interface PlatformHooks {
   cancelPaymentIntent(intentId: number): Promise<PaymentResult>;
   /** Re-read an intent's status — how a payment that settles later is followed up. */
   paymentIntentStatus(intentId: number): Promise<PaymentResult>;
-  /** The next invoice number from PS-10, or null to use the local counter. */
-  nextInvoiceNumber(): Promise<string | null>;
+  /**
+   * The next invoice number from PS-10, or null to use the local counter.
+   * Not best-effort: throws a DomainError saying what to do when PS-10 has none.
+   */
+  nextInvoiceNumber(draw?: NumberDraw): Promise<string | null>;
   /**
    * Resolve a customer against PS-11's party master data. Returns null when
    * PS-11 is not configured or unreachable; the caller then falls back to its
@@ -646,12 +660,21 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
     },
 
-    async nextInvoiceNumber(): Promise<string | null> {
+    async nextInvoiceNumber(draw?: NumberDraw): Promise<string | null> {
       if (!numbers) return null;
-      // Not best-effort: numbering is authoritative, so a failure propagates
+      // Not best-effort: numbering is authoritative, so a failure is said
       // rather than silently falling back to the local counter.
-      const n = await numbers.next(numberScope);
-      return n.formatted;
+      try {
+        const n = await numbers.next(numberScope, draw && { date: draw.date, key: draw.key, used_through: draw.usedThrough });
+        return n.formatted;
+      } catch (err) {
+        console.warn('[mod-04] PS-10 gave no invoice number:', err);
+        if (err instanceof ServiceError && err.status === 409) throw new DomainError(409, `The number service refused: ${err.message}`);
+        throw new DomainError(
+          503,
+          'The number service (PS-10) gave no number. The invoice is still a draft and nothing was issued — try again in a moment; a number already drawn for it is kept.',
+        );
+      }
     },
 
     async createPaymentIntent(info: PayInvoiceInfo): Promise<PaymentResult> {

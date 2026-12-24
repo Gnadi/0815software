@@ -62,7 +62,7 @@ async function finalize(id: number, issueDate?: string): Promise<InvoiceDetail> 
   const res = await request(app)
     .post(`/api/invoices/${id}/finalize`)
     .set('Cookie', cookie)
-    .send(issueDate ? { issue_date: issueDate } : {});
+    .send(issueDate ? { issue_date: issueDate, confirm_backdated: true } : {});
   expect(res.status).toBe(200);
   return res.body as InvoiceDetail;
 }

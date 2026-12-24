@@ -120,7 +120,8 @@ export function validateDunningSettings(raw: unknown): DunningSettings {
   let interest: number | null = null;
   if (body.interest_rate_percent !== undefined && body.interest_rate_percent !== null && body.interest_rate_percent !== '') {
     interest = Number(body.interest_rate_percent);
-    if (!Number.isFinite(interest) || interest <= 0 || interest > 30 || Math.round(interest * 100) !== interest * 100) {
+    // With a tolerance: 8.62 * 100 is 861.9999999999999 in floating point.
+    if (!Number.isFinite(interest) || interest <= 0 || interest > 30 || Math.abs(Math.round(interest * 100) - interest * 100) > 1e-6) {
       problems.push({ field: 'interest_rate_percent', message: 'must be a yearly rate above 0 and at most 30, two decimals at most' });
     }
   }

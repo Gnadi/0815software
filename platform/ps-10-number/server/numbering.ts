@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { nowIso } from './auth.js';
 import { DomainError } from './errors.js';
-import { PERIODS, type NextNumber, type Period, type SequenceConfig } from '../shared/types.js';
+import { PERIODS, type Allocation, type NextNumber, type Period, type SequenceConfig } from '../shared/types.js';
 
 const DEFAULT_FORMAT = '{YYYY}-{seq:0000}';
 
@@ -93,27 +93,92 @@ export function configure(
   return getConfig(db, scope)!;
 }
 
+export interface NextOptions {
+  /** The document's own date: an invoice dated 31 December belongs to that year's numbers, whenever it is numbered. */
+  date?: string;
+  /** What the caller calls the document. Asked again, it gets the number it already has. */
+  key?: string;
+  /**
+   * The highest number the caller has already given itself in the year of
+   * `date` — a module that counted on its own before this service was wired
+   * in. The counter goes on after it instead of handing the same out again.
+   */
+  usedThrough?: number;
+  caller?: string;
+  now?: number;
+}
+
+interface AllocationRow {
+  scope: string;
+  period_key: string;
+  value: number;
+  formatted: string;
+  doc_key: string | null;
+  skipped_from: number | null;
+  caller: string;
+  allocated_at: string;
+}
+
 /**
  * Atomically allocate the next number for a scope. Gapless within the current
  * period; a new period key restarts at 1. Auto-creates a default config for an
  * unknown scope so `next` always works.
+ *
+ * Over HTTP an answer can get lost after the number was drawn. With a `key`
+ * the caller asks again and gets that number, so the loss leaves no gap.
  */
-export function next(db: Database.Database, scope: string, now = Date.now()): NextNumber {
+export function next(db: Database.Database, scope: string, opts: NextOptions = {}): NextNumber {
+  const now = opts.now ?? Date.now();
+  // Noon, so that no time zone turns the document's date into another day.
+  const caller = opts.caller ?? 'admin';
+  const at = opts.date === undefined ? now : Date.parse(`${opts.date}T12:00:00Z`);
   return db.transaction((): NextNumber => {
     let config = getConfig(db, scope);
     if (!config) config = configure(db, scope, DEFAULT_FORMAT, 'none', now);
-    const key = periodKey(config.period, now);
-    const seq = (
-      db
-        .prepare(
-          `INSERT INTO counters (scope, period_key, last_seq) VALUES (?, ?, 1)
-           ON CONFLICT(scope, period_key) DO UPDATE SET last_seq = last_seq + 1
-           RETURNING last_seq`,
-        )
-        .get(scope, key) as { last_seq: number }
-    ).last_seq;
-    return { scope, value: seq, period_key: key, formatted: formatNumber(config.format, seq, now) };
+    const key = periodKey(config.period, at);
+    if (opts.key !== undefined) {
+      const had = db.prepare('SELECT * FROM allocations WHERE scope = ? AND caller = ? AND doc_key = ?').get(scope, caller, opts.key) as AllocationRow | undefined;
+      if (had) {
+        if (had.period_key !== key) {
+          throw new DomainError(409, `${had.formatted} was already drawn for this document, dated in ${had.period_key || 'another period'} — date it there to use that number`);
+        }
+        return { scope, value: had.value, period_key: had.period_key, formatted: had.formatted };
+      }
+    }
+    const last = (db.prepare('SELECT last_seq FROM counters WHERE scope = ? AND period_key = ?').get(scope, key) as { last_seq: number } | undefined)?.last_seq ?? 0;
+    // A caller counts per year; for a counter that restarts every month or
+    // day its number says nothing about where this one stands.
+    const floor = config.period === 'year' || config.period === 'none' ? (opts.usedThrough ?? 0) : 0;
+    const seq = Math.max(last, floor) + 1;
+    db.prepare(
+      `INSERT INTO counters (scope, period_key, last_seq) VALUES (?, ?, ?)
+       ON CONFLICT(scope, period_key) DO UPDATE SET last_seq = excluded.last_seq`,
+    ).run(scope, key, seq);
+    const formatted = formatNumber(config.format, seq, at);
+    db.prepare(
+      'INSERT INTO allocations (scope, period_key, value, formatted, doc_key, skipped_from, caller, allocated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    ).run(scope, key, seq, formatted, opts.key ?? null, floor > last ? last + 1 : null, caller, nowIso(now));
+    return { scope, value: seq, period_key: key, formatted };
   })();
+}
+
+/** What was given out in a scope, newest first — a gap in the caller's books is explained here. */
+export function listAllocations(db: Database.Database, scope: string, page: { limit: number; offset: number }): { allocations: Allocation[]; total: number } {
+  const rows = db.prepare('SELECT * FROM allocations WHERE scope = ? ORDER BY id DESC LIMIT ? OFFSET ?').all(scope, page.limit, page.offset) as AllocationRow[];
+  const { n } = db.prepare('SELECT COUNT(*) AS n FROM allocations WHERE scope = ?').get(scope) as { n: number };
+  return {
+    allocations: rows.map((r) => ({
+      scope: r.scope,
+      value: r.value,
+      period_key: r.period_key,
+      formatted: r.formatted,
+      key: r.doc_key,
+      skipped_from: r.skipped_from,
+      caller: r.caller,
+      allocated_at: r.allocated_at,
+    })),
+    total: n,
+  };
 }
 
 /** Read a scope's current value without incrementing (for display/preview). */
