@@ -79,7 +79,7 @@ export function OrderDetailAdmin({
             </p>
           )}
           <p className="resource__desc">
-            <StatusBadge status={order.status} /> <PaymentBadge status={order.payment_status} />
+            <StatusBadge status={order.status} /> <PaymentBadge status={order.payment_status} refunded={order.refunded_cents} />
           </p>
         </div>
         <div className="resource__actions">
@@ -158,6 +158,9 @@ export function OrderDetailAdmin({
       </div>
 
       <div className="totals">
+        {order.shipping_cents > 0 && (
+          <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(order.shipping_cents)}</span></div>
+        )}
         {order.vat_breakdown.map((r) => (
           <div key={r.rate} className="totals__row mono">
             <span>{fmtRate(r.rate)}% VAT (ON {fmtEur(r.gross_cents)})</span>
@@ -172,6 +175,9 @@ export function OrderDetailAdmin({
           <span>TOTAL</span>
           <span>{fmtEur(order.gross_cents)}</span>
         </div>
+        {order.refunded_cents > 0 && (
+          <div className="totals__row mono"><span>GIVEN BACK</span><span>{fmtEur(order.refunded_cents)}</span></div>
+        )}
       </div>
 
       <h2 className="section-title mono">HISTORY</h2>

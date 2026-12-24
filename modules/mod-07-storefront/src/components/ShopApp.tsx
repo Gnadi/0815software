@@ -23,7 +23,7 @@ export type ShopView =
 
 const EMPTY_CART: Cart = {
   lines: [],
-  totals: { net_cents: 0, vat_cents: 0, gross_cents: 0, by_rate: [] },
+  totals: { net_cents: 0, vat_cents: 0, gross_cents: 0, shipping_cents: 0, by_rate: [] },
   item_count: 0,
 };
 
@@ -128,6 +128,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
         )}
         {view.name === 'product' && (
           <ProductView
+            settings={settings}
             id={view.id}
             onName={setProduct}
             cart={cart}
@@ -138,6 +139,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
         )}
         {view.name === 'cart' && (
           <CartView
+            settings={settings}
             cart={cart}
             onCartChange={setCart}
             onBrowse={() => setView({ name: 'catalogue' })}

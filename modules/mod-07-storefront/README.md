@@ -25,7 +25,7 @@ suite proves each of them:
    unshipped order restores stock exactly; cancelling a shipped one is
    a 409.
 3. **Totals are never stored, they are derived.** Net, VAT-per-rate and
-   gross are always recomputed from the order lines by one shared money
+   gross are always recomputed from the order lines and the shipping costs by one shared money
    function used by the API, the cart preview and the CSV export — so
    they cannot drift.
 4. **Guest lookup is capability-based.** The order confirmation hands
@@ -38,7 +38,9 @@ suite proves each of them:
    (`test/platform.test.ts`).
 6. **Taking a payment off an order leaves a trace.** `order_refunds` is
    append-only and says who gave back what, when and under which reference —
-   only then can the order be cancelled and restocked (`test/platform.test.ts`).
+   only then can the order be cancelled and restocked. A part given back is a
+   row too; what is left is computed from them, and an answer that got lost
+   sends no money twice (`test/platform.test.ts`).
 7. **Nobody orders without being told what they are owed.** The shop cannot be
    opened to consumers while a mandatory text is blank, a buyer pays the total
    they were shown or is asked again, and every order names the version of the
@@ -116,15 +118,16 @@ orders          ref (ORD-<year>-<seq>, gapless), status, customer name,
                 company and VAT ID, settings_id (the texts it was placed
                 under), paid_at + paid_by (who said
                 the money arrived), payment_ref (the PS-08 intent that
-                paid it, UNIQUE), cancelled_at
+                paid it, UNIQUE), cancelled_at, shipping_cents (gross, frozen)
 order_lines     SNAPSHOT: product, sku, name, quantity,
                 unit_price_cents, vat_rate — frozen at checkout
 order_events    append-only status history (placed, confirmed, …), each
                 with its actor: the admin, or 'customer' for checkout
 order_payments  the PS-08 intents started for an order: intent id, public id
-                (UNIQUE), amount, PS-08's last status, problem, refund_by
-                                                    (only with PAYMENTS_URL set)
-order_refunds   append-only: money given back, or a mistaken "paid" taken
+                (UNIQUE), amount, PS-08's last status, problem, refund_by,
+                refund_pending_cents                                     (only with PAYMENTS_URL set)
+order_refunds   append-only: money given back, in full or a part of it, a
+                part the bank sent back to us, or a mistaken "paid" taken
                 off — date, reference, person, and the payment it undid
 shop_settings   append-only, the latest applies: seller, audience, terms,
                 privacy, withdrawal, shipping
@@ -144,9 +147,18 @@ price beside it, and net, VAT and gross before they order:
   VAT = gross base − net — computed once per rate on the tax base,
 - order: gross = Σ gross bases, VAT = Σ VAT, net = gross − VAT.
 
+**Shipping costs** are one gross amount per order, free from a goods value if
+you like (Admin → Shop settings; 0 until set). They stand beside the price, in
+the cart, in the total above the order button, in the mail and in the export,
+and are frozen with the order. They carry the tax of the goods they go with
+(UStAE 3.10 Abs. 5); with goods at several rates they are spread in proportion
+to the goods' value before the VAT is extracted — the usual way; ask your tax
+adviser if you mix rates (`test/shipping.test.ts`).
+
 **Derived, never stored:** order totals and the VAT breakdown (from the
 snapshot lines), payment status (`paid` from `paid_at`, `refunded` from the
-latest row in `order_refunds`, else `unpaid`), cart totals and item
+row in `order_refunds` that ended the last payment, else `unpaid`), what was
+given back of a payment that stands, cart totals and item
 counts (from the live catalogue).
 
 ## Checkout rules
@@ -188,12 +200,15 @@ What the pages then do, and why:
 | --- | --- |
 | Items, prices, VAT, total and shipping note directly above the button | § 312j Abs. 2 BGB, § 8 Abs. 1 FAGG |
 | The order button reads **Zahlungspflichtig bestellen**, nothing else | § 312j Abs. 3 BGB, § 8 Abs. 2 FAGG |
-| **Vertrag widerrufen** in the footer and on a consumer's order; the form sends with **Widerruf bestätigen** and answers with a receipt | § 356a BGB (since 19 June 2026) |
+| **Vertrag widerrufen** in the footer and on a consumer's order; the form sends with **Widerruf bestätigen** and answers with a receipt | § 356a BGB (since 19 June 2026), § 13a FAGG (since 1 October 2026) |
 | Confirmation mail with the contract's content, and the withdrawal receipt by mail | § 312i Abs. 1 Nr. 3, § 312f Abs. 2, § 356a Abs. 4 BGB; § 10 ECG |
 | Imprint, terms, privacy, withdrawal and shipping linked on every page | § 5 DDG, § 5 ECG |
 
 The shop shows what the seller entered; it does not write or check legal
-texts. While something usual is missing, the settings page and the server log
+texts. **Not included for consumer shops:** the EU's harmonised notice on the
+statutory guarantee, and the label for a manufacturer's longer one (since 27
+September 2026; § 4 Abs. 1 Z 12 and 12a FAGG, Directive (EU) 2024/825) — put them
+on your own pages. While something usual is missing, the settings page and the server log
 say so.
 
 **Mails** need PS-03 (`NOTIFICATION_URL`). One it did not take stays due for
@@ -221,8 +236,10 @@ placed ──▶ confirmed ──▶ shipped ──▶ delivered
   stock in the same transaction; cancelling `shipped`/`delivered` is a
   409 (the goods left the building — returns are out of scope).
 - A **paid** order cannot be cancelled either (409) until the money went
-  back. An online payment is refunded through PS-08, in full; for the rest
-  somebody has sent the money and records it with date and reference. A payment
+  back. An online payment is refunded through PS-08; for the rest
+  somebody has sent the money and records it with date and reference. Either may
+  be a part: the order then stays paid, shows what went back, and counts with
+  the rest in the revenue; the part that empties it makes it `refunded`. A payment
   marked by mistake is taken off as a `correction`, which is not possible for
   an online payment: that money did arrive.
 - Cancelling an order or marking it paid closes a payment page that is still
@@ -336,8 +353,10 @@ GET    /api/admin/orders/:id/payments       its PS-08 payments: status, booked, 
 POST   /api/admin/orders/:id/status         {status} — next step only, skip → 422
 POST   /api/admin/orders/:id/cancel         restores stock; shipped/delivered/paid → 409
 POST   /api/admin/orders/:id/mark-paid      once; again or cancelled → 409
-POST   /api/admin/orders/:id/refund         {kind?: refund|correction, date?, reference} — online
-                                            payments go back through PS-08 (202 while under way)
+POST   /api/admin/orders/:id/refund         {kind?: refund|correction, amount_cents?, date?, reference,
+                                            expected_refunded_cents?} — no amount: all that is
+                                            left; online payments go back through PS-08 (202
+                                            while under way)
 POST   /api/admin/orders/:id/payments/:publicId/refund   money parked with a `problem`
 
 GET    /api/admin/withdrawals               ?limit=&offset= — open ones first
@@ -418,19 +437,17 @@ these, that's commissioned work — exactly the kind 0815software does:
 
 - **Card fields** — the customer pays on the provider's page (PS-08), never in
   a form of this shop.
-- **Partial refunds, and refunds of single items** — an online payment goes
-  back in full. A part given back in the provider's dashboard leaves the order
-  paid and shows on the payment.
+- **Refunds by item** — a refund is an amount; which goods it is for goes into
+  the reference. After a withdrawal the standard delivery costs go back too
+  (§ 357 Abs. 2 BGB, § 14 Abs. 1 FAGG).
 - **Legal advice** — see "Whom the shop sells to": the texts are the seller's.
 - **Customer accounts** — guests are identified by the signed cart
   cookie and order-lookup link only. Accounts, order history and saved
   addresses are MOD-01 territory.
 - **Shipping notifications** — the shop mails the confirmation and the
   withdrawal receipt; "your parcel is on its way" is not sent.
-- **Shipping logic** — no carriers, rates, weights or tracking numbers;
-  shipping is a free-text address and a status, and **no shipping costs are
-  added to an order**. Include them in the prices and say so in the shipping
-  note; real rate logic is an extension.
+- **Shipping logic** — no carriers, rates by weight or country, or tracking
+  numbers; shipping is a free-text address, a status and one flat amount.
 - **Returns and partial shipments** — cancellation of unshipped orders only.
   Goods coming back after "shipped" are booked in by hand (stock adjustment);
   the refund is recorded on the order.

@@ -631,6 +631,11 @@ textarea.field__input {
   color: var(--fg-mute);
 }
 
+.product__shipping {
+  font-size: 11px;
+  color: var(--fg-mute);
+}
+
 .product__stock {
   font-size: 10px;
   letter-spacing: 0.8px;

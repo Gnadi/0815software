@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
-import { DomainError, guestOrder, markPaid, nowIso, undoPayment } from './store.js';
+import { DomainError, followPartialRefunds, guestOrder, markPaid, nowIso, refundedCents, undoPayment } from './store.js';
+import { fmtEur } from '../shared/money.js';
 import type { PaymentResult, PlatformHooks } from './platform.js';
 import type { OrderPayment as OrderPaymentView } from '../shared/types.js';
 
@@ -41,6 +42,7 @@ interface OrderPayment {
   status: string;
   problem: string | null;
   refund_by: string | null;
+  refund_pending_cents: number;
 }
 
 /** Recorded as who gave money back when PS-08 does not say which person did. */
@@ -49,7 +51,7 @@ const REFUND_ACTOR = 'refund in PS-08';
 export function orderPaymentsOf(db: Database.Database, orderId: number): OrderPaymentView[] {
   return db
     .prepare(
-      `SELECT p.public_id, p.amount_cents, p.status, p.started_at, p.checked_at, p.problem, p.refund_by,
+      `SELECT p.public_id, p.amount_cents, p.status, p.started_at, p.checked_at, p.problem, p.refund_by, p.refund_pending_cents,
               (o.payment_ref = p.public_id) AS booked
        FROM order_payments p JOIN orders o ON o.id = p.order_id
        WHERE p.order_id = ? ORDER BY p.id`,
@@ -101,15 +103,29 @@ function refundable(db: Database.Database, orderId?: number): OrderPayment[] {
     .all({ order: orderId ?? null, since: ago(REFUND_WATCH_MS), stale: ago(orderId === undefined ? REFUND_CHECK_MS : REFUND_VIEW_MS) }) as OrderPayment[];
 }
 
-/** Fold PS-08's answer in; true when this call marked the order paid. */
-function apply(db: Database.Database, row: OrderPayment, intent: PaymentResult): boolean {
+/**
+ * Ask PS-08 and fold its answer in; true when this call marked the order paid.
+ *
+ * Two of these can be under way at once — the tick and somebody pressing a
+ * button — and the older answer may arrive last. What was recorded meanwhile
+ * must not be "corrected" by it, so an answer about refunds only counts when
+ * nothing about them was recorded since it was asked for.
+ */
+async function ask(db: Database.Database, row: OrderPayment, question: () => Promise<PaymentResult>): Promise<boolean> {
+  const before = refundedCents(db, row.order_id);
+  const intent = await question();
+  return apply(db, rowOf(db, row.public_id), intent, refundedCents(db, row.order_id) === before);
+}
+
+function apply(db: Database.Database, row: OrderPayment, intent: PaymentResult, current = true): boolean {
   if (intent === null) return false;
-  db.prepare('UPDATE order_payments SET status = ?, checked_at = ? WHERE id = ?').run(intent.status, nowIso(), row.id);
+  const pending = intent.amount_refund_pending_minor;
+  db.prepare('UPDATE order_payments SET status = ?, checked_at = ?, refund_pending_cents = ? WHERE id = ?').run(intent.status, nowIso(), pending ?? 0, row.id);
   if (!CAPTURED.has(intent.status)) return false;
   return db.transaction(() => {
     const booked = book(db, row);
-    // Given back in full, here or in the provider's own dashboard. A part of
-    // it given back leaves the order paid; the status on the payment says so.
+    // Given back in full, here or in the provider's own dashboard, ends the
+    // payment; a part of it leaves the order paid.
     const order = db.prepare('SELECT payment_ref FROM orders WHERE id = ?').get(row.order_id) as { payment_ref: string | null };
     if (intent.status === 'refunded' && order.payment_ref === row.public_id) {
       undoPayment(db, row.order_id, {
@@ -118,6 +134,14 @@ function apply(db: Database.Database, row: OrderPayment, intent: PaymentResult):
         reference: row.public_id,
         actor: row.refund_by ?? REFUND_ACTOR,
       });
+    }
+    if (intent.status !== 'refunded' && current) {
+      if (order.payment_ref === row.public_id && intent.amount_refunded_minor !== undefined) {
+        followPartialRefunds(db, row.order_id, intent.amount_refunded_minor, row.public_id, row.refund_by ?? REFUND_ACTOR);
+      }
+      // Through, or refused: whoever asked is no longer waiting, and the next
+      // refund is somebody else's.
+      if (pending === 0) db.prepare('UPDATE order_payments SET refund_by = NULL WHERE id = ?').run(row.id);
     }
     return booked;
   })();
@@ -203,7 +227,7 @@ export async function closeOpenPayments(db: Database.Database, platform: Platfor
   await reconcileOrder(db, platform, orderId);
   for (const row of unsettled(db, orderId)) {
     try {
-      apply(db, row, await platform.cancelPayment(row.intent_id));
+      await ask(db, row, () => platform.cancelPayment(row.intent_id));
     } catch (err) {
       console.warn(`[mod-07] PS-08 payment ${row.public_id} could not be called off:`, (err as Error).message);
     }
@@ -211,25 +235,44 @@ export async function closeOpenPayments(db: Database.Database, platform: Platfor
 }
 
 /**
- * Give an online payment back through PS-08, all of it. The person who asked
+ * Give an online payment back through PS-08 — `amount` of it, or all that is
+ * left. The person who asked
  * is written down first: PS-08 may only know the outcome later, and the refund
  * is recorded under their name then. Returns true once it is through.
  */
-export async function refundOrderPayment(db: Database.Database, platform: PlatformHooks, orderId: number, publicId: string, actor: string): Promise<boolean> {
+export async function refundOrderPayment(db: Database.Database, platform: PlatformHooks, orderId: number, publicId: string, actor: string, amount?: number): Promise<boolean> {
   const row = db.prepare('SELECT * FROM order_payments WHERE order_id = ? AND public_id = ?').get(orderId, publicId) as OrderPayment | undefined;
   if (!row) throw new DomainError(404, 'Payment not found');
   if (!platform.onlinePayments) throw new DomainError(409, 'This was paid online, and Payments is not configured (set PAYMENTS_URL)');
   if (row.status !== 'succeeded' && row.status !== 'partially_refunded') throw new DomainError(409, `Payment ${publicId} is ${row.status} — nothing to give back`);
-  db.prepare('UPDATE order_payments SET refund_by = COALESCE(refund_by, ?) WHERE id = ?').run(actor, row.id);
-  let intent: PaymentResult;
+  if (row.refund_pending_cents > 0) throw new DomainError(409, `A refund of ${fmtEur(row.refund_pending_cents)} is still under way — wait for its outcome`);
+  const { payment_ref } = db.prepare('SELECT payment_ref FROM orders WHERE id = ?').get(orderId) as { payment_ref: string | null };
+  const given = payment_ref === publicId ? refundedCents(db, orderId) : 0;
+  const left = row.amount_cents - given;
+  if (amount !== undefined && (amount < 1 || amount > left)) {
+    throw new DomainError(422, 'Validation failed', [{ field: 'amount_cents', message: `at most ${fmtEur(left)} can go back` }]);
+  }
+  const part = amount !== undefined && amount < left ? amount : undefined;
+  // Asked again after a lost answer it is the same refund; after one that went
+  // through, `given` has moved on and it is another one.
+  const key = `order-refund:${publicId}${part === undefined ? (given === 0 ? '' : `:rest:${given}`) : `:${given}:${part}`}`;
+  const askedBy = (who: string) => db.prepare('UPDATE order_payments SET refund_by = COALESCE(refund_by, ?) WHERE id = ?').run(who, row.id);
+  askedBy(actor);
+  let intent: PaymentResult = null;
   try {
-    intent = await platform.refundPayment(row.intent_id, `order-refund:${publicId}`);
+    await ask(db, row, async () => {
+      intent = await platform.refundPayment(row.intent_id, key, part);
+      // The tick may have looked before PS-08 knew of it, and found nobody waiting.
+      askedBy(row.refund_by ?? actor);
+      return intent;
+    });
   } catch (err) {
+    if (err instanceof DomainError) throw err;
     // Asked again it is the same refund, whatever became of this one.
     throw new DomainError(502, `PS-08 Payments did not give the money back: ${(err as Error).message}`);
   }
-  apply(db, rowOf(db, publicId), intent);
-  return intent?.status === 'refunded';
+  const answer = intent as PaymentResult;
+  return part === undefined ? answer?.status === 'refunded' : answer?.amount_refund_pending_minor === 0;
 }
 
 /**
@@ -244,21 +287,19 @@ export async function reconcileOrderPayments(
 ): Promise<number> {
   let paid = 0;
   for (const row of unsettled(db, opts.orderId)) {
-    let intent: PaymentResult;
     try {
-      intent = CAPTURED.has(row.status)
-        ? { id: row.intent_id, public_id: row.public_id, status: row.status, amount_minor: row.amount_cents }
-        : await platform.paymentIntentStatus(row.intent_id);
+      const settled = CAPTURED.has(row.status)
+        ? apply(db, row, { id: row.intent_id, public_id: row.public_id, status: row.status, amount_minor: row.amount_cents })
+        : await ask(db, row, () => platform.paymentIntentStatus(row.intent_id));
+      if (settled) paid += 1;
     } catch (err) {
       console.warn(`[mod-07] PS-08 intent ${row.public_id} could not be read:`, err);
-      continue;
     }
-    if (apply(db, row, intent)) paid += 1;
   }
   // Money captured can go back for months, and only PS-08 knows.
   for (const row of refundable(db, opts.orderId)) {
     try {
-      apply(db, row, await platform.paymentIntentStatus(row.intent_id));
+      await ask(db, row, () => platform.paymentIntentStatus(row.intent_id));
     } catch (err) {
       console.warn(`[mod-07] PS-08 intent ${row.public_id} could not be read for refunds:`, err);
     }

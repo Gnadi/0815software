@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { OrderDetail, OrderPayment } from '../../shared/types';
+import type { OrderDetail, OrderPayment, OrderRefund } from '../../shared/types';
 import { admin, ApiError } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
+import { centsToInput, parseEurToCents } from '../numbers';
+import { DecimalInput } from './DecimalInput';
+
+const REFUND_LABEL: Record<OrderRefund['kind'], (amount: string) => string> = {
+  refund: (amount) => `REFUNDED ${amount}`,
+  partial: (amount) => `PARTLY REFUNDED: ${amount}`,
+  returned: (amount) => `REFUND CAME BACK: ${amount}`,
+  correction: () => 'PAID TAKEN OFF',
+};
 
 /**
  * What came in for an order and what went back: its online payments, the
@@ -10,6 +19,7 @@ import { fmtDateTime, fmtEur } from '../format';
 export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail; onChange: (order: OrderDetail) => void; onAuthLost: () => void }) {
   const [payments, setPayments] = useState<OrderPayment[]>([]);
   const [open, setOpen] = useState<'refund' | 'correction' | null>(null);
+  const [amount, setAmount] = useState('');
   const [date, setDate] = useState('');
   const [reference, setReference] = useState('');
   const [note, setNote] = useState('');
@@ -45,39 +55,40 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
     }
   }
 
+  const left = order.gross_cents - order.refunded_cents;
+  const start = (kind: 'refund' | 'correction') => {
+    setAmount(centsToInput(left));
+    setReference('');
+    setDate('');
+    setOpen(kind);
+  };
+
   function submit(event: FormEvent) {
     event.preventDefault();
     void run(async () => {
-      const next = await admin.refund(order.id, { kind: open!, reference, ...(open === 'refund' && date ? { date } : {}) });
-      return { done: true, order: next };
+      if (open === 'correction') return { done: true, order: await admin.refund(order.id, { kind: 'correction', reference }) };
+      const cents = parseEurToCents(amount)!;
+      const next = await admin.refund(order.id, {
+        kind: 'refund',
+        amount_cents: cents,
+        expected_refunded_cents: order.refunded_cents,
+        ...(order.paid_online ? {} : { reference, ...(date ? { date } : {}) }),
+      });
+      return { done: next.payment_status === 'refunded' || next.refunded_cents === order.refunded_cents + cents, order: next };
     });
   }
 
-  const pending = payments.some((p) => p.refund_by !== null && p.status === 'succeeded');
+  const pending = payments.some((p) => p.booked && (p.refund_by !== null || p.refund_pending_cents > 0));
 
   return (
     <>
       {order.payment_status === 'paid' && (
         <div className="cart__actions cart__actions--start">
-          {order.paid_online ? (
-            <button
-              className="btn btn--ghost"
-              disabled={busy || pending}
-              onClick={() => {
-                if (!window.confirm(`Send ${fmtEur(order.gross_cents)} back to the customer?`)) return;
-                void run(async () => {
-                  const next = await admin.refund(order.id, { kind: 'refund' });
-                  return { done: next.payment_status === 'refunded', order: next };
-                });
-              }}
-            >
-              {pending ? 'REFUND UNDER WAY…' : `REFUND ${fmtEur(order.gross_cents)}`}
-            </button>
-          ) : (
-            <>
-              <button className="btn btn--ghost" disabled={busy} onClick={() => setOpen('refund')}>RECORD REFUND</button>
-              <button className="btn btn--ghost" disabled={busy} onClick={() => setOpen('correction')}>UNDO PAID</button>
-            </>
+          <button className="btn btn--ghost" disabled={busy || pending} onClick={() => start('refund')}>
+            {pending ? 'REFUND UNDER WAY…' : order.paid_online ? 'REFUND…' : 'RECORD REFUND…'}
+          </button>
+          {!order.paid_online && order.refunded_cents === 0 && (
+            <button className="btn btn--ghost" disabled={busy} onClick={() => start('correction')}>UNDO PAID</button>
           )}
         </div>
       )}
@@ -85,22 +96,32 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
         <form className="checkout" onSubmit={submit}>
           <p className="checkout__line">
             {open === 'refund'
-              ? `You have sent ${fmtEur(order.gross_cents)} back. This records it; it moves no money.`
+              ? order.paid_online
+                ? 'The payment provider sends this back to the customer.'
+                : 'You have sent this back. It is recorded here; no money moves.'
               : 'No money came in: the order was marked paid by mistake and goes back to unpaid.'}
           </p>
           {open === 'refund' && (
+            <label className="field">
+              <span className="field__label mono">AMOUNT (€, AT MOST {fmtEur(left)}) <span className="field__req">*</span></span>
+              <DecimalInput money value={amount} onText={setAmount} required autoFocus />
+            </label>
+          )}
+          {open === 'refund' && !order.paid_online && (
             <label className="field">
               <span className="field__label mono">SENT ON (EMPTY: TODAY)</span>
               <input className="field__input" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </label>
           )}
-          <label className="field">
-            <span className="field__label mono">{open === 'refund' ? 'BANK REFERENCE' : 'WHY'} <span className="field__req">*</span></span>
-            <input className="field__input" value={reference} onChange={(e) => setReference(e.target.value)} required maxLength={200} autoFocus />
-          </label>
+          {(open === 'correction' || !order.paid_online) && (
+            <label className="field">
+              <span className="field__label mono">{open === 'refund' ? 'BANK REFERENCE' : 'WHY'} <span className="field__req">*</span></span>
+              <input className="field__input" value={reference} onChange={(e) => setReference(e.target.value)} required maxLength={200} autoFocus={open === 'correction'} />
+            </label>
+          )}
           <div className="cart__actions">
             <button className="btn btn--ghost" type="button" onClick={() => setOpen(null)}>CANCEL</button>
-            <button className="btn btn--primary" type="submit" disabled={busy}>{open === 'refund' ? 'RECORD REFUND' : 'UNDO PAID'}</button>
+            <button className="btn btn--primary" type="submit" disabled={busy}>{open === 'correction' ? 'UNDO PAID' : order.paid_online ? 'SEND BACK' : 'RECORD REFUND'}</button>
           </div>
         </form>
       )}
@@ -131,7 +152,7 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
               <div key={`r${r.id}`} className="timeline__row">
                 <span className="timeline__at mono">{r.refunded_on}</span>
                 <span className="table__id mono">
-                  {r.kind === 'refund' ? `REFUNDED ${fmtEur(r.amount_cents)}` : 'PAID TAKEN OFF'} · {r.reference} · {r.actor}
+                  {REFUND_LABEL[r.kind](fmtEur(r.amount_cents))} · {r.reference} · {r.actor}
                   {' '}(PAID {fmtDateTime(r.paid_at)}{r.paid_by ? ` · ${r.paid_by}` : ''})
                 </span>
               </div>

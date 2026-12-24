@@ -170,7 +170,7 @@ export const admin = {
   cancelOrder: (id: number) => request<OrderDetail>(`/api/admin/orders/${id}/cancel`, post()),
   markPaid: (id: number) => request<OrderDetail>(`/api/admin/orders/${id}/mark-paid`, post()),
   orderPayments: (id: number) => request<{ payments: OrderPayment[] }>(`/api/admin/orders/${id}/payments`),
-  refund: (id: number, values: { kind: 'refund' | 'correction'; reference?: string; date?: string }) =>
+  refund: (id: number, values: { kind: 'refund' | 'correction'; amount_cents?: number; expected_refunded_cents?: number; reference?: string; date?: string }) =>
     request<OrderDetail>(`/api/admin/orders/${id}/refund`, post(values)),
   refundPayment: (id: number, publicId: string) =>
     request<{ payments: OrderPayment[] }>(`/api/admin/orders/${id}/payments/${encodeURIComponent(publicId)}/refund`, post()),

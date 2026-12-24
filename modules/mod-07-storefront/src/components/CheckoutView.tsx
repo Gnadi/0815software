@@ -182,6 +182,11 @@ export function CheckoutView({
           </table>
         </div>
         <div className="totals">
+          {cart.totals.shipping_cents > 0 ? (
+            <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(cart.totals.shipping_cents)}</span></div>
+          ) : (
+            s.shipping_cents > 0 && <div className="totals__row mono"><span>SHIPPING</span><span>FREE</span></div>
+          )}
           <div className="totals__row mono"><span>NET</span><span>{fmtEur(cart.totals.net_cents)}</span></div>
           {cart.totals.by_rate.map((r) => (
             <div key={r.rate} className="totals__row mono"><span>{fmtRate(r.rate)}% VAT</span><span>{fmtEur(r.vat_cents)}</span></div>

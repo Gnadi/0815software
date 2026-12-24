@@ -369,6 +369,159 @@ describe('giving the money back', () => {
   });
 });
 
+/** PS-08 as it counts refunds: what went back, what is under way, one per key. */
+function countingRefunds() {
+  const ps08 = stubPayments('succeeded');
+  const money = { refunded: 0, pending: 0, holdBack: false, loseAnswer: false, asked: [] as [string, number | undefined][] };
+  const seen = new Set<string>();
+  const { refundPayment: _full, paymentIntentStatus, ...rest } = ps08.hooks;
+  const answer = async (id: number) => {
+    const intent = (await paymentIntentStatus(id))!;
+    const status = money.refunded === 0 ? 'succeeded' : money.refunded >= intent.amount_minor ? 'refunded' : 'partially_refunded';
+    return { ...intent, status, amount_refunded_minor: money.refunded, amount_refund_pending_minor: money.pending };
+  };
+  const hooks: PlatformHooks = {
+    ...rest,
+    paymentIntentStatus: answer,
+    async refundPayment(id, key, amount) {
+      money.asked.push([key, amount]);
+      if (!seen.has(key)) {
+        seen.add(key);
+        const claimed = amount ?? ps08.intents.get(id)!.amount_minor - money.refunded - money.pending;
+        if (money.holdBack) money.pending += claimed;
+        else money.refunded += claimed;
+      }
+      if (money.loseAnswer) throw new Error('timeout');
+      return answer(id);
+    },
+  };
+  return { hooks, money };
+}
+
+describe('giving a part of the money back', () => {
+  async function paidOrder(hooks: PlatformHooks) {
+    const app = appWith(hooks);
+    const { ref } = (await checkout(app)).body;
+    const id = orderRow(ref).id;
+    const cookie = await adminCookie(app);
+    const post = (action: string, body: object = {}) => request(app).post(`/api/admin/orders/${id}/${action}`).set('Cookie', cookie).send(body);
+    const detail = async () => (await request(app).get(`/api/admin/orders/${id}`).set('Cookie', cookie)).body;
+    return { app, id, ref, post, detail };
+  }
+  const revenue = () => moduleSummary(db).tiles.find((t) => t.key === 'revenue')!.value;
+  const recorded = () => db.prepare('SELECT kind, amount_cents, actor FROM order_refunds ORDER BY id').all();
+
+  it('by hand: the order stays paid, the rest ends it, and it adds up', async () => {
+    const { post, detail } = await paidOrder(noopPlatform);
+    const nothing = revenue();
+    await post('mark-paid').expect(200);
+    const { gross_cents: gross } = await detail();
+    const first = await post('refund', { reference: 'Bank 1', amount_cents: 100, expected_refunded_cents: 0 }).expect(200);
+    expect(first.body).toMatchObject({ payment_status: 'paid', refunded_cents: 100, refunds: [{ kind: 'partial', amount_cents: 100, reference: 'Bank 1' }] });
+    // Still ours: not cancellable, and a mistake it was not.
+    expect((await post('cancel')).status).toBe(409);
+    expect((await post('refund', { kind: 'correction', reference: 'x' })).status).toBe(409);
+    expect((await post('refund', { reference: 'x', amount_cents: gross - 99 })).status).toBe(422);
+    for (const wrong of [0, -5, 1.5, 'all']) expect((await post('refund', { reference: 'x', amount_cents: wrong })).status, String(wrong)).toBe(422);
+    const rest = await post('refund', { reference: 'Bank 2' }).expect(200);
+    expect(rest.body).toMatchObject({ payment_status: 'refunded', refunded_cents: 0 });
+    expect(recorded()).toEqual([{ kind: 'partial', amount_cents: 100, actor: 'admin' }, { kind: 'refund', amount_cents: gross - 100, actor: 'admin' }]);
+    expect(revenue()).toBe(nothing);
+    // Paid once more, the count starts anew.
+    await post('mark-paid').expect(200);
+    expect((await detail()).refunded_cents).toBe(0);
+  });
+
+  it('online: through PS-08, twice the same amount is two refunds, and the last one ends it', async () => {
+    const { hooks, money } = countingRefunds();
+    const { post, detail } = await paidOrder(hooks);
+    const { gross_cents: gross } = await detail();
+    expect((await post('refund', { amount_cents: 100, expected_refunded_cents: 0 }).expect(200)).body).toMatchObject({ payment_status: 'paid', refunded_cents: 100 });
+    await post('refund', { amount_cents: 100, expected_refunded_cents: 100 }).expect(200);
+    expect(money.refunded).toBe(200);
+    const last = await post('refund', { amount_cents: gross - 200, expected_refunded_cents: 200 }).expect(200);
+    expect(last.body.payment_status).toBe('refunded');
+    expect(money.refunded).toBe(gross);
+    expect(recorded()).toEqual([
+      { kind: 'partial', amount_cents: 100, actor: 'admin' },
+      { kind: 'partial', amount_cents: 100, actor: 'admin' },
+      { kind: 'refund', amount_cents: gross - 200, actor: 'admin' },
+    ]);
+  });
+
+  it('online: a lost answer does not send the money twice', async () => {
+    const { hooks, money } = countingRefunds();
+    const { post, detail } = await paidOrder(hooks);
+    money.loseAnswer = true;
+    expect((await post('refund', { amount_cents: 100, expected_refunded_cents: 0 })).status).toBe(502);
+    money.loseAnswer = false;
+    // The page still says "nothing given back"; the server knows better by now.
+    expect((await post('refund', { amount_cents: 100, expected_refunded_cents: 0 })).status).toBe(409);
+    expect(money.refunded).toBe(100);
+    expect(await detail()).toMatchObject({ payment_status: 'paid', refunded_cents: 100 });
+    expect(recorded()).toEqual([{ kind: 'partial', amount_cents: 100, actor: 'admin' }]);
+  });
+
+  it('online: one under way blocks the next, and is recorded when it is through', async () => {
+    const { hooks, money } = countingRefunds();
+    const { id, post } = await paidOrder(hooks);
+    money.holdBack = true;
+    const asked = await post('refund', { amount_cents: 100 }).expect(202);
+    expect(asked.body.refunded_cents).toBe(0);
+    expect((await post('refund', { amount_cents: 50 })).status).toBe(409);
+    Object.assign(money, { refunded: 100, pending: 0 });
+    await reconcileOrderPayments(db, hooks);
+    expect(recorded()).toEqual([{ kind: 'partial', amount_cents: 100, actor: 'admin' }]);
+    // Nobody is waiting any more: the next one is not admin's.
+    expect(db.prepare('SELECT refund_by, refund_pending_cents FROM order_payments WHERE order_id = ?').get(id)).toEqual({ refund_by: null, refund_pending_cents: 0 });
+    const later = async (refunded: number) => {
+      money.refunded = refunded;
+      db.prepare("UPDATE order_payments SET checked_at = '2026-01-01T00:00:00Z'").run();
+      await reconcileOrderPayments(db, hooks);
+    };
+    await later(130); // in the provider's dashboard
+    await later(100); // and the bank sent that one back
+    expect(recorded().slice(1)).toEqual([
+      { kind: 'partial', amount_cents: 30, actor: 'refund in PS-08' },
+      { kind: 'returned', amount_cents: 30, actor: 'refund in PS-08' },
+    ]);
+  });
+
+  it('online: a refused refund can be asked for again', async () => {
+    const { hooks, money } = countingRefunds();
+    const { post, detail } = await paidOrder(hooks);
+    money.holdBack = true;
+    await post('refund', { amount_cents: 100 }).expect(202);
+    Object.assign(money, { pending: 0, holdBack: false });
+    expect(await detail()).toMatchObject({ payment_status: 'paid', refunded_cents: 0 });
+    await post('refund', { amount_cents: 70 }).expect(200);
+    expect((await detail()).refunded_cents).toBe(70);
+  });
+
+  it('an answer from before a refund does not undo its record', async () => {
+    const { hooks, money } = countingRefunds();
+    const { post } = await paidOrder(hooks);
+    db.prepare("UPDATE order_payments SET checked_at = '2026-01-01T00:00:00Z'").run();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const slow: PlatformHooks = {
+      ...hooks,
+      async paymentIntentStatus(id) {
+        const old = await hooks.paymentIntentStatus(id);
+        await gate;
+        return old;
+      },
+    };
+    const tick = reconcileOrderPayments(db, slow);
+    await new Promise((resolve) => setImmediate(resolve));
+    await post('refund', { amount_cents: 100 }).expect(200);
+    release();
+    await tick;
+    expect(money.refunded).toBe(100);
+    expect(recorded()).toEqual([{ kind: 'partial', amount_cents: 100, actor: 'admin' }]);
+  });
+});
+
 describe('every staff write names the person', () => {
   function auditing() {
     const events: AuditInfo[] = [];

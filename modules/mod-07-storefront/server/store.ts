@@ -1,5 +1,5 @@
 import type Database from 'better-sqlite3';
-import { computeTotals, fmtEur, lineGrossCents } from '../shared/money.js';
+import { computeTotals, fmtEur, lineGrossCents, shippingCents } from '../shared/money.js';
 import {
   NEXT_STATUS,
   type Cart,
@@ -19,6 +19,7 @@ import {
   type ShopProduct,
   type ShortageItem,
 } from '../shared/types.js';
+import { currentSettings } from './shop-settings.js';
 import { withdrawalsOf } from './withdrawals.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
@@ -160,7 +161,7 @@ export function cartDetail(db: Database.Database, cartId: number | null): Cart {
   }));
   return {
     lines,
-    totals: computeTotals(lines),
+    totals: computeTotals(lines, shippingCents(currentSettings(db).settings, lines)),
     item_count: lines.reduce((sum, l) => sum + l.quantity, 0),
   };
 }
@@ -302,7 +303,8 @@ export function checkout(
 
     // Prices are live until this moment: what the buyer agreed to pay is what
     // they were shown, or they are asked again.
-    const { gross_cents } = computeTotals(rows);
+    const shipping = shippingCents(currentSettings(db).settings, rows);
+    const { gross_cents } = computeTotals(rows, shipping);
     if (input.expectedGrossCents !== undefined && input.expectedGrossCents !== gross_cents) {
       throw new DomainError(409, `Prices changed while you were ordering — the total is now ${fmtEur(gross_cents)}. Please check your order again.`);
     }
@@ -323,10 +325,10 @@ export function checkout(
 
     const info = db
       .prepare(
-        `INSERT INTO orders (ref, status, customer_name, email, address, created_at, buyer, company, vat_id, settings_id)
-         VALUES (?, 'placed', ?, ?, ?, ?, ?, ?, ?, (SELECT MAX(id) FROM shop_settings))`,
+        `INSERT INTO orders (ref, status, customer_name, email, address, created_at, buyer, company, vat_id, shipping_cents, settings_id)
+         VALUES (?, 'placed', ?, ?, ?, ?, ?, ?, ?, ?, (SELECT MAX(id) FROM shop_settings))`,
       )
-      .run(ref, input.customerName, input.email, input.address, placedAt, input.buyer ?? null, input.company ?? null, input.vatId ?? null);
+      .run(ref, input.customerName, input.email, input.address, placedAt, input.buyer ?? null, input.company ?? null, input.vatId ?? null, shipping);
     const orderId = Number(info.lastInsertRowid);
 
     const insertLine = db.prepare(
@@ -361,12 +363,20 @@ interface OrderStoredRow {
   payment_ref: string | null;
   cancelled_at: string | null;
   created_at: string;
-  /** What the latest row in order_refunds is, if any. */
+  shipping_cents: number;
+  /** What ended the latest payment, if anything did. */
   last_refund: 'refund' | 'correction' | null;
+  /** Given back of the payment that stands. */
+  refunded_cents: number;
 }
 
-const LAST_REFUND = '(SELECT kind FROM order_refunds r WHERE r.order_id = orders.id ORDER BY r.id DESC LIMIT 1)';
-const ORDER_SELECT = `SELECT orders.*, ${LAST_REFUND} AS last_refund FROM orders`;
+const ENDED = "kind IN ('refund', 'correction')";
+const LAST_REFUND = `(SELECT kind FROM order_refunds r WHERE r.order_id = orders.id AND r.${ENDED} ORDER BY r.id DESC LIMIT 1)`;
+// Since the last payment was ended: an order can be paid, refunded and paid again.
+const REFUNDED = `(SELECT COALESCE(SUM(CASE r.kind WHEN 'partial' THEN r.amount_cents ELSE -r.amount_cents END), 0) FROM order_refunds r
+  WHERE r.order_id = orders.id AND r.kind IN ('partial', 'returned')
+    AND r.id > COALESCE((SELECT MAX(e.id) FROM order_refunds e WHERE e.order_id = orders.id AND e.${ENDED}), 0))`;
+const ORDER_SELECT = `SELECT orders.*, ${LAST_REFUND} AS last_refund, ${REFUNDED} AS refunded_cents FROM orders`;
 
 function getOrder(db: Database.Database, id: number): OrderStoredRow {
   return requireRow(
@@ -416,7 +426,7 @@ function toRow(db: Database.Database, order: OrderStoredRow): { row: OrderRow; l
 }
 
 function rowOf(order: OrderStoredRow, lines: OrderLine[]): OrderRow {
-  const totals = computeTotals(lines);
+  const totals = computeTotals(lines, order.shipping_cents);
   return {
     id: order.id,
     ref: order.ref,
@@ -431,6 +441,8 @@ function rowOf(order: OrderStoredRow, lines: OrderLine[]): OrderRow {
     net_cents: totals.net_cents,
     vat_cents: totals.vat_cents,
     gross_cents: totals.gross_cents,
+    shipping_cents: order.shipping_cents,
+    refunded_cents: order.refunded_cents,
     created_at: order.created_at,
   };
 }
@@ -521,7 +533,7 @@ export function orderDetail(db: Database.Database, id: number): OrderDetail {
     withdrawals: withdrawalsOf(db, id),
     cancelled_at: order.cancelled_at,
     lines,
-    vat_breakdown: computeTotals(lines).by_rate,
+    vat_breakdown: computeTotals(lines, order.shipping_cents).by_rate,
     events: orderEvents(db, order.id),
   };
 }
@@ -534,6 +546,7 @@ export function guestOrder(db: Database.Database, orderId: number): GuestOrder {
     ref: order.ref,
     status: order.status,
     payment_status: paymentStatusOf(order),
+    refunded_cents: order.refunded_cents,
     customer_name: order.customer_name,
     buyer: order.buyer,
     company: order.company,
@@ -546,7 +559,7 @@ export function guestOrder(db: Database.Database, orderId: number): GuestOrder {
       vat_rate,
       line_gross_cents,
     })),
-    totals: computeTotals(lines),
+    totals: computeTotals(lines, order.shipping_cents),
     events: orderEvents(db, orderId).map(({ status, at }) => ({ status, at })),
   };
 }
@@ -638,11 +651,14 @@ export function markPaid(
  * Take a payment off an order: the money went back (`refund`), or it never
  * came (`correction`). The order is then open to be cancelled with its stock
  * returned; the payment stays readable in the refund row.
+ *
+ * With an `amount` below what is left of it, only that much went back: the
+ * order stays paid, and what was given back so far is summed from the rows.
  */
 export function undoPayment(
   db: Database.Database,
   id: number,
-  input: { kind: 'refund' | 'correction'; date: string; reference: string; actor: string; at?: string },
+  input: { kind: 'refund' | 'correction'; date: string; reference: string; actor: string; amount?: number; at?: string },
 ): void {
   db.transaction(() => {
     const order = getOrder(db, id);
@@ -658,11 +674,45 @@ export function undoPayment(
     if (input.reference.trim() === '' || input.reference.length > 200) {
       errors.push({ field: 'reference', message: 'reference is required (max 200 characters)' });
     }
+    const left = computeTotals(orderLines(db, id), order.shipping_cents).gross_cents - order.refunded_cents;
+    if (input.kind === 'correction' && order.refunded_cents > 0) {
+      throw new DomainError(409, `${fmtEur(order.refunded_cents)} of this payment went back already — it did arrive; refund the rest instead`);
+    }
+    if (input.amount !== undefined && (input.kind === 'correction' || input.amount < 1 || input.amount > left)) {
+      errors.push({ field: 'amount_cents', message: input.kind === 'correction' ? 'a correction takes the whole payment off' : `at most ${fmtEur(left)} can go back` });
+    }
     if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
-    db.prepare(
-      `INSERT INTO order_refunds (order_id, kind, refunded_on, amount_cents, reference, actor, at, paid_at, paid_by, payment_ref)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).run(id, input.kind, input.date, computeTotals(orderLines(db, id)).gross_cents, input.reference.trim(), input.actor, at, order.paid_at, order.paid_by, order.payment_ref);
-    db.prepare('UPDATE orders SET paid_at = NULL, paid_by = NULL, payment_ref = NULL WHERE id = ?').run(id);
+    const partial = input.amount !== undefined && input.amount < left;
+    recordRefund(db, order, { ...input, kind: partial ? 'partial' : input.kind, amount: input.amount ?? left, at });
+    if (!partial) db.prepare('UPDATE orders SET paid_at = NULL, paid_by = NULL, payment_ref = NULL WHERE id = ?').run(id);
   })();
+}
+
+function recordRefund(
+  db: Database.Database,
+  order: OrderStoredRow,
+  r: { kind: OrderRefund['kind']; date: string; reference: string; actor: string; amount: number; at: string },
+): void {
+  db.prepare(
+    `INSERT INTO order_refunds (order_id, kind, refunded_on, amount_cents, reference, actor, at, paid_at, paid_by, payment_ref)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  ).run(order.id, r.kind, r.date, r.amount, r.reference.trim(), r.actor, r.at, order.paid_at, order.paid_by, order.payment_ref);
+}
+
+/** What went back of the payment that stands. */
+export function refundedCents(db: Database.Database, id: number): number {
+  return getOrder(db, id).refunded_cents;
+}
+
+/**
+ * PS-08 says `total` of the order's online payment is back with the customer —
+ * a part of it, or it would be `undoPayment`. Record what that is more, or
+ * less, than what is on record.
+ */
+export function followPartialRefunds(db: Database.Database, id: number, total: number, reference: string, actor: string): void {
+  const order = getOrder(db, id);
+  const more = total - order.refunded_cents;
+  if (more === 0 || !order.paid_at) return;
+  const at = nowIso();
+  recordRefund(db, order, { kind: more > 0 ? 'partial' : 'returned', amount: Math.abs(more), date: at.slice(0, 10), reference, actor, at });
 }

@@ -50,6 +50,9 @@ export function ordersCsv(rows: OrderRow[]): string {
     'gross_cents',
     'company',
     'vat_id',
+    // Appended, never inserted: people read these files by column position.
+    'shipping_cents',
+    'refunded_cents',
   ];
   const lines = [header.join(',')];
   for (const row of rows) {
@@ -67,6 +70,8 @@ export function ordersCsv(rows: OrderRow[]): string {
         row.gross_cents,
         row.company,
         row.vat_id,
+        row.shipping_cents,
+        row.refunded_cents,
       ]
         .map(escapeCell)
         .join(','),

@@ -1,3 +1,4 @@
+import { fmtEur } from '../shared/money.js';
 import { timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
@@ -771,25 +772,36 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // and says when, and under which reference.
   app.post('/api/admin/orders/:id/refund', async (req, res) => {
     const b = body(req);
-    const { id, ref, gross_cents } = orderDetail(db, Number(req.params.id));
+    const { id, ref } = orderDetail(db, Number(req.params.id));
     const kind = b.kind ?? 'refund';
     if (kind !== 'refund' && kind !== 'correction') fail([{ field: 'kind', message: 'kind must be refund or correction' }]);
+    const errors: FieldError[] = [];
+    const amount = b.amount_cents === undefined ? undefined : intIn(b.amount_cents, 'amount_cents', errors, 1, Number.MAX_SAFE_INTEGER);
+    const seen = b.expected_refunded_cents === undefined ? undefined : intIn(b.expected_refunded_cents, 'expected_refunded_cents', errors, 0, Number.MAX_SAFE_INTEGER);
+    if (errors.length > 0) fail(errors);
     await reconcileOrder(db, platform, id);
+    const { gross_cents, refunded_cents } = orderDetail(db, id);
+    // A refund whose answer got lost is on record by now; the person who
+    // repeats it has not seen that, and would send the money twice.
+    if (seen !== undefined && seen !== refunded_cents) {
+      throw new DomainError(409, `${fmtEur(refunded_cents)} of order ${ref} went back in the meantime — look again before you refund more`);
+    }
     const online = orderPaymentsOf(db, id).find((p) => p.booked);
     let done = true;
     if (online) {
       if (kind === 'correction') throw new DomainError(409, `Order ${ref} was paid online (${online.public_id}) — that money arrived; refund it instead`);
-      done = await refundOrderPayment(db, platform, id, online.public_id, actorOf());
+      done = await refundOrderPayment(db, platform, id, online.public_id, actorOf(), amount);
     } else {
       undoPayment(db, id, {
         kind,
         date: b.date === undefined ? nowIso().slice(0, 10) : String(b.date),
         reference: typeof b.reference === 'string' ? b.reference : '',
         actor: actorOf(),
+        amount,
       });
     }
     audit(kind === 'refund' ? (done ? 'order.refunded' : 'order.refund_requested') : 'order.payment_corrected', `order:${ref}`, {
-      metadata: { gross_cents, ...(online ? { payment: online.public_id } : { reference: b.reference }) },
+      metadata: { gross_cents, amount_cents: amount ?? gross_cents - refunded_cents, ...(online ? { payment: online.public_id } : { reference: b.reference }) },
     });
     // 202: PS-08 has asked for it and does not know the outcome yet.
     res.status(done ? 200 : 202).json(orderDetail(db, id));

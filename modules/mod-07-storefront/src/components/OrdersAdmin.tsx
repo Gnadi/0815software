@@ -129,7 +129,7 @@ export function OrdersAdmin({
                 <td className="table__num mono">{order.item_count}</td>
                 <td className="table__num mono">{fmtEur(order.gross_cents)}</td>
                 <td><StatusBadge status={order.status} /></td>
-                <td><PaymentBadge status={order.payment_status} /></td>
+                <td><PaymentBadge status={order.payment_status} refunded={order.refunded_cents} /></td>
               </tr>
             ))}
             {orders.length === 0 && (

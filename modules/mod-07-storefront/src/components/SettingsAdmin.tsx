@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ShopSettings } from '../../shared/types';
+import type { ShippingRate } from '../../shared/money';
+import { centsToInput, parseEurToCents } from '../numbers';
+import { DecimalInput } from './DecimalInput';
 import { admin, ApiError, type SettingsView } from '../api';
 import { fmtDateTime } from '../format';
 
-type TextField = Exclude<keyof ShopSettings, 'audience'>;
+type TextField = Exclude<keyof ShopSettings, 'audience' | keyof ShippingRate>;
 
 const SELLER: [TextField, string, number][] = [
   ['seller_name', 'COMPANY', 1],
@@ -24,6 +27,9 @@ const TEXTS: [TextField, string, number][] = [
 export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
   const [view, setView] = useState<SettingsView | null>(null);
   const [form, setForm] = useState<ShopSettings | null>(null);
+  // As typed; cents only when it is saved.
+  const [shipping, setShipping] = useState('');
+  const [freeFrom, setFreeFrom] = useState('');
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
@@ -40,15 +46,19 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     [onAuthLost],
   );
 
+  const show = useCallback((v: SettingsView) => {
+    setView(v);
+    setForm(v.settings);
+    setShipping(centsToInput(v.settings.shipping_cents));
+    setFreeFrom(v.settings.free_shipping_from_cents === null ? '' : centsToInput(v.settings.free_shipping_from_cents));
+  }, []);
+
   useEffect(() => {
     admin
       .settings()
-      .then((v) => {
-        setView(v);
-        setForm(v.settings);
-      })
+      .then(show)
       .catch((err: unknown) => fail(err, 'Could not load the settings'));
-  }, [fail]);
+  }, [fail, show]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -58,9 +68,13 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     setFieldErrors({});
     setSaved(false);
     try {
-      const v = await admin.saveSettings(form);
-      setView(v);
-      setForm(v.settings);
+      show(
+        await admin.saveSettings({
+          ...form,
+          shipping_cents: shipping.trim() === '' ? 0 : parseEurToCents(shipping)!,
+          free_shipping_from_cents: freeFrom.trim() === '' ? null : parseEurToCents(freeFrom),
+        }),
+      );
       setSaved(true);
     } catch (err) {
       fail(err, 'Could not save');
@@ -117,11 +131,31 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           </fieldset>
           <h2 className="section-title mono">SELLER (IMPRINT)</h2>
           {SELLER.map(input)}
+          <h2 className="section-title mono">SHIPPING COSTS</h2>
+          <p className="checkout__line">
+            One amount for every order, VAT included. It stands beside the prices, in the cart and in the total. Leave it at 0
+            if shipping is part of your prices.
+          </p>
+          <label className="field">
+            <span className="field__label mono">SHIPPING PER ORDER (€)</span>
+            <DecimalInput money value={shipping} onText={setShipping} />
+            {fieldErrors.shipping_cents && <span className="field__error mono" role="alert">{fieldErrors.shipping_cents}</span>}
+          </label>
+          <label className="field">
+            <span className="field__label mono">FREE FROM A GOODS VALUE OF (€, EMPTY: NEVER)</span>
+            <DecimalInput money value={freeFrom} onText={setFreeFrom} />
+            {fieldErrors.free_shipping_from_cents && <span className="field__error mono" role="alert">{fieldErrors.free_shipping_from_cents}</span>}
+          </label>
           <h2 className="section-title mono">TEXTS</h2>
           <p className="checkout__line">
             Paste the text itself, or only the address (https://…) of a page that has it. For consumers paste the text: the
-            confirmation mail has to carry it, and a link does not. The shop adds no shipping costs to an order — include them
-            in your prices and say so.
+            confirmation mail has to carry it, and a link does not. The shipping text says where
+            you deliver and how long it takes; the costs above are shown beside it.
+          </p>
+          <p className="checkout__line">
+            If consumers may order, your withdrawal text has to say that they can also withdraw online, and where:{' '}
+            {window.location.origin}/withdraw. And they must be shown the EU&rsquo;s harmonised notice on the statutory
+            guarantee (since 27 September 2026) — this shop does not draw it; put it on your terms page.
           </p>
           {TEXTS.map(input)}
           {error && <div className="resource__error mono" role="alert">{error}</div>}

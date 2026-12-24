@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { computeTotals } from '../../shared/money';
-import type { Cart, ShopProduct } from '../../shared/types';
+import type { Cart, ShopProduct, ShopSettings } from '../../shared/types';
 import { ApiError, shop } from '../api';
-import { fmtEur } from '../format';
+import { fmtEur, shippingHint } from '../format';
 import { ProductMark } from './ProductMark';
 import { fmtRate } from '../../shared/vat';
 
 export function ProductView({
+  settings,
   id,
   onName,
   cart,
@@ -14,6 +15,7 @@ export function ProductView({
   onBack,
   onGoToCart,
 }: {
+  settings: ShopSettings;
   id: number;
   /** Its name, once known — for the title of the page. */
   onName: (name: string) => void;
@@ -87,6 +89,7 @@ export function ProductView({
               {product.vat_rate > 0 && ` · ${fmtEur(computeTotals([{ ...product, quantity: 1 }]).net_cents)} net`}
             </span>
           </div>
+          {shippingHint(settings) !== '' && <p className="product__shipping mono">{shippingHint(settings)}</p>}
           <div className="product__stock mono">
             {product.stock === 0
               ? 'OUT OF STOCK'

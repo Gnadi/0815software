@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS orders (
   company       TEXT,
   vat_id        TEXT,
   settings_id   INTEGER REFERENCES shop_settings(id),
+  -- Gross, frozen at checkout like the line prices.
+  shipping_cents INTEGER NOT NULL DEFAULT 0 CHECK (shipping_cents >= 0),
   CHECK ((status = 'cancelled') = (cancelled_at IS NOT NULL)),
   CHECK (buyer IS NOT 'business' OR company IS NOT NULL),
   CHECK ((paid_at IS NULL) = (paid_by IS NULL))
@@ -142,17 +144,21 @@ CREATE TABLE IF NOT EXISTS order_payments (
   checked_at   TEXT    NOT NULL,
   problem      TEXT,
   -- Who asked PS-08 to give it back; null when nobody did here.
-  refund_by    TEXT
+  refund_by    TEXT,
+  -- PS-08's word too: asked back, outcome not known yet.
+  refund_pending_cents INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_order_payments_order ON order_payments (order_id);
 
 -- Append-only: money given back ('refund'), or a payment that never was one
 -- ('correction' — marked paid by mistake). Carries what orders.paid_at,
 -- paid_by and payment_ref said, because undoing a payment clears those.
+-- 'partial' gives back a part and leaves the order paid; 'returned' is such a
+-- part that came back to us, so it counts against the partial ones.
 CREATE TABLE IF NOT EXISTS order_refunds (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   order_id     INTEGER NOT NULL REFERENCES orders(id),
-  kind         TEXT    NOT NULL CHECK (kind IN ('refund', 'correction')),
+  kind         TEXT    NOT NULL CHECK (kind IN ('refund', 'correction', 'partial', 'returned')),
   refunded_on  TEXT    NOT NULL,
   amount_cents INTEGER NOT NULL CHECK (amount_cents >= 0),
   reference    TEXT    NOT NULL,

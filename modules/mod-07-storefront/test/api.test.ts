@@ -494,7 +494,7 @@ describe('admin management', () => {
     expect(res.headers['content-type']).toContain('text/csv');
     const lines = (res.text as string).trim().split('\r\n');
     expect(lines[0]).toBe(
-      'ref,created_at,status,payment_status,customer_name,email,item_count,net_cents,vat_cents,gross_cents,company,vat_id',
+      'ref,created_at,status,payment_status,customer_name,email,item_count,net_cents,vat_cents,gross_cents,company,vat_id,shipping_cents,refunded_cents',
     );
     expect(lines.length).toBeGreaterThanOrEqual(7); // header + at least the 6 seeded orders
     expect(lines.some((l) => l.startsWith('ORD-2026-0001,'))).toBe(true);

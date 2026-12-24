@@ -61,6 +61,16 @@ export function saveSettings(db: Database.Database, input: Record<string, unknow
   };
   for (const field of LINE_FIELDS) take(field, 200, false);
   for (const field of TEXT_FIELDS) take(field, 100_000, true);
+  // Whole cents, and never read from text: "4,90" is the page's business.
+  const cents = (raw: unknown): raw is number => Number.isInteger(raw) && (raw as number) >= 0 && (raw as number) <= 100_000_000;
+  if (input.shipping_cents !== undefined) {
+    if (cents(input.shipping_cents)) next.shipping_cents = input.shipping_cents;
+    else errors.push({ field: 'shipping_cents', message: 'shipping_cents must be a whole number of cents, 0 or more' });
+  }
+  if (input.free_shipping_from_cents !== undefined) {
+    if (input.free_shipping_from_cents === null || cents(input.free_shipping_from_cents)) next.free_shipping_from_cents = input.free_shipping_from_cents;
+    else errors.push({ field: 'free_shipping_from_cents', message: 'free_shipping_from_cents must be a whole number of cents, or null' });
+  }
   if (next.seller_email !== '' && !/^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(next.seller_email)) {
     errors.push({ field: 'seller_email', message: 'seller_email must look like an email address' });
   }

@@ -57,6 +57,7 @@ export function orderMail(db: Database.Database, orderId: number, ctx: Pick<Mail
     `we have received your order ${order.ref} of ${order.created_at.slice(0, 16).replace('T', ' ')} UTC.`,
     order.lines.map((l) => `${l.quantity} × ${l.name} (${l.sku}) — ${fmtEur(l.unit_price_cents)} each, ${fmtEur(l.line_gross_cents)}`).join('\n'),
     [
+      ...(order.totals.shipping_cents > 0 ? [`Shipping ${fmtEur(order.totals.shipping_cents)}`] : []),
       `Net ${fmtEur(order.totals.net_cents)}`,
       ...order.totals.by_rate.map((r) => `VAT ${fmtRate(r.rate)} % ${fmtEur(r.vat_cents)}`),
       `Total ${fmtEur(order.totals.gross_cents)}`,

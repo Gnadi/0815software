@@ -5,7 +5,7 @@ import { ApiError, shop, type WithdrawalReceipt } from '../api';
 import { fmtDateTime } from '../format';
 
 /**
- * The electronic withdrawal function (§ 356a BGB): who, which contract, where
+ * The electronic withdrawal function (§ 356a BGB, § 13a FAGG): who, which contract, where
  * the receipt goes — then one button that sends it. No sign-in, no reason
  * asked, no "are you sure".
  */

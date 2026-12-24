@@ -95,7 +95,7 @@ export function OrderStatusView({
           </h1>
           <p className="resource__desc">
             <span className="mono">{order.ref}</span> · placed {fmtDateTime(order.created_at)} ·{' '}
-            <StatusBadge status={order.status} /> <PaymentBadge status={order.payment_status} />
+            <StatusBadge status={order.status} /> <PaymentBadge status={order.payment_status} refunded={order.refunded_cents} />
           </p>
         </div>
       </div>
@@ -147,6 +147,9 @@ export function OrderStatusView({
       </div>
 
       <div className="totals">
+        {order.totals.shipping_cents > 0 && (
+          <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(order.totals.shipping_cents)}</span></div>
+        )}
         {order.totals.by_rate.map((r) => (
           <div key={r.rate} className="totals__row mono">
             <span>INCL. {fmtRate(r.rate)}% VAT</span>
@@ -157,6 +160,9 @@ export function OrderStatusView({
           <span>TOTAL</span>
           <span>{fmtEur(order.totals.gross_cents)}</span>
         </div>
+        {order.refunded_cents > 0 && (
+          <div className="totals__row mono"><span>GIVEN BACK</span><span>{fmtEur(order.refunded_cents)}</span></div>
+        )}
       </div>
 
       <h2 className="section-title mono">HISTORY</h2>

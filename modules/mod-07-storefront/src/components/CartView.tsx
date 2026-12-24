@@ -1,16 +1,18 @@
 import { useState } from 'react';
-import type { Cart } from '../../shared/types';
+import type { Cart, ShopSettings } from '../../shared/types';
 import { ApiError, shop } from '../api';
-import { fmtEur } from '../format';
+import { fmtEur, shippingHint } from '../format';
 import { ProductMark } from './ProductMark';
 import { fmtRate } from '../../shared/vat';
 
 export function CartView({
+  settings,
   cart,
   onCartChange,
   onBrowse,
   onCheckout,
 }: {
+  settings: ShopSettings;
   cart: Cart;
   onCartChange: (cart: Cart) => void;
   onBrowse: () => void;
@@ -50,6 +52,7 @@ export function CartView({
           <p className="resource__eyebrow mono">CART</p>
           <h1 className="resource__title">Your cart.</h1>
           <p className="resource__desc">Prices are live until checkout — then they are locked into the order.</p>
+          {shippingHint(settings) !== '' && <p className="resource__desc">Shipping: {shippingHint(settings).replace('plus ', '')}.</p>}
         </div>
       </div>
 
@@ -112,6 +115,11 @@ export function CartView({
       </div>
 
       <div className="totals">
+        {cart.totals.shipping_cents > 0 ? (
+          <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(cart.totals.shipping_cents)}</span></div>
+        ) : (
+          settings.shipping_cents > 0 && <div className="totals__row mono"><span>SHIPPING</span><span>FREE</span></div>
+        )}
         {cart.totals.by_rate.map((r) => (
           <div key={r.rate} className="totals__row mono">
             <span>INCL. {fmtRate(r.rate)}% VAT</span>

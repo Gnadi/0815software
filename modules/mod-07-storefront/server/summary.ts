@@ -70,7 +70,7 @@ export function moduleSummary(
   // Refunded and not cancelled yet: nobody is going to send that one.
   const toShip = live.filter((o) => o.payment_status !== 'refunded').filter((o) => o.status === 'placed' || o.status === 'confirmed');
   // Cancelled and refunded orders are excluded: revenue is what the shop actually took and kept.
-  const revenue = live.filter((o) => o.payment_status === 'paid').reduce((acc, o) => acc + o.gross_cents, 0);
+  const revenue = live.filter((o) => o.payment_status === 'paid').reduce((acc, o) => acc + o.gross_cents - o.refunded_cents, 0);
 
   return {
     summary_version: SUMMARY_VERSION,

@@ -4,7 +4,7 @@
  * here so server and client can never disagree.
  */
 
-import type { Totals } from './money.js';
+import type { ShippingRate, Totals } from './money.js';
 
 /**
  * Order lifecycle. Stored transitions are strictly forward, one step at
@@ -106,10 +106,14 @@ export interface OrderEvent {
   actor: string;
 }
 
-/** Money given back, or a payment marked by mistake and taken off again. */
+/**
+ * Money given back, or a payment marked by mistake and taken off again.
+ * `refund` gives back all that was left and ends the payment; `partial` leaves
+ * the order paid; `returned` is a partial refund the bank sent back to us.
+ */
 export interface OrderRefund {
   id: number;
-  kind: 'refund' | 'correction';
+  kind: 'refund' | 'correction' | 'partial' | 'returned';
   /** The day the money went back (YYYY-MM-DD). */
   refunded_on: string;
   amount_cents: number;
@@ -130,6 +134,8 @@ export interface OrderPayment {
   /** Why captured money could not mark the order paid. */
   problem: string | null;
   refund_by: string | null;
+  /** Asked back, outcome not known yet. */
+  refund_pending_cents: number;
   /** It is what marks the order paid. */
   booked: boolean;
 }
@@ -140,7 +146,7 @@ export type Audience = (typeof AUDIENCES)[number];
 export type Buyer = 'business' | 'consumer';
 
 /** Public by nature: all of it stands on the shop's pages. Blank means not filled in. */
-export interface ShopSettings {
+export interface ShopSettings extends ShippingRate {
   audience: Audience;
   seller_name: string;
   seller_address: string;
@@ -172,6 +178,8 @@ export const SHOP_SETTINGS_DEFAULT: ShopSettings = {
   privacy: '',
   withdrawal: '',
   shipping_note: '',
+  shipping_cents: 0,
+  free_shipping_from_cents: null,
 };
 
 export interface ShopConfig {
@@ -213,6 +221,10 @@ export interface OrderRow {
   net_cents: number;
   vat_cents: number;
   gross_cents: number;
+  /** Contained in gross_cents. */
+  shipping_cents: number;
+  /** Given back of a payment that still stands; 0 once all of it is (payment_status). */
+  refunded_cents: number;
   created_at: string;
 }
 
@@ -236,6 +248,7 @@ export interface GuestOrder {
   ref: string;
   status: OrderStatus;
   payment_status: PaymentStatus;
+  refunded_cents: number;
   customer_name: string;
   buyer: Buyer | null;
   company: string | null;
