@@ -293,8 +293,9 @@ describe('requester follow-up reopens a resolved ticket', () => {
     const last = d.events[d.events.length - 1]!;
     expect(last.type).toBe('status_change');
     expect(last.payload.reopened).toBe(true);
-    // The resolution timestamp is the FIRST time it entered resolved and survives the reopen.
-    expect(d.resolved_at).toBeTruthy();
+    // Unresolved again, and on the clock with what was left of it.
+    expect(d.resolved_at).toBeNull();
+    expect(d.sla.resolution.met_at).toBeNull();
   });
 });
 

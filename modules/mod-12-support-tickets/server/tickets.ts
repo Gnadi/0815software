@@ -146,6 +146,8 @@ export interface DerivedState {
   updated_at: string;
   /** When it waited on the requester: [entered pending, left it — null while it still does]. */
   pending: [string, string | null][];
+  /** When it lay resolved before somebody reopened it: [resolved, reopened]. */
+  settled: [string, string][];
 }
 
 /**
@@ -155,7 +157,8 @@ export interface DerivedState {
  *   priority  the created event's channel payload, walked by priority_change
  *   assignee  the latest assignment event
  *   first_response_at  the earliest PUBLIC comment authored by an AGENT
- *   resolved_at        the earliest time the ticket entered `resolved`
+ *   resolved_at        when it entered `resolved`, for as long as it holds: a
+ *                      reopened ticket is unresolved again
  */
 export function deriveState(events: TicketEvent[], createdAt: string): DerivedState {
   let status: Status = INITIAL_STATUS;
@@ -166,6 +169,7 @@ export function deriveState(events: TicketEvent[], createdAt: string): DerivedSt
   let resolvedAt: string | null = null;
   let updatedAt = createdAt;
   const pending: [string, string | null][] = [];
+  const settled: [string, string][] = [];
 
   for (const ev of events) {
     updatedAt = ev.created_at;
@@ -180,6 +184,10 @@ export function deriveState(events: TicketEvent[], createdAt: string): DerivedSt
           if (ev.payload.to === 'pending' && status !== 'pending') pending.push([ev.created_at, null]);
           status = ev.payload.to;
           if (ev.payload.to === 'resolved' && resolvedAt === null) resolvedAt = ev.created_at;
+          if (ev.payload.to !== 'resolved' && ev.payload.to !== 'closed' && resolvedAt !== null) {
+            settled.push([resolvedAt, ev.created_at]);
+            resolvedAt = null;
+          }
         }
         break;
       case 'priority_change':
@@ -207,6 +215,7 @@ export function deriveState(events: TicketEvent[], createdAt: string): DerivedSt
     resolved_at: resolvedAt,
     updated_at: updatedAt,
     pending,
+    settled,
   };
 }
 
@@ -236,6 +245,7 @@ function buildRow(
     policy: version.policy,
     policyVersion: version.id,
     pending: state.pending.map(([a, b]) => [toMs(a), b === null ? null : toMs(b)] as const),
+    settled: state.settled.map(([a, b]) => [toMs(a), toMs(b)] as const),
   });
   return {
     id: ticket.id,
@@ -605,9 +615,10 @@ export interface CommentInput {
 }
 
 /**
- * Append a comment, with its files. A public requester follow-up on a
- * resolved or closed ticket REOPENS it: a status_change to `open` is
- * appended right after the comment, tagged reopened. Internal notes are
+ * Append a comment, with its files. A public requester follow-up puts a
+ * ticket that is not open on the desk's side back there: a status_change to
+ * `open` is appended right after the comment — ending the wait for the
+ * requester (`pending`), or REOPENING a resolved or closed one, tagged so. Internal notes are
  * agent-only — but for mail from someone other than the requester, which
  * the mailbox keeps internal. Returns the comment's event id.
  */
@@ -636,12 +647,12 @@ export function addComment(db: Database.Database, ref: string, input: CommentInp
     if (input.attachments?.length) storeAttachments(db, ticket.id, eventId, input.attachments, input.at);
     // Only what the requester says publicly reopens: a note kept internal
     // (mail from another sender) is an agent's to act on.
-    if (input.actorType === 'requester' && input.visibility === 'public' && (state.status === 'resolved' || state.status === 'closed')) {
+    if (input.actorType === 'requester' && input.visibility === 'public' && state.status !== 'new' && state.status !== 'open') {
       appendEvent(db, ticket.id, {
         type: 'status_change',
         actor: input.actor,
         actorType: 'system',
-        payload: { from: state.status, to: 'open', reopened: true },
+        payload: { from: state.status, to: 'open', ...(state.status === 'pending' ? {} : { reopened: true }) },
         at: input.at,
       });
     }

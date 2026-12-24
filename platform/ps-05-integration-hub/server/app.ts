@@ -492,6 +492,15 @@ export function createApp(opts: AppOptions): express.Express {
     }
   };
 
+  // While the mail server answers, step by step, this request's own socket is
+  // idle — and REQUEST_TIMEOUT_MS (hardening.ts, 30 s) would close it with the
+  // mail still coming. As long as MOD-12 waits (its MAIL_READ_TIMEOUT_MS).
+  app.use('/api/connections/:id/mail', (req, _res, next) => {
+    const limit = opts.hardening?.requestTimeoutMs ?? 0;
+    if (limit > 0) req.socket.setTimeout?.(Math.max(limit, 10 * 60_000));
+    next();
+  });
+
   app.post('/api/connections/:id/mail/probe', async (req, res) => {
     res.json(await withMailbox(req, 'probe', (target) => probe(target, mail)));
   });

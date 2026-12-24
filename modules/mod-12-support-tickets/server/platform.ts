@@ -89,6 +89,13 @@ export const noopPlatform: PlatformHooks = {
 
 const BUCKET = 'mod-12-attachments';
 
+/**
+ * How long PS-05 gets to read the mailbox. It allows the mail server up to
+ * MAIL_TIMEOUT_SECONDS (30) for every step and carries up to 25 MB; the usual
+ * ten seconds gave up on a slow batch, which then came back unread every time.
+ */
+export const MAIL_READ_TIMEOUT_MS = 10 * 60_000;
+
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const notify = cfg.notificationUrl
     ? new NotificationClient({ baseUrl: cfg.notificationUrl, serviceToken: cfg.serviceToken })
@@ -99,6 +106,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   // The mailbox is read as a machine: PS-05 opens its mail routes to the
   // service token, and to nothing less.
   const integration = cfg.integrationUrl && cfg.serviceToken ? new IntegrationClient({ baseUrl: cfg.integrationUrl, serviceToken: cfg.serviceToken }) : null;
+  const mailReader = integration && new IntegrationClient({ baseUrl: cfg.integrationUrl!, serviceToken: cfg.serviceToken, timeoutMs: MAIL_READ_TIMEOUT_MS });
   if (!notify && !audit && !ai && !files && !integration) return noopPlatform;
 
   const channel = cfg.ackChannel ?? 'transactional-email';
@@ -181,17 +189,17 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         }
       : {}),
 
-    ...(integration
+    ...(integration && mailReader
       ? {
           mailbox: {
             async connections() {
               const { connections } = await integration.listMailboxes();
               return connections.map((c) => ({ id: c.id, name: c.name, account: c.external_account, status: c.status }));
             },
-            probe: (id: number) => integration.probeMailbox(id),
-            fetch: (id: number, limit: number) => integration.fetchMail(id, { limit }),
+            probe: (id: number) => mailReader.probeMailbox(id),
+            fetch: (id: number, limit: number) => mailReader.fetchMail(id, { limit }),
             async ack(id: number, uidvalidity: number, uids: number[]) {
-              return (await integration.ackMail(id, uidvalidity, uids)).acknowledged;
+              return (await mailReader.ackMail(id, uidvalidity, uids)).acknowledged;
             },
           },
         }

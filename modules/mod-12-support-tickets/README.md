@@ -128,7 +128,8 @@ Folding the event stream, oldest first, yields:
 | `priority`          | the `created` event's hint, walked by `priority_change` |
 | `assignee_id`       | the latest `assignment` event |
 | `first_response_at` | the earliest **public** comment authored by an **agent** |
-| `resolved_at`       | the first time the ticket entered `resolved` |
+| `resolved_at`       | when it entered `resolved` — none again once it is reopened |
+| `settled`           | the stretches it lay resolved before a reopen — never counted as time to resolve |
 | `updated_at`        | the timestamp of the most recent event |
 | `pending`           | the stretches spent in `pending` — what a policy with `pause_on_pending` cuts out |
 
@@ -158,7 +159,13 @@ renders this table straight from the config.
 email reply routed to email intake) on a `resolved` or `closed` ticket
 appends the comment **and** a `status_change` back to `open`, tagged
 `reopened: true` in the payload. The reopen is itself an event — the
-timeline records it.
+timeline records it. The resolution target runs on from where it stood when
+the ticket was resolved: a reopened ticket is on the clock again, with what was
+left, and the time it lay resolved is not counted against it.
+
+**The requester answers.** The same follow-up on a `pending` ticket sets it to
+`open`: the wait is over, so the clock a policy paused runs again and the ticket
+is back in its agent's "waiting for you".
 
 ---
 

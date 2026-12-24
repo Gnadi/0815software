@@ -129,6 +129,8 @@ export interface SlaInputs {
   policyVersion?: number | null;
   /** When the ticket waited on the requester: [entered pending, left it] — left null while it still waits. */
   pending?: readonly (readonly [number, number | null])[];
+  /** When it lay resolved before it was reopened: [resolved, reopened]. */
+  settled?: readonly (readonly [number, number])[];
 }
 
 /** Full SLA verdict for a ticket, both legs, from fixed inputs. */
@@ -139,7 +141,9 @@ export function evaluateSla(inputs: SlaInputs): Sla {
   // The pause stops the RESOLUTION clock only: a ticket set to pending before
   // anyone answered it publicly still owes that first answer.
   const pending = policy.pause_on_pending ? (inputs.pending ?? []) : [];
-  const pauses = pending.map(([a, b]) => [a, b ?? inputs.nowMs] as const);
+  // Reopened, the resolution clock runs on from where it stood: resolving for a
+  // minute buys no new target, and the days it counted as solved are not late.
+  const pauses = [...pending.map(([a, b]) => [a, b ?? inputs.nowMs] as const), ...(inputs.settled ?? [])];
   const pausedNow = pending.some(([, b]) => b === null);
   return {
     priority: inputs.priority,

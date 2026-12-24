@@ -55,7 +55,7 @@ import {
   publicView,
   ticketDetail,
 } from './tickets.js';
-import { noopPlatform, type PlatformHooks } from './platform.js';
+import { MAIL_READ_TIMEOUT_MS, noopPlatform, type PlatformHooks } from './platform.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
@@ -658,7 +658,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     }
   });
 
-  app.post('/api/mailbox/poll', async (_req, res) => {
+  app.post('/api/mailbox/poll', async (req, res) => {
+    // The socket is idle while the mailbox is read; REQUEST_TIMEOUT_MS would close it.
+    if (hardening && hardening.requestTimeoutMs > 0) req.socket.setTimeout?.(Math.max(hardening.requestTimeoutMs, MAIL_READ_TIMEOUT_MS));
     res.json(await poller.poll());
   });
 
