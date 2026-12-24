@@ -4,7 +4,7 @@ import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { consume } from './watch.js';
 import { mayAct } from './inbox.js';
-import { listTickets, openTickets } from './tickets.js';
+import { openTickets, ticketRow } from './tickets.js';
 import type { TicketRow } from '../shared/types.js';
 
 /**
@@ -82,7 +82,6 @@ interface EventRow {
 /** One pass: new log rows, then the SLA clocks. */
 export function watchTickets(db: Database.Database, people: People, nowMs: number): void {
   const ticketOf = (id: number) => db.prepare('SELECT ref, subject FROM tickets WHERE id = ?').get(id) as { ref: string; subject: string };
-  const rowByRef = (ref: string) => listTickets(db, { search: ref }, nowMs).find((r) => r.ref === ref);
 
   consume<EventRow>(db, 'ticket_events', 'ticket_events', (ev) => {
     const t = ticketOf(ev.ticket_id);
@@ -100,7 +99,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
         key: `assigned:${ev.id}`,
       });
     } else if (ev.type === 'comment' && ev.actor_type === 'requester') {
-      const row = rowByRef(t.ref);
+      const row = ticketRow(db, ev.ticket_id, nowMs);
       if (row?.assignee_id) {
         people.notify({
           kind: 'ticket-reply',
@@ -114,7 +113,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
         });
       }
     } else if (ev.type === 'created') {
-      const row = rowByRef(t.ref);
+      const row = ticketRow(db, ev.ticket_id, nowMs);
       if (row && row.assignee_id === null) {
         people.notify({
           kind: 'ticket-new',

@@ -337,6 +337,11 @@ function rowsFor(db: Database.Database, tickets: TicketStoredRow[], nowMs: numbe
   return tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
 }
 
+/** One ticket as the queue shows it. */
+export function ticketRow(db: Database.Database, id: number, nowMs: number): TicketRow | undefined {
+  return rowsFor(db, db.prepare('SELECT * FROM tickets WHERE id = ?').all(id) as TicketStoredRow[], nowMs)[0];
+}
+
 /** Every matching ticket — for the summary and the inbox, which need them all. */
 export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number): TicketRow[] {
   const { sql, params } = ticketQuery(opts);
@@ -344,12 +349,12 @@ export function listTickets(db: Database.Database, opts: ListOpts, nowMs: number
 }
 
 /**
- * What a dashboard asks: the tickets still open, in full, and how many are
- * resolved. Settled ones are counted by status alone — a helpdesk keeps them
+ * What a dashboard asks: the tickets still open, in full, and how many there
+ * are in each status. Settled ones are counted by status alone — a helpdesk keeps them
  * for good, and rebuilding the timeline of every one of them held up the queue
  * on each refresh of each board.
  */
-export function openTickets(db: Database.Database, range: { from?: string; to?: string }, nowMs: number): { open: TicketRow[]; settled: number } {
+export function openTickets(db: Database.Database, range: { from?: string; to?: string }, nowMs: number): { open: TicketRow[]; byStatus: Record<Status, number> } {
   const matching = db
     .prepare(
       `SELECT * FROM (${ticketQuery({}).sql})
@@ -357,8 +362,10 @@ export function openTickets(db: Database.Database, range: { from?: string; to?: 
         ORDER BY created_at DESC, id DESC`,
     )
     .all({ from: range.from ?? null, to: range.to ?? null }) as (TicketStoredRow & { d_status: Status })[];
+  const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
+  for (const t of matching) byStatus[t.d_status] += 1;
   const open = matching.filter((t) => t.d_status !== 'resolved' && t.d_status !== 'closed');
-  return { open: rowsFor(db, open, nowMs), settled: matching.length - open.length };
+  return { open: rowsFor(db, open, nowMs), byStatus };
 }
 
 /** One page of the queue, and how many tickets match in all. */
@@ -697,22 +704,13 @@ export function saveAgent(db: Database.Database, id: number | null, input: { nam
 
 // ── SLA dashboard (all derived) ────────────────────────────────────────
 export function dashboard(db: Database.Database, nowMs: number): Dashboard {
-  const tickets = db.prepare('SELECT * FROM tickets').all() as TicketStoredRow[];
-  const versions = policyVersions(db);
-  const agents = agentNames(db);
-  const events = eventsByTicket(db, null);
-  const rows = tickets.map((t) => buildRow(db, t, events.get(t.id) ?? [], nowMs, versions, agents));
-
-  const byStatus = Object.fromEntries(STATUSES.map((s) => [s, 0])) as Record<Status, number>;
+  const { open, byStatus } = openTickets(db, {}, nowMs);
   const byPriority = new Map<Priority, PriorityBucket>(
     PRIORITIES.map((p) => [p, { priority: p, open: 0, at_risk: 0, breached: 0 }]),
   );
   const totals = { open: 0, at_risk: 0, breached: 0, unassigned: 0, paused: 0 };
 
-  for (const row of rows) {
-    byStatus[row.status] += 1;
-    // "Open work" for the dashboard = anything not closed.
-    if (row.status === 'closed') continue;
+  for (const row of open) {
     const bucket = byPriority.get(row.priority)!;
     bucket.open += 1;
     totals.open += 1;

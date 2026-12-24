@@ -260,7 +260,12 @@ describe('SLA breach is derived from fixed clock inputs', () => {
 
 // ── SLA dashboard ────────────────────────────────────────────────────
 describe('SLA dashboard', () => {
-  it('derives breached / at-risk counts by priority (from the seed)', async () => {
+  it('derives breached / at-risk counts by priority', async () => {
+    // One of its own: a settled ticket of the seed is no open work, however late it was.
+    at(0);
+    const { ref } = await submitWeb('urgent');
+    at(24 * 60);
+    expect((await detail(ref)).sla.first_response.state).toBe('breached');
     const res = await request(app).get('/api/dashboard').set('Cookie', cookie);
     expect(res.status).toBe(200);
     expect(res.body.totals.breached).toBeGreaterThan(0);

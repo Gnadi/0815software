@@ -235,7 +235,8 @@ still counted from the original `created_at`. Escalating a slow ticket to
 
 ### SLA dashboard
 
-`GET /api/dashboard` derives, over all **non-closed** tickets: counts of
+`GET /api/dashboard` derives, over the tickets still **worked on** (new, open, pending —
+a resolved one waits for nobody and costs no reading): counts of
 `breached` and `at_risk` tickets **by priority** (a ticket is breached if
 either leg is breached), plus totals and per-status counts. Everything is
 computed at read time from the events.

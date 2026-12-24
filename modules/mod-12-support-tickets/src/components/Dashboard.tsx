@@ -33,8 +33,8 @@ export function Dashboard({ config, onAuthLost }: Props) {
           <h1 className="resource__title">SLA dashboard</h1>
           <p className="resource__desc">
             Everything here is derived: a ticket is counted as breached when its first-response or resolution
-            leg is past due, and at-risk once {config.at_risk_minutes} minutes of its clock are left. Closed tickets
-            are excluded. A ticket waiting on the requester counts as paused when the policy stops the clock for it.
+            leg is past due, and at-risk once {config.at_risk_minutes} minutes of its clock are left. Resolved and
+            closed tickets are excluded. A ticket waiting on the requester counts as paused when the policy stops the clock for it.
           </p>
         </div>
       </div>

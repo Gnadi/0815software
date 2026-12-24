@@ -71,9 +71,12 @@ describe('what a dashboard asks', () => {
     for (const range of [{}, { from: middle }, { to: middle }, { from: middle, to: middle }]) {
       const all = listTickets(db, {}, NOW).filter((r) => r.created_at.slice(0, 10) >= (range.from ?? '') && r.created_at.slice(0, 10) <= (range.to ?? '9'));
       const open = all.filter((r) => ['new', 'open', 'pending'].includes(r.status));
-      expect(openTickets(db, range, NOW)).toEqual({ open, settled: all.length - open.length });
+      expect(openTickets(db, range, NOW)).toEqual({
+        open,
+        byStatus: Object.fromEntries(STATUSES.map((s) => [s, all.filter((r) => r.status === s).length])),
+      });
     }
-    expect(openTickets(db, {}, NOW).settled).toBeGreaterThan(0);
+    expect(openTickets(db, {}, NOW).byStatus.resolved).toBeGreaterThan(0);
   });
 });
 

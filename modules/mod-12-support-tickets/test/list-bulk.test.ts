@@ -50,8 +50,24 @@ describe('lists read the timelines in bulk', () => {
   it('the dashboard counts what the per-ticket rows say', () => {
     const rows = listTickets(db, {}, NOW).map((r) => rowOf(r.ref));
     const d = dashboard(db, NOW);
-    expect(d.totals.open).toBe(rows.filter((r) => r.status !== 'closed').length);
-    expect(d.totals.unassigned).toBe(rows.filter((r) => r.status !== 'closed' && r.assignee_id === null).length);
+    const open = rows.filter((r) => ['new', 'open', 'pending'].includes(r.status));
+    expect(d.totals.open).toBe(open.length);
+    expect(d.totals.unassigned).toBe(open.filter((r) => r.assignee_id === null).length);
+    expect(d.totals.breached).toBe(open.filter((r) => r.sla.first_response.breached || r.sla.resolution.breached).length);
+    for (const [status, n] of Object.entries(d.by_status)) expect(rows.filter((r) => r.status === status), status).toHaveLength(n);
+  });
+
+  it('reads the timelines of open tickets only: settled ones stay for good', () => {
+    // 30 000 tickets, 150 of them open, took 0.6 s a refresh — of every board.
+    const before = db.prepare("SELECT COUNT(*) FROM ticket_events WHERE type = 'status_change'").pluck().get() as number;
+    expect(before).toBeGreaterThan(0);
+    const settled = listTickets(db, {}, NOW).filter((r) => r.status === 'resolved' || r.status === 'closed').map((r) => r.id);
+    expect(settled.length).toBeGreaterThan(0);
+    const expected = dashboard(db, NOW);
+    // Unreadable now: whoever still builds these rows fails.
+    db.exec(`DROP TRIGGER IF EXISTS ticket_events_no_update; UPDATE ticket_events SET payload = '{"body":' WHERE type = 'comment' AND ticket_id IN (${settled.join(',')})`);
+    expect(dashboard(db, NOW)).toEqual(expected);
+    expect(() => listTickets(db, {}, NOW)).toThrow();
   });
 
   it('a ticket\'s files and the queue order are read through an index', () => {

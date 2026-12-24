@@ -37,10 +37,12 @@ function addDays(day: string, n: number): string {
 export function collectInbox(db: Database.Database, person: string, level: AccessLevel, today = todayIso()): { count: number; items: InboxItem[] } {
   const items: InboxItem[] = [];
   if (!mayAct(level, 'edit')) return { count: 0, items };
-  const bills = listBills(db, {}, today);
+  // Asked of the database, not sorted out here: paid bills stay for good, and
+  // every open app asks this every few minutes.
+  const bills = listBills(db, { status: 'open' }, today);
 
   if (mayAct(level, 'manage')) {
-    for (const b of bills.filter((x) => x.status === 'open' && x.match.state === 'held')) {
+    for (const b of bills.filter((x) => x.match.state === 'held')) {
       items.push({ id: `held-${b.id}`, kind: 'approval', title: 'An incoming invoice is held by the three-way match', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, tone: 'warn', at: b.due_date, href: `/bills/${b.id}` });
     }
     const runs = db
@@ -52,7 +54,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
   }
 
   const soon = addDays(today, 2);
-  for (const b of bills.filter((x) => x.status === 'open' && x.payment_run_id === null && x.due_date <= soon)) {
+  for (const b of bills.filter((x) => x.due_date <= soon)) {
     items.push({ id: `due-${b.id}`, kind: 'due', title: b.overdue ? 'An incoming invoice is overdue' : 'An incoming invoice is due', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)} · due ${b.due_date}`, tone: b.overdue ? 'bad' : 'warn', at: b.due_date, href: `/bills/${b.id}` });
   }
   const overdue = listInvoices(db, { overdueOnly: true }, today);
@@ -81,7 +83,7 @@ export function watchInvoicing(db: Database.Database, people: People, nowMs: num
   // in the office's zone — the UTC day still says today until 01:00/02:00.
   const today = businessDate(new Date(nowMs));
   const tomorrow = addDays(today, 1);
-  for (const b of listBills(db, {}, today).filter((x) => x.status === 'open' && x.payment_run_id === null && x.due_date <= tomorrow && x.due_date >= today)) {
+  for (const b of listBills(db, { status: 'open' }, today).filter((x) => x.due_date <= tomorrow && x.due_date >= today)) {
     people.notify({ kind: 'bill-due', category: 'deadlines', urgency: 'digest', holders: 'edit', title: 'An incoming invoice is due tomorrow', detail: `${b.creditor_name} · ${b.reference} · ${euro(b.amount_cents)}`, href: `/bills/${b.id}`, key: `due:${b.id}:${b.due_date}` });
   }
 }

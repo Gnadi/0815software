@@ -66,7 +66,7 @@ export function moduleSummary(
   const applied = appliedFilters(context, SUPPORTED);
 
   // Open in the sense that matters to a board: someone still owes a reply.
-  const { open, settled } = openTickets(db, context, nowMs);
+  const { open, byStatus } = openTickets(db, context, nowMs);
   const unassigned = open.filter((t) => t.assignee_id === null);
   const breaching = open.filter(breached);
 
@@ -106,7 +106,7 @@ export function moduleSummary(
       {
         key: 'resolved',
         label: 'Resolved',
-        value: String(settled),
+        value: String(byStatus.resolved + byStatus.closed),
         unit: null,
         tone: 'good',
         href: '/tickets?status=resolved',
