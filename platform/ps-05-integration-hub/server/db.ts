@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { runMigrations, type Migration } from './migrations.js';
-import { gatewaySchema } from './gateway.js';
+import { gatewaySchema, gatewayWriteSchema } from './gateway.js';
 import { browserSchema, signInSchema } from './browser.js';
 
 /**
@@ -168,6 +168,14 @@ export const MIGRATIONS: Migration[] = [
     up(db) {
       if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'connections'").get()) return;
       db.exec("UPDATE connections SET credentials_encrypted = '' WHERE status = 'disconnected'");
+    },
+  },
+  {
+    id: 9,
+    name: 'gateway-writes-once',
+    // How each write with a key ended (server/gateway.ts).
+    up(db) {
+      db.exec(gatewayWriteSchema);
     },
   },
 ];

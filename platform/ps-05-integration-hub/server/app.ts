@@ -619,6 +619,8 @@ export function createApp(opts: AppOptions): express.Express {
       run_id: typeof b.run_id === 'string' ? b.run_id.slice(0, 100) : null,
       company_data: b.company_data === true,
       approved_by: typeof b.approved_by === 'string' ? b.approved_by.trim().slice(0, 320) : null,
+      idempotency_key: typeof b.idempotency_key === 'string' && b.idempotency_key !== '' ? b.idempotency_key.slice(0, 200) : null,
+      repeat: b.repeat === true,
       agent: typeof b.agent === 'string' ? b.agent : null,
     });
     res.json(out);

@@ -48,6 +48,9 @@ let validTokens: Set<string>;
 let refreshAnswer: (() => ReturnType<typeof reply>) | null;
 /** Refresh tokens are good once: the second use revokes everything. */
 let spent: Set<string>;
+/** The MCP server takes a call and its answer never arrives, or it answers with an error of its own. */
+let lost = false;
+let refused = false;
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => {
   const all: Record<string, string> = { 'content-type': 'application/json', ...headers };
@@ -74,6 +77,8 @@ function mcpServer(url: string, init: { headers: Record<string, string>; body?: 
     return reply(200, { jsonrpc: '2.0', id: msg.id, result: { tools: page, nextCursor: all.length > 1 ? 'p2' : undefined } });
   }
   if (msg.method === 'tools/call') {
+    if (lost) throw new Error('The operation was aborted due to timeout');
+    if (refused) return reply(200, { jsonrpc: '2.0', id: msg.id, result: { isError: true, content: [{ type: 'text', text: 'no such order' }] } });
     return reply(200, { jsonrpc: '2.0', id: msg.id, result: { content: [{ type: 'text', text: 'ok' }], structuredContent: { called: msg.params?.name, got: msg.params?.arguments, via: url } } });
   }
   return reply(200, { jsonrpc: '2.0', id: msg.id, error: { code: -32601, message: 'no such method' } });
@@ -133,6 +138,7 @@ const fakeFetch: FetchLike = async (url, init) => {
 
 beforeEach(() => {
   refreshAnswer = null;
+  lost = refused = false;
   spent = new Set();
   db = openDb(':memory:');
   clock = Date.parse('2026-12-07T08:00:00Z');
@@ -405,5 +411,50 @@ describe('connector gateway — Microsoft 365', () => {
 
   it('fills templates keeping types and encoding URL parts', () => {
     expect(fillTemplate({ a: '{{n}}', b: 'x={{q|url}}', c: ['{{q}}'] }, { n: 5, q: 'a b' })).toEqual({ a: 5, b: 'x=a%20b', c: ['a b'] });
+  });
+});
+
+describe('connector gateway — a write is carried out once', () => {
+  const person = 'admin@firma.example';
+  async function ready(): Promise<number> {
+    const id = await setUpReference();
+    await connectPerson(id, person);
+    await request(app).post(`/api/gateway/connectors/${id}/discover`).set(machine).send({ actor: person }).expect(200);
+    await request(app).post(`/api/gateway/connectors/${id}/approve`).set(machine).send({ actor: person, actions: [{ name: 'cancel_order' }] }).expect(200);
+    return id;
+  }
+  const cancel = (id: number, order: string, more: Record<string, unknown> = {}) =>
+    request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'cancel_order', arguments: { id: order }, person, approved_by: person, idempotency_key: 'mod-18:proposal-1', ...more });
+  const written = () => sent.filter((s) => s.body?.includes('"tools/call"')).length;
+
+  it('answers a repeat as done, and refuses the same key for something else', async () => {
+    const id = await ready();
+    expect((await cancel(id, '1')).body.result).toMatchObject({ called: 'cancel_order' });
+    const again = await cancel(id, '1', { repeat: true });
+    expect(again.status).toBe(200);
+    expect(again.body.result).toMatchObject({ already_done: true });
+    expect((await cancel(id, '2')).status).toBe(409);
+    expect(written()).toBe(1);
+  });
+
+  it('says so when no answer came back, and sends again only after the person checked', async () => {
+    const id = await ready();
+    lost = true;
+    const first = await cancel(id, '1');
+    expect(first.status).toBe(504);
+    expect(first.body.error).toMatch(/may have been carried out/);
+    lost = false;
+    expect((await cancel(id, '1')).status).toBe(504);
+    expect(written()).toBe(1);
+    expect((await cancel(id, '1', { repeat: true })).status).toBe(200);
+    expect(written()).toBe(2);
+  });
+
+  it('takes a refusal by the other side as not carried out: the next try simply runs', async () => {
+    const id = await ready();
+    refused = true;
+    expect((await cancel(id, '1')).status).toBe(502);
+    refused = false;
+    expect((await cancel(id, '1')).status).toBe(200);
   });
 });

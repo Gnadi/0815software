@@ -126,9 +126,11 @@ export class IntegrationClient extends BaseClient {
   /**
    * `company_data`: the run also reads company data — the web connector then reads only listed websites.
    * `approved_by`: a writing action runs only as an approved proposal, approved by `person` themself.
+   * `idempotency_key`: a write with it is carried out once — asked again it answers `{already_done, at}`, and one
+   * nobody knows the outcome of (no answer came back) is refused with 504 unless `repeat` says its person checked.
    * `agent`: the caller's name for the run's agent — a browser's remembered sign-ins belong to person + agent + website.
    */
-  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean; approved_by?: string; agent?: string }): Promise<GatewayCallResult> {
+  callAction(input: { connector_id: number; action: string; arguments: Record<string, unknown>; person: string; run_id?: string; company_data?: boolean; approved_by?: string; agent?: string; idempotency_key?: string; repeat?: boolean }): Promise<GatewayCallResult> {
     return this.apiPost('/api/gateway/call', input);
   }
 
