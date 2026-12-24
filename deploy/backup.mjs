@@ -52,6 +52,7 @@ import {
   readFileSync,
   rmdirSync,
   rmSync,
+  statfsSync,
   statSync,
   utimesSync,
   writeFileSync,
@@ -268,8 +269,19 @@ const serviceLines = (out) => out.split('\n').map((s) => s.trim()).filter(Boolea
 // ── code run inside the containers ───────────────────────────────────────────
 // Passed to `node -e`, so it may only use what a service image has: Node.
 
-/** Does this container back itself up, and where do its snapshots go? */
-const PROBE = `const fs=require('fs');process.stdout.write(JSON.stringify({script:fs.existsSync('scripts/backup.mjs'),dir:process.env.BACKUP_DIR||'./backups'}))`;
+/**
+ * Does this container back itself up, where do its snapshots go, how big will
+ * the next one be, and how much room is there for it? The size is that of what
+ * scripts/backup.mjs copies: the database with its WAL, and the folders
+ * scripts/backup-files.mjs names. `free` is null where Node cannot say.
+ */
+const PROBE = `const fs=require('fs'),p=require('path');const dir=process.env.BACKUP_DIR||'./backups';
+const size=f=>{let s;try{s=fs.statSync(f)}catch{return 0}return s.isDirectory()?fs.readdirSync(f).reduce((n,e)=>n+size(p.join(f,e)),0):s.size};
+const db=process.env.DATABASE_PATH||'./data.db';let need=size(db)+size(db+'-wal');
+try{for(const n of fs.readFileSync('scripts/backup-files.mjs','utf8').match(/['"][A-Z][A-Z0-9]*_DIR['"]/g)||[]){const k=n.slice(1,-1);need+=size(process.env[k]||'./'+k.slice(0,-4).toLowerCase())}}catch{}
+let at=p.resolve(dir),free=null;while(!fs.existsSync(at)&&p.dirname(at)!==at)at=p.dirname(at);
+try{const s=fs.statfsSync(at);free=s.bavail*s.bsize}catch{}
+process.stdout.write(JSON.stringify({script:fs.existsSync('scripts/backup.mjs'),dir,need,free}))`;
 
 /** Keep the newest N run-* folders in BACKUP_DIR, delete the rest. argv[1] = N. */
 const PRUNE = `const fs=require('fs'),p=require('path');const d=process.env.BACKUP_DIR||'./backups';const keep=Number(process.argv[1]);if(!(keep>=1))process.exit(2);const runs=fs.existsSync(d)?fs.readdirSync(d).filter(n=>/^run-/.test(n)).sort().reverse():[];for(const n of runs.slice(keep))fs.rmSync(p.join(d,n),{recursive:true,force:true});`;
@@ -293,6 +305,29 @@ fs.copyFileSync(p.join(src,db),target+'.restoring');fs.renameSync(target+'.resto
 for(const n of names){const m=/^([a-z]+)-\\d/.exec(n);if(!m||n.startsWith('backup-')||!fs.statSync(p.join(src,n)).isDirectory())continue;
 const env=m[1].toUpperCase()+'_DIR';const dest=process.env[env];if(!dest){console.error(n+' needs '+env+', which this container does not set');process.exit(4);}
 fs.rmSync(dest,{recursive:true,force:true});fs.cpSync(p.join(src,n),dest,{recursive:true});console.log('restored '+dest);}`;
+
+/** Left free beside what is written: SQLite stops at a full disk, and the stack is on it. */
+const RESERVE = 64 * 1024 * 1024;
+
+/**
+ * Said before the first byte is written. Finding out by running full takes the
+ * room the live databases need for their next write: a backup must not be what
+ * stops the stack.
+ *
+ * @param {number} need bytes about to be written
+ * @param {number | null} free bytes available, null where nobody can say
+ * @returns {string | null} what is missing
+ */
+export function shortOfSpace(need, free) {
+  if (free === null || need + RESERVE <= free) return null;
+  const mib = (n) => `${Math.ceil(n / 1024 / 1024)} MiB`;
+  return `needs about ${mib(need + RESERVE)}, ${mib(free)} are free`;
+}
+
+function freeAt(dir) {
+  const s = statfsSync(dir);
+  return s.bavail * s.bsize;
+}
 
 // ── run ──────────────────────────────────────────────────────────────────────
 
@@ -327,11 +362,19 @@ async function snapshotContainers(stackDir, servicesDir, stamp, keepLocal) {
     const runDir = `${probe.dir.replace(/\/+$/, '')}/run-${stamp}`;
     let ok = false;
     try {
+      const short = shortOfSpace(probe.need, probe.free);
+      if (short) throw new BackupError(`no room for its snapshot in ${probe.dir}: it ${short}`);
       log(`snapshot ${svc}`);
       // node, not `npm run backup`: the release images carry no npm (deploy/Dockerfile).
       await compose(stackDir, ['exec', '-T', '-e', `BACKUP_DIR=${runDir}`, svc, 'node', 'scripts/backup.mjs']);
-      await compose(stackDir, ['cp', `${svc}:${runDir}`, join(servicesDir, svc)]);
-      done.push(svc);
+      // Where only the copy has no room, the snapshot in the container stays.
+      const shortHere = shortOfSpace(probe.need, freeAt(servicesDir));
+      if (shortHere) {
+        fail(svc, `no room in the work folder: its copy ${shortHere} — name a bigger disk in BACKUP_WORK_DIR`);
+      } else {
+        await compose(stackDir, ['cp', `${svc}:${runDir}`, join(servicesDir, svc)]);
+        done.push(svc);
+      }
       ok = true;
     } catch (err) {
       fail(svc, err.message);

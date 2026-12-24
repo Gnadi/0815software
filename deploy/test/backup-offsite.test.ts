@@ -20,6 +20,7 @@ import { randomBytes } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server } from 'node:http';
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -27,6 +28,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs';
@@ -41,6 +43,7 @@ import {
   parseArchiveName,
   restore,
   runBackup,
+  shortOfSpace,
   stackNameOf,
   verifyBackups,
 } from '../backup.mjs';
@@ -352,6 +355,33 @@ describe('backup run → folder target and S3 target', () => {
     expect(fake.alerts).toHaveLength(1);
     expect(fake.alerts[0]).toMatchObject({ status: 'failed', stack: 'blaustern' });
     expect(JSON.stringify(fake.alerts[0])).toContain('mod09');
+  });
+
+  it('a service whose snapshot would fill the disk is not snapshotted, and the run says so', async () => {
+    const { root } = makeContainers();
+    // The folders come from the module's own list, read as it is shipped.
+    copyFileSync(
+      fileURLToPath(new URL('../../modules/mod-09-document-management/scripts/backup-files.mjs', import.meta.url)),
+      join(root, 'mod09', 'app', 'scripts', 'backup-files.mjs'),
+    );
+    // Eight TiB that take no room here: a sparse file.
+    const scan = join(root, 'mod09', 'data', 'storage', 'a', 'scan.tif');
+    writeFileSync(scan, '');
+    truncateSync(scan, 2 ** 43);
+    const stack = makeStack('stack', { BACKUP_TARGETS: makeFolderTarget() });
+    const status = await runBackup(stack);
+    expect(status.ok).toBe(false);
+    expect(status.services).toEqual({ backedUp: ['ps11'], failed: ['mod09'] });
+    expect(status.errors.join('\n')).toMatch(/snapshot of mod09 failed: no room for its snapshot in \/?.*backups: it needs about 83886\d\d MiB, \d+ MiB are free/);
+    expect(existsSync(join(root, 'mod09', 'data', 'backups')) ? readdirSync(join(root, 'mod09', 'data', 'backups')) : []).toEqual([]);
+  });
+
+  it('room is what is written and a reserve for the live databases', () => {
+    const mib = 1024 * 1024;
+    expect(shortOfSpace(100 * mib, 164 * mib)).toBeNull();
+    expect(shortOfSpace(100 * mib, 163 * mib)).toBe('needs about 164 MiB, 163 MiB are free');
+    // Nobody could say: the snapshot is tried, as before.
+    expect(shortOfSpace(100 * mib, null)).toBeNull();
   });
 
   it('a failed run also reaches the administrators through PS-03 when the stack runs it', async () => {

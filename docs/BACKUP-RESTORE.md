@@ -36,6 +36,11 @@ so a customer who cannot lose a day runs it more often (e.g. `0 */4 * * *`).
    loss and checked against their pinned digest (offline: loaded again from
    the bundle, `load.sh`, docs/NETWORK.md) — and nothing of the business. PS-14's own database (who installed what, the call log) is
    backed up like every service's.
+   Each is asked first how big its snapshot will be and how much room its
+   volume has. Without room for it and 64 MiB more, that service is not
+   snapshotted and the run fails and says so: filling the disk would stop the
+   live databases on it. The same goes for the copy on the host
+   (`BACKUP_WORK_DIR`), where the snapshot in the container is kept.
 2. Older `run-*` folders beyond `BACKUP_KEEP_LOCAL` are deleted, after a
    failed snapshot too (with its half-written folder): a full volume is the
    usual reason for one.
