@@ -40,8 +40,10 @@ import {
   stockOverview,
   stockOverviewPage,
   transfer,
+  round3,
 } from './ledger.js';
 import {
+  closePurchaseOrder,
   createPurchaseOrder,
   deleteDraft,
   listPurchaseOrdersPage,
@@ -83,6 +85,8 @@ function quantity(raw: unknown, field: string, errors: FieldError[], allowNegati
   }
   if (!allowNegative && n <= 0) errors.push({ field, message: `${field} must be greater than zero` });
   if (allowNegative && n === 0) errors.push({ field, message: `${field} must not be zero` });
+  // Levels are kept to three decimals; a fourth would be lost without a word.
+  if (round3(n) !== n) errors.push({ field, message: `${field} takes at most three decimals` });
   return n;
 }
 
@@ -604,11 +608,12 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const used = db
       .prepare(
         `SELECT (SELECT COUNT(*) FROM movements WHERE product_id = @id)
-               + (SELECT COUNT(*) FROM purchase_order_lines WHERE product_id = @id) AS n`,
+               + (SELECT COUNT(*) FROM purchase_order_lines WHERE product_id = @id)
+               + (SELECT COUNT(*) FROM reservations WHERE product_id = @id) AS n`,
       )
       .get({ id: req.params.id }) as { n: number };
     if (used.n > 0) {
-      throw new DomainError(409, 'Product has ledger movements or purchase order lines and cannot be deleted');
+      throw new DomainError(409, 'Product has ledger movements, purchase order lines or reservations and cannot be deleted');
     }
     db.prepare('DELETE FROM products WHERE id = ?').run(req.params.id);
     void platform.audit({ actor: actorOf(res, auth), action: 'product.deleted', resource: `product:${req.params.id}` });
@@ -711,6 +716,17 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
     receivePurchaseOrder(db, Number(req.params.id), { warehouseId, lines, actor: actorOf(res, auth) });
     void platform.audit({ actor: actorOf(res, auth), action: 'purchase_order.received', resource: `purchase_order:${req.params.id}`, metadata: { warehouse_id: warehouseId, lines } });
+    res.json(purchaseOrderDetail(db, Number(req.params.id)));
+  });
+
+  app.post('/api/purchase-orders/:id/close', (req, res) => {
+    const errors: FieldError[] = [];
+    const reason = optText(body(req).reason, 'reason', errors, 500)?.trim() ?? '';
+    if (reason === '' && errors.length === 0) errors.push({ field: 'reason', message: 'A reason is required' });
+    if (errors.length > 0) fail(errors);
+    const actor = actorOf(res, auth);
+    closePurchaseOrder(db, Number(req.params.id), reason, actor);
+    void platform.audit({ actor, action: 'purchase_order.closed', resource: `purchase_order:${req.params.id}`, metadata: { reason } });
     res.json(purchaseOrderDetail(db, Number(req.params.id)));
   });
 

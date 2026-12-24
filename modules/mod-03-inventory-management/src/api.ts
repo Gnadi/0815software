@@ -115,6 +115,8 @@ export const api = {
     request<PurchaseOrderDetail>(`/api/purchase-orders/${id}/order`, { method: 'POST' }),
   receivePurchaseOrder: (id: number, values: Record<string, unknown>) =>
     request<PurchaseOrderDetail>(`/api/purchase-orders/${id}/receive`, post(values)),
+  closePurchaseOrder: (id: number, reason: string) =>
+    request<PurchaseOrderDetail>(`/api/purchase-orders/${id}/close`, post({ reason })),
   deletePurchaseOrder: (id: number) =>
     request<{ ok: true }>(`/api/purchase-orders/${id}`, { method: 'DELETE' }),
 };

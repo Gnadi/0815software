@@ -98,7 +98,7 @@ export function PurchaseOrdersView({ onOpen, onAuthLost }: Props) {
         <div>
           <div className="resource__eyebrow mono">§ INV.03 · PURCHASING</div>
           <h1 className="resource__title">Purchase orders</h1>
-          <p className="resource__desc">draft → ordered → partially received → received.</p>
+          <p className="resource__desc">draft → ordered → partially received → received, or closed when the rest will not come.</p>
         </div>
         <div className="resource__actions">
           <Can>

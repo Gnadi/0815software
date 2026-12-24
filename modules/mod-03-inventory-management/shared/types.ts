@@ -22,7 +22,8 @@ export const MOVEMENT_TYPES = [
 ] as const;
 export type MovementType = (typeof MOVEMENT_TYPES)[number];
 
-export const PO_STATUSES = ['draft', 'ordered', 'partially_received', 'received'] as const;
+/** `closed`: ended by a person because the rest will not come. */
+export const PO_STATUSES = ['draft', 'ordered', 'partially_received', 'received', 'closed'] as const;
 export type PoStatus = (typeof PO_STATUSES)[number];
 
 export const UNITS = ['pcs', 'box', 'kg', 'm', 'l'] as const;
@@ -109,6 +110,9 @@ export interface PurchaseOrder {
 
 export interface PurchaseOrderDetail extends PurchaseOrder {
   lines: PurchaseOrderLine[];
+  closed_at: string | null;
+  closed_by: string | null;
+  close_reason: string | null;
 }
 
 export interface FieldError {

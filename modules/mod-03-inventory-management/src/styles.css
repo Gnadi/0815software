@@ -616,6 +616,7 @@ select.field__input {
   color: var(--fg);
 }
 
+.badge--closed,
 .badge--draft {
   color: var(--fg-mute);
   border-color: var(--line);

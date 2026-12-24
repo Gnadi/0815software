@@ -68,7 +68,7 @@ warehouses            code, name                       (added under Warehouses &
 products              sku, name, unit, reorder_point, barcode (GTIN, optional, unique)
 suppliers             name, email                      (added under Warehouses & suppliers)
 movements             product, warehouse, type, signed qty, reference, note, timestamp
-purchase_orders       po_number, supplier, status, created_at
+purchase_orders       po_number, supplier, status, created_at, closed_at, closed_by, close_reason
 purchase_order_lines  po, product, qty_ordered, qty_received
 goods_issues          source, reference, order_reference, warehouse, actor  UNIQUE (source, reference)
 reservations          source, order reference, product, warehouse, quantity needed,
@@ -100,8 +100,12 @@ is only ever updated in the same transaction that appends the matching
 received`. Receiving takes a target warehouse and per-line quantities;
 partial receipts are fine, over-receipt (beyond `qty_ordered`) rejects
 the whole request with 422, and the status is recomputed from the lines
-after every receipt. Drafts can be deleted; ordered POs are history and
-cannot.
+after every receipt. Quantities have at most three decimals (422) and are
+added up rounded to them, so 0.7 + 0.1 kg completes an order over 0.8. Drafts
+can be deleted; ordered POs are history and cannot. When the rest will not
+come, an ordered PO is **closed** with a reason and the person: it stops
+counting as awaiting delivery and takes no more goods, and its lines keep what
+was ordered and what arrived (`test/purchase-orders.test.ts`).
 
 ## Features
 
@@ -179,6 +183,7 @@ POST   /api/purchase-orders              {supplier_id, lines: [{product_id, quan
 GET    /api/purchase-orders/:id
 POST   /api/purchase-orders/:id/order    draft → ordered
 POST   /api/purchase-orders/:id/receive  {warehouse_id, lines: [{line_id, quantity}]}
+POST   /api/purchase-orders/:id/close    {reason}  ordered or partially received → closed
 DELETE /api/purchase-orders/:id          drafts only (otherwise 409)
 
 POST   /api/goods-issues                 machine token — {source, reference, warehouse_code,

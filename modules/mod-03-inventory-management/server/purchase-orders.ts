@@ -13,10 +13,18 @@ interface PoRow {
   supplier_id: number;
   status: PoStatus;
   created_at: string;
+  closed_at: string | null;
+  closed_by: string | null;
+  close_reason: string | null;
 }
 
+/** What an order's status reads as: closed by a person, or how far its deliveries got. */
+const STATUS_SQL = "CASE WHEN o.closed_at IS NOT NULL THEN 'closed' ELSE o.status END AS status";
+
 function getPo(db: Database.Database, id: number): PoRow {
-  const po = db.prepare('SELECT * FROM purchase_orders WHERE id = ?').get(id) as PoRow | undefined;
+  const po = db
+    .prepare(`SELECT o.id, o.po_number, o.supplier_id, ${STATUS_SQL}, o.created_at, o.closed_at, o.closed_by, o.close_reason FROM purchase_orders o WHERE o.id = ?`)
+    .get(id) as PoRow | undefined;
   if (!po) throw new DomainError(404, 'Purchase order not found');
   return po;
 }
@@ -34,10 +42,10 @@ function poLines(db: Database.Database, poId: number): PurchaseOrderLine[] {
 
 type PoListRow = PurchaseOrder & { line_count: number; qty_ordered: number; qty_received: number };
 
-const PO_LIST_SQL = `SELECT o.id, o.po_number, o.supplier_id, s.name AS supplier_name, o.status, o.created_at,
+const PO_LIST_SQL = `SELECT o.id, o.po_number, o.supplier_id, s.name AS supplier_name, ${STATUS_SQL}, o.created_at,
               COUNT(l.id) AS line_count,
-              COALESCE(SUM(l.qty_ordered), 0) AS qty_ordered,
-              COALESCE(SUM(l.qty_received), 0) AS qty_received
+              ROUND(COALESCE(SUM(l.qty_ordered), 0), 3) AS qty_ordered,
+              ROUND(COALESCE(SUM(l.qty_received), 0), 3) AS qty_received
        FROM purchase_orders o
        JOIN suppliers s ON s.id = o.supplier_id
        LEFT JOIN purchase_order_lines l ON l.po_id = o.id
@@ -118,6 +126,19 @@ export function deleteDraft(db: Database.Database, id: number): void {
   db.prepare('DELETE FROM purchase_orders WHERE id = ?').run(id);
 }
 
+/**
+ * The rest will not come: end an ordered PO with what was received so far. It
+ * stops waiting for a delivery and takes no more; the lines keep saying what
+ * was ordered and what arrived.
+ */
+export function closePurchaseOrder(db: Database.Database, id: number, reason: string, actor: string, at = nowIso()): void {
+  const po = getPo(db, id);
+  if (po.status !== 'ordered' && po.status !== 'partially_received') {
+    throw new DomainError(409, `Only an order still waiting for goods can be closed (status: ${po.status})`);
+  }
+  db.prepare('UPDATE purchase_orders SET closed_at = ?, closed_by = ?, close_reason = ? WHERE id = ?').run(at, actor, reason, id);
+}
+
 export interface ReceiveInput {
   warehouseId: number;
   lines: { lineId: number; quantity: number }[];
@@ -131,7 +152,8 @@ export interface ReceiveInput {
  *   - append a po_receipt ledger movement per received line
  *   - bump qty_received on each line
  *   - recompute the PO status (partially_received / received)
- * Over-receipt (line total above qty_ordered) rejects the whole request.
+ * Over-receipt (line total above qty_ordered) rejects the whole request — a
+ * line named twice counts with both.
  */
 export function receivePurchaseOrder(
   db: Database.Database,
@@ -152,24 +174,27 @@ export function receivePurchaseOrder(
   return db.transaction(() => {
     const lines = poLines(db, poId);
     const createdAt = input.createdAt ?? nowIso();
-    for (const item of input.lines) {
-      const line = lines.find((l) => l.id === item.lineId);
-      if (!line) throw new DomainError(404, `Line ${item.lineId} does not belong to this purchase order`);
+    const wanted = new Map<number, number>();
+    for (const item of input.lines) wanted.set(item.lineId, round3((wanted.get(item.lineId) ?? 0) + item.quantity));
+    for (const [lineId, quantity] of wanted) {
+      const line = lines.find((l) => l.id === lineId);
+      if (!line) throw new DomainError(404, `Line ${lineId} does not belong to this purchase order`);
       const open = round3(line.qty_ordered - line.qty_received);
-      if (item.quantity > open) {
+      if (quantity > open) {
         throw new DomainError(422, 'Validation failed', [
           {
             field: `line_${line.id}`,
-            message: `Cannot receive ${item.quantity} ${line.unit} of ${line.sku} — only ${open} open`,
+            message: `Cannot receive ${quantity} ${line.unit} of ${line.sku} — only ${open} open`,
           },
         ]);
       }
       db.prepare(
         `INSERT INTO movements (product_id, warehouse_id, type, quantity, reference, note, actor, created_at)
          VALUES (?, ?, 'po_receipt', ?, ?, NULL, ?, ?)`,
-      ).run(line.product_id, input.warehouseId, item.quantity, po.po_number, input.actor, createdAt);
-      db.prepare('UPDATE purchase_order_lines SET qty_received = qty_received + ? WHERE id = ?').run(
-        item.quantity,
+      ).run(line.product_id, input.warehouseId, quantity, po.po_number, input.actor, createdAt);
+      db.prepare('UPDATE purchase_order_lines SET qty_received = ? WHERE id = ?').run(
+        // Rounded like every other quantity: 0.1 + 0.2 is not above 0.3.
+        round3(line.qty_received + quantity),
         line.id,
       );
     }

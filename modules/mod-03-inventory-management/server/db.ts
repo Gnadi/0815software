@@ -163,6 +163,25 @@ export function openDb(path: string): Database.Database {
     db.pragma('foreign_keys = ON');
   }
 
+  // An order whose rest will not come is closed by a person, with a reason.
+  // Beside the stored progress, not one more value of it: `status` keeps saying
+  // how far the deliveries got (purchase-orders.ts derives the one shown).
+  const poColumns = (db.prepare('PRAGMA table_info(purchase_orders)').all() as { name: string }[]).map((c) => c.name);
+  if (!poColumns.includes('closed_at')) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE purchase_orders ADD COLUMN closed_at TEXT;
+        ALTER TABLE purchase_orders ADD COLUMN closed_by TEXT;
+        ALTER TABLE purchase_orders ADD COLUMN close_reason TEXT;
+        -- Receipts used to be added up unrounded: 0.7 + 0.1 of 0.8 kg came to
+        -- 0.7999999999999999, and the order was never complete.
+        UPDATE purchase_order_lines SET qty_received = MIN(ROUND(qty_received, 3), qty_ordered);
+        UPDATE purchase_orders SET status = 'received' WHERE status = 'partially_received'
+           AND NOT EXISTS (SELECT 1 FROM purchase_order_lines l WHERE l.po_id = purchase_orders.id AND l.qty_received < l.qty_ordered);
+      `);
+    })();
+  }
+
   // Who booked it (rule 4). Nobody wrote it down before this column, so older
   // lines stay NULL rather than naming someone.
   const movementColumns = (db.prepare('PRAGMA table_info(movements)').all() as { name: string }[]).map((c) => c.name);

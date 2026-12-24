@@ -90,7 +90,7 @@ export function moduleSummary(
   if (context.to !== undefined) orders = orders.filter((po) => po.created_at.slice(0, 10) <= context.to!);
 
   const low = stock.filter((row) => row.low);
-  const open = orders.filter((po) => po.status !== 'received');
+  const open = orders.filter((po) => po.status !== 'received' && po.status !== 'closed');
   const awaiting = orders.filter((po) => po.status === 'ordered' || po.status === 'partially_received');
 
   return {

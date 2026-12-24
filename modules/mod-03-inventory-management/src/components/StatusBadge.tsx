@@ -5,6 +5,7 @@ const LABELS: Record<PoStatus, string> = {
   ordered: 'ORDERED',
   partially_received: 'PARTIAL',
   received: 'RECEIVED',
+  closed: 'CLOSED',
 };
 
 export function StatusBadge({ status }: { status: PoStatus }) {

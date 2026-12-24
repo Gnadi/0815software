@@ -21,6 +21,7 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
   const [receiveQty, setReceiveQty] = useState<Record<number, string>>({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [closing, setClosing] = useState<string | null>(null);
   // Receiving is a write: someone who can only view sees the PO, not the form.
   const canEdit = useCan();
 
@@ -130,6 +131,12 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
+      {po.status === 'closed' && (
+        <p className="receive-bar__hint mono">
+          CLOSED {po.closed_at && fmtDateTime(po.closed_at)} BY {po.closed_by} — {po.close_reason}
+        </p>
+      )}
+
       {receivable && (
         <ScanBox
           label="SCAN TO COUNT IN"
@@ -212,6 +219,11 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
             <span className="receive-bar__hint mono">
               PARTIAL RECEIPTS ALLOWED · OVER-RECEIPT IS REJECTED
             </span>
+            {closing === null && (
+              <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => setClosing('')}>
+                CLOSE WITHOUT THE REST
+              </button>
+            )}
           </div>
         )}
         {po.status === 'draft' && (
@@ -220,6 +232,30 @@ export function PurchaseOrderView({ id, warehouses, onBack, onAuthLost }: Props)
           </p>
         )}
       </form>
+
+      {receivable && closing !== null && (
+        <form
+          className="receive-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void run(async () => {
+              await api.closePurchaseOrder(id, closing);
+              setClosing(null);
+            });
+          }}
+        >
+          <label className="field receive-bar__warehouse">
+            <span className="field__label mono">WHY THE REST WILL NOT COME</span>
+            <input className="field__input" value={closing} onChange={(e) => setClosing(e.target.value)} maxLength={500} required autoFocus />
+          </label>
+          <button className="btn btn--primary" type="submit" disabled={busy}>
+            CLOSE ORDER →
+          </button>
+          <button className="btn btn--ghost" type="button" onClick={() => setClosing(null)}>
+            CANCEL
+          </button>
+        </form>
+      )}
     </div>
   );
 }
