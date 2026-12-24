@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Report } from '../../shared/types';
 import { useCan } from '../access';
 import { api } from '../api';
@@ -12,7 +12,14 @@ export function ReportsView({ open, onAuthLost }: { open: (id: number) => void; 
   const [q, setQ] = useState('');
   const [error, setError] = useState('');
 
-  const reload = useCallback(async () => setReports((await api.reports(q)).reports), [q]);
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
+  const reload = useCallback(async () => {
+    const asked = ++latest.current;
+    const { reports } = await api.reports(q);
+    if (asked !== latest.current) return;
+    setReports(reports);
+  }, [q]);
   const guard = makeGuard(onAuthLost, setError, reload);
 
   useEffect(() => {

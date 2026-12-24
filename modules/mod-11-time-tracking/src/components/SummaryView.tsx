@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type SummaryResponse } from '../api';
 import { addDays, fmtEur, fmtHm, weekStartOf, todayIso } from '../format';
 
@@ -12,11 +12,17 @@ export function SummaryView({ onAuthLost }: Props) {
   const [summary, setSummary] = useState<SummaryResponse | null>(null);
   const [error, setError] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
-      setSummary(await api.summary(from, to));
+      const found = await api.summary(from, to);
+      if (asked !== latest.current) return;
+      setSummary(found);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }

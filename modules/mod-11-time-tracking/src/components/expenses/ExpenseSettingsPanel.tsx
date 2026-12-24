@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { COUNTRY_RATE_KINDS, RATE_KINDS, RATE_LABELS, type RateKind } from '../../../shared/expenses';
 import type { ExpenseRate, ExpenseSettings } from '../../../shared/expense-types';
 import { api, ApiError, type ExpenseSettingsState, type RatesInForce } from '../../api';
@@ -36,9 +36,13 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
     [onAuthLost],
   );
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const [s, r, h] = await Promise.all([api.expenseSettings(), api.ratesInForce(), api.expenseRates(kind)]);
+      if (asked !== latest.current) return;
       setState(s);
       setForm(s.settings);
       setThreshold(s.settings.file_required_from_cents === null ? '' : (s.settings.file_required_from_cents / 100).toFixed(2).replace('.', ','));
@@ -46,6 +50,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
       setRates(r);
       setHistory(h.rates);
     } catch (err) {
+      if (asked !== latest.current) return;
       handle(err);
     }
   }, [kind, handle]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CreditorHistoryEntry, CreditorRow, FieldError } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
@@ -52,12 +52,17 @@ export function CreditorsView({ onAuthLost }: Props) {
   const [history, setHistory] = useState<{ creditor: CreditorRow; rows: CreditorHistoryEntry[] } | null>(null);
   const canManage = useCan('manage');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const { creditors } = await api.creditors(search.trim() || undefined);
+      if (asked !== latest.current) return;
       setRows(creditors);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load creditors');
     }

@@ -47,14 +47,20 @@ export function DealEditor({
       setContacts([]);
       return;
     }
+    // Another company chosen meanwhile: its contacts, not the slower answer's.
+    let current = true;
     void (async () => {
       try {
         // The company's own contacts, whole — not one page of everyone's.
-        setContacts((await api.company(Number(companyId))).contacts);
+        const { contacts: found } = await api.company(Number(companyId));
+        if (current) setContacts(found);
       } catch {
-        setContacts([]);
+        if (current) setContacts([]);
       }
     })();
+    return () => {
+      current = false;
+    };
   }, [companyId]);
 
   async function save() {

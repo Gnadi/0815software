@@ -22,16 +22,22 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
     const params = new URLSearchParams();
     if (category !== null) params.set('category', String(category));
     if (search.trim()) params.set('search', search.trim());
+    // An answer to the search before must not replace this one's.
+    let current = true;
     const timer = setTimeout(() => {
       shop
         .products(params)
         .then((res) => {
+          if (!current) return;
           setProducts(res.products);
           setError('');
         })
-        .catch(() => setError('Could not load products'));
+        .catch(() => current && setError('Could not load products'));
     }, 150);
-    return () => clearTimeout(timer);
+    return () => {
+      current = false;
+      clearTimeout(timer);
+    };
   }, [category, search]);
 
   return (

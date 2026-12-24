@@ -88,12 +88,18 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     else localStorage.setItem(DRAFT_KEY, JSON.stringify({ employeeId, date, row }));
   }, [row, employeeId, date]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const loadSheet = useCallback(async () => {
+    const asked = ++latest.current;
     if (employeeId === null) return;
     try {
-      setSheet(await api.day(employeeId, date));
+      const found = await api.day(employeeId, date);
+      if (asked !== latest.current) return;
+      setSheet(found);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }

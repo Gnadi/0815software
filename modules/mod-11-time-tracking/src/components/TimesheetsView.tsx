@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Employee, TimesheetDetail, TimesheetRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtEur, fmtHm } from '../format';
@@ -44,13 +44,18 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
     })();
   }, [onAuthLost, lockedToSelf, ownEmployeeId]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const loadWeeks = useCallback(async () => {
+    const asked = ++latest.current;
     if (employeeId === null) return;
     try {
       const { timesheets } = await api.timesheets(employeeId);
+      if (asked !== latest.current) return;
       setWeeks(timesheets);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     }
@@ -61,10 +66,15 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
     setOpen(null);
   }, [loadWeeks]);
 
+  /** The person on screen now. A week of the one before must not open under this one: "approve" goes by the name. */
+  const shown = useRef(employeeId);
+  shown.current = employeeId;
+
   async function openWeek(week: TimesheetRow) {
     if (employeeId === null) return;
     try {
-      setOpen(await api.timesheet(employeeId, week.week_start));
+      const detail = await api.timesheet(employeeId, week.week_start);
+      if (shown.current === employeeId) setOpen(detail);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load week');
     }
@@ -83,6 +93,7 @@ export function TimesheetsView({ ownEmployeeId, onAuthLost }: Props) {
         if (note === null) return; // cancelled: not a rejection without a reason
         detail = await api.rejectWeek(employeeId, week, note.trim() || null);
       }
+      if (shown.current !== employeeId) return;
       setOpen(detail);
       await loadWeeks();
     } catch (err) {

@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { CalendarDay, CalendarRow, Employee, LeaveBalance, LeaveRequest, LeaveType, ShownLeaveType } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
@@ -82,23 +82,33 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
     );
   }, [handle, canManage]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       if (employeeId !== null) {
         const [b, r] = await Promise.all([api.leaveBalance(employeeId, year), api.leaveRequests({ employee_id: employeeId, year })]);
+        if (asked !== latest.current) return;
         setBalance(b);
         setRequests(r.requests);
       }
       if (canManage) setToDecide((await api.leaveRequests({ to_decide: true })).requests);
     } catch (err) {
+      if (asked !== latest.current) return;
       handle(err);
     }
   }, [employeeId, year, canManage, handle]);
 
+  const latestMonth = useRef(0);
   const loadCalendar = useCallback(async () => {
+    const asked = ++latestMonth.current;
     try {
-      setCalendar(await api.leaveCalendar(month));
+      const found = await api.leaveCalendar(month);
+      if (asked !== latestMonth.current) return;
+      setCalendar(found);
     } catch (err) {
+      if (asked !== latestMonth.current) return;
       handle(err);
     }
   }, [month, handle]);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Metrics } from '../../shared/types';
 import { api, ApiError, dealsCsvUrl } from '../api';
 import { fmtEur } from '../format';
@@ -9,11 +9,17 @@ export function Dashboard({ onAuthLost }: { onAuthLost: () => void }) {
   const [to, setTo] = useState('');
   const [error, setError] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
-      setMetrics(await api.metrics(from || undefined, to || undefined));
+      const found = await api.metrics(from || undefined, to || undefined);
+      if (asked !== latest.current) return;
+      setMetrics(found);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load metrics');
     }

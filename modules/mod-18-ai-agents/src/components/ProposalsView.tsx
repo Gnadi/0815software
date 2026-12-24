@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ProposalDetail, ProposalStatus } from '../../shared/types';
 import { Can, useCan } from '../access';
 import { api } from '../api';
@@ -29,8 +29,13 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
   const [items, setItems] = useState<ProposalDetail[] | null>(null);
   const [error, setError] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const reload = useCallback(async () => {
-    setItems((await api.proposals(filter || undefined)).proposals);
+    const asked = ++latest.current;
+    const { proposals } = await api.proposals(filter || undefined);
+    if (asked !== latest.current) return;
+    setItems(proposals);
   }, [filter]);
   const guard = makeGuard(onAuthLost, setError, reload);
 

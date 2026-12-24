@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatMoney, ORDER_STATUSES, type OrderSummary } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { formatDate } from '../format';
@@ -16,20 +16,25 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     setLoading(true);
     try {
       const params = new URLSearchParams();
       if (search) params.set('search', search);
       if (status) params.set('status', status);
       const data = await api.orders(params);
+      if (asked !== latest.current) return;
       setOrders(data.orders);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load');
     } finally {
-      setLoading(false);
+      if (asked === latest.current) setLoading(false);
     }
   }, [search, status, onAuthLost]);
 

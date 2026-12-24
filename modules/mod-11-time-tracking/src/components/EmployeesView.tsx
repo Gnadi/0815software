@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Employee, LeaveEntitlement } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { useBusy } from '../busy';
@@ -225,10 +225,16 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
   const [days, setDays] = useState('');
   const [note, setNote] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
-      setRows((await api.entitlements(employee.id, year)).entitlements);
+      const { entitlements } = await api.entitlements(employee.id, year);
+      if (asked !== latest.current) return;
+      setRows(entitlements);
     } catch (err) {
+      if (asked !== latest.current) return;
       onError(err instanceof Error ? err.message : 'Failed to load');
     }
   }, [employee.id, year, onError]);

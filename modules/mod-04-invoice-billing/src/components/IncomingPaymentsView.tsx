@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReceivableProposal, ReceivableSuggestions, UnmatchedReceivable } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
@@ -60,16 +60,21 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     setError('');
     setUnavailable('');
     try {
       const result = await api.receivableSuggestions();
+      if (asked !== latest.current) return;
       setData(result);
       // Everything a rule was confident about starts ticked; the weak matches
       // do not, so confirming the lot cannot silently accept a guess.
       setChosen(new Set(result.proposals.filter((p) => !REASON_WEAK[p.reason]).map(keyOf)));
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       // 501 is the standalone posture, not a failure — say so in those words.
       if (err instanceof ApiError && err.status === 501) return setUnavailable(err.message);

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { Employee, FlexAccount, FlexDay, FlexEntry, FlexKind, LeaveSettings } from '../../shared/types';
 import { api, ApiError, flexCsvUrl } from '../api';
 import { Can, useCan } from '../access';
@@ -52,16 +52,21 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
     }, handle);
   }, [handle, canManage]);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       if (employeeId !== null) {
         const [a, d, e] = await Promise.all([api.flexAccount(employeeId), api.flexDays(employeeId, month), api.flexEntries(employeeId)]);
+        if (asked !== latest.current) return;
         setAccount(a);
         setDays(d.days);
         setEntries(e.entries);
       }
       if (canManage) setOverview((await api.flexOverview()).rows);
     } catch (err) {
+      if (asked !== latest.current) return;
       handle(err);
     }
   }, [employeeId, month, canManage, handle]);

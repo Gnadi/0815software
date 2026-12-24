@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LeaveSettings } from '../../shared/types';
 import { api } from '../api';
 import { fmtDate } from '../when';
@@ -16,13 +16,18 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const [s, h] = await Promise.all([api.leaveSettings(), api.holidays(year)]);
+      if (asked !== latest.current) return;
       setSettings(s.settings);
       setStamp({ updated_at: s.updated_at, updated_by: s.updated_by });
       setHolidays(h.holidays);
     } catch (err) {
+      if (asked !== latest.current) return;
       onError(err);
     }
   }, [year, onError]);

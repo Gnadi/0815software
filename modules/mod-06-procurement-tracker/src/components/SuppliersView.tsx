@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { FieldError, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
@@ -28,12 +28,17 @@ export function SuppliersView({ onAuthLost }: Props) {
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const { suppliers } = await api.suppliers(search.trim() || undefined);
+      if (asked !== latest.current) return;
       setRows(suppliers);
       setError('');
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else setError(err instanceof Error ? err.message : 'Failed to load suppliers');
     }

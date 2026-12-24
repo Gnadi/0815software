@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RunDetail, RunSummary } from '../../shared/types';
 import { eventLabel } from '../../shared/events';
 import { api } from '../api';
@@ -13,8 +13,12 @@ export function RunsView({ open, onAuthLost }: { open: (id: number) => void; onA
   const [offset, setOffset] = useState(0);
   const [error, setError] = useState('');
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const reload = useCallback(async () => {
+    const asked = ++latest.current;
     const r = await api.runs(offset);
+    if (asked !== latest.current) return;
     setRuns(r.runs);
     setTotal(r.total);
   }, [offset]);

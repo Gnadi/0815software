@@ -32,18 +32,23 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
   const [error, setError] = useState('');
   const [notFound, setNotFound] = useState(false);
 
+  /** The newest request wins: a slow answer to the last choice must not land on this one. */
+  const latest = useRef(0);
   const load = useCallback(async () => {
+    const asked = ++latest.current;
     try {
       const [{ matter: m }, docs, { members: mem }] = await Promise.all([
         api.matter(id),
         api.documents({ matter: id }, { limit: PAGE_SIZE, offset: docOffset }),
         api.members(id),
       ]);
+      if (asked !== latest.current) return;
       setMatter(m);
       setDocuments(docs.documents);
       setDocTotal(docs.total);
       setMembers(mem);
     } catch (err) {
+      if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.status === 404) setNotFound(true);
       else setError(err instanceof Error ? err.message : 'Failed to load');

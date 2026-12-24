@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ExportFormat, ParamValues, PivotConfig, PivotResult, QueryResult, Report } from '../../shared/types';
 import { CHART_KINDS } from '../../shared/types';
 import { api, ApiError, errorText, exportCsvUrl, exportXlsxUrl, missingRequired } from '../api';
@@ -30,8 +30,11 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
   const [values, setValues] = useState<ParamValues>({});
   const [applied, setApplied] = useState<ParamValues>({});
 
+  /** The newest run wins: the export goes out with `applied`, so an older result must not stand above it. */
+  const latest = useRef(0);
   const run = useCallback(
     async (r: Report, v: ParamValues) => {
+      const asked = ++latest.current;
       setRunError('');
       setApplied(v);
       if (missingRequired(r.params, v).length > 0) {
@@ -39,8 +42,10 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         return;
       }
       try {
-        setResult(await api.runReport(r.id, v));
+        const found = await api.runReport(r.id, v);
+        if (asked === latest.current) setResult(found);
       } catch (err) {
+        if (asked !== latest.current) return;
         if (err instanceof ApiError && err.status === 401) return onAuthLost();
         setResult(null);
         setRunError(errorText(err, 'Failed to run report'));
