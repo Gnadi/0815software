@@ -55,7 +55,8 @@ describe('decimal line rounding', () => {
     expect(floatOff).toBeGreaterThan(0);
     expect(lineNetCents(line(0.29, 50), 'float')).toBe(14);
     expect(lineNetCents(line(0.29, 50), 'decimal')).toBe(15);
-  });
+    // 160 000 sums outlast the default 5 s on a loaded machine.
+  }, 60_000);
 
   it('stays exact at the limits the API allows', () => {
     expect(lineNetCents(line(1_000_000, 100_000_000), 'decimal')).toBe(100_000_000_000_000);

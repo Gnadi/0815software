@@ -472,6 +472,31 @@ describe('scheduled + manual export runs', () => {
     expect(again).not.toContain(scheduleId);
   });
 
+  it('a chart, an alert and a schedule are read back and deleted', async () => {
+    const id = await createReport('crud-report', 'SELECT id AS k, id AS v FROM regions');
+    const chart = (await request(app).post('/api/charts').set('Cookie', cookie).send({ report_id: id, name: 'crud', kind: 'bar', x_column: 'k', y_column: 'v' }).expect(201)).body as { id: number };
+    expect((await request(app).get(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(200)).body).toMatchObject({ id: chart.id, name: 'crud', x_column: 'k' });
+    await request(app).delete(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(200);
+    await request(app).get(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(404);
+    await request(app).delete(`/api/charts/${chart.id}`).set('Cookie', cookie).expect(404);
+
+    const alerts = async (who: string) => (await request(app).get(`/api/reports/${id}/alerts`).set('Cookie', who).expect(200)).body.alerts as { id: number }[];
+    const alert = (await request(app).post(`/api/reports/${id}/alerts`).set('Cookie', cookie).send({ column: 'v', op: 'above', threshold: 3 }).expect(201)).body as { id: number };
+    expect((await alerts(cookie)).map((a) => a.id)).toEqual([alert.id]);
+    // Everybody's alerts are their own, whatever their level.
+    const colleague = `${COOKIE_NAME}=${openSessions(db, auth).create('ada@example', 'manage')}`;
+    expect(await alerts(colleague)).toEqual([]);
+    await request(app).delete(`/api/alerts/${alert.id}`).set('Cookie', colleague).expect(404);
+    await request(app).delete(`/api/alerts/${alert.id}`).set('Cookie', cookie).expect(200);
+    expect(await alerts(cookie)).toEqual([]);
+
+    const schedule = (await request(app).put(`/api/schedules/report/${id}`).set('Cookie', cookie).send({ interval: 'daily' }).expect(200)).body as { id: number };
+    await request(app).delete(`/api/schedules/${schedule.id}`).set('Cookie', cookie).expect(200);
+    const left = (await request(app).get('/api/schedules').set('Cookie', cookie).expect(200)).body.schedules as { id: number }[];
+    expect(left.map((s) => s.id)).not.toContain(schedule.id);
+    await request(app).delete(`/api/schedules/${schedule.id}`).set('Cookie', cookie).expect(404);
+  });
+
   it('manual run-now on a schedule appends history', async () => {
     const id = await createReport('sched-manual', 'SELECT name FROM regions');
     const up = await request(app).put(`/api/schedules/report/${id}`).set('Cookie', cookie).send({ interval: 'daily' });

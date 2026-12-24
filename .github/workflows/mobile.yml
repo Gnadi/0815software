@@ -4,7 +4,9 @@ name: Mobile
 # built, started on a scratch database with its demo data, signed into, and
 # every view of its navigation measured at 360 × 740, 390 × 844 and 1280 × 800
 # by deploy/mobile-check.mjs — no sideways scrolling, 44 px touch targets,
-# 16 px form fields. A failing view leaves its screenshot as an artifact.
+# 16 px form fields — and every editor and dialog those views open. A failing
+# view leaves its screenshot as an artifact. Then deploy/ui-flows.mjs clicks
+# through the module's money paths and asks the server what arrived.
 #
 # test.yml stays offline. This job downloads a browser: Playwright's Chromium,
 # at the version pinned below.
@@ -14,11 +16,15 @@ on:
     paths:
       - 'modules/**'
       - 'deploy/mobile-check.mjs'
+      - 'deploy/ui-flows.mjs'
+      - 'deploy/lib/ui.mjs'
       - '.github/workflows/mobile.yml'
   pull_request:
     paths:
       - 'modules/**'
       - 'deploy/mobile-check.mjs'
+      - 'deploy/ui-flows.mjs'
+      - 'deploy/lib/ui.mjs'
       - '.github/workflows/mobile.yml'
 
 permissions:
@@ -74,6 +80,8 @@ jobs:
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
       - name: Measure every view on a phone and a desktop
         run: node deploy/mobile-check.mjs ${{ matrix.module }} --shots mobile-shots
+      - name: Click through the module's money paths
+        run: node deploy/ui-flows.mjs ${{ matrix.module }} --skip-build
       - name: Keep the screenshots of what failed
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

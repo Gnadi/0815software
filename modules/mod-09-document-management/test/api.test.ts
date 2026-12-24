@@ -171,6 +171,29 @@ describe('cross-matter isolation (404, not 403)', () => {
     // A matter-filtered document list for an inaccessible matter is empty.
     expect((await docsIn(mara, litigation.id)).length).toBe(0);
   });
+
+  it('the list of tags names none from a matter the person is not in, and a removed member is out at once', async () => {
+    const admin = await login(ADMIN);
+    const mara = await login(MARA);
+    const litigation = await matterByKey(admin, 'MAT-2026-021');
+    const doc = (await docsIn(admin, litigation.id))[0]!;
+    const tagsOf = async (cookie: string) => (await request(app).get('/api/tags').set('Cookie', cookie).expect(200)).body.tags as string[];
+    await request(app).post(`/api/documents/${doc.id}/tags`).set('Cookie', admin).send({ tag: 'huber-gegen-maier' }).expect(201);
+    expect(await tagsOf(admin)).toContain('huber-gegen-maier');
+    expect(await tagsOf(mara)).not.toContain('huber-gegen-maier');
+
+    const maraId = (db.prepare("SELECT id FROM users WHERE username = 'mara'").get() as { id: number }).id;
+    await request(app).post(`/api/matters/${litigation.id}/members`).set('Cookie', admin).send({ user_id: maraId, role: 'viewer' }).expect(201);
+    expect(await tagsOf(mara)).toContain('huber-gegen-maier');
+    await request(app).delete(`/api/matters/${litigation.id}/members/${maraId}`).set('Cookie', mara).expect(403);
+    await request(app).delete(`/api/matters/${litigation.id}/members/${maraId}`).set('Cookie', admin).expect(200);
+    expect(await tagsOf(mara)).not.toContain('huber-gegen-maier');
+    await request(app).get(`/api/documents/${doc.id}`).set('Cookie', mara).expect(404);
+
+    await request(app).delete(`/api/documents/${doc.id}/tags/huber-gegen-maier`).set('Cookie', mara).expect(404);
+    await request(app).delete(`/api/documents/${doc.id}/tags/huber-gegen-maier`).set('Cookie', admin).expect(200);
+    expect(await tagsOf(admin)).not.toContain('huber-gegen-maier');
+  });
 });
 
 describe('role escalation blocked (403)', () => {

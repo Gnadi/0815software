@@ -53,6 +53,9 @@ import { _test as retentionKeys, selectRetained } from '../lib/backup-retention.
 import { openTarget } from '../lib/backup-targets.mjs';
 import { signV4 } from '../lib/s3.mjs';
 
+// Every case starts processes — tar, openssl, node — and outlasts the default 5 s on a loaded machine.
+vi.setConfig({ testTimeout: 60_000 });
+
 const fixtures = fileURLToPath(new URL('./fixtures', import.meta.url));
 const PASSPHRASE = 'correct-horse-battery-staple-42';
 const SQLITE_HEADER = Buffer.from('SQLite format 3\0', 'latin1');

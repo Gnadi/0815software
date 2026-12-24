@@ -8,7 +8,8 @@ import type { Tab } from '../server/engine.js';
  * The real engine against a local website: the guard holds for typed
  * addresses, links and redirects; what an element is gets read before
  * anything is done to it; a sign-in page shows as one; the person's input
- * reaches the page. Skipped where no Chromium is installed.
+ * reaches the page. Skipped where no Chromium is installed —
+ * but not in CI, where a skipped guard would look like one that held.
  */
 
 const PAGES: Record<string, string> = {
@@ -92,7 +93,7 @@ const refOf = (snapshot: string, text: string) => {
   return m[1]!;
 };
 
-describe.skipIf(!chromiumAvailable())('the Chromium engine', () => {
+describe.skipIf(!chromiumAvailable() && !process.env.CI)('the Chromium engine', () => {
   it('guards every document, reads elements and pages, and takes a person’s input', { timeout: 90_000 }, async () => {
     const allow = (url: string) => {
       const ok = url === 'about:blank' || url.startsWith(base);

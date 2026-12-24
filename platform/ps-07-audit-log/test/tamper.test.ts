@@ -47,6 +47,26 @@ describe('tamper evidence', () => {
     expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 3, broken_kind: 'link' });
   });
 
+  // Every column, read from the table itself: one that falls out of the hash
+  // leaves a chain that says "valid" over details somebody changed.
+  it('catches a change of any single field of an event', () => {
+    recordEvent(db, { actor: 'u6', org: 'acme', action: 'invoice.changed', resource: 'invoice/6', before: { total: 1 }, after: { total: 2 }, metadata: { ip: '192.0.2.1' } }, START + 6000);
+    recordEvent(db, { actor: 'u7', action: 'invoice.issued', resource: 'invoice/7' }, START + 7000);
+    const columns = (db.prepare("SELECT name FROM pragma_table_info('audit_events')").pluck().all() as string[]).filter(
+      // The caller's retry key is no part of what happened; the event says the same with another.
+      (c) => c !== 'id' && c !== 'idempotency_key',
+    );
+    expect(columns.length).toBeGreaterThanOrEqual(10);
+    const file = withTheFile(db);
+    for (const column of columns) {
+      const was = file.prepare(`SELECT ${column} FROM audit_events WHERE id = 6`).pluck().get();
+      file.prepare(`UPDATE audit_events SET ${column} = ? WHERE id = 6`).run(`${String(was)} `);
+      expect(verifyChain(db, { full: true }).valid, column).toBe(false);
+      file.prepare(`UPDATE audit_events SET ${column} = ? WHERE id = 6`).run(was);
+      expect(verifyChain(db, { full: true }).valid, `${column}, put back`).toBe(true);
+    }
+  });
+
   it('catches an event removed from the middle', () => {
     withTheFile(db).prepare('DELETE FROM audit_events WHERE id = 3').run();
     expect(verifyChain(db, { full: true })).toMatchObject({ valid: false, broken_at: 4, broken_kind: 'link' });

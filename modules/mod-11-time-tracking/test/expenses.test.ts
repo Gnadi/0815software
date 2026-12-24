@@ -233,6 +233,19 @@ describe('whose expenses', () => {
     expect(forBob.body).toMatchObject({ employee_id: bob, created_by: 'david@0815software.example' });
   });
 
+  it('a drive likewise: only its person reads, changes or deletes it', async () => {
+    const { drive } = await annasItems();
+    const path = `/api/expenses/mileage/${drive.id}`;
+    const del = (cookie: string) => request(app).delete(path).set('Cookie', cookie);
+    await get(BOB, path).expect(404);
+    await put(BOB, path, { km_tenths: 9990 }).expect(404);
+    await del(BOB).expect(404);
+    expect((await get(BOSS, path).expect(200)).body.km_tenths).toBe(1850);
+    expect((await put(ANNA, path, { km_tenths: 1900 }).expect(200)).body.km_tenths).toBe(1900);
+    await del(ANNA).expect(200);
+    await get(ANNA, path).expect(404);
+  });
+
   it('view, without an employee record, sees nothing and writes nothing', async () => {
     await post(ANNA, '/api/expenses/trips', TRIP).expect(201);
     expect((await get(VIEWER, '/api/expenses/trips')).body.trips).toEqual([]);
@@ -374,6 +387,14 @@ describe('a claim', () => {
     expect(twice.body.details[0].message).toMatch(/^Already in claim SP-\d{4}-0001$/);
     expect((await get(ANNA, '/api/expenses/trips')).body.trips[0]).toMatchObject({ locked: true });
     expect((await get(ANNA, '/api/expenses/trips?open=1')).body.trips).toEqual([]);
+  });
+
+  it('locks the drive in it too', async () => {
+    const { drive } = await annasClaim();
+    const path = `/api/expenses/mileage/${drive.id}`;
+    await put(ANNA, path, { km_tenths: 9990 }).expect(409);
+    await request(app).delete(path).set('Cookie', ANNA).expect(409);
+    expect((await get(ANNA, path).expect(200)).body.km_tenths).toBe(1850);
   });
 
   it('is decided by manage — never by an editor, and never by the person themselves', async () => {
