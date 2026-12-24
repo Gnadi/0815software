@@ -180,6 +180,16 @@ describe('the copy-in files are still shared', () => {
   });
 });
 
+describe('the levels a module asks for are written down', () => {
+  it('in test/access-levels.txt, asked of the real app, wherever there is a policy', () => {
+    const withPolicy = (modules as { id: string }[]).filter((m) => existsSync(join(root, 'modules', m.id, 'server/access.ts')));
+    expect(withPolicy.length).toBeGreaterThan(10);
+    for (const { id } of withPolicy) {
+      for (const file of ['test/access-levels.test.ts', 'test/access-levels.txt']) expect(existsSync(join(root, 'modules', id, file)), `${id}/${file}`).toBe(true);
+    }
+  });
+});
+
 describe('the business date is one file', () => {
   // Not a copy-in — only modules that date things carry it — but where it is,
   // it is MOD-04's file to the byte: "today" past midnight was fixed there

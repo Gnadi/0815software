@@ -534,6 +534,15 @@ describe('payment runs', () => {
     expect((await request(app).post(`/api/payment-runs/${run.id}/discard`).set('Cookie', cookie)).status).toBe(409);
   });
 
+  it('settles nothing by marking a discarded run as executed', async () => {
+    const target = await addBill((await addCreditor()).id);
+    const run = await runOf([target.id]);
+    await request(app).post(`/api/payment-runs/${run.id}/discard`).set('Cookie', cookie).expect(200);
+    await request(app).post(`/api/payment-runs/${run.id}/mark-executed`).set('Cookie', cookie).expect(409);
+    expect(db.prepare('SELECT executed_at FROM payment_runs WHERE id = ?').get(run.id)).toEqual({ executed_at: null });
+    expect(await bill(target.id)).toMatchObject({ status: 'open', paid_at: null });
+  });
+
   it('releases the bills when a run is discarded, and never reuses its MsgId', async () => {
     const creditor = await addCreditor();
     const target = await addBill(creditor.id);

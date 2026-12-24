@@ -121,6 +121,24 @@ describe('who may do what', () => {
     ['post', '/api/connections/main/verify-bank-keys'],
     ['post', '/api/connections/main/suspend'],
     ['post', '/api/connections/main/resume'],
+    ['get', '/api/connections/main/versions'],
+    ['post', '/api/connections/main/clear-failure'],
+    // Locks the subscriber at the bank; nothing here undoes it.
+    ['post', '/api/connections/main/lock'],
+    // A second signature is a second PERSON.
+    ['get', '/api/connections/main/veu'],
+    ['post', '/api/connections/main/veu/detail'],
+    ['post', '/api/connections/main/veu/transactions'],
+    ['post', '/api/connections/main/veu/sign'],
+    ['post', '/api/connections/main/veu/cancel'],
+    ['post', '/api/connections/main/subscriptions/1/enable'],
+    ['post', '/api/connections/main/fetch'],
+    ['get', '/api/exchanges'],
+    ['get', '/api/exchanges/1'],
+    ['get', '/api/orders/ord_x/exchanges'],
+    ['get', '/api/audit/head'],
+    ['get', '/api/audit/chain'],
+    ['post', '/api/connections/main/subscriptions/1/disable'],
     ['get', '/api/connections/main/customer-data'],
     ['get', '/api/connections/main/bank-parameters'],
     ['get', '/api/connections/main/waiting'],
@@ -134,6 +152,31 @@ describe('who may do what', () => {
     ['delete', '/api/connections/main/key-change'],
     // Dropping and rebuilding derived rows is not a module's call.
     ['post', '/api/statements/reparse'],
+  ];
+
+  const SERVICE_ROUTES: [string, string][] = [
+    ['get', '/api/orders'],
+    ['get', '/api/orders/ord_x'],
+    ['post', '/api/orders'],
+    ['post', '/api/tick'],
+    ['get', '/api/banks'],
+    // Bookings are what a MODULE consumes: reading them moves no money and
+    // needs no human, unlike everything under /connections.
+    ['get', '/api/statements'],
+    ['get', '/api/statements/st_x'],
+    ['get', '/api/entries'],
+    ['get', '/api/downloads'],
+    ['get', '/api/downloads/dl_x'],
+    ['get', '/api/downloads/dl_x/content'],
+    ['get', '/api/export'],
+  ];
+
+  const OPEN_ROUTES: [string, string][] = [
+    ['get', '/api/health'],
+    ['get', '/api/ready'],
+    ['get', '/api/metrics'],
+    ['post', '/api/login'],
+    ['post', '/api/logout'],
   ];
 
   it.each(OPERATOR_ROUTES)('%s %s needs a credential', async (method, path) => {
@@ -152,22 +195,22 @@ describe('who may do what', () => {
     expect(res.body.error).toMatch(/admin session/);
   });
 
-  it.each([
-    ['get', '/api/orders'],
-    ['get', '/api/orders/ord_x'],
-    ['post', '/api/orders'],
-    ['post', '/api/tick'],
-    ['get', '/api/banks'],
-    // Bookings are what a MODULE consumes: reading them moves no money and
-    // needs no human, unlike everything under /connections.
-    ['get', '/api/statements'],
-    ['get', '/api/entries'],
-  ] as [string, string][])('%s %s accepts a service token', async (method, path) => {
+  it.each(SERVICE_ROUTES)('%s %s accepts a service token', async (method, path) => {
     const res = await (request(app) as unknown as Record<string, (p: string) => request.Test>)
       [method]!(path)
       .set(SERVICE);
     expect(res.status).not.toBe(401);
     expect(res.status).not.toBe(403);
+  });
+
+  it('has no other route: a new one is written into one of the lists here', () => {
+    const { stack } = (app as unknown as { router: { stack: { route?: { path: string; methods: Record<string, boolean> } }[] } }).router;
+    const mounted = stack.flatMap(({ route }) => (route ? Object.keys(route.methods).map((m) => `${m} ${route.path}`) : [])).filter((r) => r.includes(' /api/'));
+    const known = [...OPERATOR_ROUTES, ...SERVICE_ROUTES, ...OPEN_ROUTES].map(([method, path]) => ({ method, path }));
+    const answers = (route: string, { method, path }: { method: string; path: string }) =>
+      new RegExp(`^${route.replace(/[.]/g, '\\.').replace(/:[^/]+/g, '[^/]+')}$`).test(`${method} ${path}`);
+    expect(mounted.length).toBeGreaterThan(40);
+    expect(mounted.filter((route) => !known.some((k) => answers(route, k)))).toEqual([]);
   });
 
   it('leaves health, ready and metrics open', async () => {
@@ -905,5 +948,49 @@ describe('customer data, subscriptions and key rotation over HTTP', () => {
       .expect(200);
     expect(JSON.stringify(res.body)).not.toMatch(/PRIVATE KEY/);
     expect(JSON.stringify(res.body)).not.toMatch(/BEGIN/);
+  });
+});
+
+// ── The second signature, over HTTP ───────────────────────────────────
+
+describe('co-signing over HTTP', () => {
+  const as = (method: 'get' | 'post', path: string) => request(app)[method](`/api/connections/main${path}`).set('Authorization', `Bearer ${session}`);
+  const btf = { service_name: 'SCT', scope: 'AT', msg_name: 'pain.001' };
+  const queue = (orderId: string) =>
+    bank.veuQueue.push({
+      orderId,
+      service: { serviceName: 'SCT', scope: 'AT', msgName: 'pain.001' },
+      content: Buffer.from('<Document>the collective order</Document>', 'utf8'),
+      signaturesRequired: 2,
+      signaturesDone: 0,
+      readyToBeSigned: true,
+      originator: { partnerId: 'PARTNER1', userId: 'USER2' },
+      signatures: [],
+    } as never);
+
+  beforeEach(async () => {
+    await bringUp();
+    queue('A1B2');
+    queue('C3D4');
+  });
+
+  it('shows an order, its payments, signs it and cancels another', async () => {
+    const orders = (await as('get', '/veu').expect(200)).body.orders as { orderId: string }[];
+    expect(orders.map((o) => o.orderId)).toEqual(['A1B2', 'C3D4']);
+    const order = { btf, order_id: 'A1B2' };
+    await as('post', '/veu/detail').send(order).expect(200);
+    await as('post', '/veu/transactions').send(order).expect(200);
+    await as('post', '/veu/sign').send(order).expect(200);
+    expect(bank.veuQueue.find((o) => o.orderId === 'A1B2')!.signatures).toHaveLength(1);
+    await as('post', '/veu/cancel').send({ btf, order_id: 'C3D4' }).expect(200);
+    expect(((await as('get', '/veu').expect(200)).body.orders as { orderId: string }[]).map((o) => o.orderId)).toEqual(['A1B2']);
+  });
+
+  it('says what is missing before it asks the bank anything', async () => {
+    for (const path of ['/veu/detail', '/veu/transactions', '/veu/sign', '/veu/cancel']) {
+      expect((await as('post', path).send({ order_id: 'A1B2' }).expect(422)).body.details[0].field).toBe('btf');
+      expect((await as('post', path).send({ btf }).expect(422)).body.details[0].field).toBe('order_id');
+    }
+    expect(bank.veuQueue.every((o) => o.signatures.length === 0)).toBe(true);
   });
 });

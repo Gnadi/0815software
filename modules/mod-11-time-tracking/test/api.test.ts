@@ -314,6 +314,26 @@ describe('weekly approval locks an approved week', () => {
   });
 });
 
+describe('an entry moved between weeks', () => {
+  it('neither leaves an approved week nor enters one', async () => {
+    const employee_id = await makeEmployee('Wanda Wochenwechsel');
+    const project_id = await makeProject('Moving Project', 6000);
+    const approvedWeek = '2032-03-01';
+    const openWeek = '2032-03-08';
+    const locked = (await addEntry({ employee_id, project_id, entry_date: approvedWeek, minutes: 60 })).body.id as number;
+    const open = (await addEntry({ employee_id, project_id, entry_date: openWeek, minutes: 60 })).body.id as number;
+    for (const step of ['submit', 'approve']) {
+      expect((await request(app).post(`/api/timesheets/${step}`).set('Cookie', cookie).send({ employee_id, week_start: approvedWeek })).status).toBe(200);
+    }
+    const move = (id: number, entry_date: string) =>
+      request(app).put(`/api/entries/${id}`).set('Cookie', cookie).send({ employee_id, project_id, entry_date, minutes: 60 });
+    expect((await move(locked, openWeek)).body.error).toContain('approved');
+    expect((await move(open, approvedWeek)).body.error).toContain('approved');
+    expect((await week(employee_id, approvedWeek)).total_minutes).toBe(60);
+    expect((await move(open, '2032-03-09')).status).toBe(200);
+  });
+});
+
 describe('rejecting a submitted week returns it to draft and records it', () => {
   it('reject → draft, editable again, with a reject event in the history', async () => {
     const emp = await makeEmployee('Reject Tester');

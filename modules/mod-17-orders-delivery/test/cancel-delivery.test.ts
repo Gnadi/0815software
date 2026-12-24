@@ -137,6 +137,17 @@ const cancel = (id: number, level: AccessLevel = 'manage', reason = 'twice') =>
 const settings = (values: Record<string, unknown>) =>
   request(app).put('/api/settings').set('Cookie', as('manage')).send({ stock_warehouse: 'MUC-1', ...values }).expect(200);
 
+describe('a delivery note whose lines cannot be written', () => {
+  it('is not there at all, and its number goes to the next one', async () => {
+    const o = await order();
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON delivery_note_lines BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    await deliver(o, 3).expect(500);
+    db.exec('DROP TRIGGER broken');
+    expect(db.prepare('SELECT COUNT(*) AS n FROM delivery_notes').get()).toEqual({ n: 0 });
+    expect((await deliver(o, 3).expect(201)).body.number).toMatch(/-0001$/);
+  });
+});
+
 describe('the same form sent twice', () => {
   it('writes one delivery note, and is not mistaken for another delivery', async () => {
     const o = await order();

@@ -284,6 +284,10 @@ describe('when the bank refuses the file', () => {
     // Nobody acted on the file, so the bills are payable again — and a new run
     // gets a new MsgId, which is what the bank's duplicate check requires.
     expect((await billRow(billId)).status).toBe('open');
+
+    // And saying it was executed after all pays nothing.
+    await request(app).post(`/api/payment-runs/${run.id}/mark-executed`).set('Cookie', cookie).send({}).expect(409);
+    expect((await billRow(billId)).status).toBe('open');
   });
 
   /**

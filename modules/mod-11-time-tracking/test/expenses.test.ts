@@ -357,6 +357,13 @@ describe('a claim', () => {
     expect(res.body.events).toEqual([expect.objectContaining({ type: 'submitted', actor: 'anna@0815software.example', total_cents: 19775 })]);
   });
 
+  it('holds only its person\'s own items', async () => {
+    const { trip, drive, receipt } = await annasItems();
+    const res = await post(BOB, '/api/expenses/claims', { trip_ids: [trip.id], mileage_ids: [drive.id], receipt_ids: [receipt.id] }).expect(422);
+    expect(res.body.details.map((d: { field: string }) => d.field)).toEqual(['trip_ids[0]', 'mileage_ids[0]', 'receipt_ids[0]']);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM expense_claims').get()).toEqual({ n: 0 });
+  });
+
   it('locks its items: no change, no deletion, no second claim', async () => {
     const { trip, receipt } = await annasClaim();
     expect((await put(ANNA, `/api/expenses/trips/${trip.id}`, { purpose: 'Something else' }).expect(409)).body.error).toMatch(/^This is part of claim SP-\d{4}-0001 \(submitted\) and cannot change$/);

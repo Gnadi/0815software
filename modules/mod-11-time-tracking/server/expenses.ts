@@ -196,13 +196,13 @@ export function livePricing(db: Database.Database): Pricing {
 }
 
 /** The rate in force on `date`: the latest valid_from on or before it, the newest row among equals. */
-export function rateOn(db: Database.Database, kind: RateKind, country: string | null, date: string, known: number | null): number | null {
+export function rateOn(db: Database.Database, kind: RateKind, country: string | null, date: string): number | null {
   const row = db
     .prepare(
-      `SELECT amount_cents FROM expense_rates WHERE kind = ? AND country IS ? AND valid_from <= ? AND (? IS NULL OR id <= ?)
+      `SELECT amount_cents FROM expense_rates WHERE kind = ? AND country IS ? AND valid_from <= ?
        ORDER BY valid_from DESC, id DESC LIMIT 1`,
     )
-    .get(kind, country, date, known, known) as { amount_cents: number } | undefined;
+    .get(kind, country, date) as { amount_cents: number } | undefined;
   return row?.amount_cents ?? null;
 }
 
@@ -245,15 +245,15 @@ export function ratesInForce(db: Database.Database, date: string): {
   domestic: { kind: RateKind; label: string; amount_cents: number | null }[];
   countries: { country: string; day_cents: number | null; night_cents: number | null }[];
 } {
-  const domestic = RATE_KINDS.filter((k) => !COUNTRY_RATE_KINDS.includes(k)).map((kind) => ({ kind, label: RATE_LABELS[kind], amount_cents: rateOn(db, kind, null, date, null) }));
+  const domestic = RATE_KINDS.filter((k) => !COUNTRY_RATE_KINDS.includes(k)).map((kind) => ({ kind, label: RATE_LABELS[kind], amount_cents: rateOn(db, kind, null, date) }));
   const names = (db.prepare('SELECT DISTINCT country FROM expense_rates WHERE country IS NOT NULL ORDER BY country').all() as { country: string }[]).map((r) => r.country);
   return {
     date,
     domestic,
     countries: names.map((country) => ({
       country,
-      day_cents: rateOn(db, 'per_diem_abroad', country, date, null),
-      night_cents: rateOn(db, 'night_abroad', country, date, null),
+      day_cents: rateOn(db, 'per_diem_abroad', country, date),
+      night_cents: rateOn(db, 'night_abroad', country, date),
     })),
   };
 }

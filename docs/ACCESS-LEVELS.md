@@ -91,6 +91,12 @@ protect it. `test/access.test.ts` (byte-identical in every module) proves the
 default, every rule in both directions, that every rule names a route the
 module really has, and that `MODULE_SLUG` is the module's registry slug.
 
+What it cannot see is a rule that is missing. `test/access-levels.txt` lists
+every route of the module with the level it asks for (`own`: a route in front
+of the session gate that checks its caller itself), and
+`test/access-levels.test.ts` asks the real app. A new route, or a rule lost in
+a merge, fails there until its level is written down.
+
 **Writes from another site's page.** The session is a cookie, and
 `SameSite=Lax` does not keep it off a sibling subdomain (every module of a
 stack is the same site) or out of a browser that ignores the attribute. So
