@@ -49,6 +49,7 @@ const app = createApp({
   // sign-in cannot drift apart. Half-configured counts as unconfigured — the
   // board would otherwise promise separate identities it is not getting.
   loginMode: loginModeOf(config.sso),
+  serviceToken: config.peerCallers,
   identityUrl: loginModeOf(config.sso).sso ? config.sso.identityUrl! : null,
   notification:
     config.platform.notificationUrl && config.platform.serviceToken

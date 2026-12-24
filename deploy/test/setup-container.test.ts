@@ -116,8 +116,8 @@ describe('the image', () => {
     const copied = [...dockerfile.matchAll(/^COPY (.+) \S+$/gm)].flatMap((m) => m[1].split(/\s+/));
     const covered = (path: string) => copied.some((c) => path === c || path.startsWith(`${c.replace(/\/$/, '')}/`));
     const needed = [
-      // image.mjs picks setup.mjs or backup.mjs by name, so both trees count.
-      ...[...importsOf(join(ROOT, 'deploy/image.mjs')), ...importsOf(join(ROOT, 'deploy/setup.mjs')), ...importsOf(join(ROOT, 'deploy/backup.mjs'))].map((f) => relative(ROOT, f)),
+      // image.mjs picks setup.mjs, backup.mjs or export-subject.mjs by name, so all three count.
+      ...[...importsOf(join(ROOT, 'deploy/image.mjs')), ...importsOf(join(ROOT, 'deploy/setup.mjs')), ...importsOf(join(ROOT, 'deploy/backup.mjs')), ...importsOf(join(ROOT, 'deploy/export-subject.mjs'))].map((f) => relative(ROOT, f)),
       'modules/registry.json',
       'src/i18n/translations.ts',
       'deploy/setup/index.html',

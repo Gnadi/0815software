@@ -583,4 +583,10 @@ describe('what one module may ask another', () => {
     expect(signsIn).toEqual(shells);
     expect(signsIn).toEqual(['mod-15-workspace', 'mod-16-mosaic']);
   });
+
+  it('lets the directory alone end somebody’s employment, and gives it nothing else', () => {
+    const all = modules as { id: string; peers?: { scopes?: string[]; optional: { id: string }[] } }[];
+    const ends = all.filter((m) => m.peers?.scopes?.includes('employment'));
+    expect(ends.map((m) => [m.id, m.peers!.scopes, m.peers!.optional.map((p) => p.id)])).toEqual([['mod-05-employee-directory', ['employment'], ['mod-11-time-tracking']]]);
+  });
 });

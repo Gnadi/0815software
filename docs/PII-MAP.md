@@ -17,7 +17,7 @@ one customer's stack.
 | **PS-04 AI Platform** | Prompt/response text and RAG documents (may contain personal data). Reading into fields (`/api/extract`) keeps **no content**: what it was given goes to the chosen model and the answer back to the caller. The `extractions` table of earlier versions is kept as it was, no longer written. Model connections hold vendor **API keys** (AES-256-GCM under `AI_ENCRYPTION_KEY`, never returned); each approved model says whether it may receive personal data, and a call flagged `personal_data` is refused by one that may not. A model of the `local` connection (PS-14) is approved for personal data by itself: what it receives stays on this server. A reading by class (`tier`) is logged with tokens, cost and routing only — not its text, not the answer. The call log names the calling module and the person it acted for, and for a call by class which models were passed over and why | Text of calls, agent transcripts and cached embeddings go after `COMPLETIONS_RETENTION_DAYS` (default 90); who, model, tokens and cost stay. MOD-18 and MOD-12 send `keep_content: false`: their text is gone after an hour, their own record is the only one. On request: `DELETE /api/completions/:id` blanks a call, `DELETE /api/rag/documents/:id` and `/api/rag/collections/:collection` remove documents with their cached embeddings. |
 | **PS-05 Integration** | Third-party **credentials** (AES-256-GCM encrypted, never returned), external account ids. A mailbox (`imap`) connection holds the mailbox password the same way; the mail itself is **passed through, not stored** — fetched, parsed and handed to the module, nothing of it kept. A failed read is recorded on the connection's events as what failed, never a message or a password | Credentials are encrypted at rest with `INTEGRATION_ENCRYPTION_KEY`; deleting a connection removes them. The messages stay in the mailbox (marked read), under the mailbox owner's own retention. |
 | **PS-05 Connector gateway** | Per connector: who requested and approved it (`gateway_events`, emails), the **sign-in of each person** who connected their own account (`gateway_accounts`: email + access/refresh token, AES-256-GCM), a pending sign-in for 10 minutes (`gateway_oauth_states`), the people allowed to use a company sign-in, and a **call log** (`gateway_calls`: person, run, action, duration, size — **never the content**: what Microsoft or a remote server answers is passed to the run, not stored) | Tokens encrypted with `INTEGRATION_ENCRYPTION_KEY`; a person removes their account in MOD-18 (`manage` anyone's), withdrawing the connector stops every use at once. The call log and events are kept as the record of who used what. A **web** connector sends each search query to the search provider the admin chose (Brave Search: processor terms with the provider), and the pages an agent reads to their sites — neither query nor page is stored here. A run that also reads company data never searches and reads only listed websites. A **browser** connector's runs open sessions at PS-13 (`gateway_browser_sessions`: person, run, session). **Remembered sign-ins** (`gateway_browser_sign_ins`: person, agent, website, the website's cookies AES-256-GCM encrypted, created and expiry dates) are kept at most 30 days, removed when expired, by their person in MOD-18 ("Meine KI-Apps"), or all of a person's at once (`DELETE /api/gateway/browser/sign-ins?person=`) — which MOD-18 calls as soon as PS-01 reports the person disabled or erased (`identity.person_left` through PS-02). |
-| **PS-06 Files** | Object contents + metadata (whatever is uploaded) | Objects deleted via `DELETE /api/objects/:bucket/:key`; buckets are operator-managed. |
+| **PS-06 Files** | Object contents + metadata (whatever is uploaded) | Objects deleted via `DELETE /api/objects/:bucket/:key`; buckets are operator-managed. An object stored with `retain_until` — MOD-04's issued documents, MOD-09's documents with a retention class — **cannot be deleted before that day**, by anybody over the API (Art. 17(3)(b) GDPR); the day can only move later. MOD-12's attachments carry none. |
 | **PS-07 Audit** | Actor ids, and before/after snapshots that may embed personal data | `RETENTION_DAYS` (applied hourly by the service, or at once with `POST /api/rotate`) prunes events older than the window while advancing the hash-chain anchor, so the tamper-evident chain still verifies over the surviving events. |
 | **PS-08 Payments** | Payment reference, amounts, PSP ids (pseudonymous); no card data (that stays at the PSP) | Intents/ledger are financial records — typically retained for statutory periods, not erased. No raw PAN is ever stored. |
 | **PS-09 Search** | Indexed titles/bodies/facets (mirror of source records, may be personal) | Index is an upsert mirror; `DELETE /api/index/:collection/:id` removes a document. Re-index from source is the source of truth. |
@@ -36,11 +36,11 @@ the reasons and the special cases.
 | Module | Personal data it holds | Lever |
 | --- | --- | --- |
 | **MOD-01 Customer Portal** | Portal accounts (name, email, password hash), their orders with free-text notes, the documents shared with them | see "Erasing a person in a module" |
-| **MOD-02 Admin Dashboard** | None of its own: it shows figures it reads from other modules, plus the sessions of who is signed in | sessions expire |
-| **MOD-03 Inventory** | Suppliers (name, email), notes on movements and who booked them | edit the supplier; movements are history |
-| **MOD-04 Invoicing** | Customers, creditors with IBAN, invoices with the parties frozen on them, bills with the supplier's invoice as it arrived, payments, dunning letters with the parties of their day | erase the customer in PS-11 or here; issued documents until the end of the retention period |
+| **MOD-02 Admin Dashboard** | Customers (name, email, company) and orders with the customer's name — its own small tables, example data unless the company keeps its records here | edit or `DELETE` the customer; an order names its customer in words |
+| **MOD-03 Inventory** | Suppliers (name, email), notes on movements and who booked them | *Erase contact* on the supplier (below); movements are history |
+| **MOD-04 Invoicing** | Customers, creditors with IBAN, invoices with the parties frozen on them, bills with the supplier's invoice as it arrived, payments, dunning letters with the parties of their day. With a mailbox read (PS-05): sender, subject and dates of every mail, and its PDF, XML and scans — which may be anything somebody sent — but not its text | erase the customer in PS-11 or here; issued documents until the end of the retention period. Mail and files that became no bill are deleted after `retention_days` (Settings, default 180); a file that became a bill, and the sender of its mail, stay with the bill |
 | **MOD-05 Employee Directory** | Employees (name, work contact, title, manager), private contact data, change requests | see "Erasing a person in a module" and "Private data" |
-| **MOD-06 Procurement** | Suppliers (name, contact person, email), notes, who approved what | edit or archive the supplier; approvals are history |
+| **MOD-06 Procurement** | Suppliers (name, contact person, email), notes, who approved what | *Erase contact* on the supplier (below); who approved is history |
 | **MOD-07 Storefront** | Buyers' orders (name, email, address, company, VAT ID), withdrawals | see "Erasing a person in a module" |
 | **MOD-08 Reporting** | What its reports select — nothing of its own | `EXPORTS_DIR` rotation, see below |
 | **MOD-09 Documents** | Whatever the documents say, user accounts | disposal, see below |
@@ -58,8 +58,8 @@ that went through, the time, the person (their sign-in name or email), the
 route, the record's id and the **names** of the fields sent — never a value. Rows
 are refused any update or delete by trigger and stay as long as the module's
 database: they answer who changed a bank account or deleted a draft, which is
-the purpose they are kept for (Art. 5(2) and 32 GDPR). Read at
-`GET /api/change-log`, `manage` only. MOD-01 keeps none (its users are
+the purpose they are kept for (Art. 5(2) and 32 GDPR). Read on
+the screen *Change log* (`GET /api/change-log`), `manage` only. MOD-01 keeps none (its users are
 customers), nor do the personal shells MOD-15 and MOD-16, whose administration
 happens in PS-01 and is recorded there. MOD-11 also keeps `time_entry_events`,
 each hour entry before and after a change; they go with the employee record.
@@ -119,9 +119,11 @@ extends them; no program knows of it, the person who presses the button does.**
 | Module | How | What it does |
 | --- | --- | --- |
 | **MOD-01** | `manage.js erase <email> --by <you>` | Deletes the account with orders and documents, files included. The portal holds copies, so no period applies; take the customer out of the ERP's export too, or the next import brings them back. |
-| **MOD-05** | *Erase person* on somebody offboarded (`POST /api/employees/:id/erase`) | Name, address, title, contact, private data and every change request; the row stays as "Former employee 7". No period: a directory holds no payroll. |
+| **MOD-05** | *Erase person* on somebody offboarded (`POST /api/employees/:id/erase`) | Name, address, title, contact, private data and every change request; the row stays as "Former employee 7", with the last working day. MOD-11 is told nothing more: erase the person there, too. No period: a directory holds no payroll. |
 | **MOD-07** | Settings → *Erase a customer* (`POST /api/admin/erasures`) | By email address. An order cancelled before it was confirmed or paid goes at once; every other one after its period. |
+| **MOD-03**, **MOD-06** | *Erase contact* on the supplier (`POST /api/suppliers/:id/erase-contact`) | Contact person, email and notes at once: they are on no voucher. Free text on a purchase order and what belongs to it after ten years (these modules do not know the country). The supplier stays, under its name. Each module holds its own copy, and so do PS-11 and MOD-04. |
 | **MOD-11** | *Erase person* on the Employees screen (`POST /api/employees/:id/erase`) | Name, address, every note, receipt pictures, bank account; hours and amounts stay. |
+| **MOD-12** | Settings → *Erase a requester* (`POST /api/erasures`) | By email address. Name, address and every text on their tickets, the agents' included, with all files and their copies in PS-06; references, times, status changes and scores stay. Refused while one of their tickets is open. No period: archive a ticket that is a business letter first. |
 | **MOD-17** | Settings → *Erase a customer* (`POST /api/erasures`) | By email address, contact person or name. |
 
 The deleted text is overwritten in the database file (`secure_delete`), not
@@ -130,8 +132,7 @@ made **before** do: [`BACKUP-RESTORE.md`](./BACKUP-RESTORE.md), "Erasures".
 What a colleague did to somebody else's record stays under their name for as
 long as that record does, and so does the change log.
 
-Still without a way: a requester in MOD-12, a supplier's contact in MOD-03 and
-MOD-06 beyond overwriting it, and a party on an issued document.
+Still without a way: a party on an issued document.
 
 **Private data in MOD-05.** Self-service adds a person's private phone, private
 address and emergency contact (`employee_private`) — seen by the person and HR
@@ -141,6 +142,11 @@ values; a name or address change request keeps the value asked for, because
 that is what HR decided on. Lever: `DELETE /api/employees/:id/private` (HR)
 erases the private data and what every request asked for, former names
 included, once nothing needs it — typically after offboarding.
+
+**The last working day in MOD-05.** `employment_events` keeps every day set, by
+whom and when; a day still ahead is seen by HR and the person only. With
+`TIME_TRACKING_URL` set, the person's e-mail address, that day and the name of
+whoever entered it go to MOD-11 and nowhere else.
 
 **Reminders in MOD-11.** A reminder (unsubmitted week, timer left running) is a
 PS-03 message to the employee's email; `reminders_sent` keeps the address, the
@@ -183,9 +189,12 @@ personal data) follow their event's visibility; a satisfaction rating keeps the
 score and the requester's optional comment; `mail_ingests` keeps each taken-over
 message's Message-ID, sender address and subject with what became of it, never
 the body (that is in the ticket). PS-06 holds a copy of each attachment when
-`FILES_URL` is set. All are append-only like the timeline; erasing a requester
-means erasing their tickets' rows in MOD-12 (no route yet — see below) and the
-PS-06 objects under `mod-12-attachments/<ref>/`.
+`FILES_URL` is set. Lever: Settings → *Erase a requester* (above) takes all of
+it, the PS-06 objects under `mod-12-attachments/<ref>/` included; while PS-06
+does not answer, their keys wait in `files_to_delete` and are tried again. A
+Message-ID stays as a keyed hash, so that a mail handed out twice does not
+bring the person back. Not reached: the mail in the mailbox itself, and mails
+sent, which PS-03 deletes after its retention period.
 
 **Text, share links and disposals in MOD-09.** The text read out of every
 version (`version_text`) and the search index (`document_search`) hold
@@ -197,7 +206,9 @@ for; `share_events` records when a link was used — no IP addresses. A
 disposal record keeps no title and no content, only the period, the count
 and hashes of what was destroyed and who did it. Lever: disposal once the
 retention period has passed (`POST /api/documents/:id/dispose`); erasing
-before then is a legal judgement and has no route.
+before then is a legal judgement and has no route. The copy in PS-06 is held
+until the latest day a class ever gave it, so a class that was too long and is
+corrected frees the document here, but not that copy.
 
 **Buyers in MOD-07.** An order keeps name, email, shipping address and, for a
 company, its name and VAT ID (`orders`) — business records with statutory
@@ -319,26 +330,33 @@ subject-addressable personal data exposes `GET /api/export?subject=<email>`:
 The others hold nothing addressable by a data subject: PS-06 opaque objects,
 PS-08 pseudonymous financial records, PS-09 a mirror of module records, PS-10
 counters, PS-14 no content and no person, PS-15 hashes of documents it read.
-The operator's token (`STACK_OPERATOR_TOKEN`) is granted `export` on exactly
-the services that answer; `deploy/test/export-subject.test.ts` holds that list,
-the tool's and this map to the registry, and `deploy/smoke-stack.mjs` asks the
-running services.
 
-`deploy/export-subject.mjs` fans out across one customer's stack and assembles
-a single report:
+**Every module** answers for itself on `GET /api/subject-export`: what it holds
+about the person in sections with readable field names, their files, what they
+did as staff, what it left out and why — and, separately, the records where only
+the name matches or a text mentions them, which a human has to look at. The
+contract, and what makes somebody certain, is in
+[`SUBJECT-EXPORT.md`](./SUBJECT-EXPORT.md); each module's rules, table by table,
+are in its `server/subject-rows.ts`, and its suite fails for a column nobody
+decided on.
+
+The operator's token (`STACK_OPERATOR_TOKEN`) is granted `export` on exactly the
+services that answer and on every module; `deploy/test/export-subject.test.ts`
+holds that list, the tool's and this map to the registry, and
+`deploy/smoke-stack.mjs` asks the running services and modules.
+
+`deploy/export-subject.mjs` fans out across one customer's stack and puts the
+report and the files into a new folder:
 
 ```sh
 node deploy/export-subject.mjs --manifest ./customers/xy/manifest.json \
-  --subject ada@example.com --also DE89370400440532013000 --also "Ada Lovelace" \
-  --out ada.json
+  --subject ada@example.com --also DE89370400440532013000 --also "Ada Example" \
+  --out ./ada
 ```
 
-**Read the report's `gaps` before sending it.** The modules hold the domain
-records — this person's invoices, tickets, time entries — and have no export
-endpoint yet, so every module in the stack is listed as a gap with what to
-inspect instead, and `complete` is `false` whenever anything was missed. A
-service that could not be reached is recorded as a gap too, never as an empty
-source: a service that is down must not read as a service with nothing to say.
+**Read the report's `gaps` and `check_by_hand` before sending it.** A service or
+module that could not be reached is a gap, never an empty source: the report then
+says `complete: false` and the command fails.
 
 ## Configuring retention
 
@@ -369,10 +387,3 @@ keeps everything in PS-02, PS-03 and PS-07.
   (`deploy/export-subject.mjs`); the write side does not, deliberately, because
   an erasure that half-succeeds across four services is worse than one an
   operator performs deliberately.
-- **Erasing a requester in MOD-12.** Tickets, their timeline, attachments and
-  ratings are append-only by design; there is no erase route yet, so it is an
-  operator's deliberate step on the module's database (and the PS-06 copies).
-- **Module-side subject export.** The platform services answer for themselves;
-  the fourteen modules do not, so a subject access request still needs a manual
-  pass over the module holding that person's domain records. The fan-out names
-  each one rather than hiding the gap.

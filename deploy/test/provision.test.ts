@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildContextFor,
+  carryOver,
   envPrefix,
   flagsOf,
   generateSecrets,
@@ -115,6 +116,8 @@ describe('service resolution', () => {
       'ps-01-identity',
       'ps-03-notification-hub',
       'ps-04-ai-platform',
+      // …and may collect supplier invoices from a mailbox.
+      'ps-05-integration-hub',
       'ps-06-file-storage',
       'ps-07-audit-log',
       'ps-08-payments',
@@ -208,8 +211,8 @@ describe('ticker inclusion', () => {
   it('runs a ticker when the stack contains a tick-driven service', () => {
     const plan = planStack(twoModules());
     expect(plan.needsTicker).toBe(true);
-    // PS-03, PS-08 and PS-12 tick; PS-01/06/07/10/11 do not.
-    expect(plan.tickTargets.map((s: any) => s.n)).toEqual(['PS-03', 'PS-08', 'PS-12']);
+    // PS-03, PS-05, PS-08 and PS-12 tick; PS-01/06/07/10/11 do not.
+    expect(plan.tickTargets.map((s: any) => s.n)).toEqual(['PS-03', 'PS-05', 'PS-08', 'PS-12']);
     expect(renderCompose(plan, '..')).toContain('ticker:');
   });
 
@@ -389,17 +392,45 @@ describe('service callers', () => {
     expect(callersOf(plan, 'ps-12-banking')).toContain('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:orders,statements');
   });
 
+  // The operator asks every module for a person's data; the hash is all a module holds of that token.
+  const OPERATOR = 'operator:${STACK_OPERATOR_TOKEN_SHA256}:export';
+
+  it('lets the operator, and no module, ask for a person’s data — in every module, and for nothing else', () => {
+    const { modules } = JSON.parse(readFileSync(new URL('../../modules/registry.json', import.meta.url), 'utf8')) as { modules: { id: string }[] };
+    const plan = planStack(args('--modules', modules.map((m) => m.id).join(',')));
+    expect(plan.modules).toHaveLength(modules.length);
+    for (const { mod, env } of plan.modules) {
+      expect(env.PEER_CALLERS.split(' ').filter((c: string) => /(^operator:|\bexport\b)/.test(c)), mod.id).toEqual([OPERATOR]);
+      expect(JSON.stringify(env), mod.id).not.toContain('STACK_OPERATOR_TOKEN}');
+    }
+    const value = (text: string, name: string) => [...text.matchAll(new RegExp(`^${name}=(.*)$`, 'gm'))].map((m) => m[1]!);
+    const dotEnv = renderEnv(plan);
+    const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
+    expect(value(dotEnv, 'STACK_OPERATOR_TOKEN_SHA256')).toEqual([hashOf(value(dotEnv, 'STACK_OPERATOR_TOKEN')[0]!)]);
+    // A token somebody replaced without its hash: the next run writes the one that fits, once.
+    const rotated = renderEnv(carryOver(plan, dotEnv.replace(/^STACK_OPERATOR_TOKEN=.*$/m, 'STACK_OPERATOR_TOKEN=rotated')).plan);
+    expect(value(rotated, 'STACK_OPERATOR_TOKEN_SHA256')).toEqual([hashOf('rotated')]);
+  });
+
   it('hands each module its own token, and a peer token only when it calls a peer here', () => {
     const plan = planStack(args('--modules', 'mod-01-customer-portal,mod-04-invoice-billing,mod-13-offers'));
     const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
     expect(env('mod-04-invoice-billing').PLATFORM_SERVICE_TOKEN).toBe('${MOD04_PLATFORM_SERVICE_TOKEN}');
     expect(env('mod-13-offers').PLATFORM_SERVICE_TOKEN).toBe('${MOD13_PLATFORM_SERVICE_TOKEN}');
-    expect(env('mod-04-invoice-billing')).toMatchObject({ PEER_TOKEN: '${MOD04_PEER_TOKEN}', PEER_CALLERS: '' });
+    expect(env('mod-04-invoice-billing')).toMatchObject({ PEER_TOKEN: '${MOD04_PEER_TOKEN}', PEER_CALLERS: OPERATOR });
     // Asked, but asking nobody: the hash of its caller's token, and none of its own.
     expect(env('mod-13-offers').PEER_TOKEN).toBeUndefined();
-    expect(env('mod-13-offers').PEER_CALLERS).toBe('mod-04-invoice-billing:${MOD04_PEER_TOKEN_SHA256}:transfer');
+    expect(env('mod-13-offers').PEER_CALLERS).toBe(`mod-04-invoice-billing:\${MOD04_PEER_TOKEN_SHA256}:transfer ${OPERATOR}`);
     expect(env('mod-01-customer-portal').PEER_TOKEN).toBeUndefined();
-    expect(env('mod-01-customer-portal').PEER_CALLERS).toBeUndefined();
+    expect(env('mod-01-customer-portal').PEER_CALLERS).toBe(OPERATOR);
+  });
+
+  it('lets the directory tell time tracking a last day, and only that', () => {
+    const plan = planStack(args('--modules', 'mod-05-employee-directory,mod-11-time-tracking'));
+    const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
+    expect(env('mod-05-employee-directory')).toMatchObject({ TIME_TRACKING_URL: 'http://time:3011', PEER_TOKEN: '${MOD05_PEER_TOKEN}' });
+    expect(env('mod-11-time-tracking').PEER_CALLERS.split(' ').filter((c: string) => c.startsWith('mod-05-'))).toEqual(['mod-05-employee-directory:${MOD05_PEER_TOKEN_SHA256}:employment']);
+    expect(planStack(args('--modules', 'mod-05-employee-directory')).modules[0].env.TIME_TRACKING_URL).toBeUndefined();
   });
 
   it('leaves a module that is broken into with nothing that opens another', () => {
@@ -407,8 +438,8 @@ describe('service callers', () => {
     const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
     // The public shop is asked by the shell and asks nobody.
     expect(env('mod-07-storefront').PEER_TOKEN).toBeUndefined();
-    expect(env('mod-07-storefront').PEER_CALLERS).toBe('mod-15-workspace:${MOD15_PEER_TOKEN_SHA256}:read');
-    expect(env('mod-04-invoice-billing').PEER_CALLERS).toBe('mod-15-workspace:${MOD15_PEER_TOKEN_SHA256}:read,session mod-18-ai-agents:${MOD18_PEER_TOKEN_SHA256}:read');
+    expect(env('mod-07-storefront').PEER_CALLERS).toBe(`mod-15-workspace:\${MOD15_PEER_TOKEN_SHA256}:read ${OPERATOR}`);
+    expect(env('mod-04-invoice-billing').PEER_CALLERS).toBe(`mod-15-workspace:\${MOD15_PEER_TOKEN_SHA256}:read,session mod-18-ai-agents:\${MOD18_PEER_TOKEN_SHA256}:read ${OPERATOR}`);
     for (const m of plan.modules) {
       if (m.mod.id !== 'mod-15-workspace') expect(JSON.stringify(m.env)).not.toMatch(/MOD15_PEER_TOKEN\}/);
     }
@@ -709,7 +740,7 @@ describe('rendered artifacts', () => {
       supportsSso: true,
       sourceDb: null,
     });
-    expect(manifest.services).toHaveLength(10);
+    expect(manifest.services).toHaveLength(11);
     expect(manifest.services[0]).toMatchObject({ id: 'ps-01-identity', internalUrl: 'http://ps01:4001' });
     expect(manifest.placeholders).toEqual(plan.placeholders);
     expect(Date.parse(manifest.generatedAt)).not.toBeNaN();

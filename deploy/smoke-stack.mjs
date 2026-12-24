@@ -32,7 +32,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { moduleById, peersOf, resolveSelection, serviceById, servicesOf } from '../modules/registry.mjs';
 import { collect } from './export-subject.mjs';
-import { peerParticipants, planCallers, planPeers } from './provision.mjs';
+import { planCallers, planPeers } from './provision.mjs';
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -377,7 +377,6 @@ async function bootStack(stack) {
   if (callers.has(SMOKE_CALLER.serviceId)) {
     callers.get(SMOKE_CALLER.serviceId).push({ caller: SMOKE_CALLER.caller, tokenVar: 'SMOKE_TOKEN', scopes: SMOKE_CALLER.scopes });
   }
-  const peering = peerParticipants(stack.modules);
   const peerCallers = planPeers(stack.modules);
   const urls = new Map();
   const secrets = new Map();
@@ -426,12 +425,10 @@ async function bootStack(stack) {
       ...SMOKE_VALUES,
     };
     if (peersOf(mod).some((peer) => peerCallers.has(peer.id))) env.PEER_TOKEN = tokenOf(`${prefixOf(mod.id)}PEER_TOKEN`);
-    if (peering.has(mod.id)) {
-      env.PEER_CALLERS = peerCallers
-        .get(mod.id)
-        .map(({ caller, tokenVar, scopes }) => `${caller}:${sha256(tokenOf(tokenVar))}:${scopes.join(',')}`)
-        .join(' ');
-    }
+    env.PEER_CALLERS = peerCallers
+      .get(mod.id)
+      .map(({ caller, tokenVar, scopes }) => `${caller}:${sha256(tokenOf(tokenVar))}:${scopes.join(',')}`)
+      .join(' ');
     for (const name of mod.env.secrets) env[name] = freshSecret();
     const wired = [];
     for (const service of servicesOf(mod)) {
@@ -525,6 +522,46 @@ async function login(url, credentials) {
     body: JSON.stringify(credentials),
   });
   return res.status;
+}
+
+/** A module's API as the stack's first owner, who manages everywhere: the parsed answer, or an Error naming the request. */
+async function asOwner(url) {
+  const signedIn = await fetch(`${url}/api/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: SEEDED_OWNER.email, password: SEEDED_OWNER.password }),
+  });
+  const cookie = signedIn.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+  return async (method, path, body) => {
+    const res = await fetch(`${url}${path}`, { method, headers: { 'Content-Type': 'application/json', Cookie: cookie }, body: body && JSON.stringify(body) });
+    if (!res.ok) throw new Error(`${method} ${path} answered ${res.status}: ${await res.text()}`);
+    return res.json();
+  };
+}
+
+/**
+ * The directory tells time tracking somebody's last working day, over the
+ * tokens and scopes a provisioned stack has. Each module's suite knows the
+ * other only as a stand-in; this is the pair as they run.
+ */
+async function checkLastDay(directoryUrl, timeUrl) {
+  const [directory, time] = [await asOwner(directoryUrl), await asOwner(timeUrl)];
+  const email = 'leaver@smoke.test';
+  const department = await directory('POST', '/api/departments', { name: 'Smoke', code: 'SMOKE' });
+  const person = await directory('POST', '/api/employees', { name: 'Leaver', email, job_title: 'Tester', department_id: department.id, start_date: '2025-01-01' });
+  const there = await time('POST', '/api/employees', { name: 'Leaver', email: email.toUpperCase() });
+  const project = await time('POST', '/api/projects', { name: 'Smoke' });
+  const lastDay = async () => (await time('GET', `/api/employees/${there.id}`)).left_on;
+  const said = (answer) => answer.leaving.time_tracking.state;
+
+  const set = await directory('POST', `/api/employees/${person.id}/offboard`, { last_day: '2040-10-31' });
+  check('MOD-05 tells MOD-11 a last working day', said(set) === 'told' && (await lastDay()) === '2040-10-31', JSON.stringify(set.leaving));
+  await time('POST', '/api/entries', { employee_id: there.id, project_id: project.id, entry_date: '2040-10-20', minutes: 60 });
+  const refused = await directory('PUT', `/api/employees/${person.id}/last-day`, { last_day: '2040-10-15' });
+  const { state, booked, booked_last: last } = refused.leaving.time_tracking;
+  check('MOD-05 shows what MOD-11 has booked after it', state === 'refused' && booked === 'hours' && last === '2040-10-20', JSON.stringify(refused.leaving.time_tracking));
+  const back = await directory('POST', `/api/employees/${person.id}/reactivate`);
+  check('MOD-05 takes it back in MOD-11, too', said(back) === 'told' && (await lastDay()) === null, JSON.stringify(back.leaving));
 }
 
 /**
@@ -699,17 +736,18 @@ async function main(argv) {
   // Asked against the services as they run, not a stand-in: with a fake fetch in
   // its test, the export was refused by three of its four services for months.
   {
-    const manifest = { domain: 'stack', identityOrg: SEEDED_ORG, services: stack.services, modules: [] };
+    const manifest = { domain: 'stack', identityOrg: SEEDED_ORG, services: stack.services, modules: booted.modules.map(({ mod, url }) => ({ id: mod.id, port: mod.defaultPort, subdomain: mod.slug, url })) };
     const { sources, gaps } = await collect(manifest, {
       subject: SEEDED_OWNER.email,
       token: booted.operatorToken,
       fetchImpl: (target, init) => {
         const service = stack.services.find((s) => target.startsWith(`https://stack${s.routePrefix}/`));
+        if (!service) return fetch(target, init); // a module, at its own address
         return fetch(target.replace(`https://stack${service.routePrefix}`, booted.urls.get(service.id)), init);
       },
     });
     const refused = gaps.filter((g) => g.reason.startsWith('could not be asked'));
-    check(`the subject export is answered by every service that knows people (${sources.length})`, sources.length > 0 && refused.length === 0, refused.map((g) => `${g.source}: ${g.reason}`).join('; '));
+    check(`the subject export is answered by every service that knows people, and by every module (${sources.length})`, sources.length > 0 && refused.length === 0, refused.map((g) => `${g.source}: ${g.reason}`).join('; '));
   }
 
   if (booted.urls.has('ps-07-audit-log')) {
@@ -808,6 +846,11 @@ async function main(argv) {
       });
       check(`${downstream.n} accepts a PS-01 platform:admin session through the seam`, res.ok, `status ${res.status}`);
     }
+  }
+
+  if (hasIdentity && booted.urls.has('mod-05-employee-directory') && booted.urls.has('mod-11-time-tracking')) {
+    console.log(`\n${c.cyan('  Between modules')}`);
+    await checkLastDay(booted.urls.get('mod-05-employee-directory'), booted.urls.get('mod-11-time-tracking'));
   }
 
   console.log(`\n${c.cyan('  Standalone guarantee')}`);

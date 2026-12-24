@@ -100,7 +100,7 @@ access / portability across the four services that hold personal data (D1).
 
 Deferred by explicit decision (documented, not blocking a first rollout):
 mod-01/07/09 domain-user SSO, deeper per-module integrations (C2/C3),
-module-side subject export and cross-service erasure orchestration, per-user
+cross-service erasure orchestration, per-user
 authorization inside modules, and e-invoicing archival (D2).
 
 The per-item punch-list below is retained as the audit trail, each entry
@@ -434,13 +434,12 @@ See `docs/PLATFORM-SERVICE-OPPORTUNITIES.md` for the ranked list.
   lives per service/module and the retention/erasure lever for each.
 - Encryption-at-rest still covers PS-05 credentials specifically; full
   disk/volume encryption is a deployment concern (per-customer stack).
-- **Subject access / portability.** PS-01, PS-03, PS-07 and PS-11 — the four
-  services that hold subject-addressable personal data — answer
-  `GET /api/export?subject=<email>`, and `deploy/export-subject.mjs` assembles
-  one report across a customer's stack. It reports its own gaps: the modules
-  have no export endpoint, so each is listed with what to inspect instead, and
-  a service that could not be reached is a gap rather than an empty source.
-**Remaining:** module-side subject export, and automated cross-service erasure
+- **Subject access / portability.** Every service that knows people answers
+  `GET /api/export?subject=<email>`, every module `GET /api/subject-export`
+  ([`SUBJECT-EXPORT.md`](./SUBJECT-EXPORT.md)), and `deploy/export-subject.mjs`
+  assembles one report with the files across a customer's stack. A source that
+  could not be reached is a gap and fails the command, never an empty source.
+**Remaining:** automated cross-service erasure
 orchestration — erasure stays operator/module-driven, guided by the PII map,
 because an erasure that half-succeeds across four services is worse than one
 performed deliberately.

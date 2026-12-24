@@ -53,7 +53,7 @@ WORKDIR /app
 # catalogue copy the page explains modules with, and deploy/ itself.
 COPY modules/registry.json modules/registry.mjs ./modules/
 COPY src/i18n/translations.ts ./src/i18n/
-COPY deploy/image.mjs deploy/setup.mjs deploy/provision.mjs deploy/images.mjs deploy/backup.mjs deploy/local-models.mjs deploy/third-party.Dockerfile ./deploy/
+COPY deploy/image.mjs deploy/setup.mjs deploy/provision.mjs deploy/images.mjs deploy/backup.mjs deploy/export-subject.mjs deploy/local-models.mjs deploy/third-party.Dockerfile ./deploy/
 COPY deploy/lib ./deploy/lib
 COPY deploy/setup ./deploy/setup
 
