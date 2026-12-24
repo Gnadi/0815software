@@ -781,6 +781,23 @@ select.field__input {
   }
 }
 
+/* On a phone a line folds: the description across, its figures beneath, three to a row. */
+@media (max-width: 700px) {
+  .po-line {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .po-line > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .po-line > .po-line__remove {
+    height: 44px;
+  }
+}
+
 /* ── Two-factor setup and recovery codes on the sign-in card ─────────── */
 .login__setup {
   display: grid;

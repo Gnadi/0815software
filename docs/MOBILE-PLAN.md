@@ -23,7 +23,7 @@ automatisch geprüft (Abschnitt 5), nicht per Augenmaß:
 | M1 | Kein waagrechtes Scrollen der Seite (`scrollWidth ≤ innerWidth`). Breite Inhalte scrollen höchstens in ihrem eigenen Kasten. | 360 × 740 und 390 × 844 |
 | M2 | Jedes Bedienelement ist mindestens 44 × 44 px groß (Apple HIG / WCAG 2.5.8 empfiehlt ≥ 24 px, 44 px ist der Praxiswert für Daumen). | 390 × 844 |
 | M3 | Eingabefelder haben mindestens 16 px Schrift — sonst zoomt iOS beim Antippen hinein und nicht wieder heraus. | alle |
-| M4 | Tabellen werden unter 700 px zu Karten (eine Zeile ⇒ eine Karte mit Beschriftung je Wert), außer ein Raster ist der Inhalt selbst (Positionen einer Rechnung, Wochen-Stundenzettel). Dann scrollt das Raster in sich, mit fixierter erster Spalte. | 390 × 844 |
+| M4 | Tabellen werden unter 700 px zu Karten (eine Zeile ⇒ eine Karte mit Beschriftung je Wert), außer ein Raster ist der Inhalt selbst (Wochen-Stundenzettel). Dann scrollt das Raster in sich, mit fixierter erster Spalte. Positionen eines Belegs falten sich: Bezeichnung über die ganze Breite, die Zahlen darunter. | 390 × 844 |
 | M5 | Die Hauptaktion einer Ansicht („Speichern“, „Freigeben“, „Senden“) ist ohne Scrollen erreichbar (fixierte Aktionsleiste unten). | 390 × 844 |
 | M6 | Formulare sind einspaltig. Passende Tastaturen über `inputmode`/`type` (Zahl, E-Mail, Telefon, Datum), passendes `autocomplete`. | alle |
 | M7 | Die Navigation ist unten oder als Menü erreichbar, nicht als umbrechende Reiter-Wolke über dem Inhalt. | 390 × 844 |
@@ -216,8 +216,9 @@ ihre Einträge, Raster bekommen ihren Kasten.
 | **0c** Zwei-Faktor-Pflicht je Organisation, Einrichtung direkt beim Login (auch über OAuth) | PS-01 `PATCH /api/orgs/current`, `secondFactorGate`; Login-Formular jedes Moduls | `test/mfa-policy.test.ts`, Copy-in `test/access.test.ts` |
 | Verwaltung: Personen, Faktor zurücksetzen, abmelden, Pflicht schalten | Shell → Konto → Administration | `test/account.test.ts` |
 | Sicherheitsmeldungen (neues Gerät, Faktor aus, Code benutzt, Passwort, Rate-Versuche) | PS-01 `server/security-notify.ts` | `test/mfa-policy.test.ts`, `test/security-notify.test.ts` |
-| **0d** Mobile-Schicht: untere Navigationsleiste, Tabellen als Karten, 44-px-Ziele, 16-px-Felder, einspaltige Formulare, Vollbild-Dialoge | `src/mobile.css`, `src/mobile.ts` (Copy-in, alle 17 Module) | `deploy/mobile-check.mjs` |
-| Prüf-Gerüst (Abschnitt 5) | `deploy/mobile-check.mjs`, `.github/workflows/mobile.yml` | jede Ansicht der Navigation, 360/390/1280 px, plus öffentliche Seiten (Shop, Ticket-Formular) |
+| **0d** Mobile-Schicht: untere Navigationsleiste, Tabellen als Karten, 44-px-Ziele, 16-px-Felder, einspaltige Formulare, Vollbild-Dialoge, der Speichern-Knopf eines Editors oder Dialogs immer in Reichweite (M5) | `src/mobile.css`, `src/mobile.ts` (Copy-in in jedem Modul, in allen gleich gehalten von `deploy/test/new-module.test.ts`) | `deploy/mobile-check.mjs` |
+| Prüf-Gerüst (Abschnitt 5) | `deploy/mobile-check.mjs`, `.github/workflows/mobile.yml` | jede Ansicht der Navigation, je Ansicht die Editoren und Dialoge, die ihre Knöpfe öffnen („+ NEW“, „EDIT“ …, höchstens sechs), und der erste Datensatz; 360/390/1280 px; plus öffentliche Seiten (Shop, Ticket-Formular). Gemessen werden M1–M5 und M7; eine gescheiterte Anmeldung ist ein Fehler |
+| Geldwege im echten Browser: tippen, drücken, beim Server nachsehen, was ankam | `deploy/ui-flows.mjs`, `.github/workflows/mobile.yml` | MOD-04 Zahlung, Entwurf, Zahlungslauf; MOD-06 Freigabe; MOD-11 Spesenantrag |
 | Installierbar: alle 17 Module (Manifest, Symbol, Service Worker) | `public/manifest.webmanifest`, `src/pwa/*` (Copy-in) | `deploy/test/pwa.test.ts` |
 | **Phasen 1–3** | über die Bausteine; modul-eigene Ursachen dort behoben, wo die Messung sie fand | `deploy/mobile-check.mjs`: alle Module ohne Befund |
 
@@ -225,8 +226,11 @@ Abweichungen vom Plan und was bewusst offen bleibt:
 
 - **Statt `deploy/test/mobile.e2e.ts` und je einer `test/mobile-views.json`**
   prüft `deploy/mobile-check.mjs` die Ansichten, die die Navigation eines Moduls
-  selbst nennt. Eine eigene Liste je Modul gibt es nicht; eine neue Ansicht ist
-  abgedeckt, sobald sie in der Navigation steht.
+  selbst nennt, und was deren Knöpfe öffnen. Eine eigene Liste je Modul gibt es
+  nicht; eine neue Ansicht ist abgedeckt, sobald sie in der Navigation steht.
+- **M6, M8, M9 und M10** misst niemand automatisch. M5 gilt für Editoren und
+  Dialoge; auf einer Detailseite mit mehreren kleinen Formularen steht jeder
+  Knopf bei seinem Formular.
 - **`src/components/NavBar.tsx`** wurde nicht gebaut; Abschnitt 5 und die
   Bausteinliste oben beschreiben den ursprünglichen Plan.
 - **Statt eines `ResponsiveTable`-Bausteins** beschriftet `src/mobile.ts` jede

@@ -959,7 +959,7 @@ textarea.field__input {
   }
 
   .off-line {
-    grid-template-columns: 1fr 60px 90px 64px 56px 32px;
+    grid-template-columns: minmax(0, 1fr) 60px 90px 64px 56px 32px;
   }
 
   .timeline__row {
@@ -969,6 +969,32 @@ textarea.field__input {
 
   .timeline__when {
     text-align: left;
+  }
+}
+
+/* On a phone a line folds: the description across, its figures beneath. */
+@media (max-width: 700px) {
+  .off-line {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .off-line > * {
+    grid-column: span 2;
+  }
+
+  .off-line > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .off-line > :nth-child(5) {
+    grid-column: span 3;
+  }
+
+  .off-line > .off-line__remove {
+    grid-column: span 3;
+    height: 44px;
   }
 }
 

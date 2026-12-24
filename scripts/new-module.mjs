@@ -148,6 +148,9 @@ export const GUARDED = [
   'src/unsaved.tsx',
   'src/view.ts',
   'src/when.ts',
+  // The phone layer (docs/MOBILE-PLAN.md): measured by deploy/mobile-check.mjs.
+  'src/mobile.css',
+  'src/mobile.ts',
   'src/components/AiApps.tsx',
   'src/components/Modal.tsx',
   'test/access.test.ts',

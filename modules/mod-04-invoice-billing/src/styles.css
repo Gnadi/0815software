@@ -916,7 +916,33 @@ textarea.field__input {
   }
 
   .inv-line {
-    grid-template-columns: 1fr 70px 90px 100px 70px 32px;
+    grid-template-columns: minmax(0, 1fr) 70px 90px 100px 70px 32px;
+  }
+}
+
+/* On a phone a line folds: the description across, its figures beneath. */
+@media (max-width: 700px) {
+  .inv-line {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .inv-line > * {
+    grid-column: span 2;
+  }
+
+  .inv-line > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .inv-line > :nth-child(5) {
+    grid-column: span 3;
+  }
+
+  .inv-line > .inv-line__remove {
+    grid-column: span 3;
+    height: 44px;
   }
 }
 

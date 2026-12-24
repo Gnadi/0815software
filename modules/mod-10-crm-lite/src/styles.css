@@ -1188,7 +1188,8 @@ textarea.field__input {
 /* ── Detail two-column layout ────────────────────────────────────────── */
 .detail-grid {
   display: grid;
-  grid-template-columns: 1fr 340px;
+  /* minmax: a long address in the timeline wraps instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr) 340px;
   gap: 32px;
   align-items: start;
 }
@@ -1352,7 +1353,7 @@ textarea.field__input {
 
 @media (max-width: 900px) {
   .detail-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .inline-form__row {
