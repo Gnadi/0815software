@@ -87,7 +87,9 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       description: editor.description,
       unit_price_cents: price,
       vat_rate: editor.vat_rate,
-      stock: Number(editor.stock),
+      // A new article starts with a stock; after that STOCK ± changes it, so
+      // saving a text does not undo what was sold meanwhile.
+      ...(editor.id === null ? { stock: Number(editor.stock) } : {}),
       category_id: editor.category_id,
       accent: editor.accent || null,
       archived: editor.archived,
@@ -269,16 +271,18 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                   ))}
                 </select>
               </label>
-              <label className="field">
-                <span className="field__label mono">STOCK</span>
-                <input
-                  className="field__input mono"
-                  type="number"
-                  min={0}
-                  value={editor.stock}
-                  onChange={(e) => setEditor({ ...editor, stock: e.target.value })}
-                />
-              </label>
+              {editor.id === null && (
+                <label className="field">
+                  <span className="field__label mono">STOCK</span>
+                  <input
+                    className="field__input mono"
+                    type="number"
+                    min={0}
+                    value={editor.stock}
+                    onChange={(e) => setEditor({ ...editor, stock: e.target.value })}
+                  />
+                </label>
+              )}
               <label className="field">
                 <span className="field__label mono">CATEGORY <span className="field__req">*</span></span>
                 <select

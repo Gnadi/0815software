@@ -628,7 +628,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const product = getProduct(db, Number(req.params.id));
     // A product may keep the rate it has: a VAT id entered later must not
     // block archiving it or correcting its text.
-    const values = validateProduct(body(req), [...vatRatesFor(sellerCountry()), product.vat_rate]);
+    const input = body(req);
+    const values = validateProduct({ ...input, stock: input.stock ?? product.stock }, [...vatRatesFor(sellerCountry()), product.vat_rate]);
+    // Orders take from the stock while somebody edits the text. The figure they
+    // read is not written back; it changes by orders and by a delta only.
+    if (values.stock !== product.stock) {
+      throw new DomainError(409, `Stock is ${product.stock} now — change it with the stock adjustment, not with the product`);
+    }
     getCategory(db, values.category_id);
     const clash = db
       .prepare('SELECT 1 FROM products WHERE sku = ? AND id != ?')
@@ -636,14 +642,13 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     if (clash) fail([{ field: 'sku', message: 'A product with this SKU already exists' }]);
     db.prepare(
       `UPDATE products SET sku = ?, name = ?, description = ?, unit_price_cents = ?, vat_rate = ?,
-       stock = ?, category_id = ?, accent = ?, archived = ? WHERE id = ?`,
+       category_id = ?, accent = ?, archived = ? WHERE id = ?`,
     ).run(
       values.sku,
       values.name,
       values.description,
       values.unit_price_cents,
       values.vat_rate,
-      values.stock,
       values.category_id,
       values.accent,
       values.archived,

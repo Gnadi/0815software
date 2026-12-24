@@ -284,7 +284,7 @@ describe('checkout', () => {
     const reprice = await request(app)
       .put(`/api/admin/products/${product.id}`)
       .set('Cookie', cookie)
-      .send({ ...product, unit_price_cents: 99_900 });
+      .send({ ...product, stock: undefined, unit_price_cents: 99_900 });
     expect(reprice.status).toBe(200);
 
     // The catalogue changed; the order did not.
@@ -544,6 +544,17 @@ describe('admin management', () => {
       .send({ delta: -11 });
     expect(down.status).toBe(422);
     expect(stockOf(product.id)).toBe(10);
+  });
+
+  it('editing a product leaves the stock alone, however long the form was open', async () => {
+    const { id } = db.prepare("INSERT INTO products (sku, name, description, unit_price_cents, vat_rate, stock, category_id, archived, created_at) SELECT 'EDIT-1', 'Edited', '', 1000, vat_rate, 5, category_id, 0, 'x' FROM products LIMIT 1 RETURNING id").get() as { id: number };
+    const put = (values: Record<string, unknown>) => request(app).put(`/api/admin/products/${id}`).set('Cookie', cookie).send(values);
+    const { stock, ...form } = (await request(app).get(`/api/admin/products/${id}`).set('Cookie', cookie)).body;
+    db.prepare('UPDATE products SET stock = stock - 4 WHERE id = ?').run(id); // sold meanwhile
+    expect((await put({ ...form, name: 'Renamed' }).expect(200)).body).toMatchObject({ name: 'Renamed', stock: 1 });
+    expect((await put({ ...form, stock }).expect(409)).body.error).toContain('Stock is 1 now');
+    await put({ ...form, stock: 1 }).expect(200);
+    db.prepare('DELETE FROM products WHERE id = ?').run(id);
   });
 
   it('refuses to delete a product that appears on an order (archive instead)', async () => {

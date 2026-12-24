@@ -341,7 +341,7 @@ POST   /api/admin/products                  {sku, name, description?, unit_price
                                              vat_rate, stock?, category_id, accent?,
                                              archived?}
 GET    /api/admin/products/:id
-PUT    /api/admin/products/:id
+PUT    /api/admin/products/:id              never the stock: a figure other than the current one → 409
 POST   /api/admin/products/:id/stock        {delta} — relative; below zero → 422
 DELETE /api/admin/products/:id              409 if referenced by order lines
 
