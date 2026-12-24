@@ -73,10 +73,10 @@ export type FetchLike = (
  * Redirects are not followed: the egress check vetted `url`, not wherever a
  * 302 points next, so following one would let any receiver bounce a delivery
  * into the private network. A 3xx is simply a failed delivery. The timeout
- * keeps one receiver that never answers from holding the dispatch run — and
- * every delivery queued behind it — open indefinitely. The connection is
- * pinned to an address the policy approved (`egressFetch`), so a receiver's
- * DNS cannot answer public for the check and private for the connect.
+ * bounds one call; what keeps a receiver that never answers from holding up
+ * everybody else is `dispatchDue`. The connection is pinned to an address the
+ * policy approved (`egressFetch`), so a receiver's DNS cannot answer public
+ * for the check and private for the connect.
  */
 const WEBHOOK_TIMEOUT_MS = 10_000;
 
@@ -163,7 +163,27 @@ export async function dispatch(
   }
 }
 
-/** Attempt up to one batch of due deliveries, applying backoff / dead-lettering. */
+/** How many receivers are called at the same time. */
+const PARALLEL_RECEIVERS = 8;
+
+/** The machine behind a URL: what one timeout says something about. */
+function receiverOf(url: string | undefined): string {
+  try {
+    return new URL(url!).host;
+  } catch {
+    return url ?? '';
+  }
+}
+
+/**
+ * Attempt up to one batch of due deliveries, applying backoff / dead-lettering.
+ *
+ * One receiver after the other gets its own deliveries in order, several
+ * receivers at the same time; and one that did not answer is not asked again in
+ * this run — its other deliveries fail with it, on the same backoff. Taken
+ * strictly in turn, a customer's system that was down held everybody else's
+ * events up for its ten seconds a hundred times over.
+ */
 async function dispatchDue(
   db: Database.Database,
   fetchImpl: FetchLike | undefined,
@@ -184,11 +204,23 @@ async function dispatchDue(
 
   const result: DispatchResult = { delivered: 0, failed: 0, dead: 0, skipped: false };
 
+  const hooks = new Map((db.prepare('SELECT * FROM webhooks').all() as WebhookRow[]).map((h) => [h.id, h]));
+  const queues = new Map<string, DeliveryRow[]>();
   for (const d of due) {
+    const receiver = receiverOf(hooks.get(d.webhook_id)?.url);
+    const queue = queues.get(receiver);
+    if (queue) queue.push(d);
+    else queues.set(receiver, [d]);
+  }
+
+  /** Why this receiver is not asked again in this run. */
+  const silent = new Map<string, string>();
+
+  const attempt = async (d: DeliveryRow, receiver: string): Promise<void> => {
     const hook = db.prepare('SELECT * FROM webhooks WHERE id = ?').get(d.webhook_id) as
       | WebhookRow
       | undefined;
-    if (!hook) continue;
+    if (!hook) return;
     const attempts = d.attempts + 1;
 
     // A refused target will not become allowed by waiting, so it is dead
@@ -202,13 +234,13 @@ async function dispatchDue(
          WHERE id = ?`,
       ).run(attempts, `refused by egress policy: ${verdict.reason ?? 'internal target'}`, at, d.id);
       result.dead++;
-      continue;
+      return;
     }
 
     let ok = false;
     let responseStatus: number | null = null;
-    let error: string | null = null;
-    try {
+    let error: string | null = silent.get(receiver) ?? null;
+    if (error === null) try {
       const res = await send(hook.url, {
         method: 'POST',
         headers: {
@@ -222,6 +254,7 @@ async function dispatchDue(
       if (!ok) error = `HTTP ${res.status}`;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
+      silent.set(receiver, `not sent: ${receiver} did not answer the delivery before it (${error})`);
     }
 
     if (ok) {
@@ -231,7 +264,7 @@ async function dispatchDue(
          WHERE id = ?`,
       ).run(attempts, responseStatus, at, d.id);
       result.delivered++;
-      continue;
+      return;
     }
 
     const backoff = nextBackoffMs(attempts);
@@ -251,7 +284,15 @@ async function dispatchDue(
       ).run(attempts, responseStatus, error, nowIso(now + backoff), at, d.id);
       result.failed++;
     }
-  }
+  };
+
+  const receivers = [...queues.entries()];
+  const lane = async (): Promise<void> => {
+    for (let next = receivers.shift(); next; next = receivers.shift()) {
+      for (const d of next[1]) await attempt(d, next[0]);
+    }
+  };
+  await Promise.all(Array.from({ length: PARALLEL_RECEIVERS }, lane));
 
   return result;
 }

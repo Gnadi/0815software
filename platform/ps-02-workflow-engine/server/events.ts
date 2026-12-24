@@ -114,6 +114,12 @@ export function advanceInstance(
   })();
 }
 
+/** End a running instance that will not end by itself. The reason and who gave it stay in its history. */
+export function cancelInstance(db: Database.Database, instance: InstanceRow, reason: string, by: string, now = Date.now()): void {
+  if (deriveStatus(instanceEvents(db, instance.id)) !== 'running') throw new DomainError(409, 'Instance is already terminal');
+  appendEvent(db, instance.id, 'failed', { cancelled: true, reason, by }, now);
+}
+
 export interface IngestResult {
   matched: number;
   instance_ids: number[];

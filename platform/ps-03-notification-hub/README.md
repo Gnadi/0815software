@@ -154,7 +154,7 @@ own token from `SERVICE_CALLERS`, scoped `send`, `events`, `people`,
 | ------------- | ---- | ------- |
 | `GET /api/health` | none | Liveness. |
 | `POST /api/login` · `POST /api/logout` | none | Admin session. |
-| `POST /api/send` | `X-Service-Token` | Enqueue a message (raw or from a template). |
+| `POST /api/send` | `X-Service-Token` | Enqueue a message (raw or from a template). A raw `body` is plain text and is mailed as such; markup comes from a mail template, whose variables are escaped. |
 
 ### Admin
 

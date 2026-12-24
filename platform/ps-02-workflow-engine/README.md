@@ -100,6 +100,7 @@ unknown token, 403 for one not granted the scope. Errors are `{ error, details? 
 | `POST /api/triggers/:id/hook-secret` | Rotate a webhook trigger's secret: the old URL stops at once, the new one is in this response only. |
 | `GET /api/instances`, `GET /api/instances/:id` | Folded state + allowed transitions. The list is paged — `?limit=` (default 50, max 200), `?offset=`, filters `?workflow=` and `?status=running\|completed\|failed` (derived, filtered before the page is cut) — and answers `{ instances, total, limit, offset }`, newest first. |
 | `POST /api/instances/:id/advance` | Advance to a step (illegal → 422). |
+| `POST /api/instances/:id/cancel` | `{reason, by}`: end a running instance for good. It stays in the history as `failed`, with the reason and the person. A definition in which some step can reach no terminal step is refused (422), so this is for instances nobody carries on. |
 | `GET/POST/DELETE /api/webhooks` | Outbound subscriptions. |
 | `GET /api/deliveries`, `POST /api/deliveries/:id/retry` | Delivery queue. The list is paged like instances (`?status=` filter) and answers `{ deliveries, total, limit, offset }`. Workflows, triggers and webhooks are configuration and stay whole. |
 | `POST /api/tick` | Drive scheduler + dispatcher once (at most 100 deliveries; `skipped: true` while another run is still in flight). |

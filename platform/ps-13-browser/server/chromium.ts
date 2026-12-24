@@ -105,10 +105,14 @@ class McpChild {
         }
       }
     });
-    child.on('exit', () => {
+    const gone = () => {
       for (const p of this.pending.values()) p({ error: { message: 'the browser tool stopped' } });
       this.pending.clear();
-    });
+    };
+    child.on('exit', gone);
+    // Not started at all, or written to after it ended: unheard, either event ends the service.
+    child.on('error', gone);
+    child.stdin!.on('error', gone);
   }
 
   request(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<McpResult> {
@@ -291,6 +295,13 @@ export function chromiumEngine(opts: ChromiumOptions = {}): Engine {
       const chrome = spawn(executable, args, { stdio: 'ignore' });
       let exited = false;
       chrome.on('exit', () => (exited = true));
+      // A program that cannot be started (a wrong path, no process left) is an
+      // 'error' event; without a listener it ends this whole service and every
+      // other person's browser with it.
+      chrome.on('error', (err) => {
+        console.error('[ps-13] Chromium could not be started:', err.message);
+        exited = true;
+      });
 
       let cdp: Cdp | null = null;
       let mcp: McpChild | null = null;

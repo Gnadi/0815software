@@ -87,6 +87,34 @@ describe('workflows & idempotent run', () => {
   });
 });
 
+describe('instances that would never end', () => {
+  it('refuses a definition with a dead end, and takes one whose dead end nothing leads to', async () => {
+    const token = await adminToken();
+    const create = (key: string, definition: object) => request(app).post('/api/workflows').set(as(token)).send({ key, name: key, definition });
+    const dead = await create('dead-end', { ...SIMPLE, transitions: { a: ['b'] } });
+    expect(dead.status).toBe(422);
+    expect(dead.body.details[0].message).toMatch(/"a"/);
+    // Only one of two ways ends, and a loop is no end.
+    expect((await create('one-way', { initial: 'a', steps: ['a', 'b', 'c'], transitions: { a: ['b', 'c'] }, terminal: ['c'] })).status).toBe(422);
+    expect((await create('loop', { initial: 'a', steps: ['a', 'b', 'c'], transitions: { a: ['b'], b: ['a'] }, terminal: ['c'] })).status).toBe(422);
+    expect((await create('unused', { ...SIMPLE, steps: ['a', 'b', 'c', 'later'] })).status).toBe(201);
+    expect((await create('back', { ...SIMPLE, transitions: { a: ['b'], b: ['a', 'c'] } })).status).toBe(201);
+  });
+
+  it('ends a running one for good, with the reason and the person', async () => {
+    const token = await adminToken();
+    await request(app).post('/api/workflows').set(as(token)).send({ key: 'stuck', name: 'Stuck', definition: SIMPLE }).expect(201);
+    const { id } = (await request(app).post('/api/workflows/stuck/run').set(as(token)).send({ input: {} }).expect(201)).body.instance;
+    const cancel = (body: object) => request(app).post(`/api/instances/${id}/cancel`).set(as(token)).send(body);
+    expect((await cancel({ reason: 'left over' })).status).toBe(422);
+    const ended = await cancel({ reason: 'The order was withdrawn', by: 'Anna Berger' }).expect(200);
+    expect(ended.body.instance.status).toBe('failed');
+    expect(JSON.stringify(ended.body.instance.events)).toContain('Anna Berger');
+    expect((await cancel({ reason: 'again', by: 'Anna Berger' })).status).toBe(409);
+    expect((await request(app).post(`/api/instances/${id}/advance`).set(as(token)).send({ to_step: 'b' })).status).toBe(409);
+  });
+});
+
 describe('append-only instances & transitions', () => {
   it('folds current step and rejects illegal transitions', async () => {
     const token = await adminToken();

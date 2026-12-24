@@ -35,7 +35,7 @@ import {
   type WorkflowDefRow,
   type WorkflowEventRow,
 } from './workflows.js';
-import { advanceInstance, ingestEvent, startInstance } from './events.js';
+import { advanceInstance, cancelInstance, ingestEvent, startInstance } from './events.js';
 import { findHookTrigger, hookDigest, newHookSecret } from './hooks.js';
 import { runSchedules } from './scheduler.js';
 import { dispatch, mapDelivery, mapWebhook, type DeliveryRow, type FetchLike, type WebhookRow } from './webhooks.js';
@@ -543,6 +543,19 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     if (!row) fail(404, 'Instance not found');
     const toStep = reqText(body(req), 'to_step', 120);
     advanceInstance(db, row, toStep, now());
+    res.json({ instance: detail(row) });
+  });
+
+  /**
+   * End a running instance that will not end by itself — waiting for a step
+   * nobody will take. The history keeps it as failed, with the reason and the
+   * person; this service has one admin account, so the person is named in the body.
+   */
+  app.post('/api/instances/:id/cancel', (req, res) => {
+    const id = idParam(req);
+    const row = id ? (db.prepare('SELECT * FROM workflow_instances WHERE id = ?').get(id) as InstanceRow | undefined) : undefined;
+    if (!row) fail(404, 'Instance not found');
+    cancelInstance(db, row, reqText(body(req), 'reason', 500), reqText(body(req), 'by', 120), now());
     res.json({ instance: detail(row) });
   });
 
