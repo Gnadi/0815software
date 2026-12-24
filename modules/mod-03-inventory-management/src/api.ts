@@ -1,6 +1,7 @@
 import type { AccessLevel } from './access';
 import type { PageRequest } from './paging';
 import type {
+  ContactErasure,
   FieldError,
   MovementRow,
   Product,
@@ -81,6 +82,8 @@ export const api = {
   suppliers: () => request<{ suppliers: Supplier[] }>('/api/suppliers'),
   saveWarehouse: (id: number | null, values: { code: string; name: string }) =>
     request<Warehouse>(id === null ? '/api/warehouses' : `/api/warehouses/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
+  supplierErasure: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erasure`),
+  eraseSupplierContact: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erase-contact`, { method: 'POST' }),
   saveSupplier: (id: number | null, values: { name: string; email: string }) =>
     request<Supplier>(id === null ? '/api/suppliers' : `/api/suppliers/${id}`, { method: id === null ? 'POST' : 'PUT', body: JSON.stringify(values) }),
 

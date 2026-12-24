@@ -51,6 +51,18 @@ export interface Supplier {
   email: string | null;
 }
 
+/** Erasing the person a supplier is reached through (GDPR Art. 17): what goes, what stays until when. */
+export interface ContactErasure {
+  /** The master data that is filled in now, and goes. */
+  fields: ('contact' | 'email' | 'notes')[];
+  /** Documents whose free text goes. */
+  erased: string[];
+  /** Documents whose free text the law, or work under way, keeps; `until` null: not closed yet. */
+  kept: { ref: string; until: string | null }[];
+  /** What this module cannot reach, and what to do about it. */
+  not_reached: string[];
+}
+
 export interface Movement {
   id: number;
   product_id: number;

@@ -219,9 +219,9 @@ function schema(db: Database.Database): void {
     );
   `);
   appendOnly(db, {
-    approvals: { goesWith: ['purchase_orders', 'po_id'] },
+    approvals: { erasable: ['note'], goesWith: ['purchase_orders', 'po_id'] },
     po_submissions: { goesWith: ['purchase_orders', 'po_id'] },
-    goods_receipts: { mayChange: ['stock_status', 'stock_warehouse', 'stock_error'] },
+    goods_receipts: { mayChange: ['stock_status', 'stock_warehouse', 'stock_error'], erasable: ['note'] },
     goods_receipt_lines: {},
   });
 }

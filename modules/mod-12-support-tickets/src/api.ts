@@ -11,6 +11,7 @@ import type {
   MailboxStatus,
   Priority,
   PublicTicket,
+  RequesterErasure,
   SlaPolicy,
   SlaPolicyVersion,
   Status,
@@ -76,6 +77,8 @@ export interface SettingsView {
   notification_configured: boolean;
   mailbox_configured: boolean;
   files_configured: boolean;
+  /** Copies in PS-06 an erasure still has to delete. */
+  files_pending: number;
   public_base_url: string;
 }
 
@@ -143,6 +146,8 @@ export const api = {
   savePolicy: (policy: SlaPolicy) => request<PolicyView>('/api/sla-policy', { method: 'PUT', body: JSON.stringify(policy) }),
   settings: () => request<SettingsView>('/api/settings'),
   saveSettings: (values: Record<string, unknown>) => request<SettingsView>('/api/settings', { method: 'PUT', body: JSON.stringify(values) }),
+  previewErasure: (email: string) => request<RequesterErasure>('/api/erasures/preview', post({ email })),
+  eraseRequester: (email: string) => request<RequesterErasure>('/api/erasures', post({ email })),
   mailbox: () => request<MailboxStatus>('/api/mailbox'),
   testMailbox: () => request<{ mailbox: string; exists: number; unseen: number }>('/api/mailbox/test', post()),
   pollMailbox: () => request<{ fetched: number; taken: MailIngest[]; duplicates: number; remaining: number }>('/api/mailbox/poll', post()),

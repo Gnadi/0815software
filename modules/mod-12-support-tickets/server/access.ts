@@ -39,6 +39,9 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'PUT', path: '/api/sla-policy', access: 'manage' },
   { method: 'PUT', path: '/api/settings', access: 'manage' },
   { method: 'POST', path: '/api/agents', access: 'manage' },
+  // Erasing a requester cannot be undone; looking first lists all they ever filed.
+  { method: 'POST', path: '/api/erasures', access: 'manage' },
+  { method: 'POST', path: '/api/erasures/preview', access: 'manage' },
   { method: 'PUT', path: '/api/agents/:id', access: 'manage' },
   { method: 'POST', path: '/api/canned-responses', access: 'manage' },
   { method: 'PUT', path: '/api/canned-responses/:id', access: 'manage' },

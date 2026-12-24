@@ -3,6 +3,7 @@ import type { FieldError, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
+import { EraseContact } from './EraseContact';
 import { Modal } from './Modal';
 
 interface Props {
@@ -27,6 +28,7 @@ export function SuppliersView({ onAuthLost }: Props) {
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
+  const [erasing, setErasing] = useState<SupplierRow | null>(null);
 
   /** The newest request wins: a slow answer to the last choice must not land on this one. */
   const latest = useRef(0);
@@ -145,7 +147,7 @@ export function SuppliersView({ onAuthLost }: Props) {
                 <td className="table__num mono">{s.po_count}</td>
                 <td className="mono table__id">{fmtDate(s.created_at)}</td>
                 <td>
-                  <div className="table__rowactions">
+                  <div className="table__rowactions" style={{ flexWrap: 'wrap' }}>
                     <Can>
                       <button
                         className="rowbtn mono"
@@ -162,20 +164,20 @@ export function SuppliersView({ onAuthLost }: Props) {
                         EDIT
                       </button>
                     </Can>
-                    <Can>
-                      <button
-                        className="rowbtn rowbtn--danger mono"
-                        disabled={s.rfq_count > 0 || s.po_count > 0}
-                        title={
-                          s.rfq_count > 0 || s.po_count > 0
-                            ? 'Suppliers referenced by RFQs or POs cannot be deleted'
-                            : undefined
-                        }
-                        onClick={() => void remove(s)}
-                      >
-                        DELETE
-                      </button>
-                    </Can>
+                    {/* One nobody refers to is deleted, contact and all; any other stays and loses its person. */}
+                    {s.rfq_count === 0 && s.po_count === 0 ? (
+                      <Can>
+                        <button className="rowbtn rowbtn--danger mono" onClick={() => void remove(s)}>
+                          DELETE
+                        </button>
+                      </Can>
+                    ) : (
+                      <Can level="manage">
+                        <button className="rowbtn rowbtn--danger mono" onClick={() => setErasing(s)}>
+                          ERASE CONTACT
+                        </button>
+                      </Can>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -190,6 +192,8 @@ export function SuppliersView({ onAuthLost }: Props) {
           </tbody>
         </table>
       </div>
+
+      {erasing && <EraseContact supplier={erasing} onClose={() => setErasing(null)} onErased={() => void load()} onAuthLost={onAuthLost} />}
 
       {form && (
         <Modal onClose={() => setForm(null)}>

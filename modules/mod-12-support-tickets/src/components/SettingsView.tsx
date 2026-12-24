@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MailboxStatus } from '../../shared/types';
 import { api, ApiError, type SettingsView as SettingsData } from '../api';
 import { fmtDateTime } from '../format';
+import { EraseRequester } from './EraseRequester';
 
 /**
  * How the desk talks to requesters — a manager's screen: satisfaction
@@ -204,6 +205,13 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         Stored in this module's database, so a backup carries them{data.files_configured ? '; PS-06 keeps a copy of each' : ''}. Limits are set with{' '}
         <span className="mono">ATTACHMENT_MAX_BYTES</span> and <span className="mono">ATTACHMENTS_PER_MESSAGE</span>.
       </p>
+      {data.files_pending > 0 && (
+        <p className="resource__desc">
+          {data.files_pending} cop{data.files_pending === 1 ? 'y' : 'ies'} of erased files still in PS-06. This is tried again every few minutes until PS-06 has deleted them.
+        </p>
+      )}
+
+      <EraseRequester onAuthLost={onAuthLost} onErased={() => void load()} />
     </div>
   );
 }

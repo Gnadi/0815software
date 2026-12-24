@@ -20,6 +20,9 @@ import { SCHEMA_VERSION } from './schema-version.js';
  *    a priority change, an assignment, a public reply, an internal note —
  *    is a new `ticket_events` row. Rows are never updated or deleted, so
  *    the audit trail (including who was assigned when) survives forever.
+ *    One exception, held to its shape by a trigger: erasing a requester
+ *    (server/erase.ts) blanks what was written and by whom, never what
+ *    happened when.
  *
  * 3. SLA IS DERIVED FROM THE CLOCK. Breach is computed on every read from
  *    `now`, the due times (created_at + the priority's target, counted
@@ -168,8 +171,32 @@ function schema(db: Database.Database): void {
       ticket_ref    TEXT,
       received_at   TEXT NOT NULL
     );
+
+    -- Copies in PS-06 of files an erasure took out here, until PS-06 has
+    -- deleted them (server/file-copies.ts).
+    CREATE TABLE IF NOT EXISTS files_to_delete (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      object_key TEXT NOT NULL UNIQUE,
+      since      TEXT NOT NULL
+    );
+
+    -- A comment's text may be blanked, by an erasure, and nothing else in any
+    -- payload may change: status, priority and assignee are folded from it.
+    CREATE TRIGGER IF NOT EXISTS ticket_events_only_text_erased BEFORE UPDATE OF payload ON ticket_events
+      WHEN NEW.payload IS NOT json_replace(OLD.payload, '$.body', '(erased)', '$.other_sender', '(erased)')
+      BEGIN SELECT RAISE(ABORT, 'ticket_events is append-only'); END;
   `);
+
+  // ── Additive, idempotent schema evolution ──────────────────────────
+  // Set when the requester was erased (server/erase.ts): when, and by whom.
+  const columns = (db.prepare('PRAGMA table_info(tickets)').all() as { name: string }[]).map((c) => c.name);
+  if (!columns.includes('erased_at')) db.exec('ALTER TABLE tickets ADD COLUMN erased_at TEXT; ALTER TABLE tickets ADD COLUMN erased_by TEXT');
+
   appendOnly(db, {
-    ticket_events: { goesWith: ['tickets', 'ticket_id'] },
+    ticket_events: { mayChange: ['payload'], erasable: ['actor'], goesWith: ['tickets', 'ticket_id'] },
+    attachments: { deletable: true },
+    csat_ratings: { erasable: ['comment'], goesWith: ['tickets', 'ticket_id'] },
+    // The key becomes a hash when its sender is erased (tokens.ts: seenMailKey).
+    mail_ingests: { mayChange: ['dedupe_key'], erasable: ['message_id', 'from_address', 'subject', 'reason'] },
   });
 }

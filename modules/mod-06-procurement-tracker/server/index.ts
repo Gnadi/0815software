@@ -1,4 +1,5 @@
 import { startLinking } from './party-backfill.js';
+import { supplierResolver } from './supplier-link.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,9 +58,7 @@ startWatch(db, people, watchProcurement);
 
 // Suppliers PS-11 has not heard of: entered while it was away, or before it was there.
 if (config.platform.customersUrl) {
-  startLinking<{ id: number; name: string; contact: string | null; email: string | null }>(db, 'suppliers', (s) =>
-    platform.resolveParty({ name: s.name, contactPerson: s.contact, email: s.email, localId: s.id }),
-  );
+  startLinking<{ id: number }>(db, 'suppliers', supplierResolver(db, platform));
 }
 
 const server = app.listen(config.port, () => {

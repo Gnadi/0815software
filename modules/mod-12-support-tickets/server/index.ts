@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
+import type { CopyRemover } from './file-copies.js';
 import type { MailboxPoller } from './mailbox.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
@@ -57,6 +58,8 @@ const server = app.listen(config.port, () => {
   // Reads the mailbox while the server runs, once it is switched on in the
   // settings — and only with PS-05 wired; there is no external cron.
   (app.locals.mailboxPoller as MailboxPoller).start();
+  // Copies in PS-06 an erasure could not delete at once.
+  (app.locals.copyRemover as CopyRemover).start();
   console.log(`[mod-12] support ticket system API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-12] serving client from ${staticDir}`);
   if (config.auth.password === 'agent') {

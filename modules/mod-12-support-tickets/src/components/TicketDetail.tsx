@@ -12,7 +12,7 @@ import type {
 import { api, ApiError } from '../api';
 import { fmtDateTime, fmtMinutes, fmtRelative } from '../format';
 import { PriorityBadge, SlaBadge, StatusBadge } from './Badges';
-import { Can, useCan } from '../access';
+import { useCan } from '../access';
 import { AttachmentList, FilePicker, toUploads } from './Files';
 
 interface Props {
@@ -117,7 +117,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
   const [busy, setBusy] = useState(false);
   // Status, priority and assignment stay visible as state; only an agent who
   // can edit may change them.
-  const canEdit = useCan();
+  const mayEdit = useCan();
 
   const load = useCallback(async () => {
     try {
@@ -183,6 +183,9 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
     );
   }
 
+  // Nobody is left to answer: the server takes nothing more on such a ticket.
+  const erased = ticket.erased_at !== null;
+  const canEdit = mayEdit && !erased;
   const agentName = ticket.assignee_name ?? '';
   const fileHref = (id: number) => api.attachmentUrl(ticket.ref, id);
   const opening = ticket.events.find((e) => e.type === 'created');
@@ -198,7 +201,10 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
           <div className="resource__eyebrow mono">{ticket.ref} · {ticket.channel.toUpperCase()} INTAKE</div>
           <h1 className="resource__title">{ticket.subject}</h1>
           <p className="resource__desc">
-            {ticket.requester_name} · {ticket.requester_email} · opened {fmtDateTime(ticket.created_at)}
+            {erased
+              ? `Requester erased ${fmtDateTime(ticket.erased_at!)} by ${ticket.erased_by} — the ticket takes nothing more`
+              : `${ticket.requester_name} · ${ticket.requester_email}`}{' '}
+            · opened {fmtDateTime(ticket.created_at)}
           </p>
         </div>
       </div>
@@ -222,7 +228,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
             ))}
           </div>
 
-          <Can>
+          {canEdit && (
             <div className="composer">
               <div className="composer__tabs">
                 <button
@@ -268,7 +274,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                 </button>
               </div>
             </div>
-          </Can>
+          )}
         </div>
 
         <aside className="detail__side">

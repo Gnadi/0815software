@@ -1,5 +1,6 @@
 import type { AccessLevel } from './access';
 import type {
+  ContactErasure,
   AppConfig,
   FieldError,
   PoDetail,
@@ -81,6 +82,8 @@ export const api = {
     request<Supplier>('/api/suppliers', post(values)),
   updateSupplier: (id: number, values: Record<string, unknown>) =>
     request<Supplier>(`/api/suppliers/${id}`, put(values)),
+  supplierErasure: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erasure`),
+  eraseSupplierContact: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erase-contact`, post()),
   deleteSupplier: (id: number) => request<{ ok: true }>(`/api/suppliers/${id}`, { method: 'DELETE' }),
 
   rfqs: (params: URLSearchParams, signal?: AbortSignal) =>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, Supplier, Warehouse } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can } from '../access';
+import { EraseContact } from './EraseContact';
 import { Modal } from './Modal';
 
 /** Warehouses and suppliers — what an empty installation is set up with first. */
@@ -21,6 +22,7 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
   const [error, setError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
+  const [erasing, setErasing] = useState<Supplier | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -94,13 +96,15 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
         head={['NAME', 'EMAIL']}
         level="edit"
         empty="NO SUPPLIERS YET"
-        rows={suppliers.map((s) => ({ id: s.id, cells: [s.name, s.email ?? '—'], edit: () => open({ kind: 'supplier', id: s.id, second: s.email ?? '', name: s.name }) }))}
+        rows={suppliers.map((s) => ({ id: s.id, cells: [s.name, s.email ?? '—'], edit: () => open({ kind: 'supplier', id: s.id, second: s.email ?? '', name: s.name }), erase: () => setErasing(s) }))}
       />
       <Can>
         <button className="btn btn--primary" onClick={() => open({ kind: 'supplier', id: null, second: '', name: '' })}>
           + ADD SUPPLIER
         </button>
       </Can>
+
+      {erasing && <EraseContact supplier={erasing} onClose={() => setErasing(null)} onErased={() => void load()} onAuthLost={onAuthLost} />}
 
       {form && (
         <Modal onClose={() => open(null)}>
@@ -136,7 +140,7 @@ export function SitesView({ warehouses, onWarehousesChanged, onAuthLost }: { war
   );
 }
 
-function Table({ head, rows, empty, level }: { head: string[]; rows: { id: number; cells: string[]; edit: () => void }[]; empty: string; level: 'edit' | 'manage' }) {
+function Table({ head, rows, empty, level }: { head: string[]; rows: { id: number; cells: string[]; edit: () => void; erase?: () => void }[]; empty: string; level: 'edit' | 'manage' }) {
   return (
     <div className="table-wrap">
       <table className="table" style={{ minWidth: 420 }}>
@@ -157,11 +161,20 @@ function Table({ head, rows, empty, level }: { head: string[]; rows: { id: numbe
                 <td key={i}>{cell}</td>
               ))}
               <td>
-                <Can level={level}>
-                  <button className="rowbtn mono" onClick={row.edit}>
-                    EDIT
-                  </button>
-                </Can>
+                <div className="table__rowactions">
+                  <Can level={level}>
+                    <button className="rowbtn mono" onClick={row.edit}>
+                      EDIT
+                    </button>
+                  </Can>
+                  {row.erase && (
+                    <Can level="manage">
+                      <button className="rowbtn rowbtn--danger mono" onClick={row.erase}>
+                        ERASE CONTACT
+                      </button>
+                    </Can>
+                  )}
+                </div>
               </td>
             </tr>
           ))}
