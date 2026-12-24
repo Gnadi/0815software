@@ -138,6 +138,8 @@ export const MIGRATIONS: Migration[] = [
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   db.pragma('foreign_keys = ON');
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');

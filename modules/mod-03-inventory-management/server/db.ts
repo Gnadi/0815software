@@ -1,4 +1,6 @@
 import Database from 'better-sqlite3';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -14,10 +16,15 @@ import Database from 'better-sqlite3';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS warehouses (
       id   INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -143,7 +150,6 @@ export function openDb(path: string): Database.Database {
   // transaction, rows and ids unchanged — the ledger is copied, not rewritten.
   const movements = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'movements'").get() as { sql: string };
   if (!movements.sql.includes("'goods_issue'")) {
-    db.pragma('foreign_keys = OFF');
     db.transaction(() => {
       db.exec(`
         CREATE TABLE movements_next (
@@ -164,7 +170,6 @@ export function openDb(path: string): Database.Database {
       `);
       // Its index is (re)created below, with every other database's.
     })();
-    db.pragma('foreign_keys = ON');
   }
 
   // An order whose rest will not come is closed by a person, with a reason.
@@ -199,6 +204,4 @@ export function openDb(path: string): Database.Database {
     CREATE INDEX IF NOT EXISTS idx_movements_product_qty ON movements (product_id, warehouse_id, quantity);
     DROP INDEX IF EXISTS idx_movements_product;
   `);
-
-  return db;
 }

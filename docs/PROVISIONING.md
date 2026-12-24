@@ -297,12 +297,15 @@ HTTPS on its own domain — so, before people use it on their phones:
 ## 5. Upgrade
 
 ```sh
+node <repo>/deploy/backup.mjs run customers/blaustern   # first: there is no way back but this
 cd <repo> && git pull
 cd customers/blaustern && docker compose up -d --build
 ```
 
 Schema migrations are append-only and idempotent and apply on boot, so rolling a
-customer forward is pull + rebuild + restart. Re-run the stack smoke test
+customer forward is pull + rebuild + restart. They only go forward: a build that
+is older than the database refuses to start on it, so going back means restoring
+the backup from before (`deploy/backup.mjs restore`). Re-run the stack smoke test
 afterwards.
 
 **If the selection changed** — the customer licensed another module — re-run

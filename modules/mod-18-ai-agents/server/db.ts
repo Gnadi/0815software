@@ -5,6 +5,8 @@ import { pauseSchema } from './pauses.js';
 import { runFileSchema } from './run-files.js';
 import { executionFileSchema } from './execution-files.js';
 import { checkSchema } from './checks.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -26,12 +28,18 @@ import { checkSchema } from './checks.js';
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
+
+function schema(db: Database.Database): void {
   allowEventRuns(db);
   allowPausedRuns(db);
   allowUnknownOutcome(db);
-  db.pragma('foreign_keys = ON');
-  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
-  db.pragma('secure_delete = ON');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS agents (
@@ -170,8 +178,6 @@ export function openDb(path: string): Database.Database {
   runFileSchema(db);
   executionFileSchema(db);
   checkSchema(db);
-
-  return db;
 }
 
 /**
@@ -183,7 +189,6 @@ export function openDb(path: string): Database.Database {
 function allowPausedRuns(db: Database.Database): void {
   const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'run_events'").get() as { sql: string } | undefined;
   if (!table || table.sql.includes("'paused'")) return;
-  db.pragma('foreign_keys = OFF');
   db.transaction(() => {
     db.exec(
       table.sql
@@ -201,14 +206,13 @@ function allowPausedRuns(db: Database.Database): void {
 /**
  * A database from before event triggers refuses `trigger = 'event'`: its runs
  * table is rebuilt with the new CHECK, rows and ids kept. SQLite's own
- * procedure, with foreign keys OFF — with them on, the DROP would cascade
+ * procedure, with foreign keys OFF (server/schema.ts) — with them on, the DROP would cascade
  * and take every run's events and steps with it. The schema below then puts
  * the indexes and triggers back.
  */
 function allowEventRuns(db: Database.Database): void {
   const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'runs'").get() as { sql: string } | undefined;
   if (!table || table.sql.includes("'event'")) return;
-  db.pragma('foreign_keys = OFF');
   db.transaction(() => {
     db.exec(table.sql.replace(/^CREATE TABLE "?runs"?/, 'CREATE TABLE runs_rebuilt').replace("CHECK (trigger IN ('schedule', 'manual', 'trial'))", "CHECK (trigger IN ('schedule', 'manual', 'trial', 'event'))"));
     db.exec('INSERT INTO runs_rebuilt SELECT * FROM runs');

@@ -162,6 +162,13 @@ describe('re-running the schema', () => {
     oneShot.close();
   });
 
+  it('refuses a database that a newer build has upgraded', () => {
+    const db = openDb(':memory:');
+    db.prepare("INSERT INTO schema_migrations (id, name, applied_at) VALUES (999, 'from the future', 'x')").run();
+    expect(() => runMigrations(db, MIGRATIONS)).toThrow(/newer version/);
+    db.close();
+  });
+
   it('is a no-op when everything is already applied', () => {
     const db = openDb(':memory:');
     expect(runMigrations(db, MIGRATIONS)).toBe(0);

@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import { businessDaySql } from './business-date.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /**
  * Open (or create) the database and ensure the schema exists.
@@ -76,10 +78,15 @@ function allowStoredPdf(db: Database.Database): void {
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS customers (
       id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -802,8 +809,6 @@ export function openDb(path: string): Database.Database {
   if (!columns('payments').includes('actor')) db.exec('ALTER TABLE payments ADD COLUMN actor TEXT');
 
   ensureReportViews(db);
-
-  return db;
 }
 
 /**

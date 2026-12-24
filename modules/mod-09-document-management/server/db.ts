@@ -1,13 +1,20 @@
 import Database from 'better-sqlite3';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 /** Open (or create) the database and make sure the schema exists. */
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -224,6 +231,4 @@ export function openDb(path: string): Database.Database {
     UNIQUE (target, document_id, version_no)
   )`);
   add('matters', columns('matters'), 'retention_class_id', 'INTEGER REFERENCES retention_classes(id)');
-
-  return db;
 }

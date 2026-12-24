@@ -1,5 +1,7 @@
 import Database from 'better-sqlite3';
 import { bringForward } from './migrate.js';
+import { bringUp } from './schema.js';
+import { SCHEMA_VERSION } from './schema-version.js';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS categories (
@@ -209,12 +211,15 @@ const FILL: Record<string, Record<string, string>> = {
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
   // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
   db.pragma('secure_delete = ON');
+  bringUp(db, SCHEMA_VERSION, schema);
+  return db;
+}
 
+function schema(db: Database.Database): void {
   bringForward(db, SCHEMA, FILL);
   db.exec(SCHEMA);
-
-  return db;
 }

@@ -2451,13 +2451,18 @@ keep them until the new one has run for a while.`
     : plan.images
     ? `Back up first: migrations apply on boot and only go forward, so going back
 to the previous images means restoring the backup taken before the upgrade
-(\`deploy/backup.mjs restore\`), not just the older tag. Then re-provision
+(\`deploy/backup.mjs restore\`), not just the older tag — an older build
+refuses to start on a database a newer one has upgraded. Then re-provision
 with the new \`--image-version\` (and \`--force --keep-secrets\`${plan.images.digests ? ', and \`--image-digests images-<new version>.json\` from that release — the pins of this one do not carry over to another version' : ''}), and:
 
 \`\`\`sh
 docker compose pull && docker compose up -d
 \`\`\``
-    : `\`\`\`sh
+    : `Back up first (\`node <repo>/deploy/backup.mjs run\`): migrations apply on boot and
+only go forward. Going back to the older checkout means restoring that backup —
+an older build refuses to start on a database a newer one has upgraded.
+
+\`\`\`sh
 cd <repo> && git pull
 cd ${'`'}dirname this file${'`'} && docker compose up -d --build
 \`\`\`

@@ -132,6 +132,8 @@ export const MIGRATIONS: Migration[] = [
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
+  // Every commit reaches the disk before it is confirmed; WAL's default does not promise that.
+  db.pragma('synchronous = FULL');
 
   // Migration 002 rebuilds `parties`, because SQLite cannot widen a CHECK
   // constraint in place. `DROP TABLE` with foreign-key enforcement ON runs an

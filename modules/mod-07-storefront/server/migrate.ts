@@ -43,34 +43,29 @@ export function bringForward(
     });
     if (outdated.length === 0) return;
 
-    // Off outside the transaction: the pragma is ignored inside one, and
-    // dropping a parent table would otherwise delete its children's rows.
-    db.pragma('foreign_keys = OFF');
-    try {
-      db.transaction(() => {
-        for (const [table, sql] of outdated) {
-          const had = columnsOf(db, table);
-          const wants = columnsOf(model, table);
-          const lost = had.filter((c) => !wants.includes(c));
-          if (lost.length > 0) {
-            // A newer build wrote this database: stop instead of dropping data.
-            throw new Error(`Table ${table} has columns this version does not know (${lost.join(', ')}) — was a newer version installed before?`);
-          }
-          const filled = wants.filter((c) => had.includes(c) || fill[table]?.[c] !== undefined);
-          db.exec(sql.replace(/^CREATE TABLE\s+("?)\w+\1/, `CREATE TABLE "${table}__new"`));
-          db.exec(
-            `INSERT INTO "${table}__new" (${filled.join(', ')})
-             SELECT ${filled.map((c) => (had.includes(c) ? c : fill[table]![c])).join(', ')} FROM "${table}"`,
-          );
-          db.exec(`DROP TABLE "${table}"`);
-          db.exec(`ALTER TABLE "${table}__new" RENAME TO "${table}"`);
+    // Foreign keys are off here (server/schema.ts): dropping a parent table
+    // would otherwise delete its children's rows.
+    db.transaction(() => {
+      for (const [table, sql] of outdated) {
+        const had = columnsOf(db, table);
+        const wants = columnsOf(model, table);
+        const lost = had.filter((c) => !wants.includes(c));
+        if (lost.length > 0) {
+          // A newer build wrote this database: stop instead of dropping data.
+          throw new Error(`Table ${table} has columns this version does not know (${lost.join(', ')}) — was a newer version installed before?`);
         }
-        const broken = db.pragma('foreign_key_check') as unknown[];
-        if (broken.length > 0) throw new Error(`Migration would leave ${broken.length} rows without their parent`);
-      })();
-    } finally {
-      db.pragma('foreign_keys = ON');
-    }
+        const filled = wants.filter((c) => had.includes(c) || fill[table]?.[c] !== undefined);
+        db.exec(sql.replace(/^CREATE TABLE\s+("?)\w+\1/, `CREATE TABLE "${table}__new"`));
+        db.exec(
+          `INSERT INTO "${table}__new" (${filled.join(', ')})
+           SELECT ${filled.map((c) => (had.includes(c) ? c : fill[table]![c])).join(', ')} FROM "${table}"`,
+        );
+        db.exec(`DROP TABLE "${table}"`);
+        db.exec(`ALTER TABLE "${table}__new" RENAME TO "${table}"`);
+      }
+      const broken = db.pragma('foreign_key_check') as unknown[];
+      if (broken.length > 0) throw new Error(`Migration would leave ${broken.length} rows without their parent`);
+    })();
   } finally {
     model.close();
   }

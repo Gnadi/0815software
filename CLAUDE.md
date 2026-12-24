@@ -57,9 +57,9 @@ number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`request-errors.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
+`request-errors.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
 `src/components/AiApps.tsx`, `src/components/Modal.tsx`, and the tests `access`, `handoff`, `sign-out`,
-`transport-hardening`, `request-errors`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`. The one
+`transport-hardening`, `request-errors`, `schema-version`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
 module needs beyond a copy-in goes in a file of its own, never into the copy:
@@ -67,6 +67,9 @@ module needs beyond a copy-in goes in a file of its own, never into the copy:
 backed up beside the database), `test/fixture.ts` (how the handoff and upgrade
 suites build and seed it). Change a copy-in in MOD-03, then
 `node scripts/new-module.mjs --sync` rewrites every copy; run each suite.
+A changed schema raises `SCHEMA_VERSION` in the module's `server/schema-version.ts`:
+upgrades run in one transaction and an older build refuses a newer database
+(`server/schema.ts`; services: `migrations.ts`).
 Files shared by some modules only are copies too: `shared/vat.ts` and
 `shared/transfer.ts` (`deploy/test/vat.test.ts` names the modules).
 Every HMAC under one `SESSION_SECRET` has its own literal domain (`session.`,

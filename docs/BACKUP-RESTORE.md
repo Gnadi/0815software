@@ -12,7 +12,7 @@ cron entry point). Tests: `deploy/test/backup-offsite.test.ts`,
 | Event | Data | Why |
 | --- | --- | --- |
 | Shutdown, reboot, `docker compose down`/`up` | **safe** | Every service and module writes to a SQLite file on its own Docker volume (`/data/data.db`). Nothing lives only in memory; containers restart by themselves (`restart: unless-stopped`). |
-| Power cut or crash mid-operation | **safe up to the last completed save** | SQLite in WAL mode commits atomically: a transaction is either fully on disk or not at all, and the database is never left half-written. The one request in flight at that instant may be lost and has to be repeated. |
+| Power cut or crash mid-operation | **safe up to the last completed save** | SQLite in WAL mode commits atomically: a transaction is either fully on disk or not at all, and the database is never left half-written. Every package runs with `synchronous = FULL`: a save is confirmed once it is on the disk, not when the system gets round to it. The one request in flight at that instant may be lost and has to be repeated. |
 | A bad update, an operator mistake | **last snapshot** | The last `BACKUP_KEEP_LOCAL` snapshots stay on each volume, so you can roll back without fetching anything. |
 | The disk or the whole machine dies, theft, fire | **last archive that left the host** | Only what is on a target in `BACKUP_TARGETS` survives this. **Without a target, nothing does.** |
 | Ransomware on the host | **depends on the target** | Something with root on the host can reach every target the host can write to. See [Making a target tamper-proof](#making-a-target-tamper-proof). |
