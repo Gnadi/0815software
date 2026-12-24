@@ -156,6 +156,31 @@ export function openDb(path: string): Database.Database {
     db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_offers_origin ON offers (origin_reference)');
   }
 
+  // Who a sent offer went to and who sent it, as they were that day (JSON). A
+  // customer who moves, or our own new address, must not change a letter that
+  // is already out — nor who an accepted offer is billed to. NULL on a draft.
+  if (!columns('offers').includes('recipient')) {
+    db.transaction(() => {
+      db.exec(`
+        ALTER TABLE offers ADD COLUMN recipient TEXT;
+        ALTER TABLE offers ADD COLUMN sender TEXT;
+        -- The master data as it stands is the closest record left of the older ones.
+        UPDATE offers SET recipient = (
+          SELECT json_object('name', c.name, 'contact_person', c.contact_person, 'email', c.email, 'vat_id', c.vat_id, 'address', c.address)
+            FROM customers c WHERE c.id = offers.customer_id)
+         WHERE status <> 'draft';
+        -- An offer used to be superseded by the mere draft of a revision. Where
+        -- none was sent, what the customer holds still stands.
+        INSERT INTO offer_events (offer_id, event, actor, note, created_at)
+          SELECT o.id, 'revised', 'upgrade', 'Its revision was never sent: valid again', strftime('%Y-%m-%dT%H:%M:%SZ', 'now')
+            FROM offers o WHERE o.status = 'superseded'
+             AND NOT EXISTS (SELECT 1 FROM offers r WHERE r.supersedes_id = o.id AND r.status <> 'draft');
+        UPDATE offers SET status = 'sent' WHERE status = 'superseded'
+           AND NOT EXISTS (SELECT 1 FROM offers r WHERE r.supersedes_id = offers.id AND r.status <> 'draft');
+      `);
+    })();
+  }
+
   // What other modules made of an accepted offer: an order in MOD-17, an
   // invoice in MOD-04, that invoice gone again. Append-only like offer_events,
   // but not one of them — it is their history, and changes no status here.

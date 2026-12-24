@@ -276,9 +276,9 @@ export function seed(db: Database.Database): void {
       lines: L([['GPS tracker hardware batch', 40, 62_00, 20]]),
     });
     finalizeOffer(db, f5, { sentDate: '2026-06-06', actor: SEED_ACTOR });
-    // Revision: corrected quantity and a volume discount. reviseOffer marks
-    // 0005 superseded and returns a fresh draft that we adjust and send.
-    const revision = reviseOffer(db, f5, { actor: SEED_ACTOR, at: '2026-06-12T09:00:00Z' });
+    // Revision: corrected quantity and a volume discount. reviseOffer returns
+    // a fresh draft; sending it marks 0005 superseded.
+    const revision = reviseOffer(db, f5, { actor: SEED_ACTOR, at: '2026-06-12T09:00:00Z', today: '2026-06-12' });
     updateDraft(db, revision, {
       customerId: DONAU,
       title: 'GPS tracker hardware batch (rev. 2)',

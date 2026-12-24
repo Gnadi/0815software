@@ -33,17 +33,9 @@ export function offerTransfer(db: Database.Database, offerNumber: string, ctx: E
     throw new DomainError(409, `Only an accepted offer can be billed — this one is ${offer.status}`);
   }
 
-  const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(offer.customer_id) as
-    | {
-        id: number;
-        name: string;
-        contact_person: string | null;
-        email: string | null;
-        vat_id: string | null;
-        address: string | null;
-      }
-    | undefined;
-  if (!customer) throw new DomainError(404, 'Offer customer not found');
+  // Whom it is billed to is who accepted it: the recipient on the offer, not
+  // the customer record as it reads by now.
+  const customer = offer.recipient;
 
   const acceptedAt = offer.events.find((event) => event.event === 'accepted')?.created_at ?? null;
 
@@ -79,7 +71,7 @@ export function offerTransfer(db: Database.Database, offerNumber: string, ctx: E
         .filter((line) => line !== ''),
       party_id: ctx.partyId ?? null,
       source: MODULE_ID,
-      external_id: String(customer.id),
+      external_id: String(offer.customer_id),
     },
     lines,
     totals: transferTotals(lines),

@@ -257,18 +257,12 @@ describe('GET /api/offers/:number/transfer — only accepted offers', () => {
     expect(res.status).toBe(404);
   });
 
-  it('refuses an offer that a revision superseded', async () => {
-    const offer = await acceptedOffer([
-      { description: 'Consulting', quantity: 1, unit_price_cents: 10000, vat_rate: 20 },
-    ]);
-    // Revising an accepted offer marks the original superseded; the successor is
-    // the billable document, and the original must stop being exportable.
-    const revised = await request(app).post(`/api/offers/${offer.id}/revise`).set('Cookie', cookie).send({});
-    if (revised.status === 201) {
-      const res = await request(app).get(`/api/offers/${offer.number}/transfer`).set('X-Service-Token', SERVICE_TOKEN);
-      expect(res.status).toBe(409);
-      expect(res.body.error).toContain('superseded');
-    }
+  it('is addressed as the offer was sent, whatever became of the customer since', async () => {
+    const offer = await acceptedOffer([{ description: 'Consulting', quantity: 1, unit_price_cents: 10000, vat_rate: 20 }]);
+    const transfer = async () => (await request(app).get(`/api/offers/${offer.number}/transfer`).set('X-Service-Token', SERVICE_TOKEN).expect(200)).body.customer;
+    const before = await transfer();
+    db.prepare("UPDATE customers SET name = 'Neu GmbH', address = 'Neugasse 2', vat_id = 'ATU99999999' WHERE id = ?").run(offer.customer_id);
+    expect(await transfer()).toEqual(before);
   });
 });
 

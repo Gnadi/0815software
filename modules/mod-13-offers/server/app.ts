@@ -43,6 +43,7 @@ import {
   createDraft,
   decideOffer,
   deleteDraft,
+  senderOf,
   DomainError,
   finalizeOffer,
   FOLLOWUP_KINDS,
@@ -772,17 +773,16 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.delete('/api/offers/:id', (req, res) => {
-    deleteDraft(db, Number(req.params.id));
+    deleteDraft(db, Number(req.params.id), { at: stamp(), actor: actorOf(res, auth) });
     res.json({ ok: true });
   });
 
   app.post('/api/offers/:id/send', (req, res) => {
-    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp(), actor: actorOf(res, auth) });
+    finalizeOffer(db, Number(req.params.id), { sentDate: today(), at: stamp(), actor: actorOf(res, auth), sender: seller });
     const sent = offerDetail(db, Number(req.params.id), detailCtx());
-    const cust = db.prepare('SELECT c.email AS email FROM offers o JOIN customers c ON c.id = o.customer_id WHERE o.id = ?').get(Number(req.params.id)) as { email: string | null } | undefined;
     void platform.audit({ actor: actorOf(res, auth), action: 'offer.sent', resource: `offer:${req.params.id}` });
     void platform.notify({
-      to: cust?.email ?? '',
+      to: sent.recipient.email ?? '',
       subject: `Your offer ${sent.number}`,
       body: `Dear ${sent.customer_name},\n\nplease review and accept your offer ${sent.number}: ${publicBaseUrl ?? ''}${sent.public_path ?? ''}`,
     });
@@ -814,14 +814,13 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   });
 
   app.post('/api/offers/:id/revise', (req, res) => {
-    const newId = reviseOffer(db, Number(req.params.id), { at: stamp(), actor: actorOf(res, auth) });
+    const newId = reviseOffer(db, Number(req.params.id), { at: stamp(), today: today(), actor: actorOf(res, auth) });
     res.status(201).json(offerDetail(db, newId, detailCtx()));
   });
 
   app.get('/api/offers/:id/pdf', (req, res) => {
     const offer = offerDetail(db, Number(req.params.id), detailCtx());
-    const customer = getCustomer(db, offer.customer_id);
-    const pdf = renderOfferPdf(offer, customer, seller);
+    const pdf = renderOfferPdf(offer, senderOf<SellerConfig>(db, offer.id) ?? seller);
     const filename = `${offer.number ?? `draft-${offer.id}`}.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);

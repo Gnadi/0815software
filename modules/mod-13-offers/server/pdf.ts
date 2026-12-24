@@ -10,7 +10,7 @@
  */
 
 import { fmtEur } from '../shared/money.js';
-import type { Customer, OfferDetail } from '../shared/types.js';
+import type { OfferDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
 import { fmtRate } from '../shared/vat.js';
 
@@ -159,7 +159,8 @@ function tableHead(page: Page, y: number): number {
 }
 
 /** Render an offer as a letterhead-style PDF. */
-export function renderOfferPdf(offer: OfferDetail, customer: Customer, seller: SellerConfig): Buffer {
+export function renderOfferPdf(offer: OfferDetail, seller: SellerConfig): Buffer {
+  const customer = offer.recipient;
   const pages: Page[] = [];
   let page = new Page();
   pages.push(page);

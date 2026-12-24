@@ -319,7 +319,7 @@ describe('sent offers are immutable', () => {
 });
 
 describe('revisions form an append-only supersession chain', () => {
-  it('revising a sent offer supersedes it (keeping its number) and links the new draft back', async () => {
+  it('sending a revision supersedes the offer (keeping its number) and links the two', async () => {
     const draft = await createDraft([
       { description: 'Original scope', quantity: 1, unit_price_cents: 100_000, vat_rate: 20 },
     ]);
@@ -336,20 +336,41 @@ describe('revisions form an append-only supersession chain', () => {
     // Content is copied.
     expect(revision.lines[0]!.description).toBe('Original scope');
 
-    // The original is now superseded but keeps its number and points forward.
-    const oldAfter = await detail(original.id);
-    expect(oldAfter.status).toBe('superseded');
-    expect(oldAfter.number).toBe(original.number);
-    expect(oldAfter.superseded_by_id).toBe(revision.id);
+    // The customer still holds the original: it stands, and there is one draft at a time.
+    expect(await detail(original.id)).toMatchObject({ status: 'sent', superseded_by_id: null, revision_draft_id: revision.id });
+    const second = await request(app).post(`/api/offers/${original.id}/revise`).set('Cookie', cookie).send({}).expect(409);
+    expect(second.body.error).toContain('already in preparation');
 
     // Sending the revision assigns a NEW number; the chain persists.
     const revSent = await send(revision.id);
     expect(revSent.number).not.toBe(original.number);
     expect(revSent.supersedes_number).toBe(original.number);
+    const oldAfter = await detail(original.id);
+    expect(oldAfter).toMatchObject({ status: 'superseded', number: original.number, superseded_by_id: revision.id, revision_draft_id: null });
+    expect(oldAfter.events.map((e) => [e.event, e.note])).toEqual([
+      ['created', null], ['sent', null], ['revised', 'Revision in preparation'], ['superseded', `Replaced by ${revSent.number}`],
+    ]);
 
     // An already-superseded offer cannot be revised again.
     const twice = await request(app).post(`/api/offers/${original.id}/revise`).set('Cookie', cookie).send({});
     expect(twice.status).toBe(409);
+  });
+
+  it('a revision given up leaves the original valid', async () => {
+    const original = await send((await createDraft()).id);
+    const revise = () => request(app).post(`/api/offers/${original.id}/revise`).set('Cookie', cookie).send({}).expect(201);
+    const revision = (await revise()).body.id;
+    await request(app).delete(`/api/offers/${revision}`).set('Cookie', cookie).expect(200);
+    const after = await detail(original.id);
+    expect(after).toMatchObject({ status: 'sent', revision_draft_id: null });
+    expect(after.events.at(-1)).toMatchObject({ event: 'revised', note: 'Revision given up', actor: 'admin' });
+    await revise();
+    // And the customer may take it while the next one is being written — which then cannot go out.
+    await request(app).post(`/api/public/offers/${original.number}/accept?token=${original.public_token}`).send({}).expect(200);
+    const late = (await detail(original.id)).revision_draft_id!;
+    const refused = await request(app).post(`/api/offers/${late}/send`).set('Cookie', cookie).send({}).expect(409);
+    expect(refused.body.error).toContain(`${original.number} was accepted meanwhile`);
+    expect((await detail(original.id)).status).toBe('accepted');
   });
 
   it('a decided offer cannot be revised — its revision could be accepted and invoiced a second time', async () => {
@@ -370,6 +391,15 @@ describe('revisions form an append-only supersession chain', () => {
       expect((await detail(sent.id)).status).toBe('expired');
       const res = await request(app).post(`/api/offers/${sent.id}/revise`).set('Cookie', cookie).send({});
       expect(res.status).toBe(201);
+      // The date that has passed is not copied, and none that has can be sent.
+      expect(res.body.valid_until).toBeNull();
+      const { customer_id, title, lines } = res.body as OfferDetail;
+      const put = (valid_until: string) => request(app).put(`/api/offers/${res.body.id}`).set('Cookie', cookie).send({ customer_id, title, lines, valid_until }).expect(200);
+      await put('2026-07-31');
+      const late = await request(app).post(`/api/offers/${res.body.id}/send`).set('Cookie', cookie).send({}).expect(422);
+      expect(late.body.details[0].field).toBe('valid_until');
+      await put('2026-08-01');
+      await send(res.body.id);
       expect((await detail(sent.id)).status).toBe('superseded');
     } finally {
       CLOCK = saved;

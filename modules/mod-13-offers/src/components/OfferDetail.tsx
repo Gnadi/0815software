@@ -202,6 +202,14 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           </button>
         </div>
       )}
+      {offer.revision_draft_id !== null && (
+        <div className="resource__notice mono">
+          <button className="linklike" onClick={() => offer.revision_draft_id && onOpen(offer.revision_draft_id)}>
+            REVISION IN PREPARATION
+          </button>
+          {' '}— until it is sent, the customer can still accept this offer.
+        </div>
+      )}
       {offer.superseded_by_number && (
         <div className="resource__notice mono">
           SUPERSEDED BY{' '}

@@ -47,7 +47,7 @@ the reasons and the special cases.
 | **MOD-10 CRM** | Contacts (name, email, phone), companies, notes and activities about them | `DELETE` the contact or company |
 | **MOD-11 Time Tracking** | Employees, hours, absences (health data), expenses with receipts, payout accounts | see below |
 | **MOD-12 Ticketing** | Requesters, conversations, attachments, ratings | see below |
-| **MOD-13 Offers** | Customers (name, contact person, email, address), offers with the text sent | erase the customer in PS-11 or here; sent offers are business letters (six years, § 147 AO) |
+| **MOD-13 Offers** | Customers (name, contact person, email, address), offers with the text sent and the recipient as sent | erase the customer in PS-11 or here; sent offers keep their recipient, they are business letters (six years, § 147 AO) |
 | **MOD-14 Grants** | Contact persons and notes on applications, who decided what | edit the application; its events are history |
 | **MOD-15 / MOD-16 shells** | A person's boards and preferences, keyed by sign-in email | deleted by the person |
 | **MOD-17 Orders & Delivery** | Orders and delivery notes (customer name, contact, email, address) | see "Erasing a person in a module" |

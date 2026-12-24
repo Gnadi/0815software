@@ -7,6 +7,7 @@ import type {
   OfferEvent,
   OfferFollowup,
   OfferLine,
+  OfferRecipient,
   OfferRow,
   OfferStatus,
   StoredStatus,
@@ -75,6 +76,21 @@ interface OfferStoredRow {
   sent_at: string | null;
   supersedes_id: number | null;
   created_at: string;
+  recipient: string | null;
+  sender: string | null;
+}
+
+/** Who the offer is addressed to — as sent, or the customer as they are while it is a draft. */
+function recipientOf(db: Database.Database, offer: OfferStoredRow): OfferRecipient {
+  if (offer.recipient !== null) return JSON.parse(offer.recipient) as OfferRecipient;
+  const { name, contact_person, email, vat_id, address } = getCustomer(db, offer.customer_id);
+  return { name, contact_person, email, vat_id, address };
+}
+
+/** Our own letterhead on a sent offer; null for a draft, and for one sent before it was kept. */
+export function senderOf<T>(db: Database.Database, id: number): T | null {
+  const { sender } = getOffer(db, id);
+  return sender === null ? null : (JSON.parse(sender) as T);
 }
 
 function getOffer(db: Database.Database, id: number): OfferStoredRow {
@@ -133,8 +149,11 @@ function toRows(db: Database.Database, offers: ListedOffer[], today: string): Of
   });
 }
 
-const LISTED_SELECT = `SELECT o.*, c.name AS customer_name,
-    (SELECT x.id FROM offers x WHERE x.supersedes_id = o.id ORDER BY x.id LIMIT 1) AS superseded_by_id
+/** The name on the offer: as sent, else the customer's. */
+const NAME_SQL = "COALESCE(json_extract(o.recipient, '$.name'), c.name)";
+
+const LISTED_SELECT = `SELECT o.*, ${NAME_SQL} AS customer_name,
+    (SELECT x.id FROM offers x WHERE x.supersedes_id = o.id AND x.status <> 'draft' ORDER BY x.id LIMIT 1) AS superseded_by_id
   FROM offers o JOIN customers c ON c.id = o.customer_id`;
 
 function toRow(db: Database.Database, offer: OfferStoredRow, today: string): OfferRow {
@@ -155,7 +174,7 @@ function offerWhere(opts: ListOptions, today: string): { where: string; params: 
   const clauses: string[] = [];
   const params: Record<string, unknown> = { today };
   if (search) {
-    clauses.push("(o.number LIKE @s ESCAPE '\\' OR o.title LIKE @s ESCAPE '\\' OR c.name LIKE @s ESCAPE '\\')");
+    clauses.push("(o.number LIKE @s ESCAPE '\\' OR o.title LIKE @s ESCAPE '\\' OR c.name LIKE @s ESCAPE '\\' OR " + `${NAME_SQL} LIKE @s ESCAPE '\\')`);
     params.s = likeTerm(search);
   }
   if (opts.status) {
@@ -220,6 +239,8 @@ export function offerDetail(db: Database.Database, id: number, ctx: DetailContex
 
   return {
     ...row,
+    recipient: recipientOf(db, offer),
+    revision_draft_id: revisionDraftOf(db, offer.id),
     intro: offer.intro,
     terms: offer.terms,
     discount_cents: totals.discount_cents,
@@ -232,6 +253,11 @@ export function offerDetail(db: Database.Database, id: number, ctx: DetailContex
     public_token: publicToken,
     public_path: publicPath,
   };
+}
+
+function revisionDraftOf(db: Database.Database, id: number): number | null {
+  const row = db.prepare("SELECT id FROM offers WHERE supersedes_id = ? AND status = 'draft'").get(id) as { id: number } | undefined;
+  return row?.id ?? null;
 }
 
 /** What other modules made of this offer, oldest first. */
@@ -371,8 +397,11 @@ export function updateDraft(db: Database.Database, id: number, input: OfferInput
   })();
 }
 
-/** Drafts can be deleted (they have no number, so no gap). Anything else → 409. */
-export function deleteDraft(db: Database.Database, id: number): void {
+/**
+ * Drafts can be deleted (they have no number, so no gap). Anything else → 409.
+ * A revision given up leaves the offer it was to replace as it is: sent.
+ */
+export function deleteDraft(db: Database.Database, id: number, opts: { actor: string; at?: string }): void {
   const offer = getOffer(db, id);
   if (offer.status !== 'draft') {
     throw new DomainError(
@@ -380,7 +409,10 @@ export function deleteDraft(db: Database.Database, id: number): void {
       `Only drafts can be deleted — ${offer.number} keeps its number (withdraw it instead)`,
     );
   }
-  db.prepare('DELETE FROM offers WHERE id = ?').run(id);
+  db.transaction(() => {
+    db.prepare('DELETE FROM offers WHERE id = ?').run(id);
+    if (offer.supersedes_id !== null) addEvent(db, offer.supersedes_id, 'revised', opts.actor, 'Revision given up', opts.at ?? nowIso());
+  })();
 }
 
 export interface FinalizeOptions {
@@ -390,6 +422,8 @@ export interface FinalizeOptions {
   at?: string;
   /** The person sending it (rule 4). */
   actor: string;
+  /** Our letterhead as it is today, kept with the offer (server/pdf.ts). */
+  sender?: object;
 }
 
 /**
@@ -399,6 +433,9 @@ export interface FinalizeOptions {
  * read-increment-assign happens inside a SQLite transaction (and
  * better-sqlite3 serializes writes), two finalizations can never draw
  * the same number and no number is ever skipped.
+ *
+ * With it the recipient and our own letterhead are fixed, and an offer this one
+ * revises is superseded: only now does the customer hold something newer.
  */
 export function finalizeOffer(
   db: Database.Database,
@@ -414,6 +451,17 @@ export function finalizeOffer(
       { field: 'valid_until', message: 'A validity date is required before an offer can be sent' },
     ]);
   }
+  const sentDate = opts.sentDate ?? todayIso();
+  if (offer.valid_until < sentDate) {
+    throw new DomainError(422, 'Validation failed', [
+      { field: 'valid_until', message: `The offer would be expired when it arrives (valid until ${offer.valid_until}) — set a later date` },
+    ]);
+  }
+  const revised = offer.supersedes_id === null ? null : getOffer(db, offer.supersedes_id);
+  // The customer could take the offer they had while the revision was written.
+  if (revised?.status === 'accepted') {
+    throw new DomainError(409, `${revised.number} was accepted meanwhile — a second offer for the same work could be accepted too. Delete this revision, or create a new offer for what changed`);
+  }
   const lineCount = db
     .prepare('SELECT COUNT(*) AS c FROM offer_lines WHERE offer_id = ?')
     .get(id) as { c: number };
@@ -423,7 +471,6 @@ export function finalizeOffer(
     ]);
   }
 
-  const sentDate = opts.sentDate ?? todayIso();
   const year = Number(sentDate.slice(0, 4));
   const at = opts.at ?? `${sentDate}T12:00:00Z`;
 
@@ -436,12 +483,19 @@ export function finalizeOffer(
       )
       .get(year) as { last_seq: number };
     const number = `OFF-${year}-${String(counter.last_seq).padStart(4, '0')}`;
-    db.prepare("UPDATE offers SET number = ?, status = 'sent', sent_at = ? WHERE id = ?").run(
+    db.prepare("UPDATE offers SET number = ?, status = 'sent', sent_at = ?, recipient = ?, sender = ? WHERE id = ?").run(
       number,
       at,
+      JSON.stringify(recipientOf(db, offer)),
+      opts.sender ? JSON.stringify(opts.sender) : null,
       id,
     );
     addEvent(db, id, 'sent', opts.actor, null, at);
+    // A rejected or withdrawn one keeps saying so.
+    if (revised?.status === 'sent') {
+      db.prepare("UPDATE offers SET status = 'superseded' WHERE id = ?").run(revised.id);
+      addEvent(db, revised.id, 'superseded', opts.actor, `Replaced by ${number}`, at);
+    }
     return { number, sent_at: at };
   })();
 }
@@ -507,15 +561,18 @@ export function decideOffer(
 
 /**
  * Create a revision of a numbered offer. The revision is a fresh DRAFT
- * that copies the offer's content and points back at the superseded one
- * through `supersedes_id`; the original moves to `superseded` and keeps
- * its number. The chain is append-only — an already-superseded offer
- * cannot be revised again.
+ * that copies the offer's content and points back at the original through
+ * `supersedes_id`. The original stays as it is — the customer holds it and may
+ * accept it — until the revision is sent (finalizeOffer). The chain is
+ * append-only — an already-superseded offer cannot be revised again, and there
+ * is one draft revision at a time.
+ *
+ * A validity date that has passed is not copied: the revision needs a new one.
  */
 export function reviseOffer(
   db: Database.Database,
   id: number,
-  opts: { actor: string; at?: string },
+  opts: { actor: string; at?: string; today?: string },
 ): number {
   const offer = getOffer(db, id);
   if (offer.status === 'draft') {
@@ -534,8 +591,12 @@ export function reviseOffer(
   if (offer.status !== 'sent') {
     throw new DomainError(409, `${offer.number} was ${offer.status} and cannot be revised — create a new offer instead`);
   }
+  if (revisionDraftOf(db, offer.id) !== null) {
+    throw new DomainError(409, `A revision of ${offer.number} is already in preparation — edit, send or delete that one`);
+  }
   const at = opts.at ?? nowIso();
   const lines = offerLines(db, offer.id);
+  const validUntil = offer.valid_until !== null && offer.valid_until >= (opts.today ?? todayIso()) ? offer.valid_until : null;
 
   return db.transaction(() => {
     const info = db
@@ -543,7 +604,7 @@ export function reviseOffer(
         `INSERT INTO offers (customer_id, title, status, valid_until, intro, terms, supersedes_id, created_at)
          VALUES (?, ?, 'draft', ?, ?, ?, ?, ?)`,
       )
-      .run(offer.customer_id, offer.title, offer.valid_until, offer.intro, offer.terms, offer.id, at);
+      .run(offer.customer_id, offer.title, validUntil, offer.intro, offer.terms, offer.id, at);
     const newId = Number(info.lastInsertRowid);
     writeLines(
       db,
@@ -557,8 +618,7 @@ export function reviseOffer(
       })),
     );
     addEvent(db, newId, 'created', opts.actor, `Revision of ${offer.number}`, at);
-    db.prepare("UPDATE offers SET status = 'superseded' WHERE id = ?").run(offer.id);
-    addEvent(db, offer.id, 'superseded', opts.actor, 'Replaced by a revision', at);
+    addEvent(db, offer.id, 'revised', opts.actor, 'Revision in preparation', at);
     return newId;
   })();
 }
