@@ -1,3 +1,4 @@
+import { repairPartyLinks } from './party-links.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +76,18 @@ const people = buildPeople({
   serviceToken: config.platform.serviceToken,
 });
 startWatch(db, people, watchOffers);
+
+// Links an older version made to the wrong company (server/party-links.ts).
+void repairPartyLinks(
+  db,
+  async () => (await platform.masterCustomers?.()) ?? null,
+  (c) => platform.resolveParty({ name: c.name, contactPerson: c.contact_person, email: c.email, vatId: c.vat_id, addressLines: (c.address ?? '').split('\n').filter((l) => l.trim() !== ''), localId: c.id }),
+).then(
+  (ids) => {
+    if (ids.length > 0) console.warn(`[mod-13] ${ids.length} customer(s) were linked to another company in PS-11 and are linked anew: ${ids.join(', ')} — check documents already sent to them`);
+  },
+  (err: unknown) => console.warn('[mod-13] checking the PS-11 links failed:', err),
+);
 
 app.listen(config.port, () => {
   console.log(`[mod-13] offers API on http://localhost:${config.port}`);

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type Database from 'better-sqlite3';
 import { openDb } from '../server/db.js';
+import { repairPartyLinks } from '../server/party-links.js';
 import { resolveLocalCustomer } from '../server/transfer-import.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
 
@@ -55,5 +56,43 @@ describe('matching an imported customer', () => {
     expect(incoming('Alpha', EMAIL, 'ATU11111111', 7)).toBe(alpha);
     expect(db.prepare('SELECT vat_id, party_id FROM customers WHERE id = ?').get(alpha)).toEqual({ vat_id: 'ATU11111111', party_id: 7 });
     expect(incoming('Alpha GmbH', null, null)).toBe(alpha);
+  });
+});
+
+describe('links an older version made to the wrong company', () => {
+  const parties = [
+    { id: 1, name: 'Alpha GmbH', vat_id: 'ATU11111111' },
+    { id: 5, name: 'Gamma GmbH', vat_id: null },
+  ];
+
+  it('are made anew, and only those', async () => {
+    const alpha = add('Alpha GmbH', EMAIL, 'ATU11111111', 1);
+    const beta = add('Beta GmbH', EMAIL, 'ATU22222222', 1);
+    const renamed = add('Alpha Holding', null, 'ATU 1111 1111', 1);
+    const moved = add('Alpha GmbH', null, 'DE999999999', 1);
+    const gamma = add('Gamma', null, 'ATU33333333', 5);
+    const asked: number[] = [];
+    const resolve = async (c: { id: number }) => (asked.push(c.id), 9);
+    expect(await repairPartyLinks(db, async () => parties, resolve)).toEqual([beta]);
+    expect(asked).toEqual([beta]);
+    const links = db.prepare('SELECT id, party_id FROM customers ORDER BY id').all();
+    expect(links).toEqual([[alpha, 1], [beta, 9], [renamed, 1], [moved, 1], [gamma, 5]].map(([id, party_id]) => ({ id, party_id })));
+  });
+
+  it('stay as they are while PS-11 is down, absent or keeps the merged record', async () => {
+    const beta = add('Beta GmbH', EMAIL, 'ATU22222222', 1);
+    expect(await repairPartyLinks(db, async () => null, async () => 9)).toEqual([]);
+    expect(await repairPartyLinks(db, async () => parties, async () => null)).toEqual([]);
+    expect(await repairPartyLinks(db, async () => parties, async () => 1)).toEqual([]);
+    expect(db.prepare('SELECT party_id FROM customers WHERE id = ?').get(beta)).toEqual({ party_id: 1 });
+  });
+
+  it('do not catch the next document of the company they name', () => {
+    const beta = add('Beta GmbH', EMAIL, 'ATU22222222', 1);
+    const alpha = incoming('Alpha GmbH', EMAIL, 'ATU11111111', 1);
+    expect(alpha).not.toBe(beta);
+    // And Beta's own next document corrects its link.
+    expect(incoming('Beta GmbH', EMAIL, 'ATU22222222', 9)).toBe(beta);
+    expect(db.prepare('SELECT party_id FROM customers WHERE id = ?').get(beta)).toEqual({ party_id: 9 });
   });
 });

@@ -212,6 +212,16 @@ references onto the survivor, enriches it without overwriting, and **keeps the
 loser's row as a redirect** — so a module still holding the old id reads the
 surviving record and no foreign key breaks.
 
+**Wrong links repair themselves.** Until December 2026 a shared email could link
+a customer to another company. A reference whose record has another VAT id *and*
+another name is moved by the next `resolve`; MOD-04 and MOD-13 compare their
+links with PS-11 at start-up (`server/party-links.ts`), link the wrong ones anew
+and log their customer ids. Not undone: documents already sent to the wrong
+company, and fields that company's record was missing and took over from the
+other one (address, contact) — look at the records the log names. Suppliers
+(MOD-06) and CRM companies (MOD-10) carry no VAT id, so nothing there can tell a
+wrong link from a right one.
+
 **What this leaves open.** MOD-03 Inventory's supplier table has not been
 migrated; it will arrive the same way MOD-06's did. MOD-01 Customer Portal is
 deliberately out of scope: its `customers` are end users with logins, which is an

@@ -393,6 +393,29 @@ function findByVatId(db: Database.Database, kind: PartyKind, vatId: string): Par
   return row ? toParty(row) : null;
 }
 
+/**
+ * Was this reference put on the wrong company? Until 2026-12 a shared email
+ * outvoted a VAT id, so a module's id for Beta could be linked to Alpha, and
+ * "the caller's own reference wins" would keep it there for good. Another VAT
+ * id AND another name is another company. One of the two alone is not: a
+ * company moves, renames itself, corrects a typo. Nor is it when someone
+ * merged a record with that very VAT id into this party — then it was meant.
+ */
+function isAnotherCompany(db: Database.Database, party: Party, input: CleanInput): boolean {
+  const plain = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  const digits = (vatId: string) => vatId.replace(/[.-]+/g, '');
+  if (!input.vat_id || !party.vat_id || digits(input.vat_id) === digits(party.vat_id)) return false;
+  if (plain(input.name) === plain(party.name)) return false;
+  return !db
+    .prepare(
+      `WITH RECURSIVE same(id) AS (
+         SELECT ? UNION SELECT p.id FROM parties p JOIN same ON p.merged_into = same.id
+       )
+       SELECT 1 FROM parties WHERE id IN (SELECT id FROM same) AND vat_id = ?`,
+    )
+    .get(party.id, input.vat_id);
+}
+
 /** By email — but never a company whose VAT id says it is another one. */
 function findByEmail(db: Database.Database, kind: PartyKind, email: string, vatId: string | null): Party | null {
   const row = db
@@ -449,6 +472,10 @@ export function resolveParty(db: Database.Database, body: ResolveInput, at = now
           409,
           `${source}/${externalId} is linked to a ${party.kind} party; a ${input.kind} cannot reuse that reference`,
         );
+      }
+      if (isAnotherCompany(db, party, input)) {
+        db.prepare('DELETE FROM party_refs WHERE source = ? AND external_id = ?').run(source, externalId);
+        party = null;
       }
     }
 

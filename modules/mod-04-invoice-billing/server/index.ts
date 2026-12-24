@@ -1,3 +1,5 @@
+import { repairPartyLinks } from './party-links.js';
+import { MODULE_ID } from './transfer-import.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -94,6 +96,18 @@ if (config.platform.paymentsUrl !== undefined) startOnlinePaymentPolling(db, pla
 
 // Tell MOD-13 and MOD-17 what was billed, again until they have taken it.
 if (config.platform.offersUrl !== undefined || config.platform.ordersUrl !== undefined) startSourceReports(db, platform);
+
+// Links an older version made to the wrong company (server/party-links.ts).
+void repairPartyLinks(
+  db,
+  async () => (await platform.masterCustomers?.()) ?? null,
+  (c) => platform.resolveParty({ name: c.name, email: c.email, vatId: c.vat_id, addressLines: (c.address ?? '').split('\n').filter((l) => l.trim() !== ''), source: MODULE_ID, externalId: String(c.id) }),
+).then(
+  (ids) => {
+    if (ids.length > 0) console.warn(`[mod-04] ${ids.length} customer(s) were linked to another company in PS-11 and are linked anew: ${ids.join(', ')} — check documents already sent to them`);
+  },
+  (err: unknown) => console.warn('[mod-04] checking the PS-11 links failed:', err),
+);
 
 app.listen(config.port, () => {
   console.log(`[mod-04] invoice & billing API on http://localhost:${config.port}`);

@@ -34,7 +34,10 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
   it.
 - **`resolve` — find-or-create, and the only call most modules make.** It
   matches in a fixed order and tells you which rule fired:
-  1. the caller's own reference (`source` + `external_id`),
+  1. the caller's own reference (`source` + `external_id`) — unless the record
+     has another VAT id **and** another name: then the reference was put on the
+     wrong company (a shared email once could), and it moves to the right one.
+     Records merged on purpose stay merged,
   2. VAT id,
   3. email,
   4. otherwise it creates the party.

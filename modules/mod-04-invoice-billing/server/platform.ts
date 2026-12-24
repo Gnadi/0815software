@@ -1,3 +1,4 @@
+import type { MasterParty } from './party-links.js';
 import type { MatchVerdict } from '../shared/types.js';
 
 /** One line invoiced against a PO so far, as sent to MOD-06 to match line by line. */
@@ -276,6 +277,8 @@ export interface SourceReportInfo {
 }
 
 export interface PlatformHooks {
+  /** Every customer PS-11 holds, to check this module's links against; null without PS-11 or while it is down. */
+  masterCustomers?(): Promise<MasterParty[] | null>;
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
   /**
    * Create a PS-08 intent for an invoice WITHOUT charging it, so the route can
@@ -661,6 +664,22 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     async paymentIntentStatus(intentId: number): Promise<PaymentResult> {
       if (!payments) return null;
       return intentResult(await payments.getIntent(intentId));
+    },
+
+    async masterCustomers() {
+      if (!customers) return null;
+      try {
+        const all: MasterParty[] = [];
+        for (let offset = 0; ; ) {
+          const page = await customers.list({ kind: 'customer', limit: 500, offset });
+          all.push(...page.parties);
+          offset += page.parties.length;
+          if (page.parties.length === 0 || offset >= page.total) return all;
+        }
+      } catch (err) {
+        console.warn('[mod-04] customer list failed:', err);
+        return null;
+      }
     },
 
     async resolveParty(info: PartyInfo): Promise<number | null> {

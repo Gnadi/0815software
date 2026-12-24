@@ -1,3 +1,4 @@
+import type { MasterParty } from './party-links.js';
 import { AuditClient, CustomersClient, NotificationClient } from '@0815software/platform-clients';
 import type { SelfParty } from './seller.js';
 
@@ -71,6 +72,8 @@ export interface PartyInfo {
 }
 
 export interface PlatformHooks {
+  /** Every customer PS-11 holds, to check this module's links against; null without PS-11 or while it is down. */
+  masterCustomers?(): Promise<MasterParty[] | null>;
   audit(info: AuditInfo): Promise<void>;
   notify(info: NotifyInfo): Promise<void>;
   /**
@@ -187,6 +190,22 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         return party;
       } catch (err) {
         console.warn('[mod-13] seller lookup failed:', err);
+        return null;
+      }
+    },
+
+    async masterCustomers() {
+      if (!customers) return null;
+      try {
+        const all: MasterParty[] = [];
+        for (let offset = 0; ; ) {
+          const page = await customers.list({ kind: 'customer', limit: 500, offset });
+          all.push(...page.parties);
+          offset += page.parties.length;
+          if (page.parties.length === 0 || offset >= page.total) return all;
+        }
+      } catch (err) {
+        console.warn('[mod-13] customer list failed:', err);
         return null;
       }
     },

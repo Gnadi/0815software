@@ -334,3 +334,36 @@ describe('migration 002', () => {
     expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
   });
 });
+
+describe('a reference that was put on the wrong company', () => {
+  // What a shared email did before a VAT id could veto it.
+  async function wronglyLinked(): Promise<{ alpha: number }> {
+    const alpha = (await resolve({ name: 'Alpha GmbH', email: 'office@tax.example', vat_id: 'ATU11111111', source: 'mod-13', external_id: '1' })).party.id;
+    db.prepare("INSERT INTO party_refs (party_id, source, external_id, created_at) VALUES (?, 'mod-13', '2', '2026-01-01T00:00:00Z')").run(alpha);
+    return { alpha };
+  }
+  const beta = { name: 'Beta GmbH', email: 'office@tax.example', vat_id: 'ATU22222222', source: 'mod-13', external_id: '2' };
+
+  it('moves to the right one, once', async () => {
+    const { alpha } = await wronglyLinked();
+    const first = await resolve(beta);
+    expect(first).toMatchObject({ created: true, party: { name: 'Beta GmbH', vat_id: 'ATU22222222' } });
+    expect(first.party.id).not.toBe(alpha);
+    expect(await resolve(beta)).toMatchObject({ matched_on: 'ref', created: false, party: { id: first.party.id } });
+    expect((await resolve({ name: 'Alpha GmbH', source: 'mod-13', external_id: '1' })).party.id).toBe(alpha);
+  });
+
+  it('stays where only the name or only the VAT id differs', async () => {
+    const { alpha } = await wronglyLinked();
+    expect((await resolve({ ...beta, name: 'ALPHA  GmbH' })).party.id).toBe(alpha);
+    expect((await resolve({ ...beta, vat_id: 'ATU-11111111' })).party.id).toBe(alpha);
+    expect((await resolve({ ...beta, vat_id: null })).party.id).toBe(alpha);
+  });
+
+  it('stays where the two records were merged on purpose', async () => {
+    const alpha = (await resolve({ name: 'Alpha GmbH', vat_id: 'ATU11111111' })).party.id;
+    const id = (await resolve(beta)).party.id;
+    expect((await merge(id, alpha)).status).toBe(200);
+    expect(await resolve(beta)).toMatchObject({ matched_on: 'ref', party: { id: alpha } });
+  });
+});

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { addDays, createDraft, DomainError, getCustomer, nowIso, todayIso } from './offers.js';
+import { isAnotherCompany } from './party-links.js';
 import { validateTransfer, type DocumentTransfer, type TransferLine } from '../shared/transfer.js';
 import { VAT_RATES } from '../shared/vat.js';
 
@@ -84,9 +85,15 @@ export function resolveLocalCustomer(
     db.prepare(`SELECT * FROM customers WHERE ${sql}`).get(...params) as CustomerRow | undefined;
 
   let existing: CustomerRow | undefined;
-  if (partyId !== null) existing = find('party_id = ?', partyId);
   const vat = (value: string | null) => (value ?? '').replace(/\s+/g, '').toUpperCase();
   const vatId = vat(party.vat_id);
+  if (partyId !== null) {
+    // Several rows can carry one party, and one of them wrongly: a row with
+    // another name and another VAT id is another company (party-links.ts).
+    existing = (db.prepare('SELECT * FROM customers WHERE party_id = ? ORDER BY id').all(partyId) as CustomerRow[]).find(
+      (row) => !isAnotherCompany(row, party),
+    );
+  }
   if (!existing && vatId !== '') {
     existing = find("vat_id IS NOT NULL AND vat_id <> '' AND UPPER(REPLACE(vat_id, ' ', '')) = ?", vatId);
   }
@@ -104,6 +111,7 @@ export function resolveLocalCustomer(
 
   if (existing) {
     // Enrich, never clobber — the same rule PS-11 applies (see its README).
+    // Except the party: PS-11 decides who a company is.
     // It matters more in this direction than in MOD-04's: a CRM knows a
     // contact and an email and nothing about VAT ids or invoicing addresses,
     // so an import from one must not blank the fields it has no answer for.
@@ -113,7 +121,7 @@ export function resolveLocalCustomer(
          email          = COALESCE(NULLIF(email, ''), ?),
          vat_id         = COALESCE(NULLIF(vat_id, ''), ?),
          address        = COALESCE(NULLIF(address, ''), ?),
-         party_id       = COALESCE(party_id, ?)
+         party_id       = COALESCE(?, party_id)
        WHERE id = ?`,
     ).run(party.contact_person, party.email, party.vat_id, address, partyId, existing.id);
     return existing.id;
