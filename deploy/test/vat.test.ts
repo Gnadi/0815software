@@ -14,6 +14,7 @@ const COPIES: Record<string, string[]> = {
   'shared/vat.ts': ['mod-04-invoice-billing', 'mod-07-storefront', 'mod-13-offers', 'mod-17-orders-delivery'],
   'server/retention.ts': ['mod-07-storefront', 'mod-11-time-tracking', 'mod-17-orders-delivery'],
   'src/components/EraseCustomer.tsx': ['mod-07-storefront', 'mod-17-orders-delivery'],
+  'server/party-backfill.ts': ['mod-04-invoice-billing', 'mod-06-procurement-tracker', 'mod-10-crm-lite', 'mod-13-offers'],
   'server/party-links.ts': ['mod-04-invoice-billing', 'mod-13-offers'],
   'shared/transfer.ts': ['mod-04-invoice-billing', 'mod-10-crm-lite', 'mod-11-time-tracking', 'mod-13-offers', 'mod-17-orders-delivery'],
 };

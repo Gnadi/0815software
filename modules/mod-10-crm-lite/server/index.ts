@@ -1,3 +1,4 @@
+import { startLinking } from './party-backfill.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,8 +39,9 @@ const here = dirname(fileURLToPath(import.meta.url));
 const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/client')];
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
+const platform = buildPlatform(config.platform);
 const app = createApp({
-  mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
+  mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
 
 
 // Notifications to people and the clock checks behind them
@@ -52,6 +54,11 @@ const people = buildPeople({
   serviceToken: config.platform.serviceToken,
 });
 startWatch(db, people, watchCrm);
+
+// Companies PS-11 has not heard of: entered while it was away, or before it was there.
+if (config.platform.customersUrl) {
+  startLinking<{ id: number; name: string }>(db, 'companies', (c) => platform.resolveParty({ name: c.name, email: null, localId: c.id }));
+}
 
 app.listen(config.port, () => {
   console.log(`[mod-10] crm lite API on http://localhost:${config.port}`);

@@ -222,6 +222,11 @@ other one (address, contact) — look at the records the log names. Suppliers
 (MOD-06) and CRM companies (MOD-10) carry no VAT id, so nothing there can tell a
 wrong link from a right one.
 
+**Missing links are made good.** A row written while PS-11 was away, or before
+the stack had one, has no link — and a dashboard filtered by that customer shows
+none of it. MOD-04, 06, 10 and 13 ask again for every row without one, at
+start-up and every quarter of an hour (`server/party-backfill.ts`).
+
 **What this leaves open.** MOD-03 Inventory's supplier table has not been
 migrated; it will arrive the same way MOD-06's did. MOD-01 Customer Portal is
 deliberately out of scope: its `customers` are end users with logins, which is an

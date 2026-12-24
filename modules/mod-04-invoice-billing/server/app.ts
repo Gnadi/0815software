@@ -863,7 +863,26 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
          VALUES (${CUSTOMER_COLUMNS.map((c) => `@${c}`).join(', ')}, @created_at)`,
       )
       .run({ ...values, created_at: nowIso() });
-    res.status(201).json(db.prepare('SELECT * FROM customers WHERE id = ?').get(info.lastInsertRowid));
+    const id = Number(info.lastInsertRowid);
+    const customer = getCustomer(db, id);
+    // Best-effort and off the request path, as in MOD-13: what PS-11 does not
+    // answer now is linked later (server/party-backfill.ts).
+    void platform
+      .resolveParty({
+        name: customer.name,
+        email: customer.email,
+        vatId: customer.vat_id,
+        addressLines: (customer.address ?? '').split('\n').filter((l) => l.trim() !== ''),
+        source: MODULE_ID,
+        externalId: String(id),
+      })
+      .then((partyId) => {
+        if (partyId !== null) db.prepare('UPDATE customers SET party_id = ? WHERE id = ? AND party_id IS NULL').run(partyId, id);
+      })
+      .catch(() => {
+        /* resolveParty logs its own failures; an unlinked customer is valid */
+      });
+    res.status(201).json(customer);
   });
 
   app.get('/api/customers/:id', (req, res) => {

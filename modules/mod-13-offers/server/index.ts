@@ -1,3 +1,4 @@
+import { startLinking } from './party-backfill.js';
 import { repairPartyLinks } from './party-links.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -88,6 +89,13 @@ void repairPartyLinks(
   },
   (err: unknown) => console.warn('[mod-13] checking the PS-11 links failed:', err),
 );
+
+// Customers PS-11 has not heard of: entered while it was away, or before it was there.
+if (config.platform.customersUrl) {
+  startLinking<{ id: number; name: string; contact_person: string | null; email: string | null; vat_id: string | null; address: string | null }>(db, 'customers', (c) =>
+    platform.resolveParty({ name: c.name, contactPerson: c.contact_person, email: c.email, vatId: c.vat_id, addressLines: (c.address ?? '').split('\n').filter((l) => l.trim() !== ''), localId: c.id }),
+  );
+}
 
 app.listen(config.port, () => {
   console.log(`[mod-13] offers API on http://localhost:${config.port}`);
