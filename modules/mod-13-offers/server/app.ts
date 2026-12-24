@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import {
@@ -140,7 +141,7 @@ function validateOffer(input: Record<string, unknown>, rates: readonly number[])
   const intro = optText(input.intro, 'intro', errors, 1000);
   const terms = optText(input.terms, 'terms', errors, 1000);
 
-  const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(input.lines);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line item is required' });
   const lines: LineInput[] = rawLines.map((line, i) => {
     const description = typeof line.description === 'string' ? line.description.trim() : '';
@@ -855,6 +856,11 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

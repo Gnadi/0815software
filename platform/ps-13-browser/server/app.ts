@@ -3,6 +3,7 @@ import type Database from 'better-sqlite3';
 import { admitService, checkCredentials, clearedCookie, createToken, SERVICE_HEADER, sessionCookie, type AuthConfig, type SeamFetch } from './auth.js';
 import { DomainError, fail, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { exportSubject } from './export.js';
 import { pendingCount } from './migrations.js';
@@ -278,6 +279,11 @@ export function createApp(opts: AppOptions): express.Express {
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

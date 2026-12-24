@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { isGlobalRole, isMatterRole, type DocumentDetail, type GlobalRole, type UserProfile } from '../shared/types.js';
 import {
@@ -836,6 +837,11 @@ export function createApp({
     // body-parser signals an over-limit upload with a 413 status.
     if (err && typeof err === 'object' && 'type' in err && (err as { type: string }).type === 'entity.too.large') {
       res.status(413).json({ error: 'Upload exceeds the maximum allowed size' });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

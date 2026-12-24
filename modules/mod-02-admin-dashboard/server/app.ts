@@ -1,5 +1,6 @@
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { getResource, resources, type ResourceDef } from '../shared/resources.js';
 import {
@@ -535,6 +536,23 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
     });
   }
+
+  // ── Terminal error middleware ────────────────────────────────────────
+  // JSON for the API's callers; express' own handler would send a page, with
+  // the stack trace in it outside production.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
 
   return app;
 }

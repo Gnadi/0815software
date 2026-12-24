@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
-import express, { type Request, type Response } from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { peerMay, type PeerTokens } from './peer-callers.js';
 import type Database from 'better-sqlite3';
 import { isOrderStatus, type CustomerProfile } from '../shared/types.js';
@@ -397,6 +398,23 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       next();
     });
   }
+
+  // ── Terminal error middleware ────────────────────────────────────────
+  // JSON for the API's callers; express' own handler would send a page, with
+  // the stack trace in it outside production.
+  app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: 'Internal server error' });
+  });
 
   return app;
 }

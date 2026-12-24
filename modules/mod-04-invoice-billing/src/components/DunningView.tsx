@@ -92,8 +92,9 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
               disabled={busy || due.length === 0}
               onClick={() =>
                 void act(async () => {
-                  const { issued } = await api.dunningRun();
-                  return `${issued.length} notice${issued.length === 1 ? '' : 's'} issued`;
+                  const { issued, skipped } = await api.dunningRun();
+                  const left = skipped.map((s) => `${s.number}: ${s.reason}`).join('; ');
+                  return `${issued.length} notice${issued.length === 1 ? '' : 's'} issued${left ? ` — not reminded: ${left}` : ''}`;
                 })
               }
             >

@@ -7,6 +7,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
+import { sameCompany } from '../server/bill-match.js';
 import { noopPlatform, OfferFetchError, type InvoicedLine, type PlatformHooks } from '../server/platform.js';
 import type { BillRow, MatchLineVerdict, MatchVerdict } from '../shared/types.js';
 
@@ -123,6 +124,59 @@ describe('a bill for a purchase order', () => {
     expect(plain.match.state).toBe('not_linked');
     const unknown = (await addBill({ reference: 'R-9', po_number: 'PO-1999-0001', net_cents: 1 }).expect(201)).body as BillRow;
     expect(unknown.match).toMatchObject({ state: 'held', check: { result: 'unknown_po', message: 'MOD-06 has no purchase order PO-1999-0001' } });
+  });
+});
+
+describe("another company's order", () => {
+  it('holds the bill although the amount fits, and says whose order it is', async () => {
+    creditor = (await request(app).post('/api/creditors').set('Cookie', ADMIN).send({ name: 'Lieferant A', iban: 'AT73 1200 0523 4567 8901' }).expect(201)).body.id;
+    const held = (await addBill({ reference: 'A-1', po_number: 'PO-2026-0007', net_cents: 60_000 }).expect(201)).body as BillRow;
+    expect(held.match).toMatchObject({
+      state: 'held',
+      check: { result: 'matched', supplier_name: 'Widget GmbH', supplier_differs: 1, message: "The order is Widget GmbH's, the bill would pay Lieferant A · matched at 60000" },
+    });
+    await pay([held.id]).expect(409);
+  });
+
+  it('is settled by one release for that creditor and that supplier, for no other', async () => {
+    const make = async (name: string, iban: string) => (await request(app).post('/api/creditors').set('Cookie', ADMIN).send({ name, iban }).expect(201)).body.id as number;
+    const [known, other] = [await make('WDG Widgets', 'AT73 1200 0523 4567 8901'), await make('Fremd AG', 'DE89 3704 0044 0532 0130 00')];
+    creditor = known;
+    const first = (await addBill({ reference: 'A-1', po_number: 'PO-2026-0007', net_cents: 10_000 }).expect(201)).body as BillRow;
+    expect(first.match.state).toBe('held');
+    await request(app).post(`/api/bills/${first.id}/release-match`).set('Cookie', ADMIN).send({ reason: 'Widget GmbH trades as WDG Widgets' }).expect(200);
+    expect(((await addBill({ reference: 'A-2', po_number: 'PO-2026-0007', net_cents: 10_000 }).expect(201)).body as BillRow).match.state).toBe('matched');
+    // The released bill, moved to another creditor, says nothing about that one.
+    await request(app).put(`/api/bills/${first.id}`).set('Cookie', ADMIN).send({ creditor_id: other, amount_cents: 120_000, due_date: '2026-11-30', reference: 'A-1', po_number: 'PO-2026-0007', net_cents: 10_000 }).expect(200);
+    expect((await bill(first.id)).match.state).toBe('held');
+    creditor = other;
+    expect(((await addBill({ reference: 'F-2', po_number: 'PO-2026-0007', net_cents: 1 }).expect(201)).body as BillRow).match.state).toBe('held');
+  });
+
+  it.each([
+    ['Müller GmbH', 'MUELLER G.m.b.H.', true],
+    ['Müller GmbH', 'Müller', true],
+    ['Widget GmbH & Co. KG', 'Widget', true],
+    ['Café Zürich e. U.', 'Cafe Zuerich e.U.', true],
+    ['Müller GmbH', 'Müller KG', false],
+    ['Müller GmbH', 'Müller Bau GmbH', false],
+    ['GmbH', 'AG', false],
+  ])('%s and %s: the same company? %s', (a, b, same) => {
+    expect(sameCompany(a, b)).toBe(same);
+    expect(sameCompany(b, a)).toBe(same);
+  });
+});
+
+describe('an earlier bill raised after a later one was paid', () => {
+  it('is judged with the money that has left', async () => {
+    const r1 = (await addBill({ reference: 'R-1', po_number: 'PO-2026-0007', net_cents: 10_000 }).expect(201)).body as BillRow;
+    const r2 = (await addBill({ reference: 'R-2', po_number: 'PO-2026-0007', net_cents: 90_000 }).expect(201)).body as BillRow;
+    await pay([r2.id]).expect(201); // in a run is enough: the file may be at the bank
+    const raised = (
+      await request(app).put(`/api/bills/${r1.id}`).set('Cookie', CLERK).send({ creditor_id: creditor, amount_cents: 119_000, due_date: '2026-11-30', reference: 'R-1', po_number: 'PO-2026-0007', net_cents: 100_000 }).expect(200)
+    ).body as BillRow;
+    expect(raised.match).toMatchObject({ state: 'held', check: { invoiced_cents: 190_000 } });
+    await pay([r1.id]).expect(409);
   });
 });
 

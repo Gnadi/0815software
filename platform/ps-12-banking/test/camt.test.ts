@@ -234,6 +234,14 @@ describe('the account and its balances', () => {
 });
 
 describe('the bookings', () => {
+  it('takes the date out of a timestamp, as the bank wrote it', () => {
+    // Midnight in Vienna is the day before in UTC; the bank's day is what counts.
+    const stamped = readBankStatement(Buffer.from(fixture('statement-v02').toString('utf8').replace(/<(BookgDt|ValDt)><Dt>([^<]+)<\/Dt>/g, '<$1><DtTm>$2T00:00:00+01:00</DtTm>')))!;
+    const dates = (s: typeof stamped) => s.statements[0]!.entries.map((e) => [e.bookingDate, e.valueDate]);
+    expect(dates(stamped)).toEqual(dates(v02()));
+    expect(dates(stamped)[0]![0]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  });
+
   it('reads every entry, in the order the bank wrote them', () => {
     const entries = v02().statements[0]!.entries;
     expect(entries).toHaveLength(3);

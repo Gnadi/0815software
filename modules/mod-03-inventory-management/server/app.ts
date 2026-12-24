@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { UNITS, type FieldError, type Unit } from '../shared/types.js';
 import { isValidGtin } from '../shared/barcode.js';
@@ -319,7 +320,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const reference = text('reference', 60);
     const warehouseCode = text('warehouse_code', 30);
     const actor = text('actor', 200);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const sku = typeof line.sku === 'string' ? line.sku.trim() : '';
       if (sku === '') errors.push({ field: `lines[${i}].sku`, message: 'sku is required' });
@@ -352,7 +353,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const reference = text('reference', 60);
     const warehouseCode = text('warehouse_code', 30);
     const actor = text('actor', 200);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const sku = typeof line.sku === 'string' ? line.sku.trim() : '';
       if (sku === '') errors.push({ field: `lines[${i}].sku`, message: 'sku is required' });
@@ -385,7 +386,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const reference = text('reference', 60);
     const warehouseCode = text('warehouse_code', 30);
     const actor = text('actor', 200);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const sku = typeof line.sku === 'string' ? line.sku.trim() : '';
       if (sku === '') errors.push({ field: `lines[${i}].sku`, message: 'sku is required' });
@@ -671,7 +672,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const input = body(req);
     const errors: FieldError[] = [];
     const supplierId = id(input.supplier_id, 'supplier_id', errors);
-    const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const rawLines = rowsOf(input.lines);
     if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line is required' });
     const lines = rawLines.map((line, i) => ({
       productId: id(line.product_id, `lines[${i}].product_id`, errors),
@@ -698,7 +699,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const input = body(req);
     const errors: FieldError[] = [];
     const warehouseId = id(input.warehouse_id, 'warehouse_id', errors);
-    const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const rawLines = rowsOf(input.lines);
     // Lines left empty / at 0 in the receive form are simply skipped.
     const lines = rawLines
       .filter((line) => !(line.quantity === undefined || line.quantity === null || line.quantity === '' || Number(line.quantity) === 0))
@@ -754,6 +755,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
         error: 'Validation failed',
         details: [{ field: 'sku', message: 'Value must be unique' }],
       });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -128,6 +128,21 @@ describe('re-running the schema', () => {
     db.close();
   });
 
+  it('takes the time off booking dates stored with one, and leaves the others', () => {
+    const db = openDb(':memory:');
+    db.pragma('foreign_keys = OFF');
+    const insert = db.prepare("INSERT INTO statement_entries (statement_id, seq, amount, currency, credit, status, booking_date, value_date) VALUES (1, ?, '1.00', 'EUR', 1, 'BOOK', ?, ?)");
+    insert.run(1, '2026-12-10T00:00:00+01:00', '2026-12-11');
+    insert.run(2, null, '2026-12-10T23:30:00');
+    db.prepare('DELETE FROM schema_migrations WHERE id = 4').run();
+    runMigrations(db, MIGRATIONS);
+    expect(db.prepare('SELECT booking_date AS b, value_date AS v FROM statement_entries ORDER BY seq').all()).toEqual([
+      { b: '2026-12-10', v: '2026-12-11' },
+      { b: null, v: '2026-12-10' },
+    ]);
+    db.close();
+  });
+
   it('applies migrations one at a time to the same schema as applying them at once', () => {
     const stepwise = openDb(':memory:');
     stepwise.prepare('DELETE FROM schema_migrations').run();

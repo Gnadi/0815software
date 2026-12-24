@@ -326,6 +326,10 @@ export function openDb(path: string): Database.Database {
   // The line-by-line answer of a check: how many lines hold the bill, and MOD-06's verdicts.
   if (!columns('bill_match_checks').includes('line_issues')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN line_issues INTEGER NOT NULL DEFAULT 0');
   if (!columns('bill_match_checks').includes('lines')) db.exec("ALTER TABLE bill_match_checks ADD COLUMN lines TEXT NOT NULL DEFAULT '[]'");
+  // Whose purchase order it is, whom the bill would have paid when it was asked, and whether those differ.
+  if (!columns('bill_match_checks').includes('supplier_name')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN supplier_name TEXT');
+  if (!columns('bill_match_checks').includes('creditor_id')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN creditor_id INTEGER');
+  if (!columns('bill_match_checks').includes('supplier_differs')) db.exec('ALTER TABLE bill_match_checks ADD COLUMN supplier_differs INTEGER NOT NULL DEFAULT 0');
 
   // The PS-11 Customers party this customer is, when the master service is
   // wired. Null in a standalone deployment, which is why it is nullable.

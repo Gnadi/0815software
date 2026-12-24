@@ -192,6 +192,31 @@ describe('through the API, by level', () => {
     await request(app).post(`/api/invoices/${id}/dunning-notices`).set('Cookie', as('edit')).expect(409);
   });
 
+  it('a run goes on when an invoice was paid or reminded meanwhile, and says which', async () => {
+    for (const days of [50, 40, 30]) await overdueInvoice(days);
+    let first = true;
+    // While the first notice is on its way, a colleague reminds the next one.
+    const meanwhile = createApp({
+      db,
+      auth,
+      seller,
+      platform: {
+        ...noopPlatform,
+        dunningNoticeIssued: async (info) => {
+          sent.push(info);
+          if (!first) return;
+          first = false;
+          const next = (await request(app).get('/api/dunning').set('Cookie', as('view'))).body.rows.find((r: { due_now: boolean }) => r.due_now);
+          await request(app).post(`/api/invoices/${next.invoice_id}/dunning-notices`).set('Cookie', as('edit')).expect(201);
+        },
+      },
+    });
+    const run = await request(meanwhile).post('/api/dunning/run').set('Cookie', as('manage')).expect(200);
+    expect(run.body.issued).toHaveLength(2);
+    expect(run.body.skipped).toEqual([{ invoice_id: expect.any(Number), number: expect.stringMatching(/^INV-/), reason: expect.any(String) }]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM dunning_notices').get()).toEqual({ n: 3 });
+  });
+
   it('a run over every due invoice, and the settings, are manage', async () => {
     await overdueInvoice(40);
     await overdueInvoice(50);

@@ -1262,8 +1262,9 @@ export profiles are examples rather than certifications.
 A bill may name the MOD-06 purchase order it is for (`po_number`) and its
 **net** amount (`net_cents` — POs are priced net). With `PROCUREMENT_URL`
 set, this module asks MOD-06 whether it may be paid, sending what has been
-invoiced against the PO so far: this bill and the earlier ones, not
-cancelled. MOD-06 compares that with what was ordered and what has arrived
+invoiced against the PO so far: this bill, the earlier ones, and any later
+one that is already paid or in a payment run — never a cancelled one, and a
+later *open* bill does not hold an earlier one. MOD-06 compares that with what was ordered and what has arrived
 (its README has the rule and the tolerance) and this module keeps every
 answer, append-only.
 
@@ -1274,6 +1275,12 @@ answer, append-only.
   answered).
 - An outage of MOD-06 is recorded and decides nothing: the last real answer
   stands, so it neither pays a held bill nor holds a matched one.
+- **The order must be the creditor's.** MOD-06 says whose order it is; a bill
+  of another creditor is held even when the amount fits. The modules compare
+  names (case, umlauts, accents, punctuation and a left-out legal form make
+  no difference; a different one does). Where a supplier is written
+  differently in the two, one release settles it for that creditor and that
+  supplier.
 - A manager may **release** a held bill with a reason (`manage`); the
   release covers the verdict it answered. An edit asks again, and a new
   held verdict needs a new release.
@@ -1291,7 +1298,8 @@ answer, append-only.
   made elsewhere and is not held — it is a fact, not an instruction.
 
 Pinned by `test/bill-match.test.ts` (the net amount, the cumulative
-amount and that a later bill never changes an earlier verdict, unknown POs,
+amount, that a later open bill never changes an earlier verdict while a paid
+one counts, another creditor's bill, unknown POs,
 the run refusing and then paying, asking again before paying, the outage,
 standalone, the release and its scope; line by line: the lines sent so far
 and only with lines, a line issue holding a matched amount, the issue

@@ -498,6 +498,17 @@ export const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    id: 4,
+    name: 'entry-dates-without-time',
+    up(db) {
+      // Banks that send DtTm: the time went along into a column everyone reads
+      // as a date (dateOf in server/camt.ts).
+      for (const column of ['booking_date', 'value_date']) {
+        db.exec(`UPDATE statement_entries SET ${column} = substr(${column}, 1, 10) WHERE ${column} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]?*'`);
+      }
+    },
+  },
 ];
 
 export function openDb(path: string): Database.Database {

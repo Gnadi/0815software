@@ -30,10 +30,18 @@ describe('files the services carry as copies', () => {
     expect(readFileSync(join(ROOT, 'platform/clients/src/long-fetch.ts'), 'utf8')).toBe(copiesOf('server/long-fetch.ts')[0]!.text);
   });
 
-  it('server/hardening.ts is the modules’ copy-in (scripts/new-module.mjs --sync writes theirs only)', () => {
-    const module = readFileSync(join(ROOT, 'modules/mod-03-inventory-management/server/hardening.ts'), 'utf8');
-    const copies = copiesOf('server/hardening.ts');
+  it.each(['server/hardening.ts', 'server/request-errors.ts'])('%s is the modules’ copy-in (scripts/new-module.mjs --sync writes theirs only)', (file) => {
+    const module = readFileSync(join(ROOT, 'modules/mod-03-inventory-management', file), 'utf8');
+    const copies = copiesOf(file);
     expect(copies).toHaveLength(services.length);
     for (const copy of copies) expect(copy.text === module, `${copy.path} differs from MOD-03's`).toBe(true);
+  });
+
+  it('every module and service answers a refused request through request-errors.ts', () => {
+    const packages = [...services.map((s) => `platform/${s}`), ...readdirSync(join(ROOT, 'modules')).filter((d) => /^mod-\d\d-/.test(d)).map((m) => `modules/${m}`)];
+    for (const p of packages) {
+      const app = readFileSync(join(ROOT, p, 'server/app.ts'), 'utf8');
+      expect(app, `${p}: broken JSON or a body too large would be a 500`).toMatch(/requestError\(err\)[\s\S]*status\(500\)/);
+    }
   });
 });

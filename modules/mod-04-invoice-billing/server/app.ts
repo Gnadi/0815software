@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { fitsQuantityDecimals, LINE_ROUNDING, QUANTITY_DECIMALS } from '../shared/money.js';
 import { VAT_RATES, vatRatesFor } from '../shared/vat.js';
@@ -153,7 +154,7 @@ import {
   validateDunningSettings,
   writeDunningSettings,
 } from './dunning.js';
-import type { DunningNotice } from '../shared/types.js';
+import type { DunningNotice, DunningRunSkip } from '../shared/types.js';
 import { RECURRING_INTERVALS, type RecurringInterval } from '../shared/types.js';
 import {
   createTemplate,
@@ -496,7 +497,7 @@ function validateDraft(input: Record<string, unknown>): DraftInput {
 
 /** Line items as a draft and a credit note take them — every error into `errors`. */
 function validateLines(raw: unknown, errors: FieldError[]): LineInput[] {
-  const rawLines = Array.isArray(raw) ? (raw as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(raw);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line item is required' });
   return rawLines.map((line, i) => {
     const description = typeof line.description === 'string' ? line.description.trim() : '';
@@ -1513,17 +1514,24 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.status(201).json(notice);
   });
 
-  // Every invoice whose next notice is due, at once. One invoice that cannot
-  // be reminded (it was paid a second ago) does not stop the others.
+  // Every invoice whose next notice is due, at once. One that can no longer be
+  // reminded — paid, or reminded by somebody else, while the notices before it
+  // were being sent — does not stop the others, and is named with the reason.
   app.post('/api/dunning/run', async (_req, res) => {
     const actor = actorOf(res, auth);
     const issued: DunningNotice[] = [];
+    const skipped: DunningRunSkip[] = [];
     for (const row of dunningOverview(db).filter((r) => r.due_now)) {
-      const notice = issueDunningNotice(db, row.invoice_id, actor, seller);
-      issued.push(notice);
-      await announce(notice, actor);
+      try {
+        const notice = issueDunningNotice(db, row.invoice_id, actor, seller);
+        issued.push(notice);
+        await announce(notice, actor);
+      } catch (err) {
+        if (!(err instanceof DomainError)) throw err;
+        skipped.push({ invoice_id: row.invoice_id, number: row.number, reason: err.message });
+      }
     }
-    res.json({ issued });
+    res.json({ issued, skipped });
   });
 
   app.get('/api/dunning-notices/:id/pdf', (req, res) => {
@@ -2157,11 +2165,9 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       res.status(err.status).json({ error: err.message, details: err.details });
       return;
     }
-    // The JSON parser's own refusals — a scan over the limit, a malformed
-    // body — are the caller's, and say so rather than reading as a crash.
-    const status = (err as { status?: unknown }).status;
-    if (typeof status === 'number' && status >= 400 && status < 500) {
-      res.status(status).json({ error: status === 413 ? 'The request is too large' : 'The request body is not valid JSON' });
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

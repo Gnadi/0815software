@@ -16,6 +16,7 @@ import {
 } from './auth.js';
 import { DomainError, fail, pageParams } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
 import { renderMetrics, requestTelemetry, type Gauge } from './telemetry.js';
@@ -195,11 +196,9 @@ export function createApp(opts: AppOptions): express.Express {
       res.status(err.status).json({ error: err.message, details: err.details });
       return;
     }
-    // The JSON parser's own refusals (too large, malformed) are the caller's
-    // mistake and say so, rather than surfacing as a 500.
-    const status = (err as { status?: unknown }).status;
-    if (typeof status === 'number' && status >= 400 && status < 500) {
-      res.status(status).json({ error: status === 413 ? 'The request is too large' : 'The request body is not valid JSON' });
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

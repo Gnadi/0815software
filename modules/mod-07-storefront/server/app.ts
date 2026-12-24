@@ -1,6 +1,7 @@
 import { fmtEur } from '../shared/money.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
 import { eraseBuyer } from './erase.js';
@@ -881,6 +882,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       res
         .status(err.status)
         .json({ error: err.message, details: err.details, ...(err.items ? { items: err.items } : {}) });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -491,6 +491,10 @@ export interface BillMatchCheck {
   /** Lines that hold the bill even when the amount matched. */
   line_issues: number;
   lines: MatchLineVerdict[];
+  /** Whose purchase order it is, as MOD-06 says; null when it did not. */
+  supplier_name: string | null;
+  /** 1 when that is not the bill's creditor: held, whatever the amounts say. */
+  supplier_differs: number;
   actor: string;
   checked_at: string;
 }
@@ -742,6 +746,13 @@ export interface DunningNotice {
 }
 
 /** Where an overdue invoice stands — derived on every read, never stored. */
+/** A due invoice a dunning run did not remind, and why. */
+export interface DunningRunSkip {
+  invoice_id: number;
+  number: string;
+  reason: string;
+}
+
 export interface DunningRow {
   invoice_id: number;
   number: string;

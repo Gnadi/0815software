@@ -2,6 +2,7 @@ import { createAlert, deleteAlert, listAlerts } from './alerts.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { pageOr422 } from './paging.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import {
   AGGREGATIONS,
@@ -930,6 +931,11 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { ORDER_STATUSES, type FieldError, type OrderStatus } from '../shared/types.js';
 import {
@@ -119,7 +120,7 @@ function validateOrder(input: Record<string, unknown>, today: string, rates: rea
   if (orderDate > today) errors.push({ field: 'order_date', message: 'An order is confirmed when it is placed — not in the future' });
   const customerReference = optText(input.customer_reference, 'customer_reference', errors, 100);
   const note = optText(input.note, 'note', errors, 1000);
-  const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const raw = rowsOf(input.lines);
   if (raw.length === 0) errors.push({ field: 'lines', message: 'An order has at least one line' });
   const lines: OrderLineInput[] = raw.map((line, i) => {
     const description = typeof line.description === 'string' ? line.description.trim() : '';
@@ -507,7 +508,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const deliveredOn = optDate(input.delivered_on, 'delivered_on', errors);
     const note = optText(input.note, 'note', errors, 500);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const orderLineId = Number(line.order_line_id);
       if (!Number.isInteger(orderLineId) || orderLineId <= 0) errors.push({ field: `lines[${i}].order_line_id`, message: 'order_line_id must be a line of this order' });
@@ -637,6 +638,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

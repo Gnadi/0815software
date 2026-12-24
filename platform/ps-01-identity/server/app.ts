@@ -24,6 +24,7 @@ import {
 } from './auth.js';
 import { DomainError, fail, pageParams, reqEmail, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { forwardedClientIp, forwardedLoginLimiter, isLoginRequest } from './forwarded-login.js';
 import { MIGRATIONS } from './db.js';
 import { pendingCount } from './migrations.js';
@@ -1823,6 +1824,11 @@ export function createApp({
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ ...err.extra, error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

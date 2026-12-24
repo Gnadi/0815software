@@ -16,6 +16,7 @@ import {
 } from './auth.js';
 import { DomainError, fail, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
 import { exportSubject } from './export.js';
 import { pruneEnded } from './retention.js';
@@ -617,6 +618,11 @@ export function createApp({ db, auth, now = Date.now, fetchImpl, identityFetch, 
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

@@ -57,9 +57,9 @@ number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
+`request-errors.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
 `src/components/AiApps.tsx`, `src/components/Modal.tsx`, and the tests `access`, `handoff`, `sign-out`,
-`transport-hardening`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`. The one
+`transport-hardening`, `request-errors`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
 module needs beyond a copy-in goes in a file of its own, never into the copy:

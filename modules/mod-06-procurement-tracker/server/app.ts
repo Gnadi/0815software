@@ -1,5 +1,6 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { PO_STATUSES, RFQ_STATUSES, type FieldError, type InvoicedLine, type PoStatus, type RfqStatus } from '../shared/types.js';
 import { APPROVAL_RULES, APPROVAL_TIERS } from './approval-config.js';
@@ -177,7 +178,7 @@ function validateRfq(input: Record<string, unknown>): RfqInput {
   if (title === '' || title.length > 160) errors.push({ field: 'title', message: 'Title is required (max 160 characters)' });
   const dueDate = optDate(input.due_date, 'due_date', errors);
   const note = optText(input.note, 'note', errors, 500);
-  const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(input.lines);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line is required' });
   const lines: RfqLineInput[] = rawLines.map((line, i) => ({
     description: description(line.description, `lines[${i}].description`, errors),
@@ -192,7 +193,7 @@ function validatePo(input: Record<string, unknown>): PoInput {
   const errors: FieldError[] = [];
   const supplierId = id(input.supplier_id, 'supplier_id', errors);
   const note = optText(input.note, 'note', errors, 500);
-  const rawLines = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+  const rawLines = rowsOf(input.lines);
   if (rawLines.length === 0) errors.push({ field: 'lines', message: 'At least one line is required' });
   const lines: PoLineInput[] = rawLines.map((line, i) => ({
     description: description(line.description, `lines[${i}].description`, errors),
@@ -615,7 +616,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const errors: FieldError[] = [];
     const validUntil = optDate(input.valid_until, 'valid_until', errors);
     const note = optText(input.note, 'note', errors, 300);
-    const rawPrices = Array.isArray(input.prices) ? (input.prices as Record<string, unknown>[]) : [];
+    const rawPrices = rowsOf(input.prices);
     if (rawPrices.length === 0) errors.push({ field: 'prices', message: 'prices is required' });
     const prices = rawPrices.map((price, i) => ({
       rfqLineId: id(price.rfq_line_id, `prices[${i}].rfq_line_id`, errors),
@@ -752,7 +753,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     // Today in the business time zone: the UTC day is still yesterday until 01:00/02:00.
     const receivedOn = optDate(input.received_on, 'received_on', errors) ?? businessDate();
     const note = optText(input.note, 'note', errors, 300);
-    const raw = Array.isArray(input.lines) ? (input.lines as Record<string, unknown>[]) : [];
+    const raw = rowsOf(input.lines);
     const lines = raw.map((line, i) => {
       const q = Number(line.quantity);
       if (!Number.isFinite(q) || q === 0 || Math.abs(q) > 1_000_000) errors.push({ field: `lines[${i}].quantity`, message: 'Quantity must be a non-zero number' });
@@ -870,6 +871,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     }
     if (err instanceof DomainError) {
       res.status(err.status).json({ error: err.message, details: err.details });
+      return;
+    }
+    const refused = requestError(err);
+    if (refused) {
+      res.status(refused.status).json(refused.body);
       return;
     }
     console.error(err);

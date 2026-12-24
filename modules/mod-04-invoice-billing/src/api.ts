@@ -21,7 +21,7 @@ import type {
 import type { EInvoiceProblem, SellerParty } from '../shared/einvoice';
 import type { EInvoiceFormat } from '../shared/ebinterface';
 import type { UnitCode } from '../shared/units';
-import type { DunningNotice, DunningRow, DunningSettings, OnlinePaymentRow } from '../shared/types';
+import type { DunningNotice, DunningRow, DunningRunSkip, DunningSettings, OnlinePaymentRow } from '../shared/types';
 import type { CreditNote, EInvoiceFormatChoice, RecurringInterval, RecurringTemplate, TaxExemptionCategory } from '../shared/types';
 
 /** What the recurring-template form sends: the schedule plus a draft's fields. */
@@ -187,7 +187,7 @@ export const api = {
   issueDunningNotice: (invoiceId: number) =>
     request<DunningNotice>(`/api/invoices/${invoiceId}/dunning-notices`, { method: 'POST' }),
   /** Every invoice whose next notice is due — `manage`. */
-  dunningRun: () => request<{ issued: DunningNotice[] }>('/api/dunning/run', { method: 'POST' }),
+  dunningRun: () => request<{ issued: DunningNotice[]; skipped: DunningRunSkip[] }>('/api/dunning/run', { method: 'POST' }),
   saveDunningSettings: (settings: DunningSettings) =>
     request<{ settings: DunningSettings; updated_at: string | null; updated_by: string | null }>('/api/dunning-settings', {
       method: 'PUT',
