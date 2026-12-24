@@ -14,6 +14,7 @@ import { startWatch } from './watch.js';
 import { watchModule } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { demoGateway, ps04Gateway } from './ai.js';
+import { recoverProposals } from './proposals.js';
 import { createRunner, purgeOldRuns } from './runs.js';
 import { PERSON_LEFT, syncSubscriptions } from './events.js';
 import { createConnectors } from './connectors.js';
@@ -176,6 +177,8 @@ const tick = () => {
     console.warn('[mod-18] retention purge failed:', err);
   }
 };
+const interrupted = recoverProposals(db);
+if (interrupted > 0) console.warn(`[mod-18] ${interrupted} approved proposal(s) were interrupted — their persons must check whether they were carried out`);
 // What was running when the last process stopped will never end by itself.
 runner
   .recover()

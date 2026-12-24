@@ -1,6 +1,6 @@
 import Database from 'better-sqlite3';
 import { eventSchema } from './events.js';
-import { proposalSchema } from './proposals.js';
+import { allowUnknownOutcome, proposalSchema } from './proposals.js';
 import { pauseSchema } from './pauses.js';
 import { runFileSchema } from './run-files.js';
 import { executionFileSchema } from './execution-files.js';
@@ -28,6 +28,7 @@ export function openDb(path: string): Database.Database {
   db.pragma('journal_mode = WAL');
   allowEventRuns(db);
   allowPausedRuns(db);
+  allowUnknownOutcome(db);
   db.pragma('foreign_keys = ON');
 
   db.exec(`

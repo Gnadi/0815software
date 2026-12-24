@@ -127,8 +127,12 @@ phase 2).
    is sent, so a second click gets 409 and it is carried out once; it is
    resolved anew for the person at that moment (still approved, their
    account), and PS-05 refuses a writing call unless `approved_by` is the
-   person it runs for. A failed one may be corrected and approved again.
-   Undecided ones expire after `RUN_RETENTION_DAYS`. *(proposals: all four;
+   person it runs for. A failed one may be corrected and approved again,
+   starting from what was sent last. **No answer is not a failure:** a write
+   sent without an answer — or cut off by a restart — is `unknown`; approving
+   it again needs `repeat` (its person looked), and each proposal's own key
+   lets PS-05 carry it out once even when only the answer was lost.
+   Undecided ones expire after `RUN_RETENTION_DAYS`. *(proposals: all;
    external: "a writing action becomes a proposal…", "PS-05 refuses a
    write…")*
 8. **An agent holds no credentials.** A run's delegation belongs to its
@@ -161,7 +165,11 @@ phase 2).
    call whether…")*
 11. **A missing or failing model fails the run with its reason, never a
    demo answer** — with PS-04 configured the demo model does not exist.
-   *(api: "a failing model fails the run with its reason…")*
+   A model that declines fails the run too, and a report cut off at the
+   model's limit is continued up to three times, then handed over marked as
+   incomplete — neither passes for a finished one.
+   *(api: "a failing model fails the run with its reason…", "fails, with the
+   reason, when the model declines…", "continues a report cut off…")*
    An agent names a **model** or a **class** (`tier`: small, medium, large —
    PS-04 `/api/tiers`), never both; a new agent gets the class “small”, which
    is the admin's order with the models on this server first
@@ -316,7 +324,8 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/executions/:id/run` | view | run now (`{ trial: true }` for a trial) — 202, runs in the background |
 | `GET /api/runs` · `GET /api/runs/:id` · `POST /api/runs/:id/cancel` · `POST /api/runs/:id/resume` | view | your runs; one with steps and events; cancel (a paused one too); let a paused one go on |
 | `GET /api/proposals?status=&run_id=` · `GET /api/proposals/:id` | view | your proposals, newest first; one with its history |
-| `POST /api/proposals/:id/approve` | edit | `{arguments?}` — approve, corrected if need be, and carry out at once (yours only) |
+| `POST /api/proposals/:id/approve` | edit | `{arguments?, repeat?}` — approve, corrected if need be, and carry out at once (yours only) |
+| `POST /api/proposals/:id/confirm` | view | `unknown` only: its person checked, it was carried out (yours only) |
 | `POST /api/proposals/:id/reject` | view | `{reason?}` — say no (yours only) |
 | `GET /api/reports?q=&agent=&mine=` · `GET /api/reports/latest` · `GET /api/reports/:id` | view | search the archive; the newest; one with what changed since the previous |
 | `POST /api/reports/:id/share` · `/keep` | view | `private` \| `people` (+ `shared_with`) \| `all`; keep past retention (owner) |

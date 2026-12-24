@@ -132,8 +132,13 @@ export interface RunStep {
   at: string;
 }
 
-/** proposed → approved → executed | failed (and approved again); proposed → rejected. */
-export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'failed';
+/**
+ * proposed → approved → executed | failed (and approved again) | unknown;
+ * proposed → rejected. `unknown`: it was sent and no answer came back, so it
+ * may have been carried out — its person checks, then confirms it, sends it
+ * again or rejects it.
+ */
+export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'failed' | 'unknown';
 
 /** What an agent wanted to change, waiting for its person (server/proposals.ts). */
 export interface ProposalDetail {

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { WireMessage, ToolSpec } from '@0815software/platform-clients';
 import { eventLabel } from '../shared/events.js';
@@ -7,7 +8,7 @@ import { agentRow, definitionAt, DomainError, dueSlot, executionRow, nowIso, run
 import { ModelError, type ModelGateway } from './ai.js';
 import type { SessionCheck } from './auth.js';
 import { createReport } from './reports.js';
-import { createProposal, purgeOldProposals } from './proposals.js';
+import { createProposal, purgeOldProposals, type ProposalExecutor } from './proposals.js';
 import { listRunFiles, purgeOldRunFiles } from './run-files.js';
 import { CHECK_TOOL, checkBriefing, protocolMarkdown, recordCheck } from './checks.js';
 import { BrowserGone, dropPause, PauseRun, savePause, takePause, type BrowserPause, type PendingCall } from './pauses.js';
@@ -64,7 +65,7 @@ export interface ToolHost {
   tools(run: RunContext, names: readonly string[]): Promise<OfferedTool[]>;
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
   /** Carry out an approved proposal for its person (server/proposals.ts); absent — writing is not possible here. */
-  execute?(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
+  execute?: ProposalExecutor['execute'];
   /** The run is over, however it ended: what it held open (a browser) closes. Not called while it is paused. */
   finish?(run: RunContext): Promise<void>;
   /**
@@ -86,6 +87,10 @@ export const noTools: ToolHost = {
 
 /** At most this many model turns in one run — a loop that does not converge stops. */
 export const MAX_STEPS = 12;
+/** Asked for by name: left out, a local model stops after about a page (PS-14's default). */
+const MAX_ANSWER_TOKENS = 8_000;
+/** How often an answer cut off at its limit is continued before the report is handed over marked as incomplete. */
+const MAX_CONTINUATIONS = 3;
 
 interface RunRow {
   id: number;
@@ -404,6 +409,13 @@ export function createRunner(opts: RunnerOptions): Runner {
       throw new Paused();
     };
 
+    // The run's number alone is no key: a restored database gives it out again,
+    // and PS-04 would answer with another run's text.
+    const keyOfRun = `mod-18:run-${run.id}-${randomUUID()}`;
+    /** A report cut off at the model's limit, continued: what was written so far, and how often it was cut. */
+    let written = '';
+    let cuts = 0;
+
     let firstTurn = 0;
     if (resumed) {
       // The call that waited: wait again for its answer, then the rest of that turn.
@@ -447,7 +459,8 @@ export function createRunner(opts: RunnerOptions): Runner {
           // by their person alone; PS-04 keeps no second copy.
           keep_content: false,
           actor: run.person,
-          idempotency_key: `mod-18:run-${run.id}:turn-${turn}`,
+          idempotency_key: `${keyOfRun}:turn-${turn}`,
+          max_tokens: MAX_ANSWER_TOKENS,
         });
       } catch (err) {
         throw new ModelError(`The model could not answer: ${(err as Error).message}`);
@@ -456,15 +469,32 @@ export function createRunner(opts: RunnerOptions): Runner {
       sent = messages.length;
       if (overBudget(run.id, def)) throw new ModelError(`Stopped: the run cost more than its budget of ${def.run_budget_cents} cents`);
 
+      if (answer.stop_reason === 'refused') throw new ModelError('The model declined to go on, or its provider stopped it — the run has no report');
+
+      if (answer.stop_reason === 'length' && cuts < MAX_CONTINUATIONS && turn + 1 < MAX_STEPS) {
+        cuts += 1;
+        written += answer.text;
+        if (answer.text) messages.push({ role: 'assistant', content: answer.text });
+        messages.push({
+          role: 'user',
+          content: answer.text
+            ? 'Your answer was cut off at its length limit. Continue exactly where it stopped, without repeating anything and without a word about the interruption.'
+            : 'Your answer was cut off at its length limit before anything of it arrived. Answer again, shorter.',
+        });
+        continue;
+      }
+
       if (answer.stop_reason !== 'tool_calls' || answer.tool_calls.length === 0) {
         stopIfCancelled(run.id);
-        const said = answer.text || '_(keine Antwort)_';
+        const complete = `${written}${answer.text}`;
+        const said = answer.stop_reason === 'length' ? `> **Unvollständig:** Das Modell hat seine Längengrenze erreicht. Der Bericht bricht am Ende ab.\n\n${complete}` : complete || '_(keine Antwort)_';
         // A check's protocol comes from its recorded verdicts, not from the model's prose.
         const content = plan ? `${said}\n\n${protocolMarkdown(db, run.id, plan)}` : said;
         createReport(db, { runId: run.id, agentId: run.agent_id, owner: run.person, title: `${plan ? 'Prüfprotokoll · ' : ''}${def.title} · ${nowIso().slice(0, 10)}`, content });
         return;
       }
 
+      written = '';
       messages.push({ role: 'assistant', content: answer.text, tool_calls: answer.tool_calls });
       await answerCalls(answer.tool_calls, turn);
       if (overBudget(run.id, def)) throw new ModelError(`Stopped: the run cost more than its budget of ${def.run_budget_cents} cents`);

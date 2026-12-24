@@ -204,6 +204,36 @@ describe('runs', () => {
     expect((await request(app).get('/api/runs').set('Cookie', as('view', 'boss@example')).expect(200)).body.runs).toEqual([]);
   });
 
+  it('continues a report cut off at the limit, and says so when it stays cut off', async () => {
+    const model = fakeModel((_input, turn) => (turn === 0 ? { stop_reason: 'length', text: '## Offene Tick' } : { text: 'ets\n\nDrei.' }));
+    build({ gateway: model });
+    const { execution } = await newAgent('ada@example', { model_id: 7 });
+    const report = async (runId: number) => {
+      const { reports } = (await request(app).get('/api/reports').set('Cookie', as('view')).expect(200)).body;
+      const id = reports.find((r: { run_id: number }) => r.run_id === runId).id;
+      return (await request(app).get(`/api/reports/${id}`).set('Cookie', as('view')).expect(200)).body.report.content as string;
+    };
+    const run = await runNow(execution.id);
+    expect(run.status).toBe('succeeded');
+    expect(await report(run.id)).toBe('## Offene Tickets\n\nDrei.');
+    expect(model.calls[0]!.max_tokens).toBeGreaterThanOrEqual(4000);
+    expect(model.calls[1]!.messages.slice(-2)).toMatchObject([{ role: 'assistant', content: '## Offene Tick' }, { role: 'user' }]);
+
+    build({ gateway: fakeModel(() => ({ stop_reason: 'length', text: 'x' })) });
+    const endless = await newAgent('ada@example', { model_id: 7 });
+    const cut = await runNow(endless.execution.id);
+    expect(cut.steps).toHaveLength(4);
+    expect(await report(cut.id)).toMatch(/^> \*\*Unvollständig:/);
+  });
+
+  it('fails, with the reason, when the model declines — an empty report is no result', async () => {
+    build({ gateway: fakeModel(() => ({ stop_reason: 'refused', text: '' })) });
+    const { execution } = await newAgent('ada@example', { model_id: 7 });
+    const run = await runNow(execution.id);
+    expect(run.status).toBe('failed');
+    expect(JSON.stringify(run)).toContain('declined');
+  });
+
   it('uses actions, records each step and its cost, and stops at the run’s budget', async () => {
     const tools: ToolHost = {
       async tools() {
@@ -223,10 +253,11 @@ describe('runs', () => {
     expect(run.steps.map((s: { kind: string; name: string }) => `${s.kind}:${s.name}`)).toEqual(['model:firmenmodell', 'tool:support-tickets.tickets_due', 'model:firmenmodell']);
     expect(JSON.parse(JSON.parse(run.steps[1].output))).toMatchObject({ person: 'ada@example', due: 3 });
     // The model runs as its person, and each turn has its own idempotency key.
-    expect(model.calls.map((c) => [c.actor, c.idempotency_key])).toEqual([
-      ['ada@example', `mod-18:run-${run.id}:turn-0`],
-      ['ada@example', `mod-18:run-${run.id}:turn-1`],
-    ]);
+    // No key a restored database could hand out again: the run's number is not enough.
+    expect(model.calls.map((c) => c.actor)).toEqual(['ada@example', 'ada@example']);
+    const keys = model.calls.map((c) => c.idempotency_key!);
+    expect(keys[0]).toMatch(new RegExp(`^mod-18:run-${run.id}-[0-9a-f-]{36}:turn-0$`));
+    expect(keys[1]).toBe(keys[0]!.replace(/0$/, '1'));
 
     // 0.6 cents a turn against a budget of 1: the second turn crosses it.
     build({ gateway: fakeModel((input, turn) => (turn % 2 === 0 ? { stop_reason: 'tool_calls', tool_calls: [{ id: 'c1', name: 'support-tickets__tickets_due', arguments: {} }], cost_microcents: 600_000 } : { text: 'x', cost_microcents: 600_000 })), tools });

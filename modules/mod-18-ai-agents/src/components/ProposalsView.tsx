@@ -10,13 +10,14 @@ const STATUS: Record<ProposalStatus, string> = {
   rejected: 'Abgelehnt',
   executed: 'Ausgeführt',
   failed: 'Fehlgeschlagen',
+  unknown: 'Ausgang unbekannt',
 };
 
 /** In the history: what happened, not where it stands. */
-const EVENT: Record<ProposalStatus, string> = { proposed: 'Vorgeschlagen', approved: 'Freigegeben', rejected: 'Abgelehnt', executed: 'Ausgeführt', failed: 'Fehlgeschlagen' };
+const EVENT: Record<ProposalStatus, string> = { proposed: 'Vorgeschlagen', approved: 'Freigegeben', rejected: 'Abgelehnt', executed: 'Ausgeführt', failed: 'Fehlgeschlagen', unknown: 'Keine Antwort erhalten' };
 
 // The run badges' colours: waiting, under way, done, failed, stopped.
-const TONE: Record<ProposalStatus, string> = { proposed: 'run-queued', approved: 'run-running', rejected: 'run-cancelled', executed: 'run-succeeded', failed: 'run-failed' };
+const TONE: Record<ProposalStatus, string> = { proposed: 'run-queued', approved: 'run-running', rejected: 'run-cancelled', executed: 'run-succeeded', failed: 'run-failed', unknown: 'run-paused' };
 
 function Badge({ status }: { status: ProposalStatus }) {
   return <span className={`badge badge--${TONE[status]} mono`}>{STATUS[status]}</span>;
@@ -46,6 +47,7 @@ export function ProposalsView({ open, onAuthLost }: { open: (id: number) => void
           <option value="">Alle</option>
           <option value="executed">Ausgeführt</option>
           <option value="failed">Fehlgeschlagen</option>
+          <option value="unknown">Ausgang unbekannt</option>
           <option value="rejected">Abgelehnt</option>
         </select>
       </Head>
@@ -105,12 +107,14 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
   const [reason, setReason] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [checked, setChecked] = useState(false);
   const canApprove = useCan('edit');
 
   const reload = useCallback(async () => {
     const r = await api.proposal(id);
     setP(r.proposal);
     setText(pretty(r.proposal.final_arguments ?? r.proposal.arguments ?? {}));
+    setChecked(false);
   }, [id]);
   const guard = makeGuard(onAuthLost, setError, reload);
 
@@ -118,6 +122,8 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
     void guard(async () => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  const unknown = p?.status === 'unknown';
 
   const approve = async () => {
     let args: unknown;
@@ -128,13 +134,13 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
       return;
     }
     setBusy(true);
-    await guard(() => api.approveProposal(id, args as Record<string, unknown>));
+    await guard(() => api.approveProposal(id, args as Record<string, unknown>, unknown));
     setBusy(false);
   };
 
   // A failed one may be approved again, corrected; the others are decided.
-  const open = p?.status === 'proposed' || p?.status === 'failed';
-  const result = [...(p?.events ?? [])].reverse().find((e) => e.type === 'executed' || e.type === 'failed');
+  const open = p?.status === 'proposed' || p?.status === 'failed' || unknown;
+  const result = [...(p?.events ?? [])].reverse().find((e) => e.type === 'executed' || e.type === 'failed' || e.type === 'unknown');
 
   return (
     <section>
@@ -190,11 +196,27 @@ export function ProposalDetailView({ id, back, openRun, onAuthLost }: { id: numb
           ) : (
             <pre className="mono">{pretty(p.final_arguments ?? p.arguments)}</pre>
           )}
+          {unknown && (
+            <div className="field">
+              <p>
+                Die Aktion wurde abgeschickt, aber es kam keine Antwort. <strong>Sie kann trotzdem ausgeführt worden sein.</strong> Sehen Sie
+                dort nach, bevor Sie sie noch einmal freigeben — sonst passiert sie vielleicht doppelt.
+              </p>
+              <button className="btn btn--ghost" disabled={busy} onClick={() => void guard(() => api.confirmProposal(id))}>
+                Sie wurde ausgeführt
+              </button>
+              <Can>
+                <label>
+                  <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} /> Ich habe nachgesehen: sie wurde nicht ausgeführt.
+                </label>
+              </Can>
+            </div>
+          )}
           {open && (
             <div className="form__actions">
               <Can>
-                <button className="btn btn--primary" disabled={busy} onClick={() => void approve()}>
-                  {busy ? 'Wird ausgeführt…' : p.status === 'failed' ? 'Erneut freigeben' : 'Freigeben und ausführen'}
+                <button className="btn btn--primary" disabled={busy || (unknown && !checked)} onClick={() => void approve()}>
+                  {busy ? 'Wird ausgeführt…' : p.status === 'failed' || unknown ? 'Erneut freigeben' : 'Freigeben und ausführen'}
                 </button>
               </Can>
               <>

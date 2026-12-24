@@ -133,7 +133,8 @@ export const api = {
   // What agents proposed to change (server/proposals.ts): only ever my own.
   proposals: (status?: ProposalStatus) => request<{ proposals: ProposalDetail[]; total: number }>(`/api/proposals?limit=100${status ? `&status=${status}` : ''}`),
   proposal: (id: number) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}`),
-  approveProposal: (id: number, args: Record<string, unknown>) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/approve`, send('POST', { arguments: args })),
+  approveProposal: (id: number, args: Record<string, unknown>, repeat = false) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/approve`, send('POST', { arguments: args, ...(repeat ? { repeat } : {}) })),
+  confirmProposal: (id: number) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/confirm`, send('POST', {})),
   rejectProposal: (id: number, reason: string) => request<{ proposal: ProposalDetail }>(`/api/proposals/${id}/reject`, send('POST', { reason })),
 
   reports: (q: string, offset = 0) =>

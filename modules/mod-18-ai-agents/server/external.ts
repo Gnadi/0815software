@@ -1,6 +1,7 @@
 import { ServiceError, type BrowserActResult, type BrowserFile, type GatewayAction, type GatewayCallResult, type IntegrationClient } from '@0815software/platform-clients';
 import type { CatalogueEntry, Connectors } from './connectors.js';
 import type { OfferedTool, RunContext } from './runs.js';
+import { OutcomeUnknown, type ProposalExecutor } from './proposals.js';
 import { BrowserGone, PauseRun, type BrowserPause } from './pauses.js';
 
 /**
@@ -52,7 +53,7 @@ export interface External {
   catalogue(person: string): Promise<{ actions: (CatalogueEntry & { ready: boolean; reason: string | null })[]; problems: string[] }>;
   tools(run: RunContext, names: readonly string[]): Promise<OfferedTool[]>;
   call(run: RunContext, name: string, args: Record<string, unknown>): Promise<{ output: string; costMicrocents?: number }>;
-  execute(person: string, name: string, args: Record<string, unknown>, ref: string): Promise<{ output: string }>;
+  execute: ProposalExecutor['execute'];
   finish(run: RunContext): Promise<void>;
 }
 
@@ -67,6 +68,17 @@ function describe(err: unknown): string {
   const details = err instanceof ServiceError ? ((err.body as { details?: { field: string; message: string }[] } | undefined)?.details ?? []) : [];
   const message = (err as Error).message;
   return details.length > 0 ? `${message}: ${details.map((d) => d.message).join('; ')}` : message;
+}
+
+/**
+ * A failed write that may have been carried out all the same: PS-05 says so
+ * (504), broke down itself (500), or did not answer in time. Any other status
+ * is a refusal, and a connection refused never carried anything.
+ */
+function mayHaveArrived(err: unknown): boolean {
+  if (err instanceof ServiceError) return err.status === 504 || err.status === 500;
+  const cause = (err as { cause?: { code?: string } }).cause;
+  return cause?.code !== 'ECONNREFUSED' && cause?.code !== 'ENOTFOUND';
 }
 
 /** The connector a name resolves to for a person: one they can use, Graph before Work IQ, then the oldest. */
@@ -289,17 +301,18 @@ export function createExternal(api: GatewayApi, options: ExternalOptions = {}): 
       settled.delete(run.runId);
     },
 
-    async execute(person, name, args, ref) {
+    async execute(person, name, args, ref, once) {
       // Resolved anew for the person approving: the connector they can use
       // NOW, still approved, the action still writing — not what a run saw days ago.
       const action = pick((await api.gatewayCatalogue(person)).actions).get(name);
       if (!action) throw new Error(`The action ${name} is no longer approved`);
       if (!action.ready) throw new Error(action.reason ?? `The action ${name} cannot be used now`);
       try {
-        const result: GatewayCallResult = await api.callAction({ connector_id: action.connector_id, action: action.name, arguments: args, person, run_id: ref, approved_by: person });
+        const result: GatewayCallResult = await api.callAction({ connector_id: action.connector_id, action: action.name, arguments: args, person, run_id: ref, approved_by: person, idempotency_key: once.key, repeat: once.repeat });
         return { output: result.text };
       } catch (err) {
         // The person corrects the proposal from this: say which field, not just "Validation failed".
+        if (mayHaveArrived(err)) throw new OutcomeUnknown(describe(err));
         throw new Error(describe(err));
       }
     },
@@ -342,10 +355,10 @@ export function combineHosts(modules: Connectors | null, external: External | nu
       }
       return external.call(run, name, args);
     },
-    async execute(person, name, args, ref) {
+    async execute(person, name, args, ref, once) {
       // The modules take writes with their own write tools (MCP plan M3); until then nothing here writes to them.
       if (isModule(name)) throw new Error(`Writing to ${prefix(name)} is not available to agents yet`);
-      return external.execute(person, name, args, ref);
+      return external.execute(person, name, args, ref, once);
     },
     async forget(executionId) {
       await modules?.forget(executionId);
