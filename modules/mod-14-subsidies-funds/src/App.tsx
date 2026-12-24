@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { AppConfig } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { ApplicationDetail } from './components/ApplicationDetail';
 import { ApplicationsView } from './components/ApplicationsView';
 import { DeadlinesDashboard } from './components/DeadlinesDashboard';
@@ -10,6 +10,8 @@ import { PortfolioView } from './components/PortfolioView';
 import { ProgramDetail } from './components/ProgramDetail';
 import { ProgramsView } from './components/ProgramsView';
 import { AiApps } from './components/AiApps';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 type View =
   | { name: 'deadlines' }
@@ -28,40 +30,38 @@ const NAV: { view: View; label: string; active: View['name'] }[] = [
   { view: { name: 'ai' }, label: 'AI apps', active: 'ai' },
 ];
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  deadlines: [],
+  programs: [],
+  program: ['id'],
+  applications: [],
+  application: ['id'],
+  portfolio: [],
+  ai: [],
+};
+
 export function App() {
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [view, setView] = useState<View>({ name: 'deadlines' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'deadlines' });
 
-  const load = useCallback(async () => {
-    try {
-      // /api/config doubles as the session probe and is the ONE source of
-      // the workflow + categories for the whole console.
-      setConfig(await api.config());
-      setAccess((await api.me()).access);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    // /api/config doubles as the session probe and is the ONE source of
+    // the workflow + categories for the whole console.
+    setConfig(await api.config());
+    const me = await api.me();
+    setAccess(me.access);
+    return me.admin;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setConfig(null);
-    setView({ name: 'deadlines' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!config) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !config) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav: View['name'] =
@@ -70,6 +70,9 @@ export function App() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-14</span>
@@ -80,7 +83,7 @@ export function App() {
               <button
                 key={active}
                 className={`sidebar__item mono ${active === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -92,7 +95,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗

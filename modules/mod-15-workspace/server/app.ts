@@ -296,6 +296,7 @@ export function createApp({
         // Only the token: the module sessions held for the person stay.
         forget: (actor) => sessions.forgetIdentity(actor),
       },
+      relink: (res, token) => logins.relink(res.locals.sessionId as string, token),
       actorOf: (res) => actorOf(res, auth),
       inbox: (actor) =>
         collectShellInbox(
@@ -310,9 +311,13 @@ export function createApp({
   app.post('/api/logout', (_req, res) => {
     // Drop any module sessions held for this person: they were obtained so the
     // board could act as them, and the board is no longer theirs to act on.
-    sessions.forget(actorOf(res, auth));
-    grants.forget(actorOf(res, auth));
+    // Unless they are still signed in on another device, which acts by the same.
+    const actor = actorOf(res, auth);
     endSession(logins, res);
+    if (!logins.live().some((s) => s.actor === actor)) {
+      sessions.forget(actor);
+      grants.forget(actor);
+    }
     res.json({ ok: true });
   });
 

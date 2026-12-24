@@ -4,12 +4,13 @@ import { SHOP_SETTINGS_DEFAULT, type Cart, type ShopConfig } from '../../shared/
 import { shop, type CheckoutResult } from '../api';
 import { Catalogue } from './Catalogue';
 import { CartView } from './CartView';
-import { CheckoutView } from './CheckoutView';
+import { CheckoutView, EMPTY_CHECKOUT } from './CheckoutView';
 import { OrderStatusView } from './OrderStatusView';
 import { footerPages, LEGAL_PAGES, legalHref, type LegalPageName } from '../legal';
 import { LegalPage } from './LegalPage';
 import { ProductView } from './ProductView';
 import { WithdrawView } from './WithdrawView';
+import { useView, type Screens } from '../view';
 
 export type ShopView =
   | { name: 'catalogue' }
@@ -20,6 +21,13 @@ export type ShopView =
   | { name: 'status'; ref: string; token: string }
   | { name: 'legal'; page: LegalPageName }
   | { name: 'withdraw'; ref: string };
+
+/**
+ * What each page's address carries (src/view.ts). An order's page has none
+ * here: its link from the confirmation holds the key to it. The legal pages and
+ * the withdrawal have paths of their own (src/App.tsx).
+ */
+const SCREENS: Screens<ShopView> = { catalogue: [], product: ['id'], cart: [], checkout: [], confirmation: null, status: null, legal: null, withdraw: null };
 
 const EMPTY_CART: Cart = {
   lines: [],
@@ -51,7 +59,10 @@ function titleOf(view: ShopView, product: string): string {
 const NO_CONFIG: ShopConfig = { online_payments: false, mail: false, settings: SHOP_SETTINGS_DEFAULT };
 
 export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?: ShopView }) {
-  const [view, setView] = useState<ShopView>(initialView);
+  // Back from the checkout leads to the cart; from the confirmation, not into the checkout again.
+  const { view, setView } = useView<ShopView>(SCREENS, initialView, { passing: ['checkout'] });
+  // Kept here, so a look into the cart does not cost the address.
+  const [form, setForm] = useState(EMPTY_CHECKOUT);
   // Null until the server has answered: the checkout and the legal pages must
   // not show the defaults as if the seller had said so.
   const [config, setConfig] = useState<ShopConfig | null>(null);
@@ -157,10 +168,13 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
           <CheckoutView
             cart={cart}
             config={config}
+            form={form}
+            onForm={setForm}
             onCartChange={() => void refreshCart()}
             onBack={() => setView({ name: 'cart' })}
             onPlaced={(result) => {
               setCart(EMPTY_CART);
+              setForm(EMPTY_CHECKOUT);
               setView({ name: 'confirmation', result });
             }}
             onCartInvalid={() => {

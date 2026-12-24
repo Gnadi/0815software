@@ -41,7 +41,7 @@ function signInOutcome(): string | null {
   const q = new URLSearchParams(window.location.search);
   if (!q.has('connector')) return null;
   const message = q.get('connected') === '1' ? 'Konto verbunden.' : `Anmeldung fehlgeschlagen: ${q.get('error') ?? 'unbekannt'}`;
-  window.history.replaceState(null, '', window.location.pathname);
+  window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
   return message;
 }
 

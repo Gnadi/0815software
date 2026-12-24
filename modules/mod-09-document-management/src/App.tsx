@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { UserProfile } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { Login } from './components/Login';
 import { MattersList } from './components/MattersList';
 import { MatterDetail } from './components/MatterDetail';
@@ -11,6 +11,8 @@ import { Account } from './components/Account';
 import { RetentionView } from './components/RetentionView';
 import { SettingsView } from './components/SettingsView';
 import { SharePage } from './components/SharePage';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'matters' }
@@ -29,37 +31,35 @@ export function App() {
   return <Signed />;
 }
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  matters: [],
+  matter: ['id'],
+  document: ['id'],
+  documents: [],
+  users: [],
+  retention: [],
+  settings: [],
+  account: [],
+};
+
 function Signed() {
   const [user, setUser] = useState<UserProfile | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<View>({ name: 'matters' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'matters' });
 
-  const loadProfile = useCallback(async () => {
-    try {
-      const { user: profile } = await api.me();
-      setUser(profile);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const { user: profile } = await api.me();
+    setUser(profile);
+    return profile.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void loadProfile();
-  }, [loadProfile]);
-
-  const onAuthLost = useCallback(() => {
-    setUser(null);
-    setView({ name: 'matters' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void loadProfile()} />;
-  }
-  if (!user) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !user) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const nav: { view: View; label: string }[] = [
@@ -79,6 +79,9 @@ function Signed() {
 
   return (
     <div className="shell">
+      <SignInAgain session={session}>
+        <Login onSuccess={session.start} />
+      </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
           <span className="sidebar__num">MOD-09</span>
@@ -89,7 +92,7 @@ function Signed() {
             <button
               key={target.name}
               className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-              onClick={() => setView(target)}
+              onClick={() => go(target)}
             >
               {label}
             </button>
@@ -103,7 +106,7 @@ function Signed() {
           <button
             className="sidebar__logout mono"
             onClick={() => {
-              void api.logout().then(onAuthLost);
+              void session.signOut(api.logout);
             }}
           >
             LOG OUT ↗

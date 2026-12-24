@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Me } from '../shared/types';
 import { AccessProvider } from './access';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { Login } from './components/Login';
 import { OrderDetail } from './components/OrderDetail';
 import { OrdersView } from './components/OrdersView';
 import { SettingsView } from './components/SettingsView';
 import { AiApps } from './components/AiApps';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 type View = { name: 'orders' } | { name: 'order'; id: number } | { name: 'settings' } | { name: 'ai' };
 
@@ -14,6 +16,14 @@ type View = { name: 'orders' } | { name: 'order'; id: number } | { name: 'settin
  * The view a path asks for — the destinations server/summary.ts links to and
  * a shell hands off into. Read once on load; navigation after is state.
  */
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  orders: [],
+  order: ['id'],
+  settings: [],
+  ai: [],
+};
+
 export function initialView(path: string): View {
   const order = /^\/orders\/(\d+)$/.exec(path);
   if (order) return { name: 'order', id: Number(order[1]) };
@@ -22,47 +32,42 @@ export function initialView(path: string): View {
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<View>(() => initialView(window.location.pathname));
+  const { view, setView, go, restart } = useView<View>(SCREENS, () => initialView(window.location.pathname));
 
-  const load = useCallback(async () => {
-    try {
-      setMe(await api.me());
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const signedIn = await api.me();
+    setMe(signedIn);
+    return signedIn.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setMe(null);
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) return <Login onSuccess={() => void load()} />;
-  if (!me) return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !me) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
+  }
 
   return (
     <AccessProvider level={me.access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-17</span>
             <span>ORDERS & DELIVERY NOTES</span>
           </div>
           <nav className="sidebar__nav">
-            <button className={`sidebar__item mono ${view.name === 'orders' || view.name === 'order' ? 'is-active' : ''}`} onClick={() => setView({ name: 'orders' })}>
+            <button className={`sidebar__item mono ${view.name === 'orders' || view.name === 'order' ? 'is-active' : ''}`} onClick={() => go({ name: 'orders' })}>
               Orders
             </button>
-            <button className={`sidebar__item mono ${view.name === 'settings' ? 'is-active' : ''}`} onClick={() => setView({ name: 'settings' })}>
+            <button className={`sidebar__item mono ${view.name === 'settings' ? 'is-active' : ''}`} onClick={() => go({ name: 'settings' })}>
               Settings
             </button>
-            <button className={`sidebar__item mono ${view.name === 'ai' ? 'is-active' : ''}`} onClick={() => setView({ name: 'ai' })}>
+            <button className={`sidebar__item mono ${view.name === 'ai' ? 'is-active' : ''}`} onClick={() => go({ name: 'ai' })}>
               AI apps
             </button>
           </nav>
@@ -70,7 +75,7 @@ export function App() {
             <span>
               {me.username} · {me.access.toUpperCase()}
             </span>
-            <button className="sidebar__logout mono" onClick={() => void api.logout().then(onAuthLost)}>
+            <button className="sidebar__logout mono" onClick={() => void session.signOut(api.logout)}>
               LOG OUT ↗
             </button>
           </div>

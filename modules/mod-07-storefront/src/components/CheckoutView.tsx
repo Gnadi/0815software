@@ -6,6 +6,17 @@ import { fmtEur } from '../format';
 import { isLink, legalHref } from '../legal';
 import { fmtRate } from '../../shared/vat';
 
+/** What is typed on this page. */
+export interface CheckoutForm {
+  buyer: Buyer | null;
+  company: string;
+  vatId: string;
+  name: string;
+  email: string;
+  address: string;
+}
+export const EMPTY_CHECKOUT: CheckoutForm = { buyer: null, company: '', vatId: '', name: '', email: '', address: '' };
+
 /**
  * The last page before a contract. What is bought, for how much and under
  * which terms stands directly above the one button that orders it (§ 312j
@@ -14,6 +25,8 @@ import { fmtRate } from '../../shared/vat';
 export function CheckoutView({
   cart,
   config,
+  form,
+  onForm,
   onBack,
   onPlaced,
   onCartChange,
@@ -21,6 +34,8 @@ export function CheckoutView({
 }: {
   cart: Cart;
   config: ShopConfig;
+  form: CheckoutForm;
+  onForm: (form: CheckoutForm) => void;
   onBack: () => void;
   onPlaced: (result: CheckoutResult) => void;
   /** The cart moved, but the order can still be placed: show it anew. */
@@ -29,12 +44,8 @@ export function CheckoutView({
   onCartInvalid: () => void;
 }) {
   const s = config.settings;
-  const [buyer, setBuyer] = useState<Buyer | null>(null);
-  const [company, setCompany] = useState('');
-  const [vatId, setVatId] = useState('');
-  const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
-  const [address, setAddress] = useState('');
+  const { buyer, company, vatId, name, email, address } = form;
+  const set = (change: Partial<CheckoutForm>) => onForm({ ...form, ...change });
   const [payment, setPayment] = useState<'online' | 'invoice'>(config.online_payments ? 'online' : 'invoice');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -91,11 +102,11 @@ export function CheckoutView({
             <fieldset className="choice">
               <legend className="field__label mono">I AM ORDERING <span className="field__req">*</span></legend>
               <label className="choice__item">
-                <input type="radio" name="buyer" required checked={buyer === 'business'} onChange={() => setBuyer('business')} />
+                <input type="radio" name="buyer" required checked={buyer === 'business'} onChange={() => set({ buyer: 'business' })} />
                 <span>For a company or as self-employed</span>
               </label>
               <label className="choice__item">
-                <input type="radio" name="buyer" required checked={buyer === 'consumer'} onChange={() => setBuyer('consumer')} />
+                <input type="radio" name="buyer" required checked={buyer === 'consumer'} onChange={() => set({ buyer: 'consumer' })} />
                 <span>As a private person</span>
               </label>
             </fieldset>
@@ -104,21 +115,21 @@ export function CheckoutView({
             <>
               <label className="field">
                 <span className="field__label mono">COMPANY <span className="field__req">*</span></span>
-                <input className="field__input" value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="organization" required maxLength={160} />
+                <input className="field__input" value={company} onChange={(e) => set({ company: e.target.value })} autoComplete="organization" required maxLength={160} />
               </label>
               <label className="field">
                 <span className="field__label mono">VAT ID</span>
-                <input className="field__input" value={vatId} onChange={(e) => setVatId(e.target.value)} placeholder="ATU12345678" maxLength={30} />
+                <input className="field__input" value={vatId} onChange={(e) => set({ vatId: e.target.value })} placeholder="ATU12345678" maxLength={30} />
               </label>
             </>
           )}
           <label className="field">
             <span className="field__label mono">{asBusiness ? 'CONTACT PERSON' : 'FULL NAME'} <span className="field__req">*</span></span>
-            <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" required maxLength={160} />
+            <input className="field__input" value={name} onChange={(e) => set({ name: e.target.value })} autoComplete="name" required maxLength={160} />
           </label>
           <label className="field">
             <span className="field__label mono">EMAIL <span className="field__req">*</span></span>
-            <input className="field__input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required maxLength={160} />
+            <input className="field__input" type="email" value={email} onChange={(e) => set({ email: e.target.value })} autoComplete="email" required maxLength={160} />
           </label>
           <label className="field">
             <span className="field__label mono">SHIPPING ADDRESS <span className="field__req">*</span></span>
@@ -126,7 +137,7 @@ export function CheckoutView({
               className="field__input"
               rows={4}
               value={address}
-              onChange={(e) => setAddress(e.target.value)}
+              onChange={(e) => set({ address: e.target.value })}
               autoComplete="street-address"
               placeholder={'Street and number\nPostal code, city\nCountry'}
               required
@@ -135,7 +146,7 @@ export function CheckoutView({
           </label>
           {s.audience === 'business' && (
             <label className="choice__item">
-              <input type="checkbox" required checked={buyer === 'business'} onChange={(e) => setBuyer(e.target.checked ? 'business' : null)} />
+              <input type="checkbox" required checked={buyer === 'business'} onChange={(e) => set({ buyer: e.target.checked ? 'business' : null })} />
               <span>I order for a business, not as a consumer. <span className="field__req">*</span></span>
             </label>
           )}

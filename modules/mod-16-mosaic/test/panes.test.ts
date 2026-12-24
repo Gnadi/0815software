@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { createPeerClient, type FetchLike } from '../server/peers.js';
-import type { AuthConfig } from '../server/auth.js';
+import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import type { PeerMap } from '../server/config.js';
 
 /**
@@ -401,16 +401,19 @@ describe('a pane opens at the level PS-01 grants on that module', () => {
     expect(bodies).toEqual([]);
   });
 
-  it('forgets on logout, so a pane opened afterwards asks for a new sign-in', async () => {
+  it('forgets when the last session is signed out, not when one of several is', async () => {
     const bodies: unknown[] = [];
     const app = asPerson(['module:mosaic:view', 'module:offers:edit'], bodies);
-    const cookie = await login(app);
-    const other = await login(app);
-    await request(app).post('/api/logout').set('Cookie', cookie).expect(200);
-    // The session signed out is over; the person's other one still passes the
-    // gate, but the grants went with the logout.
-    await request(app).get('/api/embed/mod-13-offers').set('Cookie', cookie).expect(401);
-    const res = await request(app).get('/api/embed/mod-13-offers').set('Cookie', other).expect(409);
+    const phone = await login(app);
+    const desk = await login(app);
+    await request(app).post('/api/logout').set('Cookie', phone).expect(200);
+    await request(app).get('/api/embed/mod-13-offers').set('Cookie', phone).expect(401);
+    await request(app).get('/api/embed/mod-13-offers').set('Cookie', desk).expect(200);
+
+    await request(app).post('/api/logout').set('Cookie', desk).expect(200);
+    // A session that did not come through the sign-in finds nothing left behind.
+    const token = openSessions(db, auth).create('ada@example', 'view');
+    const res = await request(app).get('/api/embed/mod-13-offers').set('Cookie', `${COOKIE_NAME}=${token}`).expect(409);
     expect(res.body.error).toMatch(/sign in again/);
   });
 });

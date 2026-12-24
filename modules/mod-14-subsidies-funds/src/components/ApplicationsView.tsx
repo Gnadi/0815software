@@ -5,6 +5,7 @@ import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { eurosToCents, fmtEur } from '../format';
 import { StatusBadge } from './Badges';
 import { Can } from '../access';
+import { Draft } from '../unsaved';
 
 interface Props {
   config: AppConfig;
@@ -112,47 +113,49 @@ export function ApplicationsView({ config, onOpen, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {showForm && (
-        <form className="form" onSubmit={(e) => void create(e)}>
-          <div className="form__grid">
+        <Draft>
+          <form className="form" onSubmit={(e) => void create(e)}>
+            <div className="form__grid">
+              <label className="field">
+                <span className="field__label mono">PROGRAM</span>
+                <select className="field__input" value={form.program_id} onChange={(e) => setForm({ ...form, program_id: e.target.value })} required>
+                  <option value="">Select an open program…</option>
+                  {programs.map((p) => (
+                    <option key={p.id} value={String(p.id)}>
+                      {p.name} · {p.funding_rate}% · max {fmtEur(p.max_grant_cents)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label mono">PROJECT TITLE</span>
+                <input className="field__input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">ELIGIBLE COSTS (EUR)</span>
+                <input className="field__input" value={form.eligible} onChange={(e) => setForm({ ...form, eligible: e.target.value })} placeholder="100000.00" required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">REQUESTED AMOUNT (EUR)</span>
+                <input className="field__input" value={form.requested} onChange={(e) => setForm({ ...form, requested: e.target.value })} placeholder="40000.00" required />
+              </label>
+              <label className="field">
+                <span className="field__label mono">CASE / REFERENCE NO.</span>
+                <input className="field__input" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
+              </label>
+            </div>
             <label className="field">
-              <span className="field__label mono">PROGRAM</span>
-              <select className="field__input" value={form.program_id} onChange={(e) => setForm({ ...form, program_id: e.target.value })} required>
-                <option value="">Select an open program…</option>
-                {programs.map((p) => (
-                  <option key={p.id} value={String(p.id)}>
-                    {p.name} · {p.funding_rate}% · max {fmtEur(p.max_grant_cents)}
-                  </option>
-                ))}
-              </select>
+              <span className="field__label mono">NOTES</span>
+              <textarea className="field__input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
             </label>
-            <label className="field">
-              <span className="field__label mono">PROJECT TITLE</span>
-              <input className="field__input" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">ELIGIBLE COSTS (EUR)</span>
-              <input className="field__input" value={form.eligible} onChange={(e) => setForm({ ...form, eligible: e.target.value })} placeholder="100000.00" required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">REQUESTED AMOUNT (EUR)</span>
-              <input className="field__input" value={form.requested} onChange={(e) => setForm({ ...form, requested: e.target.value })} placeholder="40000.00" required />
-            </label>
-            <label className="field">
-              <span className="field__label mono">CASE / REFERENCE NO.</span>
-              <input className="field__input" value={form.reference} onChange={(e) => setForm({ ...form, reference: e.target.value })} />
-            </label>
-          </div>
-          <label className="field">
-            <span className="field__label mono">NOTES</span>
-            <textarea className="field__input" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} />
-          </label>
-          <div className="form__hint mono">The requested amount is checked against the funding cap on save (422 if it exceeds it).</div>
-          <div className="form__actions">
-            <button className="btn btn--primary" type="submit" disabled={busy}>
-              {busy ? 'SAVING…' : 'CREATE DRAFT →'}
-            </button>
-          </div>
-        </form>
+            <div className="form__hint mono">The requested amount is checked against the funding cap on save (422 if it exceeds it).</div>
+            <div className="form__actions">
+              <button className="btn btn--primary" type="submit" disabled={busy}>
+                {busy ? 'SAVING…' : 'CREATE DRAFT →'}
+              </button>
+            </div>
+          </form>
+        </Draft>
       )}
 
       <div className="toolbar">

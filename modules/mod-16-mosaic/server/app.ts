@@ -199,6 +199,7 @@ export function createApp({
       identity: identityUrl ? { url: identityUrl } : null,
       notification,
       vault,
+      relink: (res, token) => sessions.relink(res.locals.sessionId as string, token),
       actorOf: (res) => actorOf(res, auth),
       inbox: (actor) =>
         collectShellInbox(
@@ -214,10 +215,14 @@ export function createApp({
     // This module holds no credential for anybody — a pane's frame carries the
     // module's OWN cookie, minted by that module from a single-use ticket and
     // never seen by this one. What it does hold is what the person may do in
-    // each module (grants.ts), and that goes with them.
-    grants.forget(actorOf(res, auth));
-    vault.forget(actorOf(res, auth));
+    // each module (grants.ts), and that goes with them — unless they are still
+    // signed in on another device, which opens its panes by the same.
+    const actor = actorOf(res, auth);
     endSession(sessions, res);
+    if (!sessions.live().some((s) => s.actor === actor)) {
+      grants.forget(actor);
+      vault.forget(actor);
+    }
     res.json({ ok: true });
   });
 

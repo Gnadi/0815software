@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { Login } from './components/Login';
 import { ReportsView } from './components/ReportsView';
 import { ReportEditor } from './components/ReportEditor';
@@ -9,6 +9,9 @@ import { ChartsView } from './components/ChartsView';
 import { SchedulesView } from './components/SchedulesView';
 import { SettingsView } from './components/SettingsView';
 import { AiApps } from './components/AiApps';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { Draft } from './unsaved';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'reports' }
@@ -27,38 +30,34 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  reports: [],
+  report: ['id'],
+  'report-editor': ['id'],
+  charts: [],
+  schedules: [],
+  settings: [],
+  ai: [],
+};
+
 export function App() {
-  const [ready, setReady] = useState(false);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [view, setView] = useState<View>({ name: 'reports' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'reports' }, { passing: ['report-editor'] });
 
-  const load = useCallback(async () => {
-    try {
-      setAccess((await api.me()).access);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    } finally {
-      setReady(true);
-    }
-  }, []);
+  const session = useSession(async () => {
+    const me = await api.me();
+    setAccess(me.access);
+    return me.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setView({ name: 'reports' });
-    setLoggedOut(true);
-  }, []);
-
-  if (!ready) {
-    return <div className="boot mono">LOADING…</div>;
-  }
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
+  if (!session.running) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav =
@@ -67,6 +66,9 @@ export function App() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-08</span>
@@ -77,7 +79,7 @@ export function App() {
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -88,7 +90,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗
@@ -113,11 +115,13 @@ export function App() {
             />
           )}
           {view.name === 'report-editor' && (
-            <ReportEditor
-              id={view.id}
-              onDone={(id) => setView(id === null ? { name: 'reports' } : { name: 'report', id })}
-              onAuthLost={onAuthLost}
-            />
+            <Draft>
+              <ReportEditor
+                id={view.id}
+                onDone={(id) => setView(id === null ? { name: 'reports' } : { name: 'report', id })}
+                onAuthLost={onAuthLost}
+              />
+            </Draft>
           )}
           {view.name === 'charts' && <ChartsView onAuthLost={onAuthLost} />}
           {view.name === 'schedules' && <SchedulesView onAuthLost={onAuthLost} />}

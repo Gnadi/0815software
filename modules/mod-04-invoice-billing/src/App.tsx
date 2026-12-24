@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { BillsView } from './components/BillsView';
 import { CreditorsView } from './components/CreditorsView';
 import { CustomerLedger } from './components/CustomerLedger';
@@ -16,6 +16,9 @@ import { Login } from './components/Login';
 import { PaymentRunDetailView, PaymentRunsView } from './components/PaymentRunsView';
 import { RecurringView } from './components/RecurringView';
 import { AiApps } from './components/AiApps';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { Draft } from './unsaved';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'invoices'; status?: string }
@@ -66,9 +69,28 @@ const NAV: { view: View; label: string }[] = [
  * would "work" by silently landing everyone on the unfiltered list, which
  * looks like a dead link and reads like a bug in the shell.
  *
- * Read once on load and then dropped: navigation inside the app stays plain
- * component state, with no router dependency and no history rewriting.
+ * Read once on load; from then on the open screen stands behind the `#`
+ * (src/view.ts).
  */
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  invoices: ['status?'],
+  invoice: ['id'],
+  editor: ['id'],
+  customers: [],
+  ledger: ['id'],
+  bills: [],
+  creditors: [],
+  runs: [],
+  run: ['id'],
+  incoming: [],
+  exports: [],
+  dunning: [],
+  recurring: [],
+  settings: [],
+  ai: [],
+};
+
 export function initialView(path: string, search: string): View {
   const detail = /^\/invoices\/(\d+)$/.exec(path);
   if (detail) return { name: 'invoice', id: Number(detail[1]) };
@@ -94,37 +116,22 @@ export function initialView(path: string, search: string): View {
 }
 
 export function App() {
-  const [ready, setReady] = useState(false);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [view, setView] = useState<View>(() => initialView(window.location.pathname, window.location.search));
+  const { view, setView, go, restart } = useView<View>(SCREENS, () => initialView(window.location.pathname, window.location.search), { passing: ['editor'] });
 
-  const load = useCallback(async () => {
-    try {
-      setAccess((await api.me()).access);
-      setReady(true);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const me = await api.me();
+    setAccess(me.access);
+    return me.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setReady(false);
-    setView({ name: 'invoices' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!ready) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav =
@@ -139,6 +146,9 @@ export function App() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-04</span>
@@ -149,7 +159,7 @@ export function App() {
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -160,7 +170,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗
@@ -186,11 +196,13 @@ export function App() {
             />
           )}
           {view.name === 'editor' && (
-            <InvoiceEditor
-              id={view.id}
-              onDone={(id) => setView(id === null ? { name: 'invoices' } : { name: 'invoice', id })}
-              onAuthLost={onAuthLost}
-            />
+            <Draft>
+              <InvoiceEditor
+                id={view.id}
+                onDone={(id) => setView(id === null ? { name: 'invoices' } : { name: 'invoice', id })}
+                onAuthLost={onAuthLost}
+              />
+            </Draft>
           )}
           {view.name === 'customers' && (
             <CustomersView onOpenLedger={(id) => setView({ name: 'ledger', id })} onAuthLost={onAuthLost} />

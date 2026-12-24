@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { admin, ApiError } from '../api';
+import { useEffect } from 'react';
+import { admin } from '../api';
 import { CategoriesAdmin } from './CategoriesAdmin';
 import { Login } from './Login';
 import { OrderDetailAdmin } from './OrderDetailAdmin';
@@ -7,6 +7,8 @@ import { OrdersAdmin } from './OrdersAdmin';
 import { ProductsAdmin } from './ProductsAdmin';
 import { SettingsAdmin } from './SettingsAdmin';
 import { WithdrawalsAdmin } from './WithdrawalsAdmin';
+import { NotRunning, SignInAgain, useSession } from '../session';
+import { useView, type Screens } from '../view';
 
 export type AdminView =
   | { name: 'orders' }
@@ -24,46 +26,39 @@ const NAV: { view: AdminView; label: string }[] = [
   { view: { name: 'settings' }, label: 'Shop settings' },
 ];
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<AdminView> = {
+  orders: [],
+  order: ['id'],
+  products: [],
+  categories: [],
+  withdrawals: [],
+  settings: [],
+};
+
 export function AdminApp() {
-  const [ready, setReady] = useState(false);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<AdminView>({ name: 'orders' });
-
-  const load = useCallback(async () => {
-    try {
-      await admin.me();
-      setReady(true);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setReady(false);
-    setView({ name: 'orders' });
-    setLoggedOut(true);
-  }, []);
+  const { view, setView, go, restart } = useView<AdminView>(SCREENS, { name: 'orders' }, { base: '/admin' });
+  const session = useSession(async () => (await admin.me()).username, restart);
+  const { onAuthLost } = session;
 
   const activeNav = view.name === 'order' ? 'orders' : view.name;
   useEffect(() => {
     document.title = `${NAV.find((n) => n.view.name === activeNav)!.label} · Storefront admin`;
   }, [activeNav]);
 
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!ready) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   return (
     <div className="shell">
+      <SignInAgain session={session}>
+        <Login onSuccess={session.start} />
+      </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
           <span className="sidebar__num">MOD-07</span>
@@ -74,7 +69,7 @@ export function AdminApp() {
             <button
               key={target.name}
               className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-              onClick={() => setView(target)}
+              onClick={() => go(target)}
             >
               {label}
             </button>
@@ -88,7 +83,7 @@ export function AdminApp() {
           <button
             className="sidebar__logout mono"
             onClick={() => {
-              void admin.logout().then(onAuthLost);
+              void session.signOut(admin.logout);
             }}
           >
             LOG OUT ↗

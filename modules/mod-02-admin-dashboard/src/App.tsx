@@ -1,45 +1,44 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { ResourceDef } from '../shared/resources';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { Login } from './components/Login';
 import { ResourceView } from './components/ResourceView';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
+
+/** One screen per resource; without `of`, the first one. */
+type View = { name: 'resource'; of?: string };
+const SCREENS: Screens<View> = { resource: ['of?'] };
 
 export function App() {
   const [resources, setResources] = useState<ResourceDef[] | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [active, setActive] = useState<string>('');
+  const { view, go, restart } = useView<View>(SCREENS, { name: 'resource' });
 
-  const loadConfig = useCallback(async () => {
-    try {
-      const config = await api.config();
-      setResources(config.resources);
-      setAccess(config.access);
-      setActive((current) => current || config.resources[0]?.name || '');
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const config = await api.config();
+    setResources(config.resources);
+    setAccess(config.access);
+    return config.username;
+  }, restart);
 
-  useEffect(() => {
-    void loadConfig();
-  }, [loadConfig]);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void loadConfig()} />;
-  }
-  if (!resources) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !resources) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
-  const resource = resources.find((r) => r.name === active) ?? resources[0];
+  const resource = resources.find((r) => r.name === view.of) ?? resources[0];
 
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-02</span>
@@ -50,7 +49,7 @@ export function App() {
               <button
                 key={r.name}
                 className={`sidebar__item mono ${r.name === resource?.name ? 'is-active' : ''}`}
-                onClick={() => setActive(r.name)}
+                onClick={() => go({ name: 'resource', of: r.name })}
               >
                 {r.label}
               </button>
@@ -61,7 +60,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(() => setLoggedOut(true));
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗
@@ -70,7 +69,7 @@ export function App() {
         </aside>
         <main className="main">
           {resource && (
-            <ResourceView key={resource.name} resource={resource} onAuthLost={() => setLoggedOut(true)} />
+            <ResourceView key={resource.name} resource={resource} onAuthLost={session.onAuthLost} />
           )}
         </main>
       </div>

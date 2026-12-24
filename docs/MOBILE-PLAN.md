@@ -234,8 +234,9 @@ Abweichungen vom Plan und was bewusst offen bleibt:
   Tabellen einzeln umgebaut werden, und neue Tabellen sind ohne Zutun
   abgedeckt. Ein Raster, das Raster bleiben muss, bekommt `data-mobile="grid"`.
 - **Deep Links in ein Modul** (eine Benachrichtigung öffnet den Datensatz,
-  nicht nur das Modul): Die meisten Module lesen beim Start keine Adresse
-  (`docs/SHELL-CONTRACT.md`). Die Shell öffnet daher das Modul, und die
+  nicht nur das Modul): Jede Ansicht hat inzwischen eine Adresse
+  (`src/view.ts`, `/#invoice?id=12`), Zurück und Neuladen funktionieren. Die
+  Benachrichtigungen nutzen sie noch nicht: Die Shell öffnet das Modul, und die
   Benachrichtigung nennt den Datensatz.
 - **Echte Geräte:** Die automatische Messung ersetzt nicht den Blick auf ein
   iPhone (Safari, installiert) und ein Android-Gerät vor einer Auslieferung.

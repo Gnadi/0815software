@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
 import type { Warehouse } from '../shared/types';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { AiApps } from './components/AiApps';
 import { Login } from './components/Login';
 import { ProductDetail } from './components/ProductDetail';
@@ -10,6 +10,8 @@ import { PurchaseOrderView } from './components/PurchaseOrderView';
 import { PurchaseOrdersView } from './components/PurchaseOrdersView';
 import { SitesView } from './components/SitesView';
 import { StockOverview } from './components/StockOverview';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'stock' }
@@ -28,39 +30,37 @@ const NAV: { view: View; label: string }[] = [
   { view: { name: 'ai' }, label: 'AI apps' },
 ];
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  stock: [],
+  products: [],
+  product: ['id'],
+  pos: [],
+  po: ['id'],
+  sites: [],
+  ai: [],
+};
+
 export function App() {
   const [warehouses, setWarehouses] = useState<Warehouse[] | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
-  const [view, setView] = useState<View>({ name: 'stock' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'stock' });
 
-  const load = useCallback(async () => {
-    try {
-      const { warehouses: list } = await api.warehouses();
-      setWarehouses(list);
-      setAccess((await api.me()).access);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const { warehouses: list } = await api.warehouses();
+    setWarehouses(list);
+    const me = await api.me();
+    setAccess(me.access);
+    return me.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setWarehouses(null);
-    setView({ name: 'stock' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!warehouses) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !warehouses) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav = view.name === 'product' ? 'products' : view.name === 'po' ? 'pos' : view.name;
@@ -68,6 +68,9 @@ export function App() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-03</span>
@@ -78,7 +81,7 @@ export function App() {
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -89,7 +92,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗
@@ -125,7 +128,7 @@ export function App() {
               onAuthLost={onAuthLost}
             />
           )}
-          {view.name === 'sites' && <SitesView warehouses={warehouses} onWarehousesChanged={() => void load()} onAuthLost={onAuthLost} />}
+          {view.name === 'sites' && <SitesView warehouses={warehouses} onWarehousesChanged={session.start} onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
         </main>
       </div>

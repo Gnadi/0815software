@@ -108,7 +108,7 @@ export const api = {
   /** Which credentials this deployment accepts — readable before signing in. */
   authMode: () => request<AuthMode>('/api/auth-mode'),
   /** Who is signed in, and what they may do here (`view` / `edit` / `manage`). */
-  me: () => request<{ access: AccessLevel }>('/api/me'),
+  me: () => request<{ agent: string; access: AccessLevel }>('/api/me'),
   config: () => request<AppConfig>('/api/config'),
   agents: () => request<{ agents: Agent[] }>('/api/agents'),
   saveAgent: (id: number | null, values: { name: string; email: string }) =>

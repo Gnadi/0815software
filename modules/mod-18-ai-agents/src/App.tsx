@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Agent, Me } from '../shared/types';
 import { AccessProvider } from './access';
-import { api, ApiError } from './api';
-import { AgentForm, type Draft } from './components/AgentForm';
+import { api } from './api';
+import { AgentForm, type Draft as AgentDraft } from './components/AgentForm';
 import { InterviewView } from './components/InterviewView';
 import { CatalogueView, MyAgentsView } from './components/AgentsView';
 import { AiApps } from './components/AiApps';
@@ -13,6 +13,9 @@ import { ProposalDetailView, ProposalsView } from './components/ProposalsView';
 import { ReportDetailView, ReportsView } from './components/ReportsView';
 import { RunDetailView, RunsView } from './components/RunsView';
 import { ScreenDetailView, ScreensView } from './components/ScreensView';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { Draft } from './unsaved';
+import { useView, type Screens } from './view';
 
 type View =
   | { name: 'mine' }
@@ -23,12 +26,30 @@ type View =
   | { name: 'ai' }
   | { name: 'connectors' }
   | { name: 'interview' }
-  | { name: 'form'; agent: Agent | null; draft?: Draft | null }
+  | { name: 'form'; agent: Agent | null; draft?: AgentDraft | null }
   | { name: 'run'; id: number }
   | { name: 'report'; id: number }
   | { name: 'proposal'; id: number }
   | { name: 'screens' }
   | { name: 'screen'; id: number };
+
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  mine: [],
+  catalogue: [],
+  runs: [],
+  proposals: [],
+  reports: [],
+  ai: [],
+  connectors: [],
+  interview: [],
+  form: null,
+  run: ['id'],
+  report: ['id'],
+  proposal: ['id'],
+  screens: [],
+  screen: ['id'],
+};
 
 /** The shell's and the inbox's links (`/runs/7`, `/reports/3`, `/proposals/2`, `/screens/4`) open the record. */
 function initialView(): View {
@@ -54,36 +75,31 @@ const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'screens' | 're
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
-  const [loggedOut, setLoggedOut] = useState(false);
-  const [view, setView] = useState<View>(initialView);
+  const { view, setView, go, restart } = useView<View>(SCREENS, initialView, { passing: ['form', 'interview'] });
 
-  const load = useCallback(async () => {
-    try {
-      setMe(await api.me());
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const signedIn = await api.me();
+    setMe(signedIn);
+    return signedIn.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setMe(null);
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) return <Login onSuccess={() => void load()} />;
-  if (!me) return <div className="boot mono">LOADING…</div>;
+  if (!session.running || !me) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
+  }
 
   const section = view.name === 'form' || view.name === 'interview' ? 'mine' : view.name === 'run' ? 'runs' : view.name === 'report' ? 'reports' : view.name === 'proposal' ? 'proposals' : view.name === 'screen' ? 'screens' : view.name;
 
   return (
     <AccessProvider level={me.access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-18</span>
@@ -91,7 +107,7 @@ export function App() {
           </div>
           <nav className="sidebar__nav">
             {NAV.map((n) => (
-              <button key={n.name} className={`sidebar__item mono${section === n.name ? ' is-active' : ''}`} onClick={() => setView({ name: n.name } as View)}>
+              <button key={n.name} className={`sidebar__item mono${section === n.name ? ' is-active' : ''}`} onClick={() => go({ name: n.name } as View)}>
                 {n.label}
               </button>
             ))}
@@ -100,7 +116,7 @@ export function App() {
             <span>
               {me.username} · {me.access.toUpperCase()}
             </span>
-            <button className="sidebar__logout mono" onClick={() => void api.logout().then(onAuthLost)}>
+            <button className="sidebar__logout mono" onClick={() => void session.signOut(api.logout)}>
               ABMELDEN ↗
             </button>
           </div>
@@ -112,12 +128,14 @@ export function App() {
             <InterviewView onDraft={(draft) => setView({ name: 'form', agent: null, draft })} onSkip={() => setView({ name: 'form', agent: null })} onAuthLost={onAuthLost} />
           )}
           {view.name === 'form' && (
-            <AgentForm
-              agent={view.agent}
-              draft={view.draft}
-              onDone={(r) => setView(r.trialRunId ? { name: 'run', id: r.trialRunId } : { name: 'mine' })}
-              onAuthLost={onAuthLost}
-            />
+            <Draft>
+              <AgentForm
+                agent={view.agent}
+                draft={view.draft}
+                onDone={(r) => setView(r.trialRunId ? { name: 'run', id: r.trialRunId } : { name: 'mine' })}
+                onAuthLost={onAuthLost}
+              />
+            </Draft>
           )}
           {view.name === 'runs' && <RunsView open={(id) => setView({ name: 'run', id })} onAuthLost={onAuthLost} />}
           {view.name === 'run' && (

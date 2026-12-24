@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { AccessProvider, type AccessLevel } from './access';
-import { api, ApiError } from './api';
+import { api } from './api';
 import { DepartmentsView } from './components/DepartmentsView';
 import { DirectoryView } from './components/DirectoryView';
 import { EmployeeDetailView } from './components/EmployeeDetail';
@@ -10,6 +10,8 @@ import { OrgChartView } from './components/OrgChartView';
 import { MyProfileView } from './components/MyProfileView';
 import { ProfileRequestsView } from './components/ProfileRequestsView';
 import { AiApps } from './components/AiApps';
+import { NotRunning, SignInAgain, useSession } from './session';
+import { useView, type Screens } from './view';
 
 export type View =
   | { name: 'directory' }
@@ -33,41 +35,37 @@ const NAV: { view: View; label: string; level?: AccessLevel }[] = [
 ];
 const RANK: Record<AccessLevel, number> = { view: 0, edit: 1, manage: 2 };
 
+/** Every screen, and what its address carries (src/view.ts). */
+const SCREENS: Screens<View> = {
+  directory: [],
+  employee: ['id'],
+  orgchart: [],
+  departments: [],
+  onboarding: [],
+  profile: [],
+  requests: [],
+  ai: [],
+};
+
 export function App() {
-  const [ready, setReady] = useState(false);
-  const [loggedOut, setLoggedOut] = useState(false);
   const [access, setAccess] = useState<AccessLevel>('view');
   const [ownEmployeeId, setOwnEmployeeId] = useState<number | null>(null);
-  const [view, setView] = useState<View>({ name: 'directory' });
+  const { view, setView, go, restart } = useView<View>(SCREENS, { name: 'directory' });
 
-  const load = useCallback(async () => {
-    try {
-      const me = await api.me();
-      setAccess(me.access);
-      setOwnEmployeeId(me.employee_id);
-      setReady(true);
-      setLoggedOut(false);
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 401) setLoggedOut(true);
-      else throw err;
-    }
-  }, []);
+  const session = useSession(async () => {
+    const me = await api.me();
+    setAccess(me.access);
+    setOwnEmployeeId(me.employee_id);
+    return me.username;
+  }, restart);
+  const { onAuthLost } = session;
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const onAuthLost = useCallback(() => {
-    setReady(false);
-    setView({ name: 'directory' });
-    setLoggedOut(true);
-  }, []);
-
-  if (loggedOut) {
-    return <Login onSuccess={() => void load()} />;
-  }
-  if (!ready) {
-    return <div className="boot mono">LOADING…</div>;
+  if (!session.running) {
+    return (
+      <NotRunning session={session}>
+        <Login onSuccess={session.start} />
+      </NotRunning>
+    );
   }
 
   const activeNav = view.name === 'employee' ? 'directory' : view.name;
@@ -76,6 +74,9 @@ export function App() {
   return (
     <AccessProvider level={access}>
       <div className="shell">
+        <SignInAgain session={session}>
+          <Login onSuccess={session.start} />
+        </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
             <span className="sidebar__num">MOD-05</span>
@@ -86,7 +87,7 @@ export function App() {
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
-                onClick={() => setView(target)}
+                onClick={() => go(target)}
               >
                 {label}
               </button>
@@ -97,7 +98,7 @@ export function App() {
             <button
               className="sidebar__logout mono"
               onClick={() => {
-                void api.logout().then(onAuthLost);
+                void session.signOut(api.logout);
               }}
             >
               LOG OUT ↗

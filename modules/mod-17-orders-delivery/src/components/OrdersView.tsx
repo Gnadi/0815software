@@ -6,6 +6,7 @@ import { api, ApiError, fmtEur, parseEurToCents } from '../api';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Pager } from './Pager';
+import { Draft } from '../unsaved';
 
 const PAGE_SIZE = 50;
 
@@ -296,71 +297,73 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
       </div>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {fieldErrors.length > 0 && <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>}
-      <form onSubmit={(e) => void submit(e)}>
-        <div className="modal__fields">
-          {field('CUSTOMER', name, setName, true)}
-          {field('CONTACT', contact, setContact)}
-          {field('EMAIL', email, setEmail)}
-          {field('VAT ID', vatId, setVatId)}
-          <label className="field">
-            <span className="field__label mono">ADDRESS (ONE LINE PER ROW)</span>
-            <textarea className="field__input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
-          </label>
-          {field('THEIR ORDER NO', reference, setReference)}
-          {field('NOTE', note, setNote)}
-        </div>
-        <div className="section-title mono">LINES</div>
-        {lines.map((line, i) => (
-          <div key={i} className="po-line">
+      <Draft>
+        <form onSubmit={(e) => void submit(e)}>
+          <div className="modal__fields">
+            {field('CUSTOMER', name, setName, true)}
+            {field('CONTACT', contact, setContact)}
+            {field('EMAIL', email, setEmail)}
+            {field('VAT ID', vatId, setVatId)}
             <label className="field">
-              <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
-              </span>
-              <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+              <span className="field__label mono">ADDRESS (ONE LINE PER ROW)</span>
+              <textarea className="field__input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
             </label>
-            <label className="field">
-              <span className="field__label mono">SKU</span>
-              <input className="field__input" value={line.sku} placeholder="—" title="MOD-03 article number — empty for a service" onChange={(e) => setLine(i, { sku: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">QTY</span>
-              <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">UNIT €</span>
-              <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">DISC %</span>
-              <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">VAT</span>
-              <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
-                {[...rates.rates].reverse().map((r) => (
-                  <option key={r} value={r}>
-                    {fmtRate(r)}%
-                  </option>
-                ))}
-              </select>
-            </label>
-            <button className="rowbtn rowbtn--danger mono po-line__remove" type="button" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
-              ✕
+            {field('THEIR ORDER NO', reference, setReference)}
+            {field('NOTE', note, setNote)}
+          </div>
+          <div className="section-title mono">LINES</div>
+          {lines.map((line, i) => (
+            <div key={i} className="po-line">
+              <label className="field">
+                <span className="field__label mono">
+                  {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                </span>
+                <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">SKU</span>
+                <input className="field__input" value={line.sku} placeholder="—" title="MOD-03 article number — empty for a service" onChange={(e) => setLine(i, { sku: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">QTY</span>
+                <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">UNIT €</span>
+                <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">DISC %</span>
+                <DecimalInput value={line.discount} onText={(discount) => setLine(i, { discount })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">VAT</span>
+                <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
+                  {[...rates.rates].reverse().map((r) => (
+                    <option key={r} value={r}>
+                      {fmtRate(r)}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button className="rowbtn rowbtn--danger mono po-line__remove" type="button" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>
+                ✕
+              </button>
+            </div>
+          ))}
+          <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY, vatRate: String(rates.standard) }])}>
+            + ADD LINE
+          </button>
+          <div className="modal__actions">
+            <button className="btn btn--ghost" type="button" onClick={() => onDone(null)}>
+              CANCEL
+            </button>
+            <button className="btn btn--primary" type="submit" disabled={busy}>
+              {busy ? 'SAVING…' : 'CONFIRM ORDER →'}
             </button>
           </div>
-        ))}
-        <button className="toolbar__clear mono" type="button" onClick={() => setLines([...lines, { ...EMPTY, vatRate: String(rates.standard) }])}>
-          + ADD LINE
-        </button>
-        <div className="modal__actions">
-          <button className="btn btn--ghost" type="button" onClick={() => onDone(null)}>
-            CANCEL
-          </button>
-          <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'SAVING…' : 'CONFIRM ORDER →'}
-          </button>
-        </div>
-      </form>
+        </form>
+      </Draft>
     </div>
   );
 }

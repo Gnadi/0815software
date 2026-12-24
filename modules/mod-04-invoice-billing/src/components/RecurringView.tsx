@@ -15,6 +15,7 @@ import { api, ApiError, type CustomerRow, type RecurringPayload } from '../api';
 import { centsToInput, fmtDate, fmtEur, parseEurToCents } from '../format';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
+import { Draft } from '../unsaved';
 
 /**
  * RECURRING — the same invoice every month, quarter or year.
@@ -347,158 +348,160 @@ function TemplateForm({
         <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>
       )}
 
-      <form className="editor" onSubmit={submit}>
-        <div className="editor__meta">
-          <label className="field editor__note">
-            <span className="field__label mono">
-              NAME <span className="field__req">*</span>
-            </span>
-            <input className="field__input" value={name} placeholder="e.g. Wartungsvertrag Kunde GmbH" onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field__label mono">
-              CUSTOMER <span className="field__req">*</span>
-            </span>
-            <select className="field__input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
-              {customers.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span className="field__label mono">RHYTHM</span>
-            <select className="field__input" value={interval} onChange={(e) => setRhythm(e.target.value as RecurringInterval)}>
-              {RECURRING_INTERVALS.map((i) => (
-                <option key={i} value={i}>
-                  {INTERVAL_LABEL[i]}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="field">
-            <span className="field__label mono">
-              FIRST PERIOD STARTS <span className="field__req">*</span>
-            </span>
-            <input className="field__input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field__label mono">LAST PERIOD STARTS BY</span>
-            <input className="field__input" type="date" value={endDate} title="Empty → open-ended" onChange={(e) => setEndDate(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field__label mono">PAYMENT TERMS (DAYS)</span>
-            <input className="field__input" type="number" min="0" max="365" value={terms} onChange={(e) => setTerms(e.target.value)} />
-          </label>
-          <label className="field">
-            <span className="field__label mono">ACTIVE</span>
-            <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
-          </label>
-          <label className="field editor__note">
-            <span className="field__label mono">NOTE</span>
-            <input className="field__input" value={note} onChange={(e) => setNote(e.target.value)} />
-          </label>
-          <label className="field editor__note">
-            <span className="field__label mono">BUYER REFERENCE · LEITWEG-ID</span>
-            <input className="field__input" value={buyerReference} placeholder="Empty → the customer's default" onChange={(e) => setBuyerReference(e.target.value)} />
-          </label>
-        </div>
-
-        <div className="section-title mono">LINE ITEMS</div>
-        {lines.map((line, i) => (
-          <div key={i} className="inv-line">
+      <Draft>
+        <form className="editor" onSubmit={submit}>
+          <div className="editor__meta">
+            <label className="field editor__note">
+              <span className="field__label mono">
+                NAME <span className="field__req">*</span>
+              </span>
+              <input className="field__input" value={name} placeholder="e.g. Wartungsvertrag Kunde GmbH" onChange={(e) => setName(e.target.value)} />
+            </label>
             <label className="field">
               <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                CUSTOMER <span className="field__req">*</span>
               </span>
-              <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">QTY</span>
-              <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">UNIT</span>
-              <select className="field__input" value={line.unit} onChange={(e) => setLine(i, { unit: e.target.value as UnitCode })}>
-                {UNIT_CODES.map((code) => (
-                  <option key={code} value={code}>
-                    {UNITS[code].name}
+              <select className="field__input" value={customerId} onChange={(e) => setCustomerId(e.target.value)}>
+                {customers.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name}
                   </option>
                 ))}
               </select>
             </label>
             <label className="field">
-              <span className="field__label mono">UNIT PRICE €</span>
-              <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
-            </label>
-            <label className="field">
-              <span className="field__label mono">VAT</span>
-              <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
-                {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
-                  <option key={r} value={r}>
-                    {fmtRate(r)}%
+              <span className="field__label mono">RHYTHM</span>
+              <select className="field__input" value={interval} onChange={(e) => setRhythm(e.target.value as RecurringInterval)}>
+                {RECURRING_INTERVALS.map((i) => (
+                  <option key={i} value={i}>
+                    {INTERVAL_LABEL[i]}
                   </option>
                 ))}
               </select>
             </label>
-            <button
-              className="rowbtn rowbtn--danger mono inv-line__remove"
-              type="button"
-              disabled={lines.length === 1}
-              onClick={() => setLines(lines.filter((_, j) => j !== i))}
-            >
-              ✕
-            </button>
-          </div>
-        ))}
-        <button
-          className="toolbar__clear mono"
-          type="button"
-          onClick={() => setLines([...lines, { description: '', quantity: '1', unit: DEFAULT_UNIT, unitPrice: '', vatRate: String(Math.max(...rates)) }])}
-        >
-          + ADD LINE
-        </button>
-
-        {lines.some((l) => Number(l.vatRate) === 0) && (
-          <div className="editor__meta">
             <label className="field">
-              <span className="field__label mono">WHY 0 % VAT</span>
-              <select className="field__input" value={exemption} onChange={(e) => setExemption(e.target.value)}>
-                <option value="">— choose (required for an e-invoice) —</option>
-                {TAX_EXEMPTION_CATEGORIES.map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
+              <span className="field__label mono">
+                FIRST PERIOD STARTS <span className="field__req">*</span>
+              </span>
+              <input className="field__input" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="field__label mono">LAST PERIOD STARTS BY</span>
+              <input className="field__input" type="date" value={endDate} title="Empty → open-ended" onChange={(e) => setEndDate(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="field__label mono">PAYMENT TERMS (DAYS)</span>
+              <input className="field__input" type="number" min="0" max="365" value={terms} onChange={(e) => setTerms(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="field__label mono">ACTIVE</span>
+              <input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
             </label>
             <label className="field editor__note">
-              <span className="field__label mono">EXEMPTION TEXT ON THE INVOICE</span>
-              <input className="field__input" value={exemptionReason} onChange={(e) => setExemptionReason(e.target.value)} />
+              <span className="field__label mono">NOTE</span>
+              <input className="field__input" value={note} onChange={(e) => setNote(e.target.value)} />
+            </label>
+            <label className="field editor__note">
+              <span className="field__label mono">BUYER REFERENCE · LEITWEG-ID</span>
+              <input className="field__input" value={buyerReference} placeholder="Empty → the customer's default" onChange={(e) => setBuyerReference(e.target.value)} />
             </label>
           </div>
-        )}
 
-        <div className="editor__actions">
-          {template !== null && template.recent.length === 0 && (
-            <button
-              className="btn btn--ghost"
-              type="button"
-              disabled={busy}
-              onClick={() => void run(() => api.deleteRecurring(template.id))}
-            >
-              DELETE
-            </button>
+          <div className="section-title mono">LINE ITEMS</div>
+          {lines.map((line, i) => (
+            <div key={i} className="inv-line">
+              <label className="field">
+                <span className="field__label mono">
+                  {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                </span>
+                <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">QTY</span>
+                <DecimalInput required value={line.quantity} onText={(quantity) => setLine(i, { quantity })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">UNIT</span>
+                <select className="field__input" value={line.unit} onChange={(e) => setLine(i, { unit: e.target.value as UnitCode })}>
+                  {UNIT_CODES.map((code) => (
+                    <option key={code} value={code}>
+                      {UNITS[code].name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                <span className="field__label mono">UNIT PRICE €</span>
+                <DecimalInput money required placeholder="0,00" value={line.unitPrice} onText={(unitPrice) => setLine(i, { unitPrice })} />
+              </label>
+              <label className="field">
+                <span className="field__label mono">VAT</span>
+                <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
+                  {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
+                    <option key={r} value={r}>
+                      {fmtRate(r)}%
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                className="rowbtn rowbtn--danger mono inv-line__remove"
+                type="button"
+                disabled={lines.length === 1}
+                onClick={() => setLines(lines.filter((_, j) => j !== i))}
+              >
+                ✕
+              </button>
+            </div>
+          ))}
+          <button
+            className="toolbar__clear mono"
+            type="button"
+            onClick={() => setLines([...lines, { description: '', quantity: '1', unit: DEFAULT_UNIT, unitPrice: '', vatRate: String(Math.max(...rates)) }])}
+          >
+            + ADD LINE
+          </button>
+
+          {lines.some((l) => Number(l.vatRate) === 0) && (
+            <div className="editor__meta">
+              <label className="field">
+                <span className="field__label mono">WHY 0 % VAT</span>
+                <select className="field__input" value={exemption} onChange={(e) => setExemption(e.target.value)}>
+                  <option value="">— choose (required for an e-invoice) —</option>
+                  {TAX_EXEMPTION_CATEGORIES.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="field editor__note">
+                <span className="field__label mono">EXEMPTION TEXT ON THE INVOICE</span>
+                <input className="field__input" value={exemptionReason} onChange={(e) => setExemptionReason(e.target.value)} />
+              </label>
+            </div>
           )}
-          <button className="btn btn--ghost" type="button" onClick={onDone}>
-            CANCEL
-          </button>
-          <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'SAVING…' : 'SAVE TEMPLATE →'}
-          </button>
-        </div>
-      </form>
+
+          <div className="editor__actions">
+            {template !== null && template.recent.length === 0 && (
+              <button
+                className="btn btn--ghost"
+                type="button"
+                disabled={busy}
+                onClick={() => void run(() => api.deleteRecurring(template.id))}
+              >
+                DELETE
+              </button>
+            )}
+            <button className="btn btn--ghost" type="button" onClick={onDone}>
+              CANCEL
+            </button>
+            <button className="btn btn--primary" type="submit" disabled={busy}>
+              {busy ? 'SAVING…' : 'SAVE TEMPLATE →'}
+            </button>
+          </div>
+        </form>
+      </Draft>
     </div>
   );
 }

@@ -124,6 +124,12 @@ export interface Sessions {
   create(actor: string, access: AccessLevel, link?: SessionLink | null, now?: number): string;
   /** The session a token names, re-checked against PS-01 when it is due; null when it is over. */
   read(token: string, now?: number): Promise<Session | null>;
+  /**
+   * The person got a new PS-01 token in exchange for the one this session was
+   * opened with — signing out everywhere else, switching the second factor on.
+   * The old one is over there, and without this so would the session be.
+   */
+  relink(id: string, token: string, now?: number): void;
   /** End one session, naming who ended it. */
   revoke(id: string, by: string, now?: number): void;
   /**
@@ -293,8 +299,13 @@ export function openSessions(
         const verdict = await ask(row.id, link, check);
         const overtaken = verdict.status === 'valid' && verdict.signedOutAt != null && row.created_at < verdict.signedOutAt;
         if (verdict.status === 'ended' || overtaken) {
-          revoke(row.id, 'ps-01', now);
-          return null;
+          const after = byId.get(row.id) as SessionRow | undefined;
+          if (!after || after.revoked_at !== null || after.link_data === row.link_data) {
+            revoke(row.id, 'ps-01', now);
+            return null;
+          }
+          // The answer is about a token this session has exchanged meanwhile (`relink`).
+          row = after;
         }
         if (verdict.status === 'valid') {
           const access = lowerOf(row.ceiling as AccessLevel, verdict.access);
@@ -308,6 +319,14 @@ export function openSessions(
       }
       if (now - row.last_seen >= LAST_SEEN_RESOLUTION_MS) db.prepare('UPDATE sessions SET last_seen = ? WHERE id = ?').run(now, row.id);
       return { id: row.id, actor: row.actor, access: row.access as AccessLevel };
+    },
+
+    relink(id, token, now = clock()) {
+      db.prepare("UPDATE sessions SET link_data = ?, checked_at = ? WHERE id = ? AND link_kind = 'token' AND revoked_at IS NULL").run(
+        seal(token, config.secret),
+        now,
+        id,
+      );
     },
 
     revoke(id, by, now = clock()) {

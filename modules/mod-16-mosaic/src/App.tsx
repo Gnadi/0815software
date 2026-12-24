@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
 import { Login } from './components/Login';
+import { signedOut } from './session';
+import { useView, type Screens } from './view';
 import { Board } from './components/Board';
 import { PaneFrame } from './components/PaneFrame';
 import { Sheet } from './components/Sheet';
@@ -19,6 +21,10 @@ interface KeptOffline {
   boards: BoardModel[];
   active: number | null;
 }
+
+/** The board, or a module opened over it — with an address, so Back closes it. */
+type View = { name: 'board' } | { name: 'module'; id: string };
+const SCREENS: Screens<View> = { board: [], module: ['id'] };
 
 /** A phone: one module at a time, full screen, and a bar to switch. */
 const NARROW = '(max-width: 700px)';
@@ -61,7 +67,8 @@ export function App() {
   /** The account page or "waiting for you", over the board. */
   const [sheet, setSheet] = useState<'account' | 'inbox' | null>(null);
   /** A module opened from a notification or the inbox that has no pane here. */
-  const [focus, setFocus] = useState<string | null>(null);
+  const { view, setView, restart } = useView<View>(SCREENS, { name: 'board' });
+  const focus = view.name === 'module' ? view.id : null;
   /** What waits for this person across the modules — the badge's number. */
   const [waiting, setWaiting] = useState<number | null>(null);
 
@@ -172,9 +179,9 @@ export function App() {
       setSheet(null);
       const pane = boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId);
       if (pane && narrow) setShown(pane.id);
-      else if (!pane) setFocus(moduleId);
+      else if (!pane) setView({ name: 'module', id: moduleId });
     },
-    [boards, activeId, narrow],
+    [boards, activeId, narrow, setView],
   );
 
   // A tapped notification: `?open=<module>` on a cold start, a message from
@@ -183,8 +190,8 @@ export function App() {
     if (!ready) return;
     const wanted = new URLSearchParams(window.location.search).get('open');
     if (wanted) {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
       openModule(wanted);
-      window.history.replaceState(null, '', window.location.pathname);
     }
     const onMessage = (event: MessageEvent) => {
       if (event.data?.type === 'open' && typeof event.data.module === 'string') openModule(event.data.module);
@@ -197,15 +204,16 @@ export function App() {
     // A shared phone must stop showing this person's notifications too.
     void disablePush()
       .catch(() => undefined)
-      .then(() => signOutOfModules(catalogue?.modules ?? []))
-      .then(() => api.logout())
-      .catch(() => undefined)
-      .then(() => {
+      .then(() => signedOut(api.logout))
+      .then(async (out) => {
+        if (!out) return;
+        await signOutOfModules(catalogue?.modules ?? []).catch(() => undefined);
         forgetOffline(OFFLINE_KEY);
+        restart();
         setReady(false);
         setLoggedOut(true);
       });
-  }, [catalogue]);
+  }, [catalogue, restart]);
 
   /** Changes to the arrangement need the server; offline, they are refused with a word. */
   const online = useCallback(
@@ -448,7 +456,7 @@ export function App() {
           className="sheet sheet--frame"
           label={moduleOf(focus)?.label ?? focus}
           onClose={() => {
-            setFocus(null);
+            setView({ name: 'board' });
             recount();
           }}
         >
@@ -457,7 +465,7 @@ export function App() {
             <button
               className="btn mono"
               onClick={() => {
-                setFocus(null);
+                setView({ name: 'board' });
                 recount();
               }}
               aria-label="Close"

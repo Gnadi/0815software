@@ -12,8 +12,7 @@ import { isLegalPage } from './legal';
  *   /withdraw           → the withdrawal form (?order=<ref> fills it in)
  *   everything else     → the shop face (catalogue)
  *
- * Navigation inside a face is plain component state, same as the other
- * modules — no router dependency.
+ * Which screen of a face is open stands behind the `#` (src/view.ts).
  */
 export function App() {
   const path = window.location.pathname;
