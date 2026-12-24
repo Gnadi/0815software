@@ -34,6 +34,10 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Which warehouses the company has is set up once, by whoever runs the stock.
   { method: 'POST', path: '/api/warehouses', access: 'manage' },
   { method: 'PUT', path: '/api/warehouses/:id', access: 'manage' },
+  // Erasing a supplier's contact person cannot be undone, and looking first
+  // lists the documents that may name them.
+  { method: 'GET', path: '/api/suppliers/:id/erasure', access: 'manage' },
+  { method: 'POST', path: '/api/suppliers/:id/erase-contact', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,
   // switching MCP on and seeing everyone's keys and calls is the admin's.
   ...MCP_ACCESS_RULES,

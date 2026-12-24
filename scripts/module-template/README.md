@@ -125,6 +125,10 @@ Every integration is opt-in and best-effort: unset, the module runs
 standalone with no outbound calls. PS-01 Identity for sign-in and access
 levels, PS-07 Audit Log for the activity trail.
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
 `GET /api/summary` (machine token) and, with `SHELL_ORIGIN` set, the

@@ -8,6 +8,7 @@ import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
 import { fmtTime } from '../when';
+import { t } from '../i18n';
 
 interface Props {
   /**
@@ -58,7 +59,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         else if (emps.length > 0) setEmployeeId((cur) => cur ?? ownEmployeeId ?? emps[0]!.id);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : 'Failed to load');
+        else setError(err instanceof Error ? err.message : t('Failed to load'));
       }
     })();
   }, [onAuthLost, lockedToSelf, ownEmployeeId]);
@@ -101,7 +102,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [employeeId, date, onAuthLost]);
 
@@ -142,18 +143,18 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
       localStorage.removeItem(DRAFT_KEY);
       await loadSheet();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add entry');
+      setError(err instanceof Error ? err.message : t('Failed to add entry'));
     }
   }
 
   async function deleteRow(id: number, what: string) {
-    if (!window.confirm(`Delete ${what}?`)) return;
+    if (!window.confirm(t('Delete {what}?', { what }))) return;
     setError('');
     try {
       await api.deleteEntry(id);
       await loadSheet();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete');
+      setError(err instanceof Error ? err.message : t('Failed to delete'));
     }
   }
 
@@ -163,8 +164,8 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.01 · DAILY ENTRY</div>
-          <h1 className="resource__title">Daily Entry</h1>
+          <div className="resource__eyebrow mono">{t('§ TT.01 · DAILY ENTRY')}</div>
+          <h1 className="resource__title">{t('Daily Entry')}</h1>
           <p className="resource__desc">
             Pick a person and a day, then add rows fast. Durations accept <span className="mono">90</span>,{' '}
             <span className="mono">1:30</span> or <span className="mono">1.5</span>. Your in-progress row
@@ -175,15 +176,15 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {lockedToSelf && ownEmployeeId === null && (
-        <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT</div>
+        <div className="resource__error mono" role="alert">{t('NO EMPLOYEE RECORD CARRIES YOUR EMAIL — ASK A MANAGER TO ADD IT')}</div>
       )}
 
       {employeeId !== null && date === todayIso() && (
-        <TimerWidget key={employeeId} employeeId={employeeId} onStopped={() => void loadSheet()} onError={(err) => setError(err instanceof Error ? err.message : 'Request failed')} />
+        <TimerWidget key={employeeId} employeeId={employeeId} onStopped={() => void loadSheet()} onError={(err) => setError(err instanceof Error ? err.message : t('Request failed'))} />
       )}
 
       <div className="toolbar">
-        <select aria-label="Person"
+        <select aria-label={t('Person')}
           className="field__input toolbar__filter"
           value={employeeId ?? ''}
           disabled={lockedToSelf}
@@ -196,30 +197,30 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
           ))}
         </select>
         <button className="rowbtn" onClick={() => setDate(addDays(date, -1))}>
-          ‹ PREV
+          {t('‹ PREV')}
         </button>
-        <input aria-label="Date"
+        <input aria-label={t('Date')}
           className="field__input toolbar__filter"
           type="date"
           value={date}
           onChange={(e) => setDate(e.target.value)}
         />
         <button className="rowbtn" onClick={() => setDate(addDays(date, 1))}>
-          NEXT ›
+          {t('NEXT ›')}
         </button>
         <button className="rowbtn" onClick={() => setDate(todayIso())}>
-          TODAY
+          {t('TODAY')}
         </button>
         {sheet && (
           <span className="toolbar__count mono">
-            WEEK {sheet.week_start} · {sheet.timesheet_status.toUpperCase()}
+            {t('WEEK {week_start} · {timesheet_status}', { week_start: sheet.week_start, timesheet_status: sheet.timesheet_status.toUpperCase() })}
           </span>
         )}
       </div>
 
       {sheet?.locked && (
         <div className="lockbar mono">
-          ⚿ THIS WEEK IS SUBMITTED OR APPROVED — ENTRIES ARE LOCKED. While it is only submitted, withdraw it under Timesheets to edit again.
+          {t('⚿ THIS WEEK IS SUBMITTED OR APPROVED — ENTRIES ARE LOCKED. While it is only submitted, withdraw it under Timesheets to edit again.')}
         </div>
       )}
 
@@ -227,12 +228,12 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         <table className="table">
           <thead>
             <tr>
-              <th>Project</th>
-              <th>Task</th>
-              <th>Duration</th>
-              <th>Billable</th>
-              <th>Amount</th>
-              <th>Note</th>
+              <th>{t('Project')}</th>
+              <th>{t('Task')}</th>
+              <th>{t('Duration')}</th>
+              <th>{t('Billable')}</th>
+              <th>{t('Amount')}</th>
+              <th>{t('Note')}</th>
               <th></th>
             </tr>
           </thead>
@@ -247,9 +248,9 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                 </td>
                 <td>
                   {entry.billable ? (
-                    <span className="badge badge--active">BILLABLE</span>
+                    <span className="badge badge--active">{t('BILLABLE')}</span>
                   ) : (
-                    <span className="badge">NON-BILL</span>
+                    <span className="badge">{t('NON-BILL')}</span>
                   )}
                 </td>
                 <td className="mono">{entry.billable ? fmtEur(entry.billable_cents) : '—'}</td>
@@ -260,9 +261,9 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       className="rowbtn rowbtn--danger"
                       onClick={() => void once(() => deleteRow(entry.id, `${fmtHm(entry.minutes)} on ${entry.project_name}`))}
                       disabled={entry.locked || busy}
-                      title={entry.locked ? 'Submitted or approved week — locked' : ''}
+                      title={entry.locked ? t('Submitted or approved week — locked') : ''}
                     >
-                      DEL
+                      {t('DEL')}
                     </button>
                   </Can>
                 </td>
@@ -271,7 +272,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
             {sheet && sheet.entries.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO ENTRIES FOR {date}
+                  {t('NO ENTRIES FOR {date}', { date })}
                 </td>
               </tr>
             )}
@@ -279,12 +280,12 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
               <Can>
                 <tr className="addrow">
                   <td>
-                    <select aria-label="Project"
+                    <select aria-label={t('Project')}
                       className="field__input"
                       value={row.project_id}
                       onChange={(e) => setRow({ ...row, project_id: e.target.value, task_id: '' })}
                     >
-                      <option value="">— project —</option>
+                      <option value="">{t('— project —')}</option>
                       {projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.name}
@@ -293,13 +294,13 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     </select>
                   </td>
                   <td>
-                    <select aria-label="Task"
+                    <select aria-label={t('Task')}
                       className="field__input"
                       value={row.task_id}
                       onChange={(e) => setRow({ ...row, task_id: e.target.value })}
                       disabled={!selectedProject || selectedProject.tasks.length === 0}
                     >
-                      <option value="">— none —</option>
+                      <option value="">{t('— none —')}</option>
                       {selectedProject?.tasks
                         .filter((t) => t.active)
                         .map((t) => (
@@ -310,7 +311,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     </select>
                   </td>
                   <td>
-                    <input aria-label="Time, e.g. 1:30"
+                    <input aria-label={t('Time, e.g. 1:30')}
                       className="field__input field__input--narrow mono"
                       placeholder="1:30"
                       value={row.hours}
@@ -321,7 +322,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     />
                     {row.hours.trim() !== '' && (
                       <span className={`field__read mono ${parsedMinutes === null ? 'field__read--bad' : ''}`}>
-                        {parsedMinutes === null ? 'e.g. 1:30, 1,5 or 90m' : `= ${fmtHm(parsedMinutes)}`}
+                        {parsedMinutes === null ? t('e.g. 1:30, 1,5 or 90m') : `= ${fmtHm(parsedMinutes)}`}
                       </span>
                     )}
                   </td>
@@ -330,7 +331,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       className={`toggle mono ${effectiveBillable ? 'is-on' : ''}`}
                       onClick={() => setRow({ ...row, billable: !effectiveBillable })}
                     >
-                      {effectiveBillable ? 'BILLABLE' : 'NON-BILL'}
+                      {effectiveBillable ? t('BILLABLE') : t('NON-BILL')}
                     </button>
                   </td>
                   <td className="mono">
@@ -339,9 +340,9 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       : '—'}
                   </td>
                   <td>
-                    <input aria-label="Note"
+                    <input aria-label={t('Note')}
                       className="field__input"
-                      placeholder="note"
+                      placeholder={t('note')}
                       value={row.note}
                       onChange={(e) => setRow({ ...row, note: e.target.value })}
                       onKeyDown={(e) => {
@@ -351,7 +352,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                   </td>
                   <td>
                     <button className="btn btn--primary btn--sm" onClick={() => void once(addRow)} disabled={!canAdd || busy}>
-                      ADD
+                      {t('ADD')}
                     </button>
                   </td>
                 </tr>
@@ -364,19 +365,19 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
       {sheet && (
         <div className="stat-row">
           <div className="stat">
-            <div className="stat__label mono">DAY TOTAL</div>
+            <div className="stat__label mono">{t('DAY TOTAL')}</div>
             <div className="stat__value">{fmtHm(sheet.total_minutes)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">BILLABLE</div>
+            <div className="stat__label mono">{t('BILLABLE')}</div>
             <div className="stat__value">{fmtHm(sheet.billable_minutes)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">BILLABLE AMOUNT</div>
+            <div className="stat__label mono">{t('BILLABLE AMOUNT')}</div>
             <div className="stat__value">{fmtEur(sheet.billable_cents)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">REMAINING TODAY</div>
+            <div className="stat__label mono">{t('REMAINING TODAY')}</div>
             <div className="stat__value">{fmtHm(sheet.remaining_minutes)}</div>
           </div>
         </div>

@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { createPeerClient } from './peers.js';
 import { createModuleSessions } from './sessions.js';
@@ -20,6 +21,8 @@ assertProductionConfig([
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // No seed. The Workspace has nothing to invent: a person's first board is

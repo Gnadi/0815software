@@ -96,8 +96,8 @@ In production it starts empty: example data loads there only with
 
 ## Data model
 
-Eighteen tables, no stored derived state — money coming in, reminding
-and repeating it, the e-invoices that went out, and money going out:
+No stored derived state — money coming in, reminding and repeating it, the
+e-invoices that went out, and money going out:
 
 ```
 customers          name, email, vat_id, address              (CRUD via UI/API)
@@ -147,10 +147,19 @@ issued_documents     invoice, document (invoice | cancellation |
                      sha256, renderer, who fetched it first, when
                      UNIQUE (invoice, document, format)
                      ← append-only; triggers refuse UPDATE and DELETE
-archive_deliveries   issued document, when PS-06 took it, attempts, last error
+archive_deliveries   issued document, when PS-06 took it, until when it keeps it, attempts, last error
 bill_documents       bill, filename, type, the file's bytes, sha256, who, when
                      UNIQUE (bill, sha256)
                      ← append-only; triggers refuse UPDATE and DELETE
+bill_mailbox_settings  one row: the mailbox, how often, how long kept (JSON), who saved it
+incoming_mails       Message-ID, place in the mailbox, sender, subject, dates,
+                     what was left out and why; never the text of the mail
+                     UNIQUE (dedupe_key)   ← each message once
+incoming_documents   mail, filename, type, bytes (emptied once a bill has them),
+                     sha256, received_at   ← deleted after the retention period
+incoming_decisions   APPEND-ONLY: document, set_aside | reopened | billed, bill,
+                     reason, actor, at; goes with its document
+                     UNIQUE (document) where billed, UNIQUE (bill)
 
 creditors          name, iban (validated), bic, note         (who we pay)
 creditor_history   APPEND-ONLY: creditor, event (created|changed|confirmed|
@@ -385,6 +394,7 @@ the Settings screen by whoever holds `manage`, and what is saved there wins (see
 | `PROCUREMENT_URL` | — | MOD-06 Procurement: match bills naming a PO before they are paid |
 | `READING_URL` | — | PS-15 Document Reading: read a supplier invoice (e-invoice, PDF, scan) into the bill form |
 | `READING_TIMEOUT_SECONDS` | `90` | How long one reading may take (10–3600); a stack with models on its own server sets 720 |
+| `INTEGRATION_URL` | — | PS-05 Integration Hub: collect supplier invoices from a mailbox, once switched on in Settings (needs `PLATFORM_SERVICE_TOKEN`) |
 | `TIME_TRACKING_URL` | — | MOD-11 Time Tracking: take an employee's approved expense claim over as a bill, and report back when it is paid |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
@@ -505,12 +515,23 @@ POST   /api/bills/:id/check-match      ask MOD-06 again (501 without PROCUREMENT
 POST   /api/bills/:id/release-match    {reason} — pay a held bill anyway (manage)
 POST   /api/bills/read                 {content_base64, content_type, filename} → {extraction,
                                         proposal} — PS-15 reads, nothing saved (501 without READING_URL)
+GET    /api/bills/incoming             ?state=waiting|duplicate|billed|set_aside&limit=&offset= — what came in
+                                        by mail, counts per state, the last poll (edit)
+GET    /api/bills/incoming-mails       mails nothing could be taken from, and why (edit)
+GET    /api/bills/incoming/:id/file    the document as it arrived (edit)
+POST   /api/bills/incoming/:id/read    like /api/bills/read, for this document
+POST   /api/bills/incoming/:id/set-aside  {reason}; /reopen puts it back
+                                        (POST /api/bills with {incoming_id} makes a bill of it)
 GET    /api/expense-claims             MOD-11's approved claims to pay by transfer, the bills they became,
                                         and the paid reports MOD-11 has not confirmed (sent again here)
 POST   /api/bills/import-expense-claim {claim_number} → the bill (201), or the one it already became (200);
                                         501 without TIME_TRACKING_URL
 GET    /api/settings/bill-reading      {model, available} — which model may read documents
 PUT    /api/settings/bill-reading      {model: null|tier:small|tier:medium|tier:large|anthropic|openai|gemini|ollama|kimi} (manage)
+GET    /api/settings/bill-mailbox      the settings, PS-05's mailboxes, the last poll and its error (manage)
+PUT    /api/settings/bill-mailbox      {enabled, connection_id, poll_seconds, retention_days} (manage)
+POST   /api/settings/bill-mailbox/test log in and count, changes nothing (manage)
+POST   /api/settings/bill-mailbox/poll read it now (manage)
 
 GET    /api/payment-runs               the runs + the debtor config
 POST   /api/payment-runs               {bill_ids: [], execution_date?} → the run
@@ -593,7 +614,9 @@ independent BigInt computation for 160,000 quantities and prices; at most four
 decimals, refused at the API and at finalize; and an upgrade leaving every
 invoice issued before it at the amounts it was issued with, its credit notes
 included. `test/document-archive.test.ts` pins that every issued document
-reaches PS-06 once, byte for byte, after an outage or a late start as well.
+reaches PS-06 once, byte for byte, after an outage or a late start as well,
+and that it has to be kept there for the period of the seller's country, also
+when it was archived before PS-06 knew retention.
 `test/einvoice-pdf.test.ts` pins that the PDF says what the XML
 says: texts in full, the quantity's four decimals, the seller's identifiers,
 and names in letters the PDF font lacks shown without their accents.
@@ -623,7 +646,14 @@ matching `*_URL` env vars are set, **issuing an invoice** also:
   else the PDF. Cancellations and credit notes go there too. What PS-06 did not
   take is kept in `archive_deliveries`, said on the Invoices screen and sent
   again every five minutes, with invoices issued before the archive was wired
-  ([`server/document-archive.ts`](./server/document-archive.ts)) — and
+  ([`server/document-archive.ts`](./server/document-archive.ts)). Each copy
+  goes with the day it has to be kept until — eight years in Germany (§ 147
+  AO, § 14b UStG), seven in Austria (§ 132 BAO), ten elsewhere, from the end of
+  the year on the document (`server/retention.ts`) — and PS-06 lets nobody
+  replace or delete it before. What it took without a day is sent once more.
+  If it holds other bytes under that name (this database was restored from an
+  older backup than PS-06), the screen says so and somebody has to look: neither
+  copy is changed — and
 - records an `invoice.issued` event on **PS-07 Audit Log**.
 
 With `PAYMENTS_URL` set, `POST /api/invoices/:id/pay` collects an invoice's
@@ -1366,6 +1396,52 @@ and both duplicate paths, a part-paid invoice, PS-15's refusals and outage,
 the longer wait on this route only,
 standalone, and the settings with their level).
 
+### From a mailbox (PS-05)
+
+With `INTEGRATION_URL` and `PLATFORM_SERVICE_TOKEN`, and switched on in Settings
+(`manage`, off by default), the server reads the mailbox suppliers write to — through
+PS-05, which holds its password ([its README](../../platform/ps-05-integration-hub/README.md)) —
+and lists what came under *Incoming* on the Bills screen
+([`server/bill-mailbox.ts`](./server/bill-mailbox.ts),
+[`server/incoming-documents.ts`](./server/incoming-documents.ts)):
+
+- **None becomes a bill by itself.** A person opens a document, sees it beside
+  the bill form, checks and saves; the bill then carries the original and the
+  mail it came by. Or they set it aside with a reason (and can put it back).
+  Every decision names the person and the time.
+- **It is read when somebody opens it**, not on arrival: reading may cost a
+  model call, and half of what arrives is no invoice. Without `READING_URL`, or
+  when reading fails, the form is empty and the document stands beside it.
+- **The sender decides nothing.** Anybody can write any sender. It is shown,
+  and goes neither to PS-15 nor into the proposal: the creditor comes from the document's IBAN,
+  else its name, and another IBAN than the one on file is warned about as above.
+- **What is taken**: PDF, XML and scans (PNG, JPEG) up to 10 MB, 20 files a
+  mail. Pictures inside the text (logos), web pages and other files stay in
+  the mailbox, and the list says which and why. A mail without a usable file is
+  listed with the reason, so nobody searches for it. Automated mail counts:
+  billing programs send it.
+- **Each message once** — by its Message-ID, and stored before PS-05 marks it
+  read, so a crash in between takes nothing twice. A second mail under the
+  same Message-ID that brings another file is a mail of its own: some billing
+  programs reuse one, and the second invoice must not vanish. A message that
+  cannot be stored is recorded with the error and holds up no other.
+- **The same document twice** (same SHA-256 as an earlier one, or as the
+  original of a bill) is shown as *already received* and does not wait — unless
+  the first was set aside before it came, or its bill was cancelled.
+- **What became no bill is deleted** after 180 days (30 to 3650, Settings),
+  counted from the last decision, else from the arrival; the list shows the
+  day, the inbox warns two weeks before. Such a file is other people's mail — an
+  application, a delivery note, somebody else's invoice — kept for no purpose
+  any more (Art. 5 (1) (e) GDPR); half a year is time enough to ask for one again.
+  The message itself stays in the mailbox: marked unread, it is taken
+  again. **An invoice the company owes must therefore be entered**, not left or set
+  aside: the bill keeps it, and a bill's original is never deleted here.
+- **Give it a mailbox of its own.** Every unread message is taken and marked read;
+  a mailbox MOD-12 or a person reads too would be split between them.
+
+PS-05 away fails nothing: Settings and the Bills screen show the last error,
+and the next poll asks again. Pinned by `test/bill-mailbox.test.ts`.
+
 ### An employee's expense claim (MOD-11)
 
 With `TIME_TRACKING_URL` set, the bills screen lists the employees' expense
@@ -1471,7 +1547,7 @@ its verdict.
 What waits for one person here (`GET /api/inbox`, the shells' badge and
 "Waiting for you") and who is told what through PS-03 — the module's rules in
 [`server/inbox-rules.ts`](./server/inbox-rules.ts), pinned by
-`test/inbox-rules.test.ts`: held incoming invoices and payment runs prepared by someone else wait for `manage`; incoming invoices due within two days and overdue outgoing ones wait for `edit`; held invoices, prepared runs and bills due tomorrow are told in the digest. Counted from the rows on every request,
+`test/inbox-rules.test.ts`: held incoming invoices and payment runs prepared by someone else wait for `manage`; incoming invoices due within two days, overdue outgoing ones and supplier invoices from the mailbox nobody has entered wait for `edit`; held invoices, prepared runs and bills due tomorrow are told in the digest. Counted from the rows on every request,
 told once per occasion (docs/NOTIFICATIONS-PLAN.md). Without `NOTIFICATION_URL`
 nothing is sent.
 
@@ -1504,6 +1580,9 @@ these, that's commissioned work — exactly the kind 0815software does:
   With PS-12 Banking wired, statements come back in and are matched (see
   [Incoming payments](#incoming-payments--the-other-direction-and-equally-optional)).
   MT940 and PSP settlement files are not read.
+- **Invoices from supplier portals, and by link** — a mail that only says
+  where to download the invoice is listed as one without a document; somebody
+  downloads it and adds it with *Read from document*.
 - **UBL and PEPPOL transport** — the e-invoices are downloaded; nothing is
   sent over PEPPOL, and the UBL syntax is not written. Incoming e-invoices are
   read into a bill only with PS-15 wired (see
@@ -1561,10 +1640,14 @@ person signs in as themselves and gets the level PS-01 grants them here:
 | `module:invoice-billing:manage` or `platform:admin` | `manage` | also what `server/access.ts` reserves |
 
 `module:*:<level>` grants a level in every module. Reads need `view`, any other
-method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `PUT /api/creditors/:id/bank-account` → `manage`; `POST /api/creditors/:id/bank-account/confirm` → `manage`; `POST /api/payment-runs` → `manage`; `POST /api/payment-runs/:id/submit` → `manage`; `POST /api/payment-runs/:id/mark-executed` → `manage`; `POST /api/payment-runs/:id/discard` → `manage`; `PUT /api/settings/seller` → `manage`; `PUT /api/accounting-settings` → `manage`; `POST /api/bills/:id/release-match` → `manage`. A refused request answers **403**
+method needs `edit`. Beyond the method default, [`server/access.ts`](./server/access.ts) names: `PUT /api/creditors/:id/bank-account` → `manage`; `POST /api/creditors/:id/bank-account/confirm` → `manage`; `POST /api/payment-runs` → `manage`; `POST /api/payment-runs/:id/submit` → `manage`; `POST /api/payment-runs/:id/mark-executed` → `manage`; `POST /api/payment-runs/:id/discard` → `manage`; `PUT /api/settings/seller` → `manage`; `PUT /api/accounting-settings` → `manage`; `POST /api/bills/:id/release-match` → `manage`; `GET /api/bills/incoming`, `/incoming/:id/file` and `/incoming-mails` → `edit` (mail nobody has looked at may hold anything); everything under `/api/settings/bill-mailbox` → `manage`. A refused request answers **403**
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

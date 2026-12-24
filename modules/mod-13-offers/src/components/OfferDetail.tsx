@@ -6,6 +6,7 @@ import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { fmtRate } from '../../shared/vat';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   id: number;
@@ -16,16 +17,16 @@ interface Props {
 }
 
 const EVENT_LABELS: Record<string, string> = {
-  created: 'CREATED',
-  sent: 'SENT',
-  accepted: 'ACCEPTED',
-  rejected: 'REJECTED',
-  withdrawn: 'WITHDRAWN',
-  superseded: 'SUPERSEDED',
-  revised: 'REVISED',
+  created: t('CREATED'),
+  sent: t('SENT'),
+  accepted: t('ACCEPTED'),
+  rejected: t('REJECTED'),
+  withdrawn: t('WITHDRAWN'),
+  superseded: t('SUPERSEDED'),
+  revised: t('REVISED'),
 };
 
-const FOLLOWUP_LABELS = { ordered: 'ORDERED', billed: 'BILLED', bill_withdrawn: 'INVOICE WITHDRAWN' } as const;
+const FOLLOWUP_LABELS = { ordered: t('ORDERED'), billed: t('BILLED'), bill_withdrawn: t('INVOICE WITHDRAWN') } as const;
 
 export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
   const [offer, setOffer] = useState<Detail | null>(null);
@@ -42,7 +43,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load offer');
+      else setError(err instanceof Error ? err.message : t('Failed to load offer'));
     }
   }, [id, onAuthLost]);
 
@@ -62,14 +63,14 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
         onAuthLost();
         return;
       }
-      setActionError(err instanceof Error ? err.message : 'Request failed');
+      setActionError(err instanceof Error ? err.message : t('Request failed'));
     } finally {
       setBusy(false);
     }
   }
 
   if (error) return <div className="resource__error mono" role="alert">{error}</div>;
-  if (!offer) return <div className="boot mono">LOADING…</div>;
+  if (!offer) return <div className="boot mono">{t('LOADING…')}</div>;
 
   const isDraft = offer.status === 'draft';
   const canDecide = offer.status === 'sent'; // not expired (derived), not decided
@@ -87,35 +88,35 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
-      setActionError('Could not copy — select the link and copy it manually.');
+      setActionError(t('Could not copy — select the link and copy it manually.'));
     }
   }
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← ALL OFFERS
+        {t('← ALL OFFERS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ OFF.01 · SALES</div>
-          <h1 className="resource__title">{offer.number ?? `Draft #${offer.id}`}</h1>
+          <div className="resource__eyebrow mono">{t('§ OFF.01 · SALES')}</div>
+          <h1 className="resource__title">{offer.number ?? t('Draft #{id}', { id: offer.id })}</h1>
           <p className="resource__desc">
             {offer.title} · {offer.customer_name}
-            {offer.valid_until && <> · valid until {fmtDate(offer.valid_until)}</>}
+            {offer.valid_until && <> {t('· valid until {valid_until}', { valid_until: fmtDate(offer.valid_until) })}</>}
             {' · '}
             <StatusBadge status={offer.status} />
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={offerPdfUrl(offer.id)} target="_blank" rel="noreferrer">
-            PDF ↓
+            {t('PDF ↓')}
           </a>
           {isDraft && (
             <>
               <Can>
                 <button className="btn btn--ghost" onClick={() => onEdit(offer.id)}>
-                  EDIT
+                  {t('EDIT')}
                 </button>
               </Can>
               <Can>
@@ -123,12 +124,12 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                   className="btn btn--ghost"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm('Delete this draft? Drafts have no number, so nothing is lost.')) {
+                    if (window.confirm(t('Delete this draft? Drafts have no number, so nothing is lost.'))) {
                       void run(() => api.deleteDraft(offer.id), onBack);
                     }
                   }}
                 >
-                  DELETE
+                  {t('DELETE')}
                 </button>
               </Can>
               <Can>
@@ -136,12 +137,12 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                   className="btn btn--primary"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm(`Send this offer to ${offer.customer_name} over ${fmtEur(offer.gross_cents)}? It gets its number and can no longer be changed — only revised or withdrawn.`)) {
+                    if (window.confirm(t('Send this offer to {customer_name} over {gross_cents}? It gets its number and can no longer be changed — only revised or withdrawn.', { customer_name: offer.customer_name, gross_cents: fmtEur(offer.gross_cents) }))) {
                       void run(() => api.send(offer.id));
                     }
                   }}
                 >
-                  SEND — ASSIGN NUMBER →
+                  {t('SEND — ASSIGN NUMBER →')}
                 </button>
               </Can>
             </>
@@ -149,7 +150,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           {canWithdraw && (
             <Can>
               <button className="btn btn--ghost" disabled={busy} onClick={() => setWithdrawing(true)}>
-                WITHDRAW
+                {t('WITHDRAW')}
               </button>
             </Can>
           )}
@@ -166,12 +167,12 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                     .then((rev) => onOpen(rev.id))
                     .catch((err: unknown) => {
                       if (err instanceof ApiError && err.status === 401) onAuthLost();
-                      else setActionError(err instanceof Error ? err.message : 'Request failed');
+                      else setActionError(err instanceof Error ? err.message : t('Request failed'));
                     })
                     .finally(() => setBusy(false));
                 }}
               >
-                CREATE REVISION
+                {t('CREATE REVISION')}
               </button>
             </Can>
           )}
@@ -181,18 +182,18 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 <button
                   className="btn btn--danger"
                   disabled={busy}
-                  onClick={() => void run(() => api.reject(offer.id, 'Recorded by staff'))}
+                  onClick={() => void run(() => api.reject(offer.id, t('Recorded by staff')))}
                 >
-                  MARK REJECTED
+                  {t('MARK REJECTED')}
                 </button>
               </Can>
               <Can>
                 <button
                   className="btn btn--primary"
                   disabled={busy}
-                  onClick={() => void run(() => api.accept(offer.id, 'Recorded by staff'))}
+                  onClick={() => void run(() => api.accept(offer.id, t('Recorded by staff')))}
                 >
-                  MARK ACCEPTED
+                  {t('MARK ACCEPTED')}
                 </button>
               </Can>
             </>
@@ -213,7 +214,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
       {offer.revision_draft_id !== null && (
         <div className="resource__notice mono">
           <button className="linklike" onClick={() => offer.revision_draft_id && onOpen(offer.revision_draft_id)}>
-            REVISION IN PREPARATION
+            {t('REVISION IN PREPARATION')}
           </button>
           {' '}— until it is sent, the customer can still accept this offer.
         </div>
@@ -230,17 +231,17 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
 
       {publicUrl && (offer.status === 'sent' || offer.status === 'expired') && (
         <>
-          <div className="section-title mono">CUSTOMER ACCEPTANCE LINK</div>
+          <div className="section-title mono">{t('CUSTOMER ACCEPTANCE LINK')}</div>
           <p className="resource__desc" style={{ marginTop: 0 }}>
-            This is the link you email the customer. It lets them view the offer and accept or reject it — no login.
+            {t('This is the link you email the customer. It lets them view the offer and accept or reject it — no login.')}
           </p>
           <div className="linkbox">
             <span className="linkbox__url">{publicUrl}</span>
             <button className="rowbtn mono" onClick={() => void copyLink()}>
-              {copied ? 'COPIED' : 'COPY'}
+              {copied ? t('COPIED') : t('COPY')}
             </button>
             <a className="rowbtn mono" href={publicUrl} target="_blank" rel="noreferrer">
-              OPEN ↗
+              {t('OPEN ↗')}
             </a>
           </div>
         </>
@@ -248,20 +249,20 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
 
       <div className="stat-row" style={{ marginTop: 24 }}>
         <div className="stat">
-          <div className="stat__label mono">NET</div>
+          <div className="stat__label mono">{t('NET')}</div>
           <div className="stat__value">{fmtEur(offer.net_cents)}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">VAT</div>
+          <div className="stat__label mono">{t('VAT')}</div>
           <div className="stat__value">{fmtEur(offer.vat_cents)}</div>
         </div>
         <div className="stat stat--total">
-          <div className="stat__label mono">GROSS</div>
+          <div className="stat__label mono">{t('GROSS')}</div>
           <div className="stat__value">{fmtEur(offer.gross_cents)}</div>
         </div>
         {offer.discount_cents > 0 && (
           <div className="stat">
-            <div className="stat__label mono">DISCOUNTS</div>
+            <div className="stat__label mono">{t('DISCOUNTS')}</div>
             <div className="stat__value">{fmtEur(offer.discount_cents)}</div>
           </div>
         )}
@@ -269,23 +270,23 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
 
       {offer.intro && (
         <>
-          <div className="section-title mono">INTRODUCTION</div>
+          <div className="section-title mono">{t('INTRODUCTION')}</div>
           <p className="resource__desc" style={{ marginTop: 0 }}>{offer.intro}</p>
         </>
       )}
 
-      <div className="section-title mono">LINE ITEMS</div>
+      <div className="section-title mono">{t('LINE ITEMS')}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">POS</th>
-              <th className="mono">DESCRIPTION</th>
-              <th className="mono" style={{ textAlign: 'right' }}>QTY</th>
-              <th className="mono" style={{ textAlign: 'right' }}>UNIT PRICE</th>
-              <th className="mono" style={{ textAlign: 'right' }}>DISC</th>
-              <th className="mono" style={{ textAlign: 'right' }}>VAT</th>
-              <th className="mono" style={{ textAlign: 'right' }}>NET</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('DESCRIPTION')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('QTY')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('UNIT PRICE')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('DISC')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('VAT')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('NET')}</th>
             </tr>
           </thead>
           <tbody>
@@ -306,22 +307,22 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
         </table>
       </div>
 
-      <div className="section-title mono">VAT SUMMARY</div>
+      <div className="section-title mono">{t('VAT SUMMARY')}</div>
       <div className="totals">
         {offer.discount_cents > 0 && (
           <>
             <div className="totals__row mono">
-              <span>SUBTOTAL</span>
+              <span>{t('SUBTOTAL')}</span>
               <span className="table__num">{fmtEur(offer.net_cents + offer.discount_cents)}</span>
             </div>
             <div className="totals__row totals__row--discount mono">
-              <span>LINE DISCOUNTS</span>
+              <span>{t('LINE DISCOUNTS')}</span>
               <span className="table__num">{fmtEur(-offer.discount_cents)}</span>
             </div>
           </>
         )}
         <div className="totals__row mono">
-          <span>NET</span>
+          <span>{t('NET')}</span>
           <span className="table__num">{fmtEur(offer.net_cents)}</span>
         </div>
         {offer.vat_breakdown
@@ -329,25 +330,25 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                {fmtRate(r.rate)}% OF {fmtEur(r.base_cents)}
+                {t('{rate}% OF {base_cents}', { rate: fmtRate(r.rate), base_cents: fmtEur(r.base_cents) })}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>
           ))}
         <div className="totals__row totals__row--gross mono">
-          <span>GROSS</span>
+          <span>{t('GROSS')}</span>
           <span className="table__num">{fmtEur(offer.gross_cents)}</span>
         </div>
       </div>
 
       {offer.terms && (
         <>
-          <div className="section-title mono">TERMS</div>
+          <div className="section-title mono">{t('TERMS')}</div>
           <p className="resource__desc" style={{ marginTop: 0 }}>{offer.terms}</p>
         </>
       )}
 
-      <div className="section-title mono">STATUS TIMELINE</div>
+      <div className="section-title mono">{t('STATUS TIMELINE')}</div>
       <div className="timeline">
         {offer.events.map((ev) => (
           <div key={ev.id} className="timeline__row">
@@ -376,22 +377,21 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
               void run(() => api.withdraw(offer.id, reason), () => setWithdrawing(false));
             }}
           >
-            <div className="modal__eyebrow mono">WITHDRAW {offer.number}</div>
-            <h2 className="modal__title">Withdraw offer</h2>
+            <div className="modal__eyebrow mono">{t('WITHDRAW {number}', { number: offer.number })}</div>
+            <h2 className="modal__title">{t('Withdraw offer')}</h2>
             <p className="resource__desc" style={{ marginBottom: 16 }}>
-              The number {offer.number} is kept forever — withdrawal is a status plus an audit event.
-              To send a changed version, create a revision instead.
+              {t('The number {number} is kept forever — withdrawal is a status plus an audit event. To send a changed version, create a revision instead.', { number: offer.number })}
             </p>
             <label className="field" style={{ marginBottom: 20 }}>
-              <span className="field__label mono">REASON</span>
+              <span className="field__label mono">{t('REASON')}</span>
               <input className="field__input" value={reason} onChange={(e) => setReason(e.target.value)} autoFocus />
             </label>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setWithdrawing(false)}>
-                KEEP OFFER
+                {t('KEEP OFFER')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                WITHDRAW OFFER →
+                {t('WITHDRAW OFFER →')}
               </button>
             </div>
           </form>

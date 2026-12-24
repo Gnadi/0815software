@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
+import { ServiceError } from '@0815software/platform-clients';
 import { dueFrom, RETENTION_PRESETS, retentionEnd, todayFor } from '../server/retention.js';
 import { createMirror } from '../server/mirror.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
@@ -250,5 +251,81 @@ describe('retention through the API', () => {
     const list = (await request(m.app).get('/api/retention/due').set('Cookie', admin)).body.documents as DueDocument[];
     expect(list).toMatchObject([{ id: due, deleted: true }]);
     expect((await request(m.app).post(`/api/documents/${due}/dispose`).set('Cookie', admin).send({ confirm: true })).status).toBe(200);
+  });
+});
+
+describe('the copies in PS-06 are held as long', () => {
+  /** Keeps what PS-06 was told: which version until which day. */
+  function heldPlatform(): PlatformHooks & { until: Record<string, string | undefined>; removed: string[]; holds: Set<string> } {
+    const p = {
+      ...noopPlatform,
+      filesConfigured: true,
+      until: {} as Record<string, string | undefined>,
+      removed: [] as string[],
+      holds: new Set<string>(),
+      async putVersion(docId: number, version: number, _bytes: Buffer, _type: string, retainUntil?: string) {
+        p.until[`${docId}/v${version}`] = retainUntil;
+      },
+      async removeVersion(docId: number, version: number) {
+        if (p.holds.has(`${docId}/v${version}`)) throw new ServiceError(409, 'Object is retained', null);
+        p.removed.push(`${docId}/v${version}`);
+      },
+    };
+    return p;
+  }
+
+  it('from the upload on, and longer when the class, its period or the date asks for more', async () => {
+    const platform = heldPlatform();
+    const m = await testModule({ platform });
+    const [admin, theo] = await Promise.all([m.login('admin'), m.login('theo')]);
+    const year = Number(todayFor(Date.now()).slice(0, 4));
+    // The matter gives its new documents the Austrian seven years.
+    const litigation = await m.matter(theo, 'MAT-2026-021');
+    const id = (await m.upload(theo, litigation.id, Buffer.from('Neu'), 'Neu', 'neu.txt', 'text/plain')).body.document.id as number;
+    const copy = `${id}/v1`;
+    await vi.waitFor(() => expect(platform.until[copy]).toBe(`${year + 7}-12-31`));
+
+    const classes = (await request(m.app).get('/api/retention-classes').set('Cookie', admin)).body.classes as { id: number; name: string; years: number }[];
+    const made = await request(m.app).post('/api/retention-classes').set('Cookie', admin).send({ name: 'Bücher', years: 10 }).expect(201);
+    const set = (body: object) => request(m.app).put(`/api/documents/${id}/retention`).set('Cookie', theo).send(body).expect(200);
+    await set({ retention_class_id: made.body.class.id, document_date: null });
+    await vi.waitFor(() => expect(platform.until[copy]).toBe(`${year + 10}-12-31`));
+    await request(m.app).put(`/api/retention-classes/${made.body.class.id}`).set('Cookie', admin).send({ name: 'Bücher', years: 12 }).expect(200);
+    await vi.waitFor(() => expect(platform.until[copy]).toBe(`${year + 12}-12-31`));
+
+    // A mistyped year can be corrected here; the day PS-06 got could not.
+    const seven = classes.find((c) => c.years === 7)!;
+    expect((await set({ retention_class_id: seven.id, document_date: `${year + 36}-03-05` })).body.retention.retention_end).toBe(`${year + 43}-12-31`);
+    await vi.waitFor(() => expect(platform.until[copy]).toBe(`${year + 7}-12-31`));
+    await set({ retention_class_id: seven.id, document_date: '2019-03-05' });
+    await vi.waitFor(() => expect(platform.until[copy]).toBe('2026-12-31'));
+  });
+
+  it('a document without a class goes there without a day', async () => {
+    const platform = heldPlatform();
+    const m = await testModule({ platform });
+    const theo = await m.login('theo');
+    const matter = await m.matter(theo, 'MAT-2026-021');
+    m.db.prepare('UPDATE matters SET retention_class_id = NULL').run();
+    const id = (await m.upload(theo, matter.id, Buffer.from('Notiz'), 'Notiz', 'n.txt', 'text/plain')).body.document.id as number;
+    await vi.waitFor(() => expect(platform.until).toHaveProperty([`${id}/v1`], undefined));
+  });
+
+  it('a copy PS-06 still has to keep waits for its day and holds up nothing else', async () => {
+    const platform = heldPlatform();
+    const m = await testModule({ platform });
+    const [admin, theo] = await Promise.all([m.login('admin'), m.login('theo')]);
+    const due = m.db.prepare("SELECT id FROM documents WHERE title = 'Supplier Correspondence 2017'").pluck().get() as number;
+    platform.holds.add(`${due}/v1`);
+    const disposed = await request(m.app).post(`/api/documents/${due}/dispose`).set('Cookie', admin).send({ confirm: true }).expect(200);
+    expect(disposed.body.disposal.mirrors.files).toBe('failed');
+    const matter = await m.matter(theo, 'MAT-2026-021');
+    const id = (await m.upload(theo, matter.id, Buffer.from('Neu'), 'Neu', 'neu.txt', 'text/plain')).body.document.id as number;
+    await vi.waitFor(() => expect(platform.until).toHaveProperty([`${id}/v1`]));
+
+    platform.holds.clear();
+    await createMirror(m.db, m.storageDir, platform).sync();
+    expect(platform.removed).toEqual([`${due}/v1`]);
+    expect((await request(m.app).get('/api/disposals').set('Cookie', admin)).body.disposals[0].mirrors.files).toBe('removed');
   });
 });

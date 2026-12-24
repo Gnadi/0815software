@@ -1,10 +1,13 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
-import { ErrorBoundary } from './session';
+import { startLanguage } from './i18n';
 import './styles.css';
 import './mobile.css';
 import { installMobileTables } from './mobile';
+
+// The language first: what the app imports may already show a text (src/i18n.tsx).
+await startLanguage();
+const [{ App }, { ErrorBoundary }] = await Promise.all([import('./App'), import('./session')]);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

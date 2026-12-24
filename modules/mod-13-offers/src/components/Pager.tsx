@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 /** Prev / Next under a paged list, with where the page sits in the total. */
 export function Pager({
   offset,
@@ -18,10 +19,10 @@ export function Pager({
         {total === 0 ? '0' : `${offset + 1}–${last}`} OF {total}
       </span>
       <button className="btn" disabled={offset === 0} onClick={() => onOffset(Math.max(0, offset - limit))}>
-        ← PREV
+        {t('← PREV')}
       </button>
       <button className="btn" disabled={last >= total} onClick={() => onOffset(offset + limit)}>
-        NEXT →
+        {t('NEXT →')}
       </button>
     </div>
   );

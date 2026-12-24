@@ -6,7 +6,8 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
-import { createDepartment, createEmployee, offboardEmployee } from '../server/directory.js';
+import { addDays, createDepartment, createEmployee, todayIso } from '../server/directory.js';
+import { offboardEmployee } from '../server/leaving.js';
 
 /** Taking a person who has left out of the directory (GDPR Art. 17). */
 
@@ -34,7 +35,7 @@ beforeEach(async () => {
 const erase = (access: AccessLevel = 'manage') => request(app).post(`/api/employees/${anna}/erase`).set('Cookie', as(access, 'hr@example.com'));
 const leave = () => {
   db.prepare('UPDATE employees SET manager_id = NULL WHERE id = ?').run(bob);
-  offboardEmployee(db, anna);
+  offboardEmployee(db, anna, addDays(todayIso(), -1), 'Anna@example.com');
 };
 
 describe('erasing a person', () => {
@@ -47,7 +48,7 @@ describe('erasing a person', () => {
     leave();
     const { body } = await erase().expect(200);
     expect(body).toMatchObject({ id: anna, name: `Former employee ${anna}`, status: 'offboarded', start_date: '2025-01-01' });
-    const tables = ['employees', 'employee_private', 'profile_requests', 'profile_changes'].map((t) => db.prepare(`SELECT * FROM ${t}`).all());
+    const tables = ['employees', 'employee_private', 'profile_requests', 'profile_changes', 'employment_events', 'last_day_reports'].map((t) => db.prepare(`SELECT * FROM ${t}`).all());
     expect(JSON.stringify(tables)).not.toMatch(/anna|huber|berger|divorce|papers|Seegasse|Falconry|664/i);
     // Who decided stays: that is somebody else's step.
     expect(JSON.stringify(tables)).toContain('hr@example.com');

@@ -6,6 +6,7 @@ import { DecimalInput } from './DecimalInput';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { ProductMark } from './ProductMark';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface EditorState {
   id: number | null;
@@ -66,7 +67,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     },
     [query],
   );
-  const onError = useCallback((err: unknown) => setError(guard(err, 'Could not load products')), [guard]);
+  const onError = useCallback((err: unknown) => setError(guard(err, t('Could not load products'))), [guard]);
   const page = usePagedList<AdminProduct>(fetchPage, query, onError);
   const products = page.items ?? [];
   const load = page.reload;
@@ -76,7 +77,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     if (!editor) return;
     const price = parseEurToCents(editor.price);
     if (price === null) {
-      setEditorError('Price must be a plain amount like 12,90');
+      setEditorError(t('Price must be a plain amount like 12,90'));
       return;
     }
     setBusy(true);
@@ -100,14 +101,14 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       setEditor(null);
       await load();
     } catch (err) {
-      setEditorError(guard(err, 'Could not save the product'));
+      setEditorError(guard(err, t('Could not save the product')));
     } finally {
       setBusy(false);
     }
   }
 
   async function adjustStock(product: AdminProduct) {
-    const raw = window.prompt(`Stock delta for ${product.sku} (current ${product.stock}, e.g. +10 or -3):`);
+    const raw = window.prompt(t('Stock delta for {sku} (current {stock}, e.g. +10 or -3):', { sku: product.sku, stock: product.stock }));
     if (raw === null) return;
     const delta = Number(raw);
     if (!Number.isInteger(delta) || delta === 0) return;
@@ -115,17 +116,17 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       await admin.adjustStock(product.id, delta);
       await load();
     } catch (err) {
-      setError(guard(err, 'Could not adjust stock'));
+      setError(guard(err, t('Could not adjust stock')));
     }
   }
 
   async function remove(product: AdminProduct) {
-    if (!window.confirm(`Delete ${product.sku} — ${product.name}?`)) return;
+    if (!window.confirm(t('Delete {sku} — {name}?', { sku: product.sku, name: product.name }))) return;
     try {
       await admin.deleteProduct(product.id);
       await load();
     } catch (err) {
-      setError(guard(err, 'Could not delete the product'));
+      setError(guard(err, t('Could not delete the product')));
     }
   }
 
@@ -153,15 +154,15 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
     <section>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">PRODUCTS</p>
-          <h1 className="resource__title">Products</h1>
+          <p className="resource__eyebrow mono">{t('PRODUCTS')}</p>
+          <h1 className="resource__title">{t('Products')}</h1>
           <p className="resource__desc">
-            Prices are gross (VAT included). Editing a price never touches existing orders.
+            {t('Prices are gross (VAT included). Editing a price never touches existing orders.')}
           </p>
         </div>
         <div className="resource__actions">
           <button className="btn btn--primary" onClick={() => openEditor(null)}>
-            NEW PRODUCT +
+            {t('NEW PRODUCT +')}
           </button>
         </div>
       </div>
@@ -169,13 +170,13 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search SKU / name"
+        <input aria-label={t('Search SKU / name')}
           className="field__input toolbar__search"
-          placeholder="Search SKU / name…"
+          placeholder={t('Search SKU / name…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{page.total} PRODUCTS</span>
+        <span className="toolbar__count mono">{t('{total} PRODUCTS', { total: page.total })}</span>
       </div>
 
       <div className="table-wrap">
@@ -183,13 +184,13 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           <thead>
             <tr>
               <th className="mono" />
-              <th className="mono">SKU</th>
-              <th className="mono">NAME</th>
-              <th className="mono">CATEGORY</th>
-              <th className="mono">PRICE</th>
-              <th className="mono">VAT</th>
-              <th className="mono">STOCK</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('SKU')}</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('CATEGORY')}</th>
+              <th className="mono">{t('PRICE')}</th>
+              <th className="mono">{t('VAT')}</th>
+              <th className="mono">{t('STOCK')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -201,7 +202,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 <td className="table__id mono">{p.sku}</td>
                 <td>
                   {p.name}
-                  {p.archived === 1 && <span className="badge mono badge--cancelled"> ARCHIVED</span>}
+                  {p.archived === 1 && <span className="badge mono badge--cancelled"> {t('ARCHIVED')}</span>}
                 </td>
                 <td className="table__id">{p.category_name}</td>
                 <td className="table__num mono">{fmtEur(p.unit_price_cents)}</td>
@@ -209,15 +210,15 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 <td className={`table__num mono ${p.stock === 0 ? 'qty-neg' : ''}`}>{p.stock}</td>
                 <td>
                   <div className="table__rowactions">
-                    <button className="rowbtn mono" onClick={() => openEditor(p)}>EDIT</button>
-                    <button className="rowbtn mono" onClick={() => void adjustStock(p)}>STOCK ±</button>
+                    <button className="rowbtn mono" onClick={() => openEditor(p)}>{t('EDIT')}</button>
+                    <button className="rowbtn mono" onClick={() => void adjustStock(p)}>{t('STOCK ±')}</button>
                     <button
                       className="rowbtn rowbtn--danger mono"
                       onClick={() => void remove(p)}
                       disabled={p.order_line_count > 0}
-                      title={p.order_line_count > 0 ? 'Referenced by orders — archive instead' : undefined}
+                      title={p.order_line_count > 0 ? t('Referenced by orders — archive instead') : undefined}
                     >
-                      DELETE
+                      {t('DELETE')}
                     </button>
                   </div>
                 </td>
@@ -225,7 +226,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
             ))}
             {products.length === 0 && (
               <tr>
-                <td className="table__empty mono" colSpan={8}>NO PRODUCTS</td>
+                <td className="table__empty mono" colSpan={8}>{t('NO PRODUCTS')}</td>
               </tr>
             )}
           </tbody>
@@ -236,11 +237,11 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
       {editor && (
         <Modal onClose={() => setEditor(null)}>
           <form className="modal__card" onSubmit={(e) => void save(e)}>
-            <p className="modal__eyebrow mono">{editor.id === null ? 'NEW PRODUCT' : 'EDIT PRODUCT'}</p>
-            <h2 className="modal__title">{editor.id === null ? 'Add a product' : editor.name}</h2>
+            <p className="modal__eyebrow mono">{editor.id === null ? t('NEW PRODUCT') : t('EDIT PRODUCT')}</p>
+            <h2 className="modal__title">{editor.id === null ? t('Add a product') : editor.name}</h2>
             <div className="modal__fields">
               <label className="field">
-                <span className="field__label mono">SKU <span className="field__req">*</span></span>
+                <span className="field__label mono">{t('SKU')} <span className="field__req">*</span></span>
                 <input
                   className="field__input mono"
                   value={editor.sku}
@@ -248,7 +249,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">NAME <span className="field__req">*</span></span>
+                <span className="field__label mono">{t('NAME')} <span className="field__req">*</span></span>
                 <input
                   className="field__input"
                   value={editor.name}
@@ -256,11 +257,11 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">GROSS PRICE € <span className="field__req">*</span></span>
+                <span className="field__label mono">{t('GROSS PRICE €')} <span className="field__req">*</span></span>
                 <DecimalInput money required className="field__input mono" value={editor.price} onText={(price) => setEditor({ ...editor, price })} placeholder="12,90" />
               </label>
               <label className="field">
-                <span className="field__label mono">VAT RATE</span>
+                <span className="field__label mono">{t('VAT RATE')}</span>
                 <select
                   className="field__input"
                   value={editor.vat_rate}
@@ -273,7 +274,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
               </label>
               {editor.id === null && (
                 <label className="field">
-                  <span className="field__label mono">STOCK</span>
+                  <span className="field__label mono">{t('STOCK')}</span>
                   <input
                     className="field__input mono"
                     type="number"
@@ -284,7 +285,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 </label>
               )}
               <label className="field">
-                <span className="field__label mono">CATEGORY <span className="field__req">*</span></span>
+                <span className="field__label mono">{t('CATEGORY')} <span className="field__req">*</span></span>
                 <select
                   className="field__input"
                   value={editor.category_id}
@@ -296,7 +297,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 </select>
               </label>
               <label className="field">
-                <span className="field__label mono">ACCENT (HEX, FOR THE PLACEHOLDER MARK)</span>
+                <span className="field__label mono">{t('ACCENT (HEX, FOR THE PLACEHOLDER MARK)')}</span>
                 <input
                   className="field__input mono"
                   value={editor.accent}
@@ -305,19 +306,19 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">ARCHIVED (HIDDEN FROM SHOP)</span>
+                <span className="field__label mono">{t('ARCHIVED (HIDDEN FROM SHOP)')}</span>
                 <select
                   className="field__input"
                   value={editor.archived ? '1' : '0'}
                   onChange={(e) => setEditor({ ...editor, archived: e.target.value === '1' })}
                 >
-                  <option value="0">No — visible in the shop</option>
-                  <option value="1">Yes — archived</option>
+                  <option value="0">{t('No — visible in the shop')}</option>
+                  <option value="1">{t('Yes — archived')}</option>
                 </select>
               </label>
             </div>
             <label className="field" style={{ marginBottom: 24 }}>
-              <span className="field__label mono">DESCRIPTION</span>
+              <span className="field__label mono">{t('DESCRIPTION')}</span>
               <textarea
                 className="field__input"
                 rows={3}
@@ -328,10 +329,10 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
             {editorError && <div className="modal__error mono" role="alert">{editorError}</div>}
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setEditor(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE'}
+                {busy ? t('SAVING…') : t('SAVE')}
               </button>
             </div>
           </form>

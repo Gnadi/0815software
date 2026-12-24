@@ -14,6 +14,7 @@ import { collectInbox } from '../server/inbox-rules.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+const seller = { name: 'Beispiel GmbH', addressLines: ['Ring 1', '1010 Wien'], vatId: 'ATU00000000', email: 'offers@example.at' };
 const T = '2025-12-20T09:00:00Z';
 
 afterEach(() => {
@@ -37,7 +38,7 @@ describe('the business date', () => {
     vi.setSystemTime(new Date('2026-01-01T23:30:00Z')); // 00:30 on 2 Jan in Vienna
     setBusinessTimeZone('Europe/Vienna');
     const db = sentOffers();
-    const app = createApp({ db, auth });
+    const app = createApp({ db, auth, seller });
     const cookie = `${COOKIE_NAME}=${openSessions(db, auth).create('ada@acme.test', 'edit')}`;
 
     expect((await request(app).get('/api/offers/1').set('Cookie', cookie).expect(200)).body.status).toBe('expired');

@@ -29,7 +29,7 @@ describe('MOD-04', () => {
     setBusinessTimeZone('Europe/Vienna');
     db.prepare("INSERT INTO bills (creditor_id, reference, amount_cents, due_date, created_at) VALUES (1, 'R-OLD', 100, '2026-01-01', ?), (1, 'R-NEW', 100, '2026-01-03', ?)").run(T, T);
     watchInvoicing(db, people, Date.parse('2026-01-01T23:30:00Z'));
-    expect(sent.filter((e) => e.kind === 'bill-due').map((e) => e.detail.split(' · ')[1])).toEqual(['R-NEW']);
+    expect(sent.filter((e) => e.kind === 'bill-due').map((e) => e.detail?.split(' · ')[1])).toEqual(['R-NEW']);
   });
 
   it('an incoming invoice due tomorrow is told once to the desk, and waits in the inbox', () => {

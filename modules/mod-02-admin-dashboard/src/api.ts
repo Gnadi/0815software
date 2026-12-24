@@ -1,5 +1,6 @@
 import type { AccessLevel } from './access';
 import type { ResourceDef } from '../shared/resources';
+import { t } from './i18n';
 
 export type Row = { id: number } & Record<string, string | number | null>;
 
@@ -41,7 +42,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };

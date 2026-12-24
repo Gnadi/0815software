@@ -4,6 +4,7 @@ import { api, ApiError, type Row } from '../api';
 import { Modal } from './Modal';
 import { DecimalInput } from './DecimalInput';
 import { centsToInput, decimalText, parseDecimal, parseEurToCents } from '../numbers';
+import { t } from '../i18n';
 
 interface Props {
   resource: ResourceDef;
@@ -64,7 +65,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
         setFieldErrors(Object.fromEntries(err.details.map((d) => [d.field, d.message])));
         setError(err.details.length > 0 ? '' : err.message);
       } else {
-        setError('Request failed');
+        setError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -75,9 +76,9 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
     <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">
-          {record ? `EDIT · ${resource.name.toUpperCase()} #${record.id}` : `NEW · ${resource.name.toUpperCase()}`}
+          {record ? t('EDIT · {name} #{id}', { name: resource.name.toUpperCase(), id: record.id }) : t('NEW · {name}', { name: resource.name.toUpperCase() })}
         </div>
-        <h2 className="modal__title">{record ? 'Edit record' : 'Create record'}</h2>
+        <h2 className="modal__title">{record ? t('Edit record') : t('Create record')}</h2>
 
         <div className="modal__fields">
           {resource.fields.map((field) => (
@@ -106,8 +107,8 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
                   onChange={(e) => set(field.name, e.target.value)}
                 >
                   <option value="">—</option>
-                  <option value="true">yes</option>
-                  <option value="false">no</option>
+                  <option value="true">{t('yes')}</option>
+                  <option value="false">{t('no')}</option>
                 </select>
               ) : field.type === 'number' || field.type === 'money' ? (
                 <DecimalInput value={values[field.name] ?? ''} onText={(text) => set(field.name, text)} money={field.type === 'money'} signed={field.type === 'number' && (field.min ?? -1) < 0} />
@@ -130,10 +131,10 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
 
         <div className="modal__actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button type="submit" className="btn btn--primary" disabled={busy}>
-            {busy ? 'SAVING…' : record ? 'SAVE CHANGES' : 'CREATE →'}
+            {busy ? t('SAVING…') : record ? t('SAVE CHANGES') : t('CREATE →')}
           </button>
         </div>
       </form>

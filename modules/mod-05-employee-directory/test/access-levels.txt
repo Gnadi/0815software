@@ -5,12 +5,14 @@ edit   GET /api/profile-requests
 edit   PATCH /api/employees/:id/onboarding
 edit   POST /api/departments
 edit   POST /api/employees
+edit   POST /api/employees/:id/last-day/tell
 edit   POST /api/employees/:id/offboard
 edit   POST /api/employees/:id/reactivate
 edit   POST /api/profile-requests/:id/approve
 edit   POST /api/profile-requests/:id/reject
 edit   PUT /api/departments/:id
 edit   PUT /api/employees/:id
+edit   PUT /api/employees/:id/last-day
 edit   PUT /api/employees/:id/private
 manage GET /api/change-log
 manage GET /api/mcp/calls
@@ -22,6 +24,8 @@ manage PUT /api/mcp/settings
 own    GET /api/auth-mode
 own    GET /api/health
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    POST /api/login
 own    POST /api/session/handoff
 own    POST /api/session/issue

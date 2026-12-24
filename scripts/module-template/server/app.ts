@@ -38,6 +38,8 @@ import {
 } from './items.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
 import { inReadersLanguage } from './language.js';
 import { mountMcp } from './mcp.js';
@@ -216,6 +218,9 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   app.get('/api/summary', (req, res, next) => {
   // Only ours when a machine token is actually presented.

@@ -1,3 +1,5 @@
+import { t } from '../i18n';
+
 /**
  * Registering the service worker — copy-in, byte-identical in every
  * installable module.
@@ -29,9 +31,9 @@ function showUpdateNotice(): void {
     'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:2147483647;display:flex;gap:12px;align-items:center;' +
     'padding:10px 14px;background:#e8e4dc;color:#0a0a0a;border-radius:2px;font:12px/1.4 ui-monospace,Menlo,monospace;letter-spacing:.5px;box-shadow:0 4px 24px rgba(0,0,0,.4)';
   const text = document.createElement('span');
-  text.textContent = 'A NEW VERSION IS READY';
+  text.textContent = t('A NEW VERSION IS READY');
   const reload = document.createElement('button');
-  reload.textContent = 'RELOAD';
+  reload.textContent = t('RELOAD');
   reload.style.cssText = 'font:inherit;letter-spacing:inherit;padding:4px 10px;border:1px solid #0a0a0a;background:none;color:inherit;cursor:pointer';
   reload.onclick = () => window.location.reload();
   bar.append(text, reload);

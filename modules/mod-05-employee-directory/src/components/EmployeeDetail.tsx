@@ -3,8 +3,10 @@ import type { EmployeeDetail } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { EmployeeModal } from './EmployeeModal';
+import { LastDayModal, LastDayPanel } from './LastDay';
 import { PrivateDataPanel } from './PrivateDataPanel';
 import { Can } from '../access';
+import { t } from '../i18n';
 
 interface Props {
   id: number;
@@ -17,6 +19,8 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
   const [employee, setEmployee] = useState<EmployeeDetail | null>(null);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -24,7 +28,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load employee');
+      else setError(err instanceof Error ? err.message : t('Failed to load employee'));
     }
   }, [id, onAuthLost]);
 
@@ -33,13 +37,16 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
   }, [load]);
 
   async function run(action: () => Promise<unknown>) {
+    setBusy(true);
     try {
       await action();
       await load();
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Action failed');
+      else setError(err instanceof Error ? err.message : t('Action failed'));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -47,25 +54,26 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
     return (
       <div>
         <button className="backlink mono" onClick={onBack}>
-          ← DIRECTORY
+          {t('← DIRECTORY')}
         </button>
-        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>}
+        {error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>}
       </div>
     );
   }
 
   const offboarded = employee.status === 'offboarded';
   const erased = employee.email.endsWith('@erased.invalid');
+  const unheard = employee.leaving?.tells_time_tracking && employee.leaving.time_tracking !== null && employee.leaving.time_tracking.state !== 'told';
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← DIRECTORY
+        {t('← DIRECTORY')}
       </button>
       <div className="resource__head">
         <div>
           <div className="resource__eyebrow mono">
-            EMPLOYEE #{employee.id} · {employee.department_code}
+            {t('EMPLOYEE #{id} · {department_code}', { id: employee.id, department_code: employee.department_code })}
           </div>
           <h1 className="resource__title">{employee.name}</h1>
           <p className="resource__desc">
@@ -76,7 +84,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
           {!erased && (
             <Can>
               <button className="btn btn--ghost" onClick={() => setEditing(true)}>
-                EDIT
+                {t('EDIT')}
               </button>
             </Can>
           )}
@@ -85,33 +93,33 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
               <button
                 className="btn btn--ghost"
                 onClick={() => {
-                  if (window.confirm(`Erase ${employee.name} from the directory for good? Name, address, contact and private data go; the record stays as "Former employee ${employee.id}". Time records, expenses and backups are not touched by this.`)) {
+                  if (window.confirm(`Erase ${employee.name} from the directory for good? Name, address, contact and private data go; the record stays as "Former employee ${employee.id}". Time records, expenses and backups are not touched by this.${unheard ? ' Time tracking has not taken their last day, and cannot be told any more after this.' : ''}`)) {
                     void run(() => api.erase(employee.id));
                   }
                 }}
               >
-                ERASE PERSON
+                {t('ERASE PERSON')}
               </button>
             </Can>
           )}
-          {erased ? null : offboarded ? (
+          {!erased && (
             <Can>
-              <button className="btn btn--primary" onClick={() => void run(() => api.reactivate(employee.id))}>
-                REACTIVATE
+              <button className="btn btn--ghost" onClick={() => setLeaving(true)}>
+                {employee.last_day === null ? t('OFFBOARD') : t('CHANGE LAST DAY')}
               </button>
-            </Can>
-          ) : (
-            <Can>
-              <button
-                className="btn btn--ghost"
-                onClick={() => {
-                  if (window.confirm(`Offboard ${employee.name}? The record is kept; they leave the org chart.`)) {
-                    void run(() => api.offboard(employee.id));
-                  }
-                }}
-              >
-                OFFBOARD
-              </button>
+              {employee.last_day !== null && (
+                <button
+                  className={`btn ${offboarded ? 'btn--primary' : 'btn--ghost'}`}
+                  disabled={busy}
+                  onClick={() => {
+                    if (offboarded || window.confirm(t('{name} stays after all? The last day, {last_day}, is taken back.', { name: employee.name, last_day: fmtDate(employee.last_day) }))) {
+                      void run(() => api.reactivate(employee.id));
+                    }
+                  }}
+                >
+                  {offboarded ? t('REACTIVATE') : t('THEY STAY')}
+                </button>
+              )}
             </Can>
           )}
         </div>
@@ -120,15 +128,24 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {offboarded && (
         <div className="resource__error mono" role="alert">
-          OFFBOARDED {employee.offboarded_at ? fmtDate(employee.offboarded_at) : ''} · RECORD KEPT FOR HISTORY ·
-          NOT ON THE ORG CHART
+          {t('OFFBOARDED · LAST DAY {last_day} · RECORD KEPT FOR HISTORY · NOT ON THE ORG CHART', { last_day: fmtDate(employee.last_day) })}
+        </div>
+      )}
+      {!offboarded && employee.last_day !== null && (
+        <div className="notice mono" role="status">
+          {t('LEAVES · LAST DAY {last_day} · ACTIVE UNTIL THEN', { last_day: fmtDate(employee.last_day) })}
+        </div>
+      )}
+      {employee.last_day !== null && employee.direct_reports > 0 && (
+        <div className="resource__error mono" role="alert">
+          {employee.direct_reports} {employee.direct_reports === 1 ? 'PERSON STILL REPORTS' : 'PEOPLE STILL REPORT'} TO THEM — NAME ANOTHER MANAGER{offboarded ? '' : ' BEFORE THEN'}
         </div>
       )}
 
-      <div className="section-title mono">CONTACT CARD</div>
+      <div className="section-title mono">{t('CONTACT CARD')}</div>
       <div className="card-grid">
         <div className="stat">
-          <div className="stat__label mono">EMAIL</div>
+          <div className="stat__label mono">{t('EMAIL')}</div>
           <div className="stat__text">
             <a className="linklike" href={`mailto:${employee.email}`}>
               {employee.email}
@@ -136,26 +153,28 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
           </div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">PHONE</div>
+          <div className="stat__label mono">{t('PHONE')}</div>
           <div className="stat__text">{employee.phone ?? '—'}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">LOCATION / OFFICE</div>
+          <div className="stat__label mono">{t('LOCATION / OFFICE')}</div>
           <div className="stat__text">{employee.location ?? '—'}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">START DATE</div>
+          <div className="stat__label mono">{t('START DATE')}</div>
           <div className="stat__text mono">{fmtDate(employee.start_date)}</div>
         </div>
       </div>
 
+      <LastDayPanel employee={employee} busy={busy} onTell={() => void run(() => api.tellTimeTracking(employee.id))} />
+
       <Can>
-        <PrivateDataPanel employeeId={employee.id} offboarded={offboarded} onError={(err) => setError(err instanceof Error ? err.message : 'Request failed')} />
+        <PrivateDataPanel employeeId={employee.id} offboarded={offboarded} onError={(err) => setError(err instanceof Error ? err.message : t('Request failed'))} />
       </Can>
 
-      <div className="section-title mono">REPORTS TO (UP TO ROOT)</div>
+      <div className="section-title mono">{t('REPORTS TO (UP TO ROOT)')}</div>
       {employee.manager_chain.length === 0 ? (
-        <p className="resource__desc">No manager — this employee is an org chart root.</p>
+        <p className="resource__desc">{t('No manager — this employee is an org chart root.')}</p>
       ) : (
         <div className="chain">
           {employee.manager_chain.map((link, i) => (
@@ -170,17 +189,17 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
         </div>
       )}
 
-      <div className="section-title mono">DIRECT REPORTS ({employee.reports.length})</div>
+      <div className="section-title mono">{t('DIRECT REPORTS ({count})', { count: employee.reports.length })}</div>
       {employee.reports.length === 0 ? (
-        <p className="resource__desc">No direct reports.</p>
+        <p className="resource__desc">{t('No direct reports.')}</p>
       ) : (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th className="mono">NAME</th>
-                <th className="mono">TITLE</th>
-                <th className="mono">STATUS</th>
+                <th className="mono">{t('NAME')}</th>
+                <th className="mono">{t('TITLE')}</th>
+                <th className="mono">{t('STATUS')}</th>
               </tr>
             </thead>
             <tbody>
@@ -202,6 +221,17 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
         </div>
       )}
 
+      {leaving && (
+        <LastDayModal
+          employee={employee}
+          onClose={() => setLeaving(false)}
+          onSaved={() => {
+            setLeaving(false);
+            void load();
+          }}
+          onAuthLost={onAuthLost}
+        />
+      )}
       {editing && (
         <EmployeeModal
           initial={employee}

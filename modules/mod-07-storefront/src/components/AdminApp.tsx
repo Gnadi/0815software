@@ -1,6 +1,9 @@
 import { useEffect } from 'react';
+import { t, verbatim } from '../i18n';
+import { LanguagePicker } from './LanguagePicker';
 import { admin } from '../api';
 import { CategoriesAdmin } from './CategoriesAdmin';
+import { ChangeLog } from './ChangeLog';
 import { Login } from './Login';
 import { OrderDetailAdmin } from './OrderDetailAdmin';
 import { OrdersAdmin } from './OrdersAdmin';
@@ -16,14 +19,16 @@ export type AdminView =
   | { name: 'products' }
   | { name: 'categories' }
   | { name: 'withdrawals' }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'changes' };
 
 const NAV: { view: AdminView; label: string }[] = [
-  { view: { name: 'orders' }, label: 'Orders' },
-  { view: { name: 'products' }, label: 'Products' },
-  { view: { name: 'categories' }, label: 'Categories' },
-  { view: { name: 'withdrawals' }, label: 'Withdrawals' },
-  { view: { name: 'settings' }, label: 'Shop settings' },
+  { view: { name: 'orders' }, label: t('Orders') },
+  { view: { name: 'products' }, label: t('Products') },
+  { view: { name: 'categories' }, label: t('Categories') },
+  { view: { name: 'withdrawals' }, label: t('Withdrawals') },
+  { view: { name: 'settings' }, label: t('Shop settings') },
+  { view: { name: 'changes' }, label: t('Change log') },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -34,6 +39,12 @@ const SCREENS: Screens<AdminView> = {
   categories: [],
   withdrawals: [],
   settings: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => AdminView> = {
+  orders: (id) => ({ name: 'order', id: Number(id) }),
 };
 
 export function AdminApp() {
@@ -43,7 +54,7 @@ export function AdminApp() {
 
   const activeNav = view.name === 'order' ? 'orders' : view.name;
   useEffect(() => {
-    document.title = `${NAV.find((n) => n.view.name === activeNav)!.label} · Storefront admin`;
+    document.title = t('{label} · Storefront admin', { label: NAV.find((n) => n.view.name === activeNav)!.label });
   }, [activeNav]);
 
   if (!session.running) {
@@ -61,8 +72,8 @@ export function AdminApp() {
       </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
-          <span className="sidebar__num">MOD-07</span>
-          <span>STOREFRONT · ADMIN</span>
+          <span className="sidebar__num">{verbatim('MOD-07')}</span>
+          <span>{t('STOREFRONT · ADMIN')}</span>
         </div>
         <nav className="sidebar__nav">
           {NAV.map(({ view: target, label }) => (
@@ -75,18 +86,19 @@ export function AdminApp() {
             </button>
           ))}
           <a className="sidebar__item mono" href="/">
-            View shop ↗
+            {t('View shop ↗')}
           </a>
         </nav>
         <div className="sidebar__foot mono">
-          <span>0815SOFTWARE · MIT</span>
+          <span>{verbatim('0815SOFTWARE · MIT')}</span>
+          <LanguagePicker />
           <button
             className="sidebar__logout mono"
             onClick={() => {
               void session.signOut(admin.logout);
             }}
           >
-            LOG OUT ↗
+            {t('LOG OUT ↗')}
           </button>
         </div>
       </aside>
@@ -107,6 +119,7 @@ export function AdminApp() {
           <WithdrawalsAdmin onOpenOrder={(id) => setView({ name: 'order', id })} onAuthLost={onAuthLost} />
         )}
         {view.name === 'settings' && <SettingsAdmin onAuthLost={onAuthLost} />}
+        {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} base="/api/admin" />}
       </main>
     </div>
   );

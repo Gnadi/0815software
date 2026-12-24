@@ -44,7 +44,7 @@ function ticketItem(ticket: TicketRow): SummaryItem {
     badge: breached(ticket) ? 'SLA BREACHED' : ticket.priority.toUpperCase(),
     tone: breached(ticket) ? 'bad' : ticket.priority === 'urgent' || ticket.priority === 'high' ? 'warn' : 'neutral',
     at: ticket.created_at,
-    href: `/tickets/${ticket.id}`,
+    href: `/agent#ticket?ref=${ticket.ref}`,
   };
 }
 
@@ -85,7 +85,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'awaiting',
         tone: open.length > 0 ? 'warn' : 'good',
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
       {
         key: 'unassigned',
@@ -93,7 +93,7 @@ export function moduleSummary(
         value: String(unassigned.length),
         unit: 'no agent',
         tone: unassigned.length > 0 ? 'bad' : 'good',
-        href: '/tickets?status=new',
+        href: '/agent#queue?status=new',
       },
       {
         key: 'sla_breached',
@@ -101,7 +101,7 @@ export function moduleSummary(
         value: String(breaching.length),
         unit: 'open',
         tone: breaching.length > 0 ? 'bad' : 'good',
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
       {
         key: 'resolved',
@@ -109,7 +109,7 @@ export function moduleSummary(
         value: String(byStatus.resolved + byStatus.closed),
         unit: null,
         tone: 'good',
-        href: '/tickets?status=resolved',
+        href: '/agent#queue?status=resolved',
       },
     ],
     lists: [
@@ -117,13 +117,13 @@ export function moduleSummary(
         key: 'oldest_open',
         label: 'Waiting longest',
         items: byAge.slice(0, LIST_LIMIT).map(ticketItem),
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
       {
         key: 'breaching',
         label: 'Past their SLA',
         items: breaching.slice(0, LIST_LIMIT).map(ticketItem),
-        href: '/tickets?status=open',
+        href: '/agent#queue?status=open',
       },
     ],
     context: { supported: SUPPORTED, applied },

@@ -35,6 +35,41 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    // Write-once until a day: server/storage.ts refuses with a sentence, these
+    // triggers refuse whatever else touches the row — a repair script, a later
+    // migration, a bucket deleted with everything in it. They read the clock
+    // themselves, as `heldSince` does: the day has to be over everywhere (UTC-12).
+    id: 2,
+    name: 'retention',
+    up(db) {
+      const columns = (db.prepare("SELECT name FROM pragma_table_info('objects')").all() as { name: string }[]).map((c) => c.name);
+      if (!columns.includes('retain_until')) {
+        db.exec(`ALTER TABLE objects ADD COLUMN retain_until TEXT
+          CHECK (retain_until IS NULL OR retain_until GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')`);
+      }
+      const today = "date('now', '-12 hours')";
+      const fixed = ['id', 'bucket', 'key', 'content_type', 'size', 'sha256', 'metadata', 'content', 'created_at'];
+      db.exec(`
+      CREATE INDEX IF NOT EXISTS idx_objects_retained ON objects(retain_until) WHERE retain_until IS NOT NULL;
+
+      CREATE TRIGGER IF NOT EXISTS objects_retained_no_delete BEFORE DELETE ON objects
+      WHEN OLD.retain_until >= ${today}
+      BEGIN SELECT RAISE(ABORT, 'the object is under retention'); END;
+
+      CREATE TRIGGER IF NOT EXISTS objects_retained_no_update BEFORE UPDATE ON objects
+      WHEN OLD.retain_until >= ${today}
+       AND (NEW.retain_until IS NULL OR NEW.retain_until < OLD.retain_until
+            OR ${fixed.map((c) => `NEW.${c} IS NOT OLD.${c}`).join(' OR ')})
+      BEGIN SELECT RAISE(ABORT, 'the object is under retention'); END;
+
+      -- INSERT OR REPLACE removes the old row without firing the trigger on DELETE.
+      CREATE TRIGGER IF NOT EXISTS objects_retained_no_replace BEFORE INSERT ON objects
+      WHEN EXISTS (SELECT 1 FROM objects WHERE ((bucket = NEW.bucket AND key = NEW.key) OR id = NEW.id) AND retain_until >= ${today})
+      BEGIN SELECT RAISE(ABORT, 'the object is under retention'); END;
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

@@ -57,7 +57,7 @@ function dealItem(deal: DealRow): SummaryItem {
     badge: deal.stage_label.toUpperCase(),
     tone: dealTone(deal),
     at: deal.created_at,
-    href: `/deals/${deal.id}`,
+    href: `/#deal?id=${deal.id}`,
   };
 }
 
@@ -69,7 +69,7 @@ function followUpItem(followUp: FollowUp): SummaryItem {
     badge: followUp.overdue ? 'OVERDUE' : followUp.type.toUpperCase(),
     tone: followUp.overdue ? 'bad' : 'warn',
     at: followUp.due_date,
-    href: '/activities',
+    href: '/#followups',
   };
 }
 
@@ -143,7 +143,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'open',
         tone: 'neutral',
-        href: '/deals',
+        href: '/#pipeline',
       },
       {
         key: 'weighted_pipeline',
@@ -151,7 +151,7 @@ export function moduleSummary(
         value: fmtEur(weighted),
         unit: null,
         tone: 'neutral',
-        href: '/deals',
+        href: '/#pipeline',
       },
       {
         key: 'won_value',
@@ -159,7 +159,7 @@ export function moduleSummary(
         value: fmtEur(won.reduce((acc, d) => acc + d.value_cents, 0)),
         unit: null,
         tone: won.length > 0 ? 'good' : 'neutral',
-        href: `/deals?stage=${WON_KEY}`,
+        href: '/#pipeline',
       },
       {
         key: 'win_rate',
@@ -169,7 +169,7 @@ export function moduleSummary(
         value: decided === 0 ? '—' : `${Math.round((won.length / decided) * 100)} %`,
         unit: decided === 0 ? null : `of ${decided}`,
         tone: 'neutral',
-        href: '/deals',
+        href: '/#pipeline',
       },
       {
         key: 'overdue_followups',
@@ -177,7 +177,7 @@ export function moduleSummary(
         value: String(overdue.length),
         unit: 'overdue',
         tone: overdue.length > 0 ? 'bad' : 'good',
-        href: '/activities',
+        href: '/#followups',
       },
     ],
     lists: [
@@ -185,7 +185,7 @@ export function moduleSummary(
         key: 'due_followups',
         label: 'Follow-ups due',
         items: byDue.slice(0, LIST_LIMIT).map(followUpItem),
-        href: '/activities',
+        href: '/#followups',
       },
       {
         // Not `open_deals`: that key is already a tile, and keys are unique
@@ -194,7 +194,7 @@ export function moduleSummary(
         key: 'top_deals',
         label: 'Biggest open deals',
         items: byValue.slice(0, LIST_LIMIT).map(dealItem),
-        href: '/deals',
+        href: '/#pipeline',
       },
     ],
     context: { supported: SUPPORTED, applied },

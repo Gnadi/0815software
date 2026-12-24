@@ -4,6 +4,7 @@ import { api, ApiError, flexCsvUrl } from '../api';
 import { Can, useCan } from '../access';
 import { fmtHm, fmtSignedHm, todayIso, parseHours } from '../format';
 import { LEAVE_LABEL } from './AbsencesView';
+import { t } from '../i18n';
 
 /**
  * Flexitime and overtime. Every figure is derived on the server
@@ -18,7 +19,7 @@ interface Props {
 }
 
 const WEEKDAY = ['', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
-const KIND_LABEL: Record<FlexKind, string> = { opening: 'Opening balance', adjustment: 'Correction', payout: 'Overtime paid out' };
+const KIND_LABEL: Record<FlexKind, string> = { opening: t('Opening balance'), adjustment: t('Correction'), payout: t('Overtime paid out') };
 
 function shiftMonth(month: string, by: number): string {
   const [y, m] = month.split('-').map(Number) as [number, number];
@@ -40,7 +41,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -94,16 +95,15 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.07 · FLEXITIME</div>
-          <h1 className="resource__title">Flexitime &amp; overtime</h1>
+          <div className="resource__eyebrow mono">{t('§ TT.07 · FLEXITIME')}</div>
+          <h1 className="resource__title">{t('Flexitime & overtime')}</h1>
           <p className="resource__desc">
-            Each day asks for its share of the weekly hours; holidays ask for nothing; vacation, sick, special and unpaid leave cover the day, comp time is taken from
-            the balance. The balance is what was worked minus what was due — overtime is the part above the cap.
+            {t('Each day asks for its share of the weekly hours; holidays ask for nothing; vacation, sick, special and unpaid leave cover the day, comp time is taken from the balance. The balance is what was worked minus what was due — overtime is the part above the cap.')}
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={flexCsvUrl(month)}>
-            PAYROLL CSV {month} ↓
+            {t('PAYROLL CSV {month} ↓', { month })}
           </a>
         </div>
       </div>
@@ -112,7 +112,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
 
       <div className="toolbar">
         {canManage && (
-          <select aria-label="Person" className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
+          <select aria-label={t('Person')} className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}
@@ -121,30 +121,30 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
             ))}
           </select>
         )}
-        {account && <span className="toolbar__count mono">{account.start ? `ACCOUNT SINCE ${account.start} · AS OF ${account.as_of}` : 'NO FLEXITIME ACCOUNT — A MANAGER SETS THE WEEKLY HOURS UNDER EMPLOYEES → WORK TIME'}</span>}
+        {account && <span className="toolbar__count mono">{account.start ? t('ACCOUNT SINCE {start} · AS OF {as_of}', { start: account.start, as_of: account.as_of }) : t('NO FLEXITIME ACCOUNT — A MANAGER SETS THE WEEKLY HOURS UNDER EMPLOYEES → WORK TIME')}</span>}
       </div>
 
-      {employeeId === null && !canManage && <div className="lockbar mono">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.</div>}
+      {employeeId === null && !canManage && <div className="lockbar mono">{t('NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.')}</div>}
 
       {account?.start && (
         <div className="stat-row">
           <div className="stat stat--total">
-            <div className="stat__label mono">BALANCE</div>
+            <div className="stat__label mono">{t('BALANCE')}</div>
             <div className={`stat__value ${tone(account.balance)}`}>{fmtSignedHm(account.balance)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">OVERTIME (ABOVE CAP)</div>
+            <div className="stat__label mono">{t('OVERTIME (ABOVE CAP)')}</div>
             <div className="stat__value">{fmtHm(account.over_cap)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">CAP · FLOOR</div>
+            <div className="stat__label mono">{t('CAP · FLOOR')}</div>
             <div className="stat__value">
               {account.cap === null ? '—' : fmtSignedHm(account.cap)} · {account.floor === null ? '—' : fmtSignedHm(account.floor)}
             </div>
           </div>
           {account.under_floor > 0 && (
             <div className="stat">
-              <div className="stat__label mono">BELOW FLOOR BY</div>
+              <div className="stat__label mono">{t('BELOW FLOOR BY')}</div>
               <div className="stat__value qty-neg">{fmtHm(account.under_floor)}</div>
             </div>
           )}
@@ -153,18 +153,18 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
 
       {account?.start && (
         <>
-          <div className="section-title mono">MONTHS</div>
+          <div className="section-title mono">{t('MONTHS')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Month</th>
-                  <th className="table__num">Due</th>
-                  <th className="table__num">Worked</th>
-                  <th className="table__num">Difference</th>
-                  <th className="table__num">Booked</th>
-                  <th className="table__num">Paid out</th>
-                  <th className="table__num">Balance</th>
+                  <th>{t('Month')}</th>
+                  <th className="table__num">{t('Due')}</th>
+                  <th className="table__num">{t('Worked')}</th>
+                  <th className="table__num">{t('Difference')}</th>
+                  <th className="table__num">{t('Booked')}</th>
+                  <th className="table__num">{t('Paid out')}</th>
+                  <th className="table__num">{t('Balance')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -201,12 +201,12 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Day</th>
-                  <th>Absence / holiday</th>
-                  <th className="table__num">Target</th>
-                  <th className="table__num">Due</th>
-                  <th className="table__num">Worked</th>
-                  <th className="table__num">Difference</th>
+                  <th>{t('Day')}</th>
+                  <th>{t('Absence / holiday')}</th>
+                  <th className="table__num">{t('Target')}</th>
+                  <th className="table__num">{t('Due')}</th>
+                  <th className="table__num">{t('Worked')}</th>
+                  <th className="table__num">{t('Difference')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -221,11 +221,11 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                     <td>
                       {d.holiday}
                       {d.absence && `${LEAVE_LABEL[d.absence]}${d.absence_half ? ' (½)' : ''}`}
-                      {!d.tracked && <span className="table__id"> not counted</span>}
+                      {!d.tracked && <span className="table__id"> {t('not counted')}</span>}
                     </td>
                     <td className="table__num mono">{d.target ? fmtHm(d.target) : ''}</td>
                     <td className="table__num mono">{d.tracked && d.target > 0 ? fmtHm(d.due) : ''}</td>
-                    <td className={`table__num mono ${d.over_max ? 'qty-neg' : ''}`} title={d.over_max ? 'More than the daily maximum in the settings' : undefined}>
+                    <td className={`table__num mono ${d.over_max ? 'qty-neg' : ''}`} title={d.over_max ? t('More than the daily maximum in the settings') : undefined}>
                       {d.worked ? fmtHm(d.worked) : ''}
                       {d.over_max && ' ⚠'}
                     </td>
@@ -237,7 +237,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
             </table>
           </div>
 
-          <div className="section-title mono">BOOKINGS</div>
+          <div className="section-title mono">{t('BOOKINGS')}</div>
           {employeeId !== null && (
             <Can level="manage">
               <BookingForm busy={busy} onSubmit={(values) => run(() => api.addFlexEntry(employeeId, values))} />
@@ -249,7 +249,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                 {entries.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={5}>
-                      NOTHING BOOKED — THE BALANCE IS THE DAYS ALONE
+                      {t('NOTHING BOOKED — THE BALANCE IS THE DAYS ALONE')}
                     </td>
                   </tr>
                 )}
@@ -270,23 +270,23 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
 
       {canManage && (
         <>
-          <div className="section-title mono">TEAM · AS OF TODAY</div>
+          <div className="section-title mono">{t('TEAM · AS OF TODAY')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>Person</th>
-                  <th className="table__num">Balance</th>
-                  <th className="table__num">Overtime</th>
-                  <th className="table__num">Below floor</th>
-                  <th className="table__num">Days over max (month)</th>
+                  <th>{t('Person')}</th>
+                  <th className="table__num">{t('Balance')}</th>
+                  <th className="table__num">{t('Overtime')}</th>
+                  <th className="table__num">{t('Below floor')}</th>
+                  <th className="table__num">{t('Days over max (month)')}</th>
                 </tr>
               </thead>
               <tbody>
                 {overview.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={5}>
-                      NOBODY HAS A FLEXITIME ACCOUNT YET
+                      {t('NOBODY HAS A FLEXITIME ACCOUNT YET')}
                     </td>
                   </tr>
                 )}
@@ -296,7 +296,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                       <button type="button" className="linklike" onClick={() => setEmployeeId(r.employee_id)}>
                         {r.employee_name}
                       </button>
-                      {r.left_on && <span className="table__id"> · last day {r.left_on}</span>}
+                      {r.left_on && <span className="table__id"> {t('· last day {left_on}', { left_on: r.left_on })}</span>}
                     </td>
                     <td className={`table__num mono ${tone(r.balance)}`}>{fmtSignedHm(r.balance)}</td>
                     <td className="table__num mono">{r.over_cap ? fmtHm(r.over_cap) : ''}</td>
@@ -325,7 +325,7 @@ function BookingForm({ busy, onSubmit }: { busy: boolean; onSubmit: (values: Rec
     event.preventDefault();
     const minutes = parseHours(hours);
     if (minutes === null || minutes === 0) {
-      setProblem('Hours as e.g. 2,5 or 2:30 (negative only for an opening balance or a correction)');
+      setProblem(t('Hours as e.g. 2,5 or 2:30 (negative only for an opening balance or a correction)'));
       return;
     }
     setProblem('');
@@ -337,18 +337,18 @@ function BookingForm({ busy, onSubmit }: { busy: boolean; onSubmit: (values: Rec
 
   return (
     <form className="editbar" onSubmit={submit}>
-      <select aria-label="Kind of entry" className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as FlexKind)}>
+      <select aria-label={t('Kind of entry')} className="field__input field__input--narrow" value={kind} onChange={(e) => setKind(e.target.value as FlexKind)}>
         {(Object.keys(KIND_LABEL) as FlexKind[]).map((k) => (
           <option key={k} value={k}>
             {KIND_LABEL[k]}
           </option>
         ))}
       </select>
-      <input aria-label={kind === 'payout' ? 'Hours paid' : 'Hours, plus or minus'} className="field__input field__input--narrow" placeholder={kind === 'payout' ? 'Hours paid, e.g. 8' : 'Hours ±, e.g. -2:30'} value={hours} onChange={(e) => setHours(e.target.value)} />
-      <input aria-label="Effective on — empty: today" className="field__input field__input--narrow" type="date" value={date} title="Effective on — empty: today" onChange={(e) => setDate(e.target.value)} />
-      <input aria-label={kind === 'adjustment' ? 'Why (required)' : 'Note (optional)'} className="field__input" placeholder={kind === 'adjustment' ? 'Why (required)' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)} />
+      <input aria-label={kind === 'payout' ? t('Hours paid') : t('Hours, plus or minus')} className="field__input field__input--narrow" placeholder={kind === 'payout' ? t('Hours paid, e.g. 8') : t('Hours ±, e.g. -2:30')} value={hours} onChange={(e) => setHours(e.target.value)} />
+      <input aria-label={t('Effective on — empty: today')} className="field__input field__input--narrow" type="date" value={date} title={t('Effective on — empty: today')} onChange={(e) => setDate(e.target.value)} />
+      <input aria-label={kind === 'adjustment' ? t('Why (required)') : t('Note (optional)')} className="field__input" placeholder={kind === 'adjustment' ? t('Why (required)') : t('Note (optional)')} value={note} onChange={(e) => setNote(e.target.value)} />
       <button className="btn btn--primary" type="submit" disabled={busy || hours.trim() === ''}>
-        BOOK →
+        {t('BOOK →')}
       </button>
       {problem && <span className="receive-bar__hint mono qty-neg">{problem}</span>}
     </form>
@@ -384,7 +384,7 @@ function FlexRules({ onError, onSaved }: { onError: (err: unknown) => void; onSa
     const floorMinutes = floor.trim() === '' ? null : parseHours(floor.trim().startsWith('-') ? floor : `-${floor.trim()}`);
     const max = parseHours(dailyMax);
     if ((cap.trim() !== '' && capMinutes === null) || (floor.trim() !== '' && floorMinutes === null) || max === null) {
-      onError(new Error('Hours as e.g. 40, 38,5 or 10:30'));
+      onError(new Error(t('Hours as e.g. 40, 38,5 or 10:30')));
       return;
     }
     try {
@@ -399,22 +399,22 @@ function FlexRules({ onError, onSaved }: { onError: (err: unknown) => void; onSa
   if (!settings) return null;
   return (
     <>
-      <div className="section-title mono">FLEXITIME RULES</div>
+      <div className="section-title mono">{t('FLEXITIME RULES')}</div>
       <div className="editbar">
         <label className="field">
-          <span className="field__label mono">CAP — ABOVE IS OVERTIME</span>
-          <input className="field__input field__input--narrow" placeholder="e.g. 40 — empty: none" value={cap} onChange={(e) => setCap(e.target.value)} />
+          <span className="field__label mono">{t('CAP — ABOVE IS OVERTIME')}</span>
+          <input className="field__input field__input--narrow" placeholder={t('e.g. 40 — empty: none')} value={cap} onChange={(e) => setCap(e.target.value)} />
         </label>
         <label className="field">
-          <span className="field__label mono">FLOOR</span>
-          <input className="field__input field__input--narrow" placeholder="e.g. -20 — empty: none" value={floor} onChange={(e) => setFloor(e.target.value)} />
+          <span className="field__label mono">{t('FLOOR')}</span>
+          <input className="field__input field__input--narrow" placeholder={t('e.g. -20 — empty: none')} value={floor} onChange={(e) => setFloor(e.target.value)} />
         </label>
         <label className="field">
-          <span className="field__label mono">DAILY MAXIMUM</span>
+          <span className="field__label mono">{t('DAILY MAXIMUM')}</span>
           <input className="field__input field__input--narrow" placeholder="e.g. 10" value={dailyMax} onChange={(e) => setDailyMax(e.target.value)} />
         </label>
         <button className="btn btn--primary" onClick={() => void save()}>
-          SAVE RULES
+          {t('SAVE RULES')}
         </button>
       </div>
     </>

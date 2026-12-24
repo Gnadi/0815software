@@ -64,6 +64,7 @@ export const COPY_IN = [
   'LICENSE',
   'tsconfig.json',
   'tsconfig.server.json',
+  'test/tsconfig.json',
   'scripts/backup.mjs',
   'server/auth.ts',
   'server/sso.ts',
@@ -87,6 +88,7 @@ export const COPY_IN = [
   'src/i18n.tsx',
   'src/components/LanguagePicker.tsx',
   'scripts/messages.mjs',
+  'scripts/messages.d.mts',
   'test/i18n.test.ts',
   'test/language.test.ts',
   // AI assistants over MCP (docs/MCP-CONTRACT.md): the protocol, its screen
@@ -94,10 +96,14 @@ export const COPY_IN = [
   'server/mcp.ts',
   'server/change-log.ts',
   'server/peer-callers.ts',
+  'server/subject-export.ts',
   'src/components/AiApps.tsx',
+  // What server/change-log.ts recorded, for whoever holds `manage`.
+  'src/components/ChangeLog.tsx',
   'test/mcp.test.ts',
   'test/change-log.test.ts',
   'test/peer-callers.test.ts',
+  'test/subject-export.test.ts',
   'shared/summary.ts',
   'src/styles.css',
   'src/mobile.css',
@@ -138,6 +144,7 @@ export const GUARDED = [
   '.npmrc',
   'tsconfig.json',
   'tsconfig.server.json',
+  'test/tsconfig.json',
   'scripts/backup.mjs',
   'server/auth.ts',
   'server/sso.ts',
@@ -158,11 +165,13 @@ export const GUARDED = [
   'src/i18n.tsx',
   'src/components/LanguagePicker.tsx',
   'scripts/messages.mjs',
+  'scripts/messages.d.mts',
   'test/i18n.test.ts',
   'test/language.test.ts',
   'server/mcp.ts',
   'server/change-log.ts',
   'server/peer-callers.ts',
+  'server/subject-export.ts',
   'shared/summary.ts',
   'src/access.tsx',
   // Opening, signing in again, Back, and what is typed but not saved.
@@ -174,6 +183,7 @@ export const GUARDED = [
   'src/mobile.css',
   'src/mobile.ts',
   'src/components/AiApps.tsx',
+  'src/components/ChangeLog.tsx',
   'src/components/Modal.tsx',
   'test/access.test.ts',
   'test/access-levels.test.ts',
@@ -187,6 +197,7 @@ export const GUARDED = [
   'test/mcp.test.ts',
   'test/change-log.test.ts',
   'test/peer-callers.test.ts',
+  'test/subject-export.test.ts',
 ];
 
 /**
@@ -600,12 +611,14 @@ Next:
   2. Replace the example domain: server/items.ts, server/db.ts, shared/types.ts,
      the routes in server/app.ts, src/components/ItemsView.tsx, test/api.test.ts.
   3. Decide who may do what: server/access.ts (see docs/ACCESS-LEVELS.md).
-  4. Write texts in English through t() (docs/LANGUAGES.md); \`npm run messages\` lists
+  4. Say what each table holds about a person: server/subject-rows.ts (see
+     docs/SUBJECT-EXPORT.md); npm test names every column without a decision.
+  5. Write texts in English through t() (docs/LANGUAGES.md); \`npm run messages\` lists
      what is not translated, and the module's own name wants one in shared/locales/.
-  5. Write the README: the invariants, the out-of-scope list, the API.${
+  6. Write the README: the invariants, the out-of-scope list, the API.${
     values.register
       ? ''
-      : '\n  6. Register it: the same command again with --register, or add the registry entry and the\n     copy block in src/data/modules.ts by hand (docs/PROVISIONING.md).'
+      : '\n  7. Register it: the same command again with --register, or add the registry entry and the\n     copy block in src/data/modules.ts by hand (docs/PROVISIONING.md).'
   }
   Before CI is green, also: translate the catalogue copy (src/i18n) and give it
   a one-line task in src/components/Platform.astro (the site build refuses

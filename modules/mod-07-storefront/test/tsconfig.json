@@ -1,0 +1,15 @@
+{
+  // The tests run through a transpiler that checks no types; this is what
+  // notices one that no longer matches the code it calls. It is a third step
+  // of `npm run typecheck` and builds nothing.
+  //
+  // It extends the screens' config, not the server's: Vitest resolves imports
+  // the way Vite does, and some suites import a screen's file (`src/view.ts`),
+  // whose relative imports carry no `.js`. As strict as both.
+  //
+  // `node` comes on top for the server the tests start, and `vite/client`
+  // stays for the screens.
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "types": ["vite/client", "node"] },
+  "include": ["."]
+}

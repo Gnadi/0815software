@@ -5,8 +5,8 @@ with HR onboarding. Part of the [0815software](https://0815software.com)
 module catalogue — standard business software, MIT-licensed, always
 free.
 
-Two correctness properties are the point of this module, and the test
-suite proves both of them:
+Three correctness properties are the point of this module, and the test
+suite proves each of them:
 
 1. **The manager graph is a forest.** Every employee has at most one
    manager; nobody can manage themselves, directly or transitively. Any
@@ -15,12 +15,17 @@ suite proves both of them:
    transitive walk *inside the write transaction*, so no interleaving
    of requests can corrupt the chart. Roots are simply employees
    without a manager (the org chart supports several).
-2. **Employees are never deleted.** Leaving the company is a status
-   flip to `offboarded` with a timestamp: the record, its manager link
-   and its department stay for history, but the employee disappears
-   from the org chart and the default directory view. Offboarding a
-   manager who still has active reports is refused (409) so the chart
-   never orphans a subtree.
+2. **Employees are never deleted, and whether they still work here is
+   derived.** Leaving is a **last working day** on the record; nobody
+   stores or flips a status. Up to and including that day (in
+   `BUSINESS_TIMEZONE`) the person is `active`, from the next one
+   `offboarded`: off the org chart and the default directory view, with
+   the record, manager link and department kept for history.
+3. **Each last day has a name on it.** Who set it, moved it or took it
+   back, and when, is append-only (`employment_events`, held by triggers).
+
+Pinned by `test/api.test.ts` (1), `test/leaving.test.ts` (2 and 3) and
+`test/time-tracking.test.ts` (what MOD-11 is told).
 
 ## Stack
 
@@ -67,8 +72,8 @@ In development the server seeds an empty database on first start, so
 `npm run seed` is optional. The seed contains 5 departments (Platform
 nested under Engineering) and 21 employees in a three-level hierarchy
 with two org chart roots, a couple of upcoming starters (dates relative
-to the seeding day, so the onboarding view always has content) and one
-offboarded former employee. No binary database file is committed;
+to the seeding day, so the onboarding view always has content), one
+offboarded former employee and one who has given notice. No binary database file is committed;
 delete `data.db` at any time to start fresh.
 
 In production it starts empty: example data loads there only with
@@ -76,16 +81,18 @@ In production it starts empty: example data loads there only with
 
 ## Data model
 
-Three tables, no stored derived state:
+The directory's tables, no stored derived state (private data and change
+requests: [Self-service](#self-service)):
 
 ```
 departments            name, code (unique), parent_id (tree), created_at
 employees              name, email (unique, case-insensitive), job_title,
                        department, manager_id (forest), phone, location,
-                       start_date, status (active | offboarded),
-                       offboarded_at, created_at
+                       start_date, last_day (or none), created_at
 onboarding_checklists  employee → account_created, hardware_issued,
                        intro_meeting_booked (three stored booleans)
+employment_events      employee, previous, last_day, actor, at — append-only
+last_day_reports       employee → what MOD-11 knows of the newest event
 ```
 
 - **Departments** form a tree via `parent_id`; reparenting a department
@@ -95,28 +102,59 @@ onboarding_checklists  employee → account_created, hardware_issued,
   employees of *any* status (offboarded employees keep their history)
   and no child departments; otherwise 409.
 - **Employees** always belong to a department and optionally report to
-  a manager. A CHECK constraint rules out direct self-management and
-  ties `offboarded_at` to the `offboarded` status; the domain layer
+  a manager. A CHECK constraint rules out direct self-management; the domain layer
   enforces the rest (cycle-free chart, unique email with a 422 field
   error, active managers only).
-- **Derived, never stored:** direct-report counts, the manager chain,
-  the org chart tree, and the onboarding window are all computed at
+- **Derived, never stored:** the status, direct-report counts, the manager
+  chain, the org chart tree, and the onboarding window are all computed at
   read time.
+- A database from before the last day was asked for gets it from the moment
+  somebody was offboarded, read in `BUSINESS_TIMEZONE`; who did it was not
+  kept, and the history says so.
 
 ## Org chart rules
 
 - The chart shows **active employees only**. Roots are active employees
-  with no manager — the seed has two.
+  with no manager, or whose manager has left — the seed has two.
 - Setting a manager that would create a cycle → **422**, checked
   transitively inside the write transaction. The tests prove all three
   shapes: direct self-reference, 2-node cycle, deep transitive cycle.
-- An offboarded employee cannot be assigned as a manager (422), and an
-  employee with active reports cannot be offboarded (409 — reassign the
-  reports first). Together these keep the chart a forest of active
-  people at all times.
-- Reactivating an offboarded employee restores them; if their old
-  manager left in the meantime, the link is cleared and they come back
-  as a root.
+- An offboarded employee cannot be assigned as a manager (422). Somebody
+  with active reports cannot leave today or in the past (409 — reassign
+  the reports first), but **may be given a day ahead**: notice is given
+  before the successor is known, and the screen says who is left to hand
+  over. Whoever is not, stands at the top of the chart from the day after,
+  marked *manager left*, and is counted under "Without a manager".
+- Reactivating restores somebody; if their old manager left in the
+  meantime, the link is cleared and they come back as a root.
+
+## Leaving
+
+*Offboard* asks for the last working day (`server/leaving.ts`): today unless
+said otherwise, earlier when it is entered late, ahead when notice was given.
+It cannot be before the first day — except for somebody who never came. It can
+be corrected later and taken back (*They stay*, *Reactivate*). A day still
+ahead is seen by HR (`edit`) and the person only; to colleagues it appears once
+it has passed. *Erase person* waits until then, too.
+
+**Telling time tracking.** With `TIME_TRACKING_URL` set, MOD-11 is told the
+day, a correction and that somebody stays, so that reminders, flexitime and
+leave end there with it (`server/time-tracking.ts`). The person is found by
+e-mail address, whatever its case; nobody is created. The person's page shows
+HR what became of it:
+
+| State | Means | Next |
+| --- | --- | --- |
+| told | MOD-11 carries this day | — |
+| waits | it did not answer | again every 5 minutes |
+| refused | hours or leave are booked after the day (it says until when), or two people carry the address | again every hour for 30 days, or at the button |
+| unknown | nobody there carries the address | the same |
+
+The offboarding stands in every case and waits at most three seconds for the
+answer. MOD-11 records the change under the person who entered it here. Their
+`edit` here is enough for it, although MOD-11's own screen asks for `manage`:
+who has left is decided in the directory. Leave the variable unset if that is
+not what you want.
 
 ## Onboarding view
 
@@ -140,7 +178,8 @@ see below.
 - **Directory** — searchable list (name, email, title) with department,
   location, and status filters; report counts; offboarded rows dimmed.
 - **Employee detail** — contact card, manager chain up to the root,
-  direct reports, edit, offboard / reactivate.
+  direct reports, edit, the last working day with its history. See
+  [Leaving](#leaving).
 - **Departments** — CRUD over the tree with employee/child counts;
   deletion guarded (409) while non-empty.
 - **Org chart** — collapsible indented tree per root with department
@@ -166,7 +205,9 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `SESSION_SECRET`    | `dev-secret-change-me` | HMAC key for the session cookie     |
 | `SESSION_TTL_HOURS` | `12`                   | Session lifetime                    |
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
-| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in (onboarding windows); an unknown zone stops the start |
+| `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in (onboarding windows, whether a last day has passed); an unknown zone stops the start |
+| `TIME_TRACKING_URL` | —                     | MOD-11: told somebody's last working day. Unset: no call |
+| `PEER_TOKEN`        | —                      | What this module presents to MOD-11, whose `PEER_CALLERS` must list it with the scope `employment` |
 
 The server prints a warning on startup while the default password is in
 use. The dev server does not load `.env` files by itself — export the
@@ -198,8 +239,10 @@ POST   /api/employees                    {name, email, job_title, department_id,
                                           manager_id?, phone?, location?, start_date}
 GET    /api/employees/:id                detail + manager_chain + reports + onboarding
 PUT    /api/employees/:id                manager cycle → 422, duplicate email → 422
-POST   /api/employees/:id/offboard       soft state; active reports → 409
-POST   /api/employees/:id/reactivate     stale manager link is cleared
+POST   /api/employees/:id/offboard       {last_day?}  default today; today or past with active reports → 409
+PUT    /api/employees/:id/last-day       {last_day}  correct it
+POST   /api/employees/:id/last-day/tell  ask MOD-11 again now; 501 when it is not wired
+POST   /api/employees/:id/reactivate     takes the last day back, passed or not; stale manager link is cleared
 PATCH  /api/employees/:id/onboarding     {account_created?, hardware_issued?,
                                           intro_meeting_booked?} — partial
 
@@ -247,8 +290,8 @@ offboarding twice or with active reports) return `409`.
 The tests prove the properties that matter: all three cycle shapes
 rejected with 422 (self, 2-node, deep transitive), department-delete
 guards (409 for employees and for children), duplicate email 422
-(case-insensitive), offboarding removing an employee from the chart
-while the record stays fetchable, manager-chain order up to the root,
+(case-insensitive), the last day read in the business time zone and
+removing an employee from the chart while the record stays fetchable, manager-chain order up to the root,
 the onboarding window computed relative to today (no hardcoded dates),
 checklist flags that don't reset each other, valid quoted CSV honouring
 filters, and 401 everywhere without a session.
@@ -285,9 +328,10 @@ exactly the kind 0815software does:
   HR suite. No absence calendars, salaries, or review cycles.
 - **Matrix / dotted-line reporting** — exactly one manager per
   employee; the forest invariant is the point of the module.
-- **Employee history timelines** — the current state plus the
-  offboarded flag is stored; self-service changes are logged by field
-  and person (never values), HR's own edits to the directory are not.
+- **Employee history timelines** — the current state is stored, and the
+  history of the last working day; self-service changes are logged by field
+  and person (never values), HR's own edits of title, department or manager
+  only as "who changed this record, when" (`GET /api/change-log`).
 
 ## MCP tools
 
@@ -347,7 +391,9 @@ When `AUDIT_URL` (+ `PLATFORM_SERVICE_TOKEN`) is set, this module records key
 state changes on [PS-07 Audit Log](../../platform/ps-07-audit-log) via the
 shared [`@0815software/platform-clients`](../../platform/clients) package.
 Calls are best-effort and opt-in — unset, the module runs standalone with no
-outbound calls. See `server/platform.ts`.
+outbound calls. See `server/platform.ts`. Telling
+[MOD-11](../mod-11-time-tracking) a last working day works the same way:
+[Leaving](#leaving).
 
 ## Users and access levels
 
@@ -366,6 +412,10 @@ method needs `edit`. Beyond the method default, [`server/access.ts`](./server/ac
 `{ error, required, access }`; `GET /api/me` reports the caller's `access`.
 Setting `IDENTITY_PERMISSION` restores the old rule (one permission, which
 manages). The contract is in [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

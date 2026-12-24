@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
 import { Board } from './components/Board';
 import { ContextBar } from './components/ContextBar';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { signedOut } from './session';
 import { useView, type Screens } from './view';
@@ -9,9 +11,11 @@ import { WidgetBody } from './components/WidgetBody';
 import { Sheet } from './components/Sheet';
 import { WidgetPicker } from './components/WidgetPicker';
 import type { ActivityEvent, Board as BoardModel, PeerSummary, ShellContext, Widget, WidgetPlacement } from '../shared/types';
-import { FRAME_ALLOW, forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { moduleNamed, useWanted } from './wanted';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
+import { ModuleFrame } from './components/ModuleFrame';
 import { accountApi, disablePush, setBadge } from './account-api';
 
 /**
@@ -179,7 +183,7 @@ export function App() {
       // with nothing said and nothing to click. A dashboard is read during
       // incidents; being permanently blank during one is the worst moment for
       // it, and a refresh was the only way out.
-      setBootError(err instanceof Error ? err.message : 'Something went wrong starting the board');
+      setBootError(err instanceof Error ? err.message : t('Something went wrong starting the board'));
     }
   }, [loadBoards, loadWidgetData]);
 
@@ -253,7 +257,7 @@ export function App() {
         // The context is the question; re-ask it of every module.
         await loadWidgetData();
       } catch (err) {
-        guard(err, 'Could not save the context');
+        guard(err, t('Could not save the context'));
       }
     },
     [guard, loadWidgetData],
@@ -280,7 +284,7 @@ export function App() {
       try {
         await api.saveLayout(active.id, placements);
       } catch (err) {
-        guard(err, 'Could not save the layout');
+        guard(err, t('Could not save the layout'));
         void loadBoards();
       }
     },
@@ -297,7 +301,7 @@ export function App() {
         await api.addWidget(active.id, { ...widget, x: 0, y });
         await loadBoards();
       } catch (err) {
-        guard(err, 'Could not add the widget');
+        guard(err, t('Could not add the widget'));
       }
     },
     [active, guard, loadBoards],
@@ -317,10 +321,10 @@ export function App() {
           api
             .addWidget(active.id, { kind, module_id, widget_key, x, y, w, h })
             .then(loadBoards)
-            .catch((err: unknown) => guard(err, 'Could not put the widget back'));
+            .catch((err: unknown) => guard(err, t('Could not put the widget back')));
         });
       } catch (err) {
-        guard(err, 'Could not remove the widget');
+        guard(err, t('Could not remove the widget'));
       }
     },
     [active, guard, loadBoards, say],
@@ -333,14 +337,18 @@ export function App() {
    * The two cases are not a fallback but a real distinction: MOD-01, MOD-07 and
    * MOD-09 authenticate their own end users, so the Workspace has no identity to
    * hand them and must not pretend otherwise.
+   *
+   * After a tapped notification such a module takes this tab: the browser
+   * blocks a new one that no click in this page asked for.
    */
   const open = useCallback(
-    async (moduleId: string, path: string) => {
+    (moduleId: string, path: string, fromNotification = false) => {
       const module = moduleMap.get(moduleId);
       if (!module) return;
       if (!module.embeddable) {
-        if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
-        else say(`${module.label} has no public URL configured`, true);
+        if (module.publicUrl && fromNotification) window.location.assign(`${module.publicUrl}${path}`);
+        else if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
+        else say(t('{label} has no public URL configured', { label: module.label }), true);
         return;
       }
       setView({ name: 'module', id: moduleId, path });
@@ -368,7 +376,7 @@ export function App() {
       .catch((err: unknown) => {
         if (!current) return;
         setView({ name: 'board' });
-        guard(err, `Could not open ${label}`);
+        guard(err, t('Could not open {label}', { label }));
       });
     return () => {
       current = false;
@@ -406,21 +414,15 @@ export function App() {
     };
   }, [ready, offline, recount]);
 
-  // A tapped notification opens the module it is about: `?open=<module>` on a
-  // cold start, a message from the service worker when the app was open.
-  useEffect(() => {
-    if (!ready) return;
-    const wanted = new URLSearchParams(window.location.search).get('open');
-    if (wanted) {
-      window.history.replaceState(window.history.state, '', window.location.pathname);
-      void open(wanted, '/');
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'open' && typeof event.data.module === 'string') void open(event.data.module, '/');
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [ready, open]);
+  // A tapped notification opens the record it is about (src/wanted.ts).
+  useWanted(ready && !loggedOut, ({ module, path }) => {
+    const about = moduleNamed(catalogue?.modules ?? [], module);
+    if (!about) return;
+    setSheet(null);
+    if (!offline) return open(about.id, path, true);
+    const url = offlineUrl(about, path);
+    if (url) setEmbed({ moduleId: about.id, label: about.label, url });
+  });
 
   const runAction = useCallback(
     async (actionId: string, itemId: string) => {
@@ -431,7 +433,7 @@ export function App() {
         // gained one. Re-reading everything is cheaper than reasoning about it.
         await loadWidgetData();
       } catch (err) {
-        guard(err, 'The action failed');
+        guard(err, t('The action failed'));
       }
     },
     [guard, loadWidgetData, say],
@@ -443,12 +445,12 @@ export function App() {
       <div className="boot mono">
         <p className="boot__error" role="alert">{bootError}</p>
         <button className="btn btn--primary" onClick={() => void boot()}>
-          TRY AGAIN
+          {t('TRY AGAIN')}
         </button>
       </div>
     );
   }
-  if (!ready) return <div className="boot mono">LOADING…</div>;
+  if (!ready) return <div className="boot mono">{t('LOADING…')}</div>;
 
   if (offline) {
     const usable = (catalogue?.modules ?? []).filter((m) => offlineUrl(m));
@@ -456,38 +458,38 @@ export function App() {
       <div className="ws">
         <header className="ws__bar">
           <div className="ws__brand mono">
-            <span>MOD-15</span>
-            <strong>WORKSPACE</strong>
+            <span>{verbatim('MOD-15')}</span>
+            <strong>{t('WORKSPACE')}</strong>
           </div>
           <span className="ws__spacer" />
           <button className="ws__tab mono" onClick={() => void boot()}>
-            TRY AGAIN
+            {t('TRY AGAIN')}
           </button>
         </header>
         <div className="ws__notice mono">
-          <strong>OFFLINE.</strong> The figures need the connection. These modules open from this device&apos;s copy and keep
+          <strong>{t('OFFLINE.')}</strong> The figures need the connection. These modules open from this device&apos;s copy and keep
           what you enter until the connection is back.
         </div>
         <div className="offline__list">
-          {usable.length === 0 && <p className="ws__empty mono">NO MODULE HERE WORKS WITHOUT A CONNECTION.</p>}
+          {usable.length === 0 && <p className="ws__empty mono">{t('NO MODULE HERE WORKS WITHOUT A CONNECTION.')}</p>}
           {usable.map((m) => (
             <button key={m.id} className="offline__module mono" onClick={() => setEmbed({ moduleId: m.id, label: m.label, url: offlineUrl(m)! })}>
               <span>{m.n}</span>
               <strong>{m.label.toUpperCase()}</strong>
-              <span>OPEN ↗</span>
+              <span>{t('OPEN ↗')}</span>
             </button>
           ))}
         </div>
         {embed && (
           <div className="embed">
             <div className="embed__bar mono">
-              <span>{embed.label.toUpperCase()} · OFFLINE</span>
+              <span>{t('{label} · OFFLINE', { label: embed.label.toUpperCase() })}</span>
               <span className="ws__spacer" />
               <button className="ws__tab mono" onClick={() => setEmbed(null)}>
-                CLOSE ✕
+                {t('CLOSE ✕')}
               </button>
             </div>
-            <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
+            <ModuleFrame className="embed__frame" url={embed.url} title={embed.label} />
           </div>
         )}
       </div>
@@ -498,8 +500,8 @@ export function App() {
     <div className="ws">
       <header className="ws__bar">
         <div className="ws__brand mono">
-          <span>MOD-15</span>
-          <strong>WORKSPACE</strong>
+          <span>{verbatim('MOD-15')}</span>
+          <strong>{t('WORKSPACE')}</strong>
         </div>
 
         <nav className="ws__tabs">
@@ -512,20 +514,20 @@ export function App() {
                 void api.setActiveBoard(board.id).catch(() => undefined);
               }}
               onDoubleClick={() => {
-                const name = window.prompt('Rename this board', board.name)?.trim();
-                if (name) void api.renameBoard(board.id, name).then(loadBoards).catch((e) => guard(e, 'Rename failed'));
+                const name = window.prompt(t('Rename this board'), board.name)?.trim();
+                if (name) void api.renameBoard(board.id, name).then(loadBoards).catch((e) => guard(e, t('Rename failed')));
               }}
-              title="Double-click to rename"
+              title={t('Double-click to rename')}
             >
               {board.name.toUpperCase()}
             </button>
           ))}
           <button
             className="ws__tab mono"
-            title="New board"
+            title={t('New board')}
             onClick={() => {
-              const name = window.prompt('Name the new board')?.trim();
-              if (name) void api.createBoard(name).then(loadBoards).catch((e) => guard(e, 'Could not create the board'));
+              const name = window.prompt(t('Name the new board'))?.trim();
+              if (name) void api.createBoard(name).then(loadBoards).catch((e) => guard(e, t('Could not create the board')));
             }}
           >
             +
@@ -540,36 +542,36 @@ export function App() {
           onChange={(next) => void changeContext(next)}
         />
 
-        <button className="ws__tab mono" onClick={() => setSheet('inbox')} title="What waits for you in the modules">
+        <button className="ws__tab mono" onClick={() => setSheet('inbox')} title={t('What waits for you in the modules')}>
           WAITING{waiting !== null ? ` · ${waiting}` : ''}
         </button>
         <button className="ws__tab mono" onClick={() => setSheet('account')}>
-          ACCOUNT
+          {t('ACCOUNT')}
         </button>
         <button className="ws__tab mono" onClick={() => setPicking(true)}>
-          ADD WIDGET
+          {t('ADD WIDGET')}
         </button>
-        <button className="ws__tab mono" onClick={() => void loadWidgetData()} title="Re-read every module">
-          REFRESH
+        <button className="ws__tab mono" onClick={() => void loadWidgetData()} title={t('Re-read every module')}>
+          {t('REFRESH')}
         </button>
         {boards.length > 1 && active && (
           <button
             className="ws__tab mono"
             onClick={() => {
-              if (window.confirm(`Delete the board “${active.name}”?`)) {
-                void api.deleteBoard(active.id).then(loadBoards).catch((e) => guard(e, 'Could not delete the board'));
+              if (window.confirm(t('Delete the board “{name}”?', { name: active.name }))) {
+                void api.deleteBoard(active.id).then(loadBoards).catch((e) => guard(e, t('Could not delete the board')));
               }
             }}
           >
-            DELETE BOARD
+            {t('DELETE BOARD')}
           </button>
         )}
         <button
           className="ws__tab mono"
           onClick={signOut}
-          title="Signs you out of every module opened here, too"
+          title={t('Signs you out of every module opened here, too')}
         >
-          LOG OUT ↗
+          {t('LOG OUT ↗')}
         </button>
       </header>
 
@@ -586,17 +588,17 @@ export function App() {
          * being true the moment IDENTITY_URL is set.
          */
         <div className="ws__notice mono">
-          <strong>NO IDENTITY PROVIDER.</strong> Everyone signs in as{' '}
+          <strong>{t('NO IDENTITY PROVIDER.')}</strong> Everyone signs in as{' '}
           <code>{me}</code>, so boards, the customer filter and cross-module
           actions are shared — and modules record those actions under that one
-          account. Set <code>IDENTITY_URL</code> and <code>IDENTITY_ORG</code>{' '}
+          account. Set <code>{t('IDENTITY_URL')}</code> and <code>{t('IDENTITY_ORG')}</code>{' '}
           to give people separate boards and their own names.
         </div>
       )}
 
       {figures.stale && (
         <div className="ws__notice mono" role="status">
-          <strong>{figures.at ? `FIGURES FROM ${figures.at}.` : 'NO FIGURES.'}</strong> The last refresh failed; the board
+          <strong>{figures.at ? t('FIGURES FROM {at}.', { at: figures.at }) : t('NO FIGURES.')}</strong> The last refresh failed; the board
           tries again every minute.
         </div>
       )}
@@ -620,7 +622,7 @@ export function App() {
               activity={activity}
               activityConfigured={activityConfigured}
               activityReadable={activityReadable}
-              onOpen={(moduleId, path) => void open(moduleId, path)}
+              onOpen={(moduleId, path) => open(moduleId, path)}
               onAction={runAction}
             />
           )}
@@ -649,19 +651,19 @@ export function App() {
               className="ws__tab mono"
               onClick={closeModule}
             >
-              CLOSE ✕
+              {t('CLOSE ✕')}
             </button>
           </div>
-          <iframe className="embed__frame" src={embed.url} title={embed.label} allow={FRAME_ALLOW} />
+          <ModuleFrame className="embed__frame" url={embed.url} title={embed.label} />
         </Sheet>
       )}
 
       {sheet === 'account' && <Account onClose={() => setSheet(null)} onSignInAgain={signOut} />}
       {sheet === 'inbox' && (
         <Inbox
-          onOpen={(moduleId) => {
+          onOpen={(moduleId, path) => {
             setSheet(null);
-            void open(moduleId, '/');
+            open(moduleId, path);
           }}
           onClose={() => {
             setSheet(null);
@@ -674,7 +676,7 @@ export function App() {
           {toast.text}
           {toast.undo && (
             <button type="button" className="toast__undo" autoFocus onClick={toast.undo}>
-              UNDO
+              {t('UNDO')}
             </button>
           )}
         </div>

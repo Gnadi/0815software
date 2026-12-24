@@ -4,6 +4,7 @@ import { fmtDateTime, fmtEur } from '../format';
 import { StageBadge } from './ui';
 import { CompanyEditor } from './CompaniesView';
 import { Can } from '../access';
+import { t } from '../i18n';
 
 export function CompanyDetailView({
   id,
@@ -30,7 +31,7 @@ export function CompanyDetailView({
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load company');
+      else setError(err instanceof Error ? err.message : t('Failed to load company'));
     }
   }, [id, onAuthLost]);
 
@@ -39,40 +40,40 @@ export function CompanyDetailView({
   }, [load]);
 
   async function remove() {
-    if (!window.confirm('Delete this company? Only possible if it has no contacts or deals.')) return;
+    if (!window.confirm(t('Delete this company? Only possible if it has no contacts or deals.'))) return;
     try {
       await api.deleteCompany(id);
       onDeleted();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Delete failed');
+      else setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
   if (!company) {
-    return <div className="boot mono">{error || 'LOADING…'}</div>;
+    return <div className="boot mono">{error || t('LOADING…')}</div>;
   }
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← BACK TO COMPANIES
+        {t('← BACK TO COMPANIES')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">COMPANY #{company.id}</div>
+          <div className="resource__eyebrow mono">{t('COMPANY #{id}', { id: company.id })}</div>
           <h1 className="resource__title">{company.name}</h1>
-          <p className="resource__desc">{company.domain ?? 'No domain on file'}</p>
+          <p className="resource__desc">{company.domain ?? t('No domain on file')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--ghost" onClick={() => setEditing(true)}>
-              EDIT
+              {t('EDIT')}
             </button>
           </Can>
           <Can>
             <button className="btn btn--danger" onClick={() => void remove()}>
-              DELETE
+              {t('DELETE')}
             </button>
           </Can>
         </div>
@@ -82,21 +83,21 @@ export function CompanyDetailView({
 
       <div className="detail-grid">
         <div>
-          <div className="section-title mono">CONTACTS</div>
+          <div className="section-title mono">{t('CONTACTS')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>NAME</th>
-                  <th>TITLE</th>
-                  <th>EMAIL</th>
+                  <th>{t('NAME')}</th>
+                  <th>{t('TITLE')}</th>
+                  <th>{t('EMAIL')}</th>
                 </tr>
               </thead>
               <tbody>
                 {company.contacts.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={3}>
-                      NO CONTACTS
+                      {t('NO CONTACTS')}
                     </td>
                   </tr>
                 )}
@@ -115,22 +116,22 @@ export function CompanyDetailView({
             </table>
           </div>
 
-          <div className="section-title mono">DEALS</div>
+          <div className="section-title mono">{t('DEALS')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>DEAL</th>
-                  <th>STAGE</th>
-                  <th>VALUE</th>
-                  <th>EXPECTED</th>
+                  <th>{t('DEAL')}</th>
+                  <th>{t('STAGE')}</th>
+                  <th>{t('VALUE')}</th>
+                  <th>{t('EXPECTED')}</th>
                 </tr>
               </thead>
               <tbody>
                 {company.deals.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={4}>
-                      NO DEALS
+                      {t('NO DEALS')}
                     </td>
                   </tr>
                 )}
@@ -155,15 +156,15 @@ export function CompanyDetailView({
 
         <div className="detail-side">
           <div className="panel">
-            <div className="panel__label mono">DETAILS</div>
+            <div className="panel__label mono">{t('DETAILS')}</div>
             <dl className="kv">
-              <dt>Domain</dt>
+              <dt>{t('Domain')}</dt>
               <dd>{company.domain ?? '—'}</dd>
-              <dt>Contacts</dt>
+              <dt>{t('Contacts')}</dt>
               <dd>{company.contact_count}</dd>
-              <dt>Deals</dt>
+              <dt>{t('Deals')}</dt>
               <dd>{company.deal_count}</dd>
-              <dt>Added</dt>
+              <dt>{t('Added')}</dt>
               <dd>{fmtDateTime(company.created_at)}</dd>
             </dl>
             {company.notes && <div className="tl-item__body">{company.notes}</div>}

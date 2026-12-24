@@ -241,6 +241,10 @@ What each one missing means — the module itself never needs any of them:
 `test/seller.test.ts` and `test/settings-stock.test.ts` run these cases with
 nothing wired, and the stack smoke test boots the module with no URLs at all.
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
 `GET /api/summary` (machine token) and, with `SHELL_ORIGIN` set, the

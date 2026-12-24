@@ -1,11 +1,12 @@
 import type { OrderStatus, PaymentStatus } from '../../shared/types';
+import { t } from '../i18n';
 
 const LABELS: Record<OrderStatus, string> = {
-  placed: 'PLACED',
-  confirmed: 'CONFIRMED',
-  shipped: 'SHIPPED',
-  delivered: 'DELIVERED',
-  cancelled: 'CANCELLED',
+  placed: t('PLACED'),
+  confirmed: t('CONFIRMED'),
+  shipped: t('SHIPPED'),
+  delivered: t('DELIVERED'),
+  cancelled: t('CANCELLED'),
 };
 
 export function StatusBadge({ status }: { status: OrderStatus }) {
@@ -13,9 +14,9 @@ export function StatusBadge({ status }: { status: OrderStatus }) {
 }
 
 const PAYMENT_LABELS: Record<PaymentStatus, string> = {
-  unpaid: 'UNPAID',
-  paid: 'PAID',
-  refunded: 'REFUNDED',
+  unpaid: t('UNPAID'),
+  paid: t('PAID'),
+  refunded: t('REFUNDED'),
 };
 
 export function PaymentBadge({ status, refunded = 0 }: { status: PaymentStatus; refunded?: number }) {

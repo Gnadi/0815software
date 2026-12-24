@@ -5,6 +5,7 @@ import { ApiError, shop } from '../api';
 import { fmtEur, shippingHint } from '../format';
 import { ProductMark } from './ProductMark';
 import { fmtRate } from '../../shared/vat';
+import { t } from '../i18n';
 
 export function ProductView({
   settings,
@@ -37,13 +38,13 @@ export function ProductView({
         setProduct(found);
         onName(found.name);
       })
-      .catch(() => setError('Product not found'));
+      .catch(() => setError(t('Product not found')));
   }, [id, onName]);
 
   if (!product) {
     return (
       <section>
-        <button className="backlink mono" onClick={onBack}>← BACK TO CATALOGUE</button>
+        <button className="backlink mono" onClick={onBack}>{t('← BACK TO CATALOGUE')}</button>
         {error && <div className="resource__error mono" role="alert">{error}</div>}
       </section>
     );
@@ -62,9 +63,9 @@ export function ProductView({
     } catch (err) {
       if (err instanceof ApiError && err.items.length > 0) {
         const item = err.items[0]!;
-        setError(`Only ${item.available} available — you already have ${inCart} in the cart`);
+        setError(t('Only {available} available — you already have {inCart} in the cart', { available: item.available, inCart }));
       } else {
-        setError(err instanceof ApiError ? err.message : 'Could not add to cart');
+        setError(err instanceof ApiError ? err.message : t('Could not add to cart'));
       }
     } finally {
       setBusy(false);
@@ -73,7 +74,7 @@ export function ProductView({
 
   return (
     <section>
-      <button className="backlink mono" onClick={onBack}>← BACK TO CATALOGUE</button>
+      <button className="backlink mono" onClick={onBack}>{t('← BACK TO CATALOGUE')}</button>
       <div className="product">
         <ProductMark name={product.name} accent={product.accent} size="hero" />
         <div className="product__info">
@@ -92,12 +93,12 @@ export function ProductView({
           {shippingHint(settings) !== '' && <p className="product__shipping mono">{shippingHint(settings)}</p>}
           <div className="product__stock mono">
             {product.stock === 0
-              ? 'OUT OF STOCK'
+              ? t('OUT OF STOCK')
               : `${product.stock} IN STOCK${inCart > 0 ? ` · ${inCart} IN YOUR CART` : ''}`}
           </div>
           {product.stock > 0 && (
             <div className="product__buy">
-              <input aria-label="Quantity"
+              <input aria-label={t('Quantity')}
                 className="field__input product__qty"
                 type="number"
                 min={1}
@@ -106,7 +107,7 @@ export function ProductView({
                 onChange={(e) => setQuantity(Math.max(1, Math.floor(Number(e.target.value)) || 1))}
               />
               <button className="btn btn--primary" onClick={() => void add()} disabled={busy}>
-                {busy ? 'ADDING…' : 'ADD TO CART →'}
+                {busy ? t('ADDING…') : t('ADD TO CART →')}
               </button>
             </div>
           )}
@@ -115,7 +116,7 @@ export function ProductView({
             <div className="product__added mono">
               ADDED.{' '}
               <button className="linklike" onClick={onGoToCart}>
-                GO TO CART →
+                {t('GO TO CART →')}
               </button>
             </div>
           )}

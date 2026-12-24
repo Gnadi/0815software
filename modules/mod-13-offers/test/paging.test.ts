@@ -17,6 +17,7 @@ import type { OfferRow, OfferStatus } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+const seller = { name: 'Beispiel GmbH', addressLines: ['Ring 1', '1010 Wien'], vatId: 'ATU00000000', email: 'offers@example.at' };
 const TODAY = '2026-07-20';
 
 let db: Database.Database;
@@ -26,7 +27,7 @@ let cookie: string;
 beforeEach(async () => {
   db = openDb(':memory:');
   seed(db);
-  app = createApp({ db, auth, clock: () => TODAY });
+  app = createApp({ db, auth, seller, clock: () => TODAY });
   const res = await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' });
   cookie = res.headers['set-cookie']![0]!.split(';')[0]!;
   for (let i = 0; i < 60; i++) {

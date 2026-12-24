@@ -1,4 +1,5 @@
 import type { Board, PanePlacement, PeerStatus, Preferences } from '../shared/types';
+import { t } from './i18n';
 
 export interface FieldError {
   field: string;
@@ -23,7 +24,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const b = (await res.json()) as { error?: string; details?: FieldError[] };
@@ -87,5 +88,6 @@ export const api = {
    * Single-use and short-lived, so the caller must hold the answer rather than
    * asking again on every render — see PaneFrame.
    */
-  embed: (moduleId: string) => request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}`),
+  embed: (moduleId: string, path: string) =>
+    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(path)}`),
 };

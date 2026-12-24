@@ -6,6 +6,8 @@ import type { Agent, AppConfig } from '../shared/types';
 import { api } from './api';
 import { AgentsView } from './components/AgentsView';
 import { Dashboard } from './components/Dashboard';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { PublicStatus } from './components/PublicStatus';
 import { PublicSubmit } from './components/PublicSubmit';
@@ -13,32 +15,35 @@ import { Queue } from './components/Queue';
 import { SlaPolicyView } from './components/SlaPolicyView';
 import { TicketDetail } from './components/TicketDetail';
 import { AiApps } from './components/AiApps';
+import { ChangeLog } from './components/ChangeLog';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
 type AgentView =
-  | { name: 'queue' }
+  | { name: 'queue'; status?: string }
   | { name: 'ticket'; ref: string }
   | { name: 'dashboard' }
   | { name: 'agents' }
   | { name: 'policy' }
   | { name: 'canned' }
   | { name: 'settings' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
 const NAV: { view: AgentView; label: string; manage?: boolean }[] = [
-  { view: { name: 'queue' }, label: 'Queue' },
-  { view: { name: 'dashboard' }, label: 'Dashboard' },
-  { view: { name: 'agents' }, label: 'Agents' },
-  { view: { name: 'policy' }, label: 'SLA Policy' },
-  { view: { name: 'canned' }, label: 'Canned Responses' },
-  { view: { name: 'settings' }, label: 'Settings', manage: true },
-  { view: { name: 'ai' }, label: 'AI apps' },
+  { view: { name: 'queue' }, label: t('Queue') },
+  { view: { name: 'dashboard' }, label: t('Dashboard') },
+  { view: { name: 'agents' }, label: t('Agents') },
+  { view: { name: 'policy' }, label: t('SLA Policy') },
+  { view: { name: 'canned' }, label: t('Canned Responses') },
+  { view: { name: 'settings' }, label: t('Settings'), manage: true },
+  { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
 const SCREENS: Screens<AgentView> = {
-  queue: [],
+  queue: ['status?'],
   ticket: ['ref'],
   dashboard: [],
   agents: [],
@@ -46,6 +51,12 @@ const SCREENS: Screens<AgentView> = {
   canned: [],
   settings: [],
   ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => AgentView> = {
+  tickets: (ref) => ({ name: 'ticket', ref }),
 };
 
 /** The authenticated agent console (login gate → shell). */
@@ -85,8 +96,8 @@ function AgentConsole() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-12</span>
-            <span>SUPPORT TICKETS</span>
+            <span className="sidebar__num">{verbatim('MOD-12')}</span>
+            <span>{t('SUPPORT TICKETS')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
@@ -100,21 +111,22 @@ function AgentConsole() {
             ))}
           </nav>
           <div className="sidebar__foot mono">
-            <span>SIGNED IN · {config.agent.toUpperCase()}</span>
-            <span>0815SOFTWARE · MIT</span>
+            <span>{t('SIGNED IN · {agent}', { agent: config.agent.toUpperCase() })}</span>
+            <span>{verbatim('0815SOFTWARE · MIT')}</span>
+            <LanguagePicker />
             <button
               className="sidebar__logout mono"
               onClick={() => {
                 void session.signOut(api.logout);
               }}
             >
-              LOG OUT ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>
         <main className="main">
           {view.name === 'queue' && (
-            <Queue agents={agents} onOpen={(ref) => setView({ name: 'ticket', ref })} onAuthLost={onAuthLost} />
+            <Queue initialStatus={view.status} agents={agents} onOpen={(ref) => setView({ name: 'ticket', ref })} onAuthLost={onAuthLost} />
           )}
           {view.name === 'ticket' && (
             <TicketDetail
@@ -131,6 +143,7 @@ function AgentConsole() {
           {view.name === 'canned' && <CannedView onAuthLost={onAuthLost} />}
           {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

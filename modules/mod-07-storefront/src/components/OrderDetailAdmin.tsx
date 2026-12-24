@@ -5,6 +5,7 @@ import { fmtDateTime, fmtEur } from '../format';
 import { OrderMoney } from './OrderMoney';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
 import { fmtRate } from '../../shared/vat';
+import { t } from '../i18n';
 
 export function OrderDetailAdmin({
   id,
@@ -24,7 +25,7 @@ export function OrderDetailAdmin({
       setOrder(await admin.order(id));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError('Could not load the order');
+      else setError(t('Could not load the order'));
     }
   }, [id, onAuthLost]);
 
@@ -42,7 +43,7 @@ export function OrderDetailAdmin({
         onAuthLost();
         return;
       }
-      setError(err instanceof ApiError ? err.message : 'Action failed');
+      setError(err instanceof ApiError ? err.message : t('Action failed'));
     } finally {
       setBusy(false);
     }
@@ -51,7 +52,7 @@ export function OrderDetailAdmin({
   if (!order) {
     return (
       <section>
-        <button className="backlink mono" onClick={onBack}>← ORDERS</button>
+        <button className="backlink mono" onClick={onBack}>{t('← ORDERS')}</button>
         {error && <div className="resource__error mono" role="alert">{error}</div>}
       </section>
     );
@@ -63,10 +64,10 @@ export function OrderDetailAdmin({
 
   return (
     <section>
-      <button className="backlink mono" onClick={onBack}>← ORDERS</button>
+      <button className="backlink mono" onClick={onBack}>{t('← ORDERS')}</button>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">ORDER</p>
+          <p className="resource__eyebrow mono">{t('ORDER')}</p>
           <h1 className="resource__title">{order.ref}</h1>
           <p className="resource__desc">
             {order.company && <>{order.company} · </>}
@@ -75,7 +76,7 @@ export function OrderDetailAdmin({
           {order.buyer && (
             <p className="resource__desc">
               Ordered as a {order.buyer}
-              {order.vat_id && <> · VAT ID {order.vat_id}</>}
+              {order.vat_id && <> {t('· VAT ID {vat_id}', { vat_id: order.vat_id })}</>}
             </p>
           )}
           <p className="resource__desc">
@@ -89,7 +90,7 @@ export function OrderDetailAdmin({
               disabled={busy}
               onClick={() => void act(() => admin.setStatus(order.id, next))}
             >
-              MARK {next.toUpperCase()} →
+              {t('MARK {next} →', { next: next.toUpperCase() })}
             </button>
           )}
           {order.payment_status !== 'paid' && order.status !== 'cancelled' && (
@@ -98,7 +99,7 @@ export function OrderDetailAdmin({
               disabled={busy}
               onClick={() => void act(() => admin.markPaid(order.id))}
             >
-              MARK PAID
+              {t('MARK PAID')}
             </button>
           )}
           {cancellable && (
@@ -107,7 +108,7 @@ export function OrderDetailAdmin({
               disabled={busy}
               onClick={() => void act(() => admin.cancelOrder(order.id))}
             >
-              CANCEL + RESTOCK
+              {t('CANCEL + RESTOCK')}
             </button>
           )}
         </div>
@@ -119,26 +120,26 @@ export function OrderDetailAdmin({
           <p className="keepbox__title mono">
             WITHDRAWN {fmtDateTime(w.received_at)}{w.handled_at ? ` · HANDLED BY ${w.handled_by}` : ''}
           </p>
-          <p className="keepbox__hint">{w.name}: {w.scope || 'the whole order'}</p>
+          <p className="keepbox__hint">{w.name}: {w.scope || t('the whole order')}</p>
         </div>
       ))}
       <OrderMoney order={order} onChange={setOrder} onAuthLost={onAuthLost} />
 
-      <h2 className="section-title mono">SHIPPING ADDRESS</h2>
+      <h2 className="section-title mono">{t('SHIPPING ADDRESS')}</h2>
       <p className="address">{order.company ? `${order.company}\n` : ''}{order.address}</p>
 
-      <h2 className="section-title mono">LINES (PRICES SNAPSHOTTED AT CHECKOUT)</h2>
+      <h2 className="section-title mono">{t('LINES (PRICES SNAPSHOTTED AT CHECKOUT)')}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
               <th className="mono">#</th>
-              <th className="mono">SKU</th>
-              <th className="mono">PRODUCT</th>
-              <th className="mono">QTY</th>
-              <th className="mono">UNIT PRICE</th>
-              <th className="mono">VAT</th>
-              <th className="mono">LINE TOTAL</th>
+              <th className="mono">{t('SKU')}</th>
+              <th className="mono">{t('PRODUCT')}</th>
+              <th className="mono">{t('QTY')}</th>
+              <th className="mono">{t('UNIT PRICE')}</th>
+              <th className="mono">{t('VAT')}</th>
+              <th className="mono">{t('LINE TOTAL')}</th>
             </tr>
           </thead>
           <tbody>
@@ -159,28 +160,28 @@ export function OrderDetailAdmin({
 
       <div className="totals">
         {order.shipping_cents > 0 && (
-          <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(order.shipping_cents)}</span></div>
+          <div className="totals__row mono"><span>{t('INCL. SHIPPING')}</span><span>{fmtEur(order.shipping_cents)}</span></div>
         )}
         {order.vat_breakdown.map((r) => (
           <div key={r.rate} className="totals__row mono">
-            <span>{fmtRate(r.rate)}% VAT (ON {fmtEur(r.gross_cents)})</span>
+            <span>{t('{rate}% VAT (ON {gross_cents})', { rate: fmtRate(r.rate), gross_cents: fmtEur(r.gross_cents) })}</span>
             <span>{fmtEur(r.vat_cents)}</span>
           </div>
         ))}
         <div className="totals__row mono">
-          <span>NET</span>
+          <span>{t('NET')}</span>
           <span>{fmtEur(order.net_cents)}</span>
         </div>
         <div className="totals__row totals__row--gross mono">
-          <span>TOTAL</span>
+          <span>{t('TOTAL')}</span>
           <span>{fmtEur(order.gross_cents)}</span>
         </div>
         {order.refunded_cents > 0 && (
-          <div className="totals__row mono"><span>GIVEN BACK</span><span>{fmtEur(order.refunded_cents)}</span></div>
+          <div className="totals__row mono"><span>{t('GIVEN BACK')}</span><span>{fmtEur(order.refunded_cents)}</span></div>
         )}
       </div>
 
-      <h2 className="section-title mono">HISTORY</h2>
+      <h2 className="section-title mono">{t('HISTORY')}</h2>
       <div className="timeline">
         {order.events.map((event) => (
           <div key={event.id} className="timeline__row">
@@ -193,7 +194,7 @@ export function OrderDetailAdmin({
         {order.paid_at && (
           <div className="timeline__row">
             <span className="timeline__at mono">{fmtDateTime(order.paid_at)}</span>
-            <span className="badge mono pay--paid">PAID</span>
+            <span className="badge mono pay--paid">{t('PAID')}</span>
             {order.paid_by && <span className="table__id mono">{order.paid_by}</span>}
           </div>
         )}

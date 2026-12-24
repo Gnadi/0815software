@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { ActivityBadge } from './ui';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
+import { t } from '../i18n';
 
 export function FollowUpsView({
   onOpenDeal,
@@ -27,7 +28,7 @@ export function FollowUpsView({
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load follow-ups');
+      else setError(err instanceof Error ? err.message : t('Failed to load follow-ups'));
     },
     [onAuthLost],
   );
@@ -41,7 +42,7 @@ export function FollowUpsView({
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Action failed');
+      else setError(err instanceof Error ? err.message : t('Action failed'));
     }
   }
 
@@ -50,10 +51,10 @@ export function FollowUpsView({
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">FOLLOW-UPS</div>
-          <h1 className="resource__title">Open follow-ups</h1>
+          <div className="resource__eyebrow mono">{t('FOLLOW-UPS')}</div>
+          <h1 className="resource__title">{t('Open follow-ups')}</h1>
           <p className="resource__desc">
-            Derived from activities with a due date that are not yet done. {overdueCount} overdue.
+            {t('Derived from activities with a due date that are not yet done. {overdueCount} overdue.', { overdueCount })}
           </p>
         </div>
       </div>
@@ -61,7 +62,7 @@ export function FollowUpsView({
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="table-wrap">
-        {followups.length === 0 && <div className="board__empty mono" style={{ padding: 40 }}>NOTHING DUE — INBOX ZERO</div>}
+        {followups.length === 0 && <div className="board__empty mono" style={{ padding: 40 }}>{t('NOTHING DUE — INBOX ZERO')}</div>}
         {followups.map((f) => (
           <div className="followup" key={f.id}>
             <span className={`followup__due mono ${f.overdue ? 'is-overdue' : ''}`}>
@@ -88,7 +89,7 @@ export function FollowUpsView({
             </div>
             <Can>
               <button className="rowbtn" onClick={() => void markDone(f.id)}>
-                MARK DONE
+                {t('MARK DONE')}
               </button>
             </Can>
           </div>

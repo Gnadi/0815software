@@ -8,7 +8,7 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
-import { buildPlatform, noopPlatform, type AuditInfo } from '../server/platform.js';
+import { buildPlatform, type AuditInfo } from '../server/platform.js';
 import { retryReturns } from '../server/stock.js';
 import { collectInbox } from '../server/inbox-rules.js';
 import type { SellerConfig } from '../server/config.js';

@@ -15,6 +15,7 @@ import type {
   UserProfile,
   UserRef,
 } from '../shared/types';
+import { t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -49,7 +50,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: { field: string; message: string }[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: { field: string; message: string }[] };

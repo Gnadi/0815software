@@ -1,10 +1,12 @@
 import { startLinking } from './party-backfill.js';
+import { supplierResolver } from './supplier-link.js';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
@@ -26,6 +28,8 @@ assertProductionConfig([
 ]);
 // Before anything reads today's date, the seed included.
 setBusinessTimeZone(config.businessTimeZone);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // First start on an empty database: load the example data so the app is
@@ -57,9 +61,7 @@ startWatch(db, people, watchProcurement);
 
 // Suppliers PS-11 has not heard of: entered while it was away, or before it was there.
 if (config.platform.customersUrl) {
-  startLinking<{ id: number; name: string; contact: string | null; email: string | null }>(db, 'suppliers', (s) =>
-    platform.resolveParty({ name: s.name, contactPerson: s.contact, email: s.email, localId: s.id }),
-  );
+  startLinking<{ id: number }>(db, 'suppliers', supplierResolver(db, platform));
 }
 
 const server = app.listen(config.port, () => {

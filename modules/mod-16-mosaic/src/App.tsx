@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError, type Catalogue } from './api';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { signedOut } from './session';
 import { useView, type Screens } from './view';
@@ -11,6 +13,7 @@ import type { Board as BoardModel, PanePlacement } from '../shared/types';
 import { forgetOffline, isOffline, keepOffline, readOffline, signOutOfModules } from './frame';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
+import { moduleNamed, useWanted } from './wanted';
 import { accountApi, disablePush, setBadge } from './account-api';
 
 /** What the installed app keeps to open without a connection (src/frame.ts) — the arrangement, no data. */
@@ -23,8 +26,8 @@ interface KeptOffline {
 }
 
 /** The board, or a module opened over it — with an address, so Back closes it. */
-type View = { name: 'board' } | { name: 'module'; id: string };
-const SCREENS: Screens<View> = { board: [], module: ['id'] };
+type View = { name: 'board' } | { name: 'module'; id: string; path?: string };
+const SCREENS: Screens<View> = { board: [], module: ['id', 'path?'] };
 
 /** A phone: one module at a time, full screen, and a bar to switch. */
 const NARROW = '(max-width: 700px)';
@@ -66,7 +69,7 @@ export function App() {
   const [shown, setShown] = useState<number | null>(null);
   /** The account page or "waiting for you", over the board. */
   const [sheet, setSheet] = useState<'account' | 'inbox' | null>(null);
-  /** A module opened from a notification or the inbox that has no pane here. */
+  /** A module opened over the board: one record of it, or one that has no pane here. */
   const { view, setView, restart } = useView<View>(SCREENS, { name: 'board' });
   const focus = view.name === 'module' ? view.id : null;
   /** What waits for this person across the modules — the badge's number. */
@@ -133,7 +136,7 @@ export function App() {
       }
       // Never re-thrown into a floating promise: that leaves the screen on
       // LOADING… for ever with nothing said and nothing to click.
-      setBootError(err instanceof Error ? err.message : 'Something went wrong starting the board');
+      setBootError(err instanceof Error ? err.message : t('Something went wrong starting the board'));
     }
   }, [loadBoards]);
 
@@ -173,32 +176,34 @@ export function App() {
     };
   }, [ready, offline, recount]);
 
-  /** Open a module: its pane on this board if it has one, otherwise over the board. */
+  /**
+   * Open a module. One record of it opens over the board, in a frame of its
+   * own: the pane may hold work of its own, which must stay as it is. The
+   * module as such is its pane, if this board has one.
+   */
   const openModule = useCallback(
-    (moduleId: string) => {
+    (moduleId: string, path: string, fromNotification = false) => {
       setSheet(null);
-      const pane = boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId);
+      const peer = catalogue?.modules.find((m) => m.id === moduleId);
+      if (peer && !peer.embeddable && peer.publicUrl) {
+        // It signs in its own users and cannot be framed. After a notification
+        // it takes this tab: the browser blocks a new one that no click asked for.
+        if (fromNotification) window.location.assign(`${peer.publicUrl}${path}`);
+        else window.open(`${peer.publicUrl}${path}`, '_blank', 'noopener');
+        return;
+      }
+      const pane = path === '/' ? boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId) : undefined;
       if (pane && narrow) setShown(pane.id);
-      else if (!pane) setView({ name: 'module', id: moduleId });
+      else if (!pane) setView({ name: 'module', id: moduleId, path });
     },
-    [boards, activeId, narrow, setView],
+    [boards, activeId, catalogue, narrow, setView],
   );
 
-  // A tapped notification: `?open=<module>` on a cold start, a message from
-  // the service worker when the app was already open.
-  useEffect(() => {
-    if (!ready) return;
-    const wanted = new URLSearchParams(window.location.search).get('open');
-    if (wanted) {
-      window.history.replaceState(window.history.state, '', window.location.pathname);
-      openModule(wanted);
-    }
-    const onMessage = (event: MessageEvent) => {
-      if (event.data?.type === 'open' && typeof event.data.module === 'string') openModule(event.data.module);
-    };
-    navigator.serviceWorker?.addEventListener('message', onMessage);
-    return () => navigator.serviceWorker?.removeEventListener('message', onMessage);
-  }, [ready, openModule]);
+  // A tapped notification opens the record it is about (src/wanted.ts).
+  useWanted(ready && !loggedOut, ({ module, path }) => {
+    const about = moduleNamed(catalogue?.modules ?? [], module);
+    if (about) openModule(about.id, path, true);
+  });
 
   const signOut = useCallback(() => {
     // A shared phone must stop showing this person's notifications too.
@@ -218,7 +223,7 @@ export function App() {
   /** Changes to the arrangement need the server; offline, they are refused with a word. */
   const online = useCallback(
     (work: () => void) => {
-      if (offline) say('Offline — the arrangement can be changed when the connection is back', true);
+      if (offline) say(t('Offline — the arrangement can be changed when the connection is back'), true);
       else work();
     },
     [offline, say],
@@ -234,7 +239,7 @@ export function App() {
         await loadBoards();
         setPicking(false);
       } catch (err) {
-        guard(err, 'Could not add that module');
+        guard(err, t('Could not add that module'));
       }
     },
     [active, guard, loadBoards],
@@ -254,10 +259,10 @@ export function App() {
           api
             .addPane(active.id, module_id, { x, y, w, h })
             .then(loadBoards)
-            .catch((err: unknown) => guard(err, 'Could not put the pane back'));
+            .catch((err: unknown) => guard(err, t('Could not put the pane back')));
         });
       } catch (err) {
-        guard(err, 'Could not remove that pane');
+        guard(err, t('Could not remove that pane'));
       }
     },
     [active, guard, loadBoards, say],
@@ -284,7 +289,7 @@ export function App() {
       try {
         await api.saveLayout(active.id, placements);
       } catch (err) {
-        guard(err, 'Could not save the arrangement');
+        guard(err, t('Could not save the arrangement'));
         void loadBoards();
       }
     },
@@ -297,12 +302,12 @@ export function App() {
       <div className="boot mono">
         <p className="boot__error" role="alert">{bootError}</p>
         <button className="btn btn--primary" onClick={() => void boot()}>
-          TRY AGAIN
+          {t('TRY AGAIN')}
         </button>
       </div>
     );
   }
-  if (!ready) return <div className="boot mono">LOADING…</div>;
+  if (!ready) return <div className="boot mono">{t('LOADING…')}</div>;
 
   const moduleOf = (id: string) => catalogue?.modules.find((m) => m.id === id);
 
@@ -310,8 +315,8 @@ export function App() {
     <div className="ws">
       <header className="ws__bar">
         <div className="ws__brand mono">
-          <span>MOD-16</span>
-          <strong>MOSAIC</strong>
+          <span>{verbatim('MOD-16')}</span>
+          <strong>{t('MOSAIC')}</strong>
         </div>
 
         <nav className="ws__tabs">
@@ -324,20 +329,20 @@ export function App() {
                 void api.setActiveBoard(board.id).catch(() => undefined);
               }}
               onDoubleClick={() => {
-                const name = window.prompt('Rename this board', board.name)?.trim();
-                if (name) void api.renameBoard(board.id, name).then(loadBoards).catch((e) => guard(e, 'Rename failed'));
+                const name = window.prompt(t('Rename this board'), board.name)?.trim();
+                if (name) void api.renameBoard(board.id, name).then(loadBoards).catch((e) => guard(e, t('Rename failed')));
               }}
-              title="Double-click to rename"
+              title={t('Double-click to rename')}
             >
               {board.name.toUpperCase()}
             </button>
           ))}
           <button
             className="ws__tab mono"
-            title="New board"
+            title={t('New board')}
             onClick={() => {
-              const name = window.prompt('Name the new board')?.trim();
-              if (name) void api.createBoard(name).then(loadBoards).catch((e) => guard(e, 'Could not create the board'));
+              const name = window.prompt(t('Name the new board'))?.trim();
+              if (name) void api.createBoard(name).then(loadBoards).catch((e) => guard(e, t('Could not create the board')));
             }}
           >
             +
@@ -346,34 +351,34 @@ export function App() {
 
         <span className="ws__spacer" />
 
-        {offline && <span className="ws__offline mono">OFFLINE</span>}
+        {offline && <span className="ws__offline mono">{t('OFFLINE')}</span>}
         <button className="ws__tab mono" onClick={() => online(() => setPicking(true))}>
-          ADD PANE
+          {t('ADD PANE')}
         </button>
         {boards.length > 1 && active && (
           <button
             className="ws__tab mono"
-            title="Delete this board"
+            title={t('Delete this board')}
             onClick={() => {
-              if (!window.confirm(`Delete the board "${active.name}"?`)) return;
-              void api.deleteBoard(active.id).then(loadBoards).catch((e) => guard(e, 'Could not delete the board'));
+              if (!window.confirm(t('Delete the board "{name}"?', { name: active.name }))) return;
+              void api.deleteBoard(active.id).then(loadBoards).catch((e) => guard(e, t('Could not delete the board')));
             }}
           >
-            ✕ BOARD
+            {t('✕ BOARD')}
           </button>
         )}
         {!offline && (
-          <button className="ws__tab mono" onClick={() => setSheet('inbox')} title="What waits for you in the modules">
+          <button className="ws__tab mono" onClick={() => setSheet('inbox')} title={t('What waits for you in the modules')}>
             WAITING{waiting !== null ? ` · ${waiting}` : ''}
           </button>
         )}
         {!offline && (
           <button className="ws__tab mono" onClick={() => setSheet('account')}>
-            ACCOUNT
+            {t('ACCOUNT')}
           </button>
         )}
-        <button className="ws__tab mono" onClick={signOut} title="Signs you out of every module opened here, too">
-          SIGN OUT · {me}
+        <button className="ws__tab mono" onClick={signOut} title={t('Signs you out of every module opened here, too')}>
+          {t('SIGN OUT · {me}', { me })}
         </button>
       </header>
 
@@ -384,16 +389,15 @@ export function App() {
          * to the module it frames. Stated rather than left to be discovered.
          */
         <div className="ws__notice mono">
-          <strong>NO IDENTITY PROVIDER.</strong> Everyone signs in as <code>{me}</code>, so boards are shared and every
-          module a pane opens is opened as that one account. Set <code>IDENTITY_URL</code> and <code>IDENTITY_ORG</code>{' '}
+          <strong>{t('NO IDENTITY PROVIDER.')}</strong> Everyone signs in as <code>{me}</code>, so boards are shared and every
+          module a pane opens is opened as that one account. Set <code>{t('IDENTITY_URL')}</code> and <code>{t('IDENTITY_ORG')}</code>{' '}
           to give people separate boards and their own names.
         </div>
       )}
 
       {active && active.panes.length === 0 && (
         <p className="ws__empty mono">
-          THIS BOARD IS EMPTY — <button className="ws__link mono" onClick={() => setPicking(true)}>ADD A PANE</button> TO
-          PUT A MODULE ON IT
+          {t('THIS BOARD IS EMPTY —')} <button className="ws__link mono" onClick={() => setPicking(true)}>{t('ADD A PANE')}</button> {t('TO PUT A MODULE ON IT')}
         </p>
       )}
 
@@ -468,12 +472,12 @@ export function App() {
                 setView({ name: 'board' });
                 recount();
               }}
-              aria-label="Close"
+              aria-label={t('Close')}
             >
               ✕
             </button>
           </div>
-          <PaneFrame module={moduleOf(focus)} />
+          <PaneFrame module={moduleOf(focus)} view={view} path={view.name === 'module' ? view.path : undefined} />
         </Sheet>
       )}
 
@@ -482,7 +486,7 @@ export function App() {
           {toast.text}
           {toast.undo && (
             <button type="button" className="toast__undo" autoFocus onClick={toast.undo}>
-              UNDO
+              {t('UNDO')}
             </button>
           )}
         </div>

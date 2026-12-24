@@ -32,6 +32,7 @@ import type {
   WorkSchedule,
 } from '../shared/types';
 import type { BankAccount, ClaimDetail, ExpenseClaim, ExpenseMileage, ExpenseRate, ExpenseReceipt, ExpenseSettings, ExpenseTrip } from '../shared/expense-types';
+import { t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -51,7 +52,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };

@@ -1,21 +1,22 @@
 import type { ClaimStatus } from '../../../shared/expense-types';
 import type { ExpenseCategory, Vehicle } from '../../../shared/expenses';
+import { t } from '../../i18n';
 
 export { parseEurToCents as parseEuro } from '../../numbers';
 
 export const CATEGORY_LABEL: Record<ExpenseCategory, string> = {
-  travel: 'Train, flight, bus',
-  accommodation: 'Hotel',
-  meals: 'Meals',
-  fuel: 'Fuel',
-  parking: 'Parking',
-  taxi: 'Taxi',
-  office: 'Office supplies',
-  hospitality: 'Hospitality (guests)',
-  other: 'Other',
+  travel: t('Train, flight, bus'),
+  accommodation: t('Hotel'),
+  meals: t('Meals'),
+  fuel: t('Fuel'),
+  parking: t('Parking'),
+  taxi: t('Taxi'),
+  office: t('Office supplies'),
+  hospitality: t('Hospitality (guests)'),
+  other: t('Other'),
 };
 
-export const VEHICLE_LABEL: Record<Vehicle, string> = { car: 'Car', motorbike: 'Motorbike or moped', bicycle: 'Bicycle' };
+export const VEHICLE_LABEL: Record<Vehicle, string> = { car: t('Car'), motorbike: t('Motorbike or moped'), bicycle: t('Bicycle') };
 
 export function ClaimBadge({ status }: { status: ClaimStatus }) {
   const cls = status === 'approved' || status === 'paid' ? 'badge--active' : status === 'submitted' ? 'badge--submitted' : 'badge--offboarded';

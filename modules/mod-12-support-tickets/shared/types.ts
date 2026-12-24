@@ -265,6 +265,8 @@ export interface TicketRow {
   created_at: string;
   /** Timestamp of the most recent event. */
   updated_at: string;
+  /** When the requester was erased (server/erase.ts); such a ticket takes nothing more. */
+  erased_at: string | null;
   sla: Sla;
 }
 
@@ -272,10 +274,38 @@ export interface TicketDetail extends TicketRow {
   body: string;
   first_response_at: string | null;
   resolved_at: string | null;
+  /** Who erased the requester. */
+  erased_by: string | null;
   events: TicketEvent[];
   /** Where the workflow can legally go next from the current status. */
   allowed_transitions: Status[];
   ratings: CsatRating[];
+}
+
+// ── Erasing a requester (GDPR Art. 17) ─────────────────────────────────
+export interface ErasedCounts {
+  /** Their tickets still being worked on: while there is one, nothing is erased. */
+  open: string[];
+  tickets: string[];
+  messages: number;
+  attachments: number;
+  /** Comments on ratings; the scores stay. */
+  ratings: number;
+  /** Rows of what the mailbox took over. */
+  mails: number;
+  /** Something of theirs came by email, so it is in a mailbox too. */
+  by_mail: boolean;
+  /** Somebody else's tickets on which they wrote; only their own words go. */
+  other_tickets: string[];
+  /** Somebody else's tickets where others wrote this address; that stays. */
+  still_named: string[];
+}
+
+export interface RequesterErasure extends ErasedCounts {
+  /** What this module cannot reach, and what to do about it. */
+  not_reached: string[];
+  /** Copies in PS-06 not deleted yet; tried again until they are. */
+  files_pending: number;
 }
 
 // ── Public (requester-facing) view — no internal notes, no assignee ────

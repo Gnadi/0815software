@@ -5,6 +5,7 @@ import { ApiError, shop } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
 import { fmtRate } from '../../shared/vat';
+import { t } from '../i18n';
 
 /**
  * Guest order status — reachable only via the signed link
@@ -42,9 +43,9 @@ export function OrderStatusView({
         return;
       }
       setOrder(next);
-      if (payment?.status === 'processing') setError('Your payment is on its way. This page shows it once it has arrived.');
+      if (payment?.status === 'processing') setError(t('Your payment is on its way. This page shows it once it has arrived.'));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'The payment could not be started — please try again');
+      setError(err instanceof ApiError ? err.message : t('The payment could not be started — please try again'));
       // It may have been paid meanwhile, in another tab.
       void shop.orderStatus(orderRef, token).then(setOrder).catch(() => undefined);
     }
@@ -64,21 +65,21 @@ export function OrderStatusView({
       <section>
         <div className="resource__head">
           <div>
-            <p className="resource__eyebrow mono">ORDER STATUS</p>
-            <h1 className="resource__title">Not found.</h1>
+            <p className="resource__eyebrow mono">{t('ORDER STATUS')}</p>
+            <h1 className="resource__title">{t('Not found.')}</h1>
             <p className="resource__desc">
               This link is not valid. Check that you copied the full URL from your confirmation —
-              the token after <span className="mono">?token=</span> is part of it.
+              the token after <span className="mono">{t('?token=')}</span> is part of it.
             </p>
           </div>
         </div>
-        <button className="btn btn--ghost" onClick={onBrowse}>← BACK TO THE SHOP</button>
+        <button className="btn btn--ghost" onClick={onBrowse}>{t('← BACK TO THE SHOP')}</button>
       </section>
     );
   }
 
   if (!order) {
-    return <div className="boot mono">LOADING…</div>;
+    return <div className="boot mono">{t('LOADING…')}</div>;
   }
 
   const statusLink = `${window.location.origin}/order/${encodeURIComponent(orderRef)}?token=${encodeURIComponent(token)}`;
@@ -88,10 +89,10 @@ export function OrderStatusView({
       <div className="resource__head">
         <div>
           <p className="resource__eyebrow mono">
-            {confirmation ? 'ORDER PLACED' : 'ORDER STATUS'}
+            {confirmation ? t('ORDER PLACED') : t('ORDER STATUS')}
           </p>
           <h1 className="resource__title">
-            {confirmation ? 'Thank you.' : `Order ${order.ref}`}
+            {confirmation ? t('Thank you.') : t('Order {ref}', { ref: order.ref })}
           </h1>
           <p className="resource__desc">
             <span className="mono">{order.ref}</span> · placed {fmtDateTime(order.created_at)} ·{' '}
@@ -103,7 +104,7 @@ export function OrderStatusView({
       {config?.online_payments && order.payment_status === 'unpaid' && order.status !== 'cancelled' && order.totals.gross_cents > 0 && (
         <div className="cart__actions cart__actions--start">
           <button className="btn btn--primary" onClick={() => void pay()} disabled={paying}>
-            {paying ? 'ONE MOMENT…' : `PAY ${fmtEur(order.totals.gross_cents)} ONLINE →`}
+            {paying ? t('ONE MOMENT…') : t('PAY {gross_cents} ONLINE →', { gross_cents: fmtEur(order.totals.gross_cents) })}
           </button>
         </div>
       )}
@@ -111,7 +112,7 @@ export function OrderStatusView({
 
       {confirmation && (
         <div className="keepbox">
-          <p className="keepbox__title mono">KEEP THIS LINK — IT IS YOUR ONLY KEY TO THIS ORDER</p>
+          <p className="keepbox__title mono">{t('KEEP THIS LINK — IT IS YOUR ONLY KEY TO THIS ORDER')}</p>
           <p className="keepbox__link mono">{statusLink}</p>
           <p className="keepbox__hint">
             {config?.mail ? 'We also send it to you by email. ' : ''}There is no account. Anyone with this link can see the order status; without it, not
@@ -120,16 +121,16 @@ export function OrderStatusView({
         </div>
       )}
 
-      <h2 className="section-title mono">ITEMS</h2>
+      <h2 className="section-title mono">{t('ITEMS')}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">SKU</th>
-              <th className="mono">PRODUCT</th>
-              <th className="mono">QTY</th>
-              <th className="mono">UNIT PRICE</th>
-              <th className="mono">LINE TOTAL</th>
+              <th className="mono">{t('SKU')}</th>
+              <th className="mono">{t('PRODUCT')}</th>
+              <th className="mono">{t('QTY')}</th>
+              <th className="mono">{t('UNIT PRICE')}</th>
+              <th className="mono">{t('LINE TOTAL')}</th>
             </tr>
           </thead>
           <tbody>
@@ -148,24 +149,24 @@ export function OrderStatusView({
 
       <div className="totals">
         {order.totals.shipping_cents > 0 && (
-          <div className="totals__row mono"><span>INCL. SHIPPING</span><span>{fmtEur(order.totals.shipping_cents)}</span></div>
+          <div className="totals__row mono"><span>{t('INCL. SHIPPING')}</span><span>{fmtEur(order.totals.shipping_cents)}</span></div>
         )}
         {order.totals.by_rate.map((r) => (
           <div key={r.rate} className="totals__row mono">
-            <span>INCL. {fmtRate(r.rate)}% VAT</span>
+            <span>{t('INCL. {rate}% VAT', { rate: fmtRate(r.rate) })}</span>
             <span>{fmtEur(r.vat_cents)}</span>
           </div>
         ))}
         <div className="totals__row totals__row--gross mono">
-          <span>TOTAL</span>
+          <span>{t('TOTAL')}</span>
           <span>{fmtEur(order.totals.gross_cents)}</span>
         </div>
         {order.refunded_cents > 0 && (
-          <div className="totals__row mono"><span>GIVEN BACK</span><span>{fmtEur(order.refunded_cents)}</span></div>
+          <div className="totals__row mono"><span>{t('GIVEN BACK')}</span><span>{fmtEur(order.refunded_cents)}</span></div>
         )}
       </div>
 
-      <h2 className="section-title mono">HISTORY</h2>
+      <h2 className="section-title mono">{t('HISTORY')}</h2>
       <div className="timeline">
         {order.events.map((event, i) => (
           <div key={i} className="timeline__row">
@@ -176,7 +177,7 @@ export function OrderStatusView({
       </div>
 
       <div className="cart__actions">
-        <button className="btn btn--ghost" onClick={onBrowse}>← BACK TO THE SHOP</button>
+        <button className="btn btn--ghost" onClick={onBrowse}>{t('← BACK TO THE SHOP')}</button>
         {order.buyer === 'consumer' && (
           <a className="btn btn--ghost btn--legal" href={`/withdraw?order=${encodeURIComponent(order.ref)}`}>{WITHDRAW_BUTTON}</a>
         )}

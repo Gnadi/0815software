@@ -4,6 +4,7 @@ import { api, ApiError, type CustomerRow } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -42,7 +43,7 @@ export function CustomersView({ onAuthLost }: Props) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load customers');
+      else setError(err instanceof Error ? err.message : t('Failed to load customers'));
     }
   }, [search, showArchived, onAuthLost]);
 
@@ -78,7 +79,7 @@ export function CustomersView({ onAuthLost }: Props) {
         setFormError(err.message);
         setFieldErrors(err.details);
       } else {
-        setFormError('Request failed');
+        setFormError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -91,7 +92,7 @@ export function CustomersView({ onAuthLost }: Props) {
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof Error ? err.message : t('Request failed'));
     }
   }
 
@@ -99,14 +100,14 @@ export function CustomersView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ OFF.02 · MASTER DATA</div>
-          <h1 className="resource__title">Customers</h1>
-          <p className="resource__desc">Name, contact person, address, email, VAT id. Customers with offers are archived, never deleted.</p>
+          <div className="resource__eyebrow mono">{t('§ OFF.02 · MASTER DATA')}</div>
+          <h1 className="resource__title">{t('Customers')}</h1>
+          <p className="resource__desc">{t('Name, contact person, address, email, VAT id. Customers with offers are archived, never deleted.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setForm({ ...EMPTY })}>
-              + NEW CUSTOMER
+              {t('+ NEW CUSTOMER')}
             </button>
           </Can>
         </div>
@@ -115,9 +116,9 @@ export function CustomersView({ onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search name, contact, email, VAT id"
+        <input aria-label={t('Search name, contact, email, VAT id')}
           className="field__input toolbar__search"
-          placeholder="Search name, contact, email, VAT id…"
+          placeholder={t('Search name, contact, email, VAT id…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -126,22 +127,22 @@ export function CustomersView({ onAuthLost }: Props) {
           onClick={() => setShowArchived((v) => !v)}
           style={showArchived ? { color: 'var(--fg)', borderColor: 'var(--line-strong)' } : undefined}
         >
-          {showArchived ? 'HIDE ARCHIVED' : 'SHOW ARCHIVED'}
+          {showArchived ? t('HIDE ARCHIVED') : t('SHOW ARCHIVED')}
         </button>
-        <span className="toolbar__count mono">{rows ? `${rows.length} CUSTOMERS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? t('{count} CUSTOMERS', { count: rows.length }) : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NAME</th>
-              <th className="mono">CONTACT</th>
-              <th className="mono">EMAIL</th>
-              <th className="mono">VAT ID</th>
-              <th className="mono">OFFERS</th>
-              <th className="mono">SINCE</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('CONTACT')}</th>
+              <th className="mono">{t('EMAIL')}</th>
+              <th className="mono">{t('VAT ID')}</th>
+              <th className="mono">{t('OFFERS')}</th>
+              <th className="mono">{t('SINCE')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -149,7 +150,7 @@ export function CustomersView({ onAuthLost }: Props) {
               <tr key={c.id} className={c.archived_at ? 'is-superseded' : ''}>
                 <td>
                   {c.name}
-                  {c.archived_at && <span className="badge mono badge--withdrawn" style={{ marginLeft: 8 }}>ARCHIVED</span>}
+                  {c.archived_at && <span className="badge mono badge--withdrawn" style={{ marginLeft: 8 }}>{t('ARCHIVED')}</span>}
                 </td>
                 <td className="table__id">{c.contact_person ?? '—'}</td>
                 <td className="table__id">{c.email ?? '—'}</td>
@@ -172,19 +173,19 @@ export function CustomersView({ onAuthLost }: Props) {
                           })
                         }
                       >
-                        EDIT
+                        {t('EDIT')}
                       </button>
                     </Can>
                     {c.archived_at ? (
                       <Can>
                         <button className="rowbtn mono" onClick={() => void act(() => api.unarchiveCustomer(c.id))}>
-                          UNARCHIVE
+                          {t('UNARCHIVE')}
                         </button>
                       </Can>
                     ) : c.offer_count > 0 ? (
                       <Can>
                         <button className="rowbtn mono" onClick={() => void act(() => api.archiveCustomer(c.id))}>
-                          ARCHIVE
+                          {t('ARCHIVE')}
                         </button>
                       </Can>
                     ) : (
@@ -192,10 +193,10 @@ export function CustomersView({ onAuthLost }: Props) {
                         <button
                           className="rowbtn rowbtn--danger mono"
                           onClick={() => {
-                            if (window.confirm(`Delete ${c.name}?`)) void act(() => api.deleteCustomer(c.id));
+                            if (window.confirm(t('Delete {name}?', { name: c.name }))) void act(() => api.deleteCustomer(c.id));
                           }}
                         >
-                          DELETE
+                          {t('DELETE')}
                         </button>
                       </Can>
                     )}
@@ -206,7 +207,7 @@ export function CustomersView({ onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO CUSTOMERS MATCH
+                  {t('NO CUSTOMERS MATCH')}
                 </td>
               </tr>
             )}
@@ -217,8 +218,8 @@ export function CustomersView({ onAuthLost }: Props) {
       {form && (
         <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">{form.id === null ? 'NEW CUSTOMER' : 'EDIT CUSTOMER'}</div>
-            <h2 className="modal__title">{form.id === null ? 'Create customer' : form.name}</h2>
+            <div className="modal__eyebrow mono">{form.id === null ? t('NEW CUSTOMER') : t('EDIT CUSTOMER')}</div>
+            <h2 className="modal__title">{form.id === null ? t('Create customer') : form.name}</h2>
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
@@ -228,7 +229,7 @@ export function CustomersView({ onAuthLost }: Props) {
             <div className="modal__fields">
               <label className="field" style={{ gridColumn: '1 / -1' }}>
                 <span className="field__label mono">
-                  NAME <span className="field__req">*</span>
+                  {t('NAME')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input"
@@ -238,7 +239,7 @@ export function CustomersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">CONTACT PERSON</span>
+                <span className="field__label mono">{t('CONTACT PERSON')}</span>
                 <input
                   className="field__input"
                   value={form.contact_person}
@@ -246,7 +247,7 @@ export function CustomersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">EMAIL</span>
+                <span className="field__label mono">{t('EMAIL')}</span>
                 <input
                   className="field__input"
                   value={form.email}
@@ -254,7 +255,7 @@ export function CustomersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">VAT ID</span>
+                <span className="field__label mono">{t('VAT ID')}</span>
                 <input
                   className="field__input"
                   value={form.vat_id}
@@ -262,7 +263,7 @@ export function CustomersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">ADDRESS</span>
+                <span className="field__label mono">{t('ADDRESS')}</span>
                 <textarea
                   className="field__input"
                   rows={3}
@@ -273,10 +274,10 @@ export function CustomersView({ onAuthLost }: Props) {
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
+                {busy ? t('SAVING…') : t('SAVE →')}
               </button>
             </div>
           </form>

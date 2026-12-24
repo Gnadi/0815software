@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { GlobalRole, UserRef } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { t, verbatim } from '../i18n';
 
 interface Props {
   /** The signed-in administrator's own id. */
@@ -20,7 +21,7 @@ export function UsersView({ me, onAuthLost }: Props) {
       setUsers(list);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [onAuthLost]);
 
@@ -31,7 +32,7 @@ export function UsersView({ me, onAuthLost }: Props) {
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed');
+      else setError(err instanceof Error ? err.message : t('Failed'));
     }
   };
 
@@ -43,12 +44,12 @@ export function UsersView({ me, onAuthLost }: Props) {
     <>
       <div className="page__head page__head--split">
         <div>
-          <div className="page__eyebrow mono">MOD-09 · ADMIN</div>
-          <h1 className="page__title">Users</h1>
-          <p className="page__desc">Global roles. Admins see every matter; members see only granted matters. Someone who left is disabled, not deleted: their name stays on what they did.</p>
+          <div className="page__eyebrow mono">{verbatim('MOD-09')} · {t('ADMIN')}</div>
+          <h1 className="page__title">{t('Users')}</h1>
+          <p className="page__desc">{t('Global roles. Admins see every matter; members see only granted matters. Someone who left is disabled, not deleted: their name stays on what they did.')}</p>
         </div>
         <button className="btn btn--primary" onClick={() => setCreating((v) => !v)}>
-          {creating ? 'CLOSE' : 'NEW USER +'}
+          {creating ? t('CLOSE') : t('NEW USER +')}
         </button>
       </div>
 
@@ -66,11 +67,11 @@ export function UsersView({ me, onAuthLost }: Props) {
         <table className="table table--tight">
           <thead>
             <tr>
-              <th>Name</th>
-              <th>Username</th>
-              <th>Global role</th>
-              <th>Access</th>
-              <th aria-label="Actions" />
+              <th>{t('Name')}</th>
+              <th>{t('Username')}</th>
+              <th>{t('Global role')}</th>
+              <th>{t('Access')}</th>
+              <th aria-label={t('Actions')} />
             </tr>
           </thead>
           <tbody>
@@ -81,17 +82,17 @@ export function UsersView({ me, onAuthLost }: Props) {
                 <td>
                   <select
                     className="field__input"
-                    aria-label={`Global role of ${u.name}`}
+                    aria-label={t('Global role of {name}', { name: u.name })}
                     value={u.role}
                     disabled={u.disabled_at !== null}
                     onChange={(e) => void change(() => api.updateUser(u.id, { role: e.target.value }))}
                   >
-                    <option value="member">member</option>
-                    <option value="admin">admin</option>
+                    <option value={t('member')}>{t('member')}</option>
+                    <option value={t('admin')}>{t('admin')}</option>
                   </select>
                 </td>
                 <td>
-                  <span className={`badge ${u.disabled_at === null ? 'badge--delivered' : 'badge--cancelled'}`}>{u.disabled_at === null ? 'active' : 'disabled'}</span>
+                  <span className={`badge ${u.disabled_at === null ? 'badge--delivered' : 'badge--cancelled'}`}>{u.disabled_at === null ? t('active') : t('disabled')}</span>
                 </td>
                 <td>
                   {passwordFor === u.id ? (
@@ -108,23 +109,23 @@ export function UsersView({ me, onAuthLost }: Props) {
                   ) : (
                     <>
                       <button className="btn btn--ghost" onClick={() => setPasswordFor(u.id)}>
-                        SET PASSWORD
+                        {t('SET PASSWORD')}
                       </button>{' '}
                       {u.disabled_at !== null ? (
                         <button className="btn btn--ghost" onClick={() => void change(() => api.updateUser(u.id, { disabled: false }))}>
-                          ENABLE
+                          {t('ENABLE')}
                         </button>
                       ) : (
                         u.id !== me && (
                           <button
                             className="btn btn--danger"
                             onClick={() => {
-                              if (window.confirm(`Disable ${u.name}? They are signed out everywhere and cannot sign in again.`)) {
+                              if (window.confirm(t('Disable {name}? They are signed out everywhere and cannot sign in again.', { name: u.name }))) {
                                 void change(() => api.updateUser(u.id, { disabled: true }));
                               }
                             }}
                           >
-                            DISABLE
+                            {t('DISABLE')}
                           </button>
                         )
                       )}
@@ -150,14 +151,14 @@ function PasswordForm({ name, onSave, onCancel }: { name: string; onSave: (passw
       }}
     >
       <label className="field">
-        <span className="field__label mono">NEW PASSWORD (MIN 8)</span>
-        <input className="field__input" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} aria-label={`New password for ${name}`} />
+        <span className="field__label mono">{t('NEW PASSWORD (MIN 8)')}</span>
+        <input className="field__input" type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} aria-label={t('New password for {name}', { name })} />
       </label>
       <button className="btn btn--primary" type="submit">
-        SAVE
+        {t('SAVE')}
       </button>{' '}
       <button className="btn btn--ghost" type="button" onClick={onCancel}>
-        CANCEL
+        {t('CANCEL')}
       </button>
     </form>
   );
@@ -179,7 +180,7 @@ function NewUserForm({ onDone }: { onDone: () => void }) {
       await api.createUser({ username: username.trim().toLowerCase(), name, role, password });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('Failed'));
     } finally {
       setBusy(false);
     }
@@ -189,28 +190,28 @@ function NewUserForm({ onDone }: { onDone: () => void }) {
     <form className="card card--form" onSubmit={(e) => void submit(e)}>
       <div className="formrow">
         <label className="field">
-          <span className="field__label mono">USERNAME</span>
+          <span className="field__label mono">{t('USERNAME')}</span>
           <input className="field__input" value={username} onChange={(e) => setUsername(e.target.value)} />
         </label>
         <label className="field field--grow">
-          <span className="field__label mono">NAME</span>
+          <span className="field__label mono">{t('NAME')}</span>
           <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="field">
-          <span className="field__label mono">ROLE</span>
+          <span className="field__label mono">{t('ROLE')}</span>
           <select className="field__input" value={role} onChange={(e) => setRole(e.target.value as GlobalRole)}>
-            <option value="member">member</option>
-            <option value="admin">admin</option>
+            <option value={t('member')}>{t('member')}</option>
+            <option value={t('admin')}>{t('admin')}</option>
           </select>
         </label>
       </div>
       <label className="field">
-        <span className="field__label mono">PASSWORD (MIN 8)</span>
+        <span className="field__label mono">{t('PASSWORD (MIN 8)')}</span>
         <input className="field__input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </label>
       {error && <div className="login__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary" type="submit" disabled={busy}>
-        {busy ? 'CREATING…' : 'CREATE USER'}
+        {busy ? t('CREATING…') : t('CREATE USER')}
       </button>
     </form>
   );

@@ -3,6 +3,7 @@ import type { ReceivableProposal, ReceivableSuggestions, UnmatchedReceivable } f
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
 import { Can } from '../access';
+import { t } from '../i18n';
 
 /**
  * INCOMING PAYMENTS — money that arrived, against invoices that are open.
@@ -20,11 +21,11 @@ import { Can } from '../access';
  */
 
 const REASON_LABEL: Record<ReceivableProposal['reason'], string> = {
-  creditor_reference: 'Payer used the structured reference',
-  end_to_end_id: 'Reference from the payment instruction',
-  remittance_number: 'Invoice number in the payment text',
-  customer_and_amount: 'Customer name and amount match',
-  amount_only: 'Only open invoice for this amount',
+  creditor_reference: t('Payer used the structured reference'),
+  end_to_end_id: t('Reference from the payment instruction'),
+  remittance_number: t('Invoice number in the payment text'),
+  customer_and_amount: t('Customer name and amount match'),
+  amount_only: t('Only open invoice for this amount'),
 };
 
 /** How much attention a row deserves. The last two are worth reading. */
@@ -37,14 +38,14 @@ const REASON_WEAK: Record<ReceivableProposal['reason'], boolean> = {
 };
 
 const UNMATCHED_LABEL: Record<UnmatchedReceivable['why'], string> = {
-  debit: 'Money out — not a receivable',
-  reversal: 'A reversal of an earlier booking',
-  already_applied: 'Already recorded',
-  no_candidate: 'No open invoice fits',
-  ambiguous: 'Several invoices fit — needs a decision',
-  amount_unreadable: 'The amount could not be read as cents — record it by hand',
-  foreign_currency: 'Not in euros — record what your bank credited by hand',
-  collective: 'A collective credit — split it across the customers by hand',
+  debit: t('Money out — not a receivable'),
+  reversal: t('A reversal of an earlier booking'),
+  already_applied: t('Already recorded'),
+  no_candidate: t('No open invoice fits'),
+  ambiguous: t('Several invoices fit — needs a decision'),
+  amount_unreadable: t('The amount could not be read as cents — record it by hand'),
+  foreign_currency: t('Not in euros — record what your bank credited by hand'),
+  collective: t('A collective credit — split it across the customers by hand'),
 };
 
 /** The two that are an operator's problem; the rest are just noise. */
@@ -131,42 +132,41 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
   if (unavailable !== '') {
     return (
       <section>
-        <h2>Incoming payments</h2>
+        <h2>{t('Incoming payments')}</h2>
         <p className="muted">{unavailable}</p>
         <p className="muted">
-          Nothing is missing — a bank connection only saves the typing. Open an invoice and record the payment
-          there, exactly as usual.
+          {t('Nothing is missing — a bank connection only saves the typing. Open an invoice and record the payment there, exactly as usual.')}
         </p>
       </section>
     );
   }
 
   if (error !== '') return <p className="error">{error}</p>;
-  if (data === null) return <p className="muted">Loading…</p>;
+  if (data === null) return <p className="muted">{t('Loading…')}</p>;
 
   const attention = data.unmatched.filter((u) => needsAttention(u.why));
 
   return (
     <section>
-      <h2>Incoming payments</h2>
+      <h2>{t('Incoming payments')}</h2>
       {done !== '' && <p className="notice">{done}</p>}
 
       {data.proposals.length === 0 ? (
-        <p className="muted">Nothing to place — every arrival is either recorded or has no open invoice.</p>
+        <p className="muted">{t('Nothing to place — every arrival is either recorded or has no open invoice.')}</p>
       ) : (
         <>
           <p className="muted">
-            Nothing here is recorded until you confirm it. The two weakest kinds of match start unticked.
+            {t('Nothing here is recorded until you confirm it. The two weakest kinds of match start unticked.')}
           </p>
           <table>
             <thead>
               <tr>
                 <th />
-                <th>Received</th>
-                <th>From</th>
-                <th>Invoice</th>
-                <th>Matched on</th>
-                <th className="num">Apply</th>
+                <th>{t('Received')}</th>
+                <th>{t('From')}</th>
+                <th>{t('Invoice')}</th>
+                <th>{t('Matched on')}</th>
+                <th className="num">{t('Apply')}</th>
               </tr>
             </thead>
             <tbody>
@@ -177,7 +177,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                       type="checkbox"
                       checked={chosen.has(keyOf(p))}
                       onChange={() => toggle(keyOf(p))}
-                      aria-label={`Record ${fmtEur(p.amount_cents)} against ${p.invoice.number}`}
+                      aria-label={t('Record {amount_cents} against {number}', { amount_cents: fmtEur(p.amount_cents), number: p.invoice.number })}
                     />
                   </td>
                   <td>
@@ -198,14 +198,14 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                     {p.invoice.number}
                     <br />
                     <span className="muted">
-                      {p.invoice.customer_name} · {fmtEur(p.invoice.open_cents)} open
+                      {t('{customer_name} · {open_cents} open', { customer_name: p.invoice.customer_name, open_cents: fmtEur(p.invoice.open_cents) })}
                     </span>
                   </td>
                   <td>{REASON_LABEL[p.reason]}</td>
                   <td className="num">
                     {fmtEur(p.amount_cents)}
-                    {!p.settles_invoice && <div className="muted">part payment</div>}
-                    {!p.uses_whole_booking && <div className="muted">rest of the transfer stays open</div>}
+                    {!p.settles_invoice && <div className="muted">{t('part payment')}</div>}
+                    {!p.uses_whole_booking && <div className="muted">{t('rest of the transfer stays open')}</div>}
                   </td>
                 </tr>
               ))}
@@ -213,7 +213,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
           </table>
           <Can>
             <button type="button" onClick={() => void confirm()} disabled={busy || chosen.size === 0}>
-              {busy ? 'Recording…' : `Record ${chosen.size} payment${chosen.size === 1 ? '' : 's'}`}
+              {busy ? t('Recording…') : `Record ${chosen.size} payment${chosen.size === 1 ? '' : 's'}`}
             </button>
           </Can>
         </>
@@ -221,16 +221,16 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
 
       {attention.length > 0 && (
         <>
-          <h3>Needs a decision ({attention.length})</h3>
+          <h3>{t('Needs a decision ({count})', { count: attention.length })}</h3>
           <p className="muted">
-            These arrived and nothing could be proposed. Record them on the invoice by hand.
+            {t('These arrived and nothing could be proposed. Record them on the invoice by hand.')}
           </p>
           <table>
             <thead>
               <tr>
-                <th>Received</th>
-                <th>From</th>
-                <th>Why</th>
+                <th>{t('Received')}</th>
+                <th>{t('From')}</th>
+                <th>{t('Why')}</th>
               </tr>
             </thead>
             <tbody>
@@ -240,7 +240,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                     {/* The bank's own string: an amount this could not convert
                         is exactly the one an operator has to read here. */}
                     {received(u.booking)}
-                    {u.left_cents !== null && <div className="muted">{fmtEur(u.left_cents)} of it not recorded yet</div>}
+                    {u.left_cents !== null && <div className="muted">{t('{left_cents} of it not recorded yet', { left_cents: fmtEur(u.left_cents) })}</div>}
                     <br />
                     <span className="muted">{u.booking.booking_date ?? ''}</span>
                   </td>

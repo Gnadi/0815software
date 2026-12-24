@@ -2,6 +2,7 @@ import { businessDate } from './business-date.js';
 import { fmtEur } from '../shared/money.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { requestError } from './request-errors.js';
 import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
@@ -27,6 +28,8 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import {
   cartCookie,
@@ -442,6 +445,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.

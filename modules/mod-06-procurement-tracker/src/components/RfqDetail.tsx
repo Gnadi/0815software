@@ -6,6 +6,7 @@ import { DecimalInput } from './DecimalInput';
 import { RfqBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   id: number;
@@ -41,7 +42,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load RFQ');
+      else setError(err instanceof Error ? err.message : t('Failed to load RFQ'));
     }
   }, [id, onAuthLost]);
 
@@ -64,7 +65,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
       setActionError(
         err instanceof ApiError
           ? [err.message, ...err.details.map((d) => d.message)].join(' · ')
-          : 'Request failed',
+          : t('Request failed'),
       );
     } finally {
       setBusy(false);
@@ -107,7 +108,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
   }
 
   if (error) return <div className="resource__error mono" role="alert">{error}</div>;
-  if (!rfq) return <div className="boot mono">LOADING…</div>;
+  if (!rfq) return <div className="boot mono">{t('LOADING…')}</div>;
 
   const isOpen = rfq.status === 'open' || rfq.status === 'quoted';
   const canEditLines = isOpen && rfq.quote_count === 0;
@@ -117,14 +118,14 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← ALL RFQS
+        {t('← ALL RFQS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ PRC.01 · RFQ-{rfq.id}</div>
+          <div className="resource__eyebrow mono">{t('§ PRC.01 · RFQ-{id}', { id: rfq.id })}</div>
           <h1 className="resource__title">{rfq.title}</h1>
           <p className="resource__desc">
-            {rfq.due_date && <>quotes due {fmtDate(rfq.due_date)} · </>}
+            {rfq.due_date && <>{t('quotes due {due_date} ·', { due_date: fmtDate(rfq.due_date) })} </>}
             {rfq.invited_count} invited · {rfq.quote_count} quoted · <RfqBadge status={rfq.status} />
           </p>
         </div>
@@ -132,7 +133,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
           {canEditLines && (
             <Can>
               <button className="btn btn--ghost" onClick={() => onEdit(rfq.id)}>
-                EDIT
+                {t('EDIT')}
               </button>
             </Can>
           )}
@@ -142,12 +143,12 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                 className="btn btn--ghost"
                 disabled={busy}
                 onClick={() => {
-                  if (window.confirm('Delete this RFQ?')) {
+                  if (window.confirm(t('Delete this RFQ?'))) {
                     void run(() => api.deleteRfq(rfq.id), onBack);
                   }
                 }}
               >
-                DELETE
+                {t('DELETE')}
               </button>
             </Can>
           )}
@@ -157,12 +158,12 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                 className="btn btn--ghost"
                 disabled={busy}
                 onClick={() => {
-                  if (window.confirm('Close without award? This is final — no more quotes, no winner.')) {
+                  if (window.confirm(t('Close without award? This is final — no more quotes, no winner.'))) {
                     void run(() => api.closeRfq(rfq.id));
                   }
                 }}
               >
-                CLOSE W/O AWARD
+                {t('CLOSE W/O AWARD')}
               </button>
             </Can>
           )}
@@ -174,24 +175,24 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
       {rfq.status === 'awarded' && (
         <div className="resource__desc" style={{ marginBottom: 20 }}>
           Awarded to <strong>{rfq.awarded_supplier_name}</strong>
-          {rfq.awarded_at && <> on {fmtDate(rfq.awarded_at)}</>} —{' '}
+          {rfq.awarded_at && <> {t('on {awarded_at}', { awarded_at: fmtDate(rfq.awarded_at) })}</>} —{' '}
           <button className="linklike" onClick={() => onOpenPo(rfq.awarded_po_id!)}>
-            open the draft purchase order
+            {t('open the draft purchase order')}
           </button>
           .
         </div>
       )}
       {rfq.note && <p className="resource__desc" style={{ marginBottom: 20 }}>{rfq.note}</p>}
 
-      <div className="section-title mono">INVITATIONS</div>
+      <div className="section-title mono">{t('INVITATIONS')}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">SUPPLIER</th>
-              <th className="mono">INVITED</th>
-              <th className="mono">QUOTE</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('SUPPLIER')}</th>
+              <th className="mono">{t('INVITED')}</th>
+              <th className="mono">{t('QUOTE')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -199,12 +200,12 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
               <tr key={inv.id}>
                 <td>{inv.supplier_name}</td>
                 <td className="mono table__id">{fmtDate(inv.created_at)}</td>
-                <td className="mono table__id">{inv.has_quote ? 'RECEIVED' : 'PENDING'}</td>
+                <td className="mono table__id">{inv.has_quote ? t('RECEIVED') : t('PENDING')}</td>
                 <td>
                   {isOpen && (
                     <Can>
                       <button className="rowbtn mono" onClick={() => openQuoteForm(inv.supplier_id, inv.supplier_name)}>
-                        {inv.has_quote ? 'EDIT QUOTE' : 'ENTER QUOTE'}
+                        {inv.has_quote ? t('EDIT QUOTE') : t('ENTER QUOTE')}
                       </button>
                     </Can>
                   )}
@@ -214,7 +215,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
             {rfq.invitations.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={4}>
-                  NO SUPPLIERS INVITED YET
+                  {t('NO SUPPLIERS INVITED YET')}
                 </td>
               </tr>
             )}
@@ -232,9 +233,9 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
             }}
           >
             <label className="field">
-              <span className="field__label mono">INVITE SUPPLIER</span>
+              <span className="field__label mono">{t('INVITE SUPPLIER')}</span>
               <select className="field__input" value={inviteId} onChange={(e) => setInviteId(e.target.value)}>
-                <option value="">— choose —</option>
+                <option value="">{t('— choose —')}</option>
                 {uninvited.map((s) => (
                   <option key={s.id} value={s.id}>
                     {s.name}
@@ -243,20 +244,20 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
               </select>
             </label>
             <button className="btn btn--primary" type="submit" disabled={busy || !inviteId}>
-              INVITE →
+              {t('INVITE →')}
             </button>
           </form>
         </Can>
       )}
 
-      <div className="section-title mono">QUOTE COMPARISON</div>
+      <div className="section-title mono">{t('QUOTE COMPARISON')}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">POS</th>
-              <th className="mono">DESCRIPTION</th>
-              <th className="mono" style={{ textAlign: 'right' }}>QTY</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('DESCRIPTION')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('QTY')}</th>
               {rfq.quotes.map((q) => (
                 <th
                   key={q.id}
@@ -265,7 +266,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                 >
                   {q.supplier_name}
                   <span className="quote-meta">
-                    {q.valid_until ? `VALID UNTIL ${fmtDate(q.valid_until)}` : 'NO VALIDITY DATE'}
+                    {q.valid_until ? t('VALID UNTIL {valid_until}', { valid_until: fmtDate(q.valid_until) }) : t('NO VALIDITY DATE')}
                   </span>
                 </th>
               ))}
@@ -296,7 +297,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
             {rfq.quotes.length === 0 && rfq.lines.length > 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={3 + rfq.quotes.length}>
-                  NO QUOTES YET — ENTER THEM VIA THE INVITATIONS ABOVE
+                  {t('NO QUOTES YET — ENTER THEM VIA THE INVITATIONS ABOVE')}
                 </td>
               </tr>
             )}
@@ -305,7 +306,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
             <tfoot>
               <tr>
                 <td className="mono table__id" colSpan={3}>
-                  TOTAL / AWARD
+                  {t('TOTAL / AWARD')}
                 </td>
                 {rfq.quotes.map((q) => (
                   <td
@@ -323,7 +324,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                             onClick={() => {
                               if (
                                 window.confirm(
-                                  `Award to ${q.supplier_name} for ${fmtEur(q.total_cents)}? This creates a draft PO and is final.`,
+                                  t('Award to {supplier_name} for {total_cents}? This creates a draft PO and is final.', { supplier_name: q.supplier_name, total_cents: fmtEur(q.total_cents) }),
                                 )
                               ) {
                                 void run(async () => {
@@ -333,7 +334,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                               }
                             }}
                           >
-                            AWARD →
+                            {t('AWARD →')}
                           </button>
                         </Can>
                       </div>
@@ -348,7 +349,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
 
       {rfq.quotes.some((q) => q.note) && (
         <>
-          <div className="section-title mono">QUOTE NOTES</div>
+          <div className="section-title mono">{t('QUOTE NOTES')}</div>
           {rfq.quotes
             .filter((q) => q.note)
             .map((q) => (
@@ -362,10 +363,10 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
       {quoteForm && (
         <Modal onClose={() => setQuoteForm(null)}>
           <form className="modal__card" onSubmit={submitQuote}>
-            <div className="modal__eyebrow mono">QUOTE · {quoteForm.supplierName}</div>
-            <h2 className="modal__title">Enter quote</h2>
+            <div className="modal__eyebrow mono">{t('QUOTE · {supplierName}', { supplierName: quoteForm.supplierName })}</div>
+            <h2 className="modal__title">{t('Enter quote')}</h2>
             <p className="resource__desc" style={{ marginBottom: 16 }}>
-              A quote must price every line — awarding copies it 1:1 into a draft PO.
+              {t('A quote must price every line — awarding copies it 1:1 into a draft PO.')}
             </p>
             <div className="modal__fields">
               {rfq.lines.map((line) => (
@@ -384,7 +385,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                 </label>
               ))}
               <label className="field">
-                <span className="field__label mono">VALID UNTIL</span>
+                <span className="field__label mono">{t('VALID UNTIL')}</span>
                 <input
                   className="field__input"
                   type="date"
@@ -393,7 +394,7 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">NOTE</span>
+                <span className="field__label mono">{t('NOTE')}</span>
                 <input
                   className="field__input"
                   value={quoteForm.note}
@@ -403,10 +404,10 @@ export function RfqDetailView({ id, onBack, onEdit, onOpenPo, onAuthLost }: Prop
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setQuoteForm(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE QUOTE →'}
+                {busy ? t('SAVING…') : t('SAVE QUOTE →')}
               </button>
             </div>
           </form>

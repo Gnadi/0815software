@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { admin, ApiError } from '../api';
+import { LanguagePicker } from './LanguagePicker';
+import { t, verbatim } from '../i18n';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [username, setUsername] = useState('');
@@ -21,7 +23,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
       await admin.login(username, password);
       onSuccess();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Login failed');
+      setError(err instanceof ApiError ? err.message : t('Login failed'));
     } finally {
       setBusy(false);
     }
@@ -30,10 +32,10 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
   return (
     <div className="login">
       <form className="login__card" onSubmit={(e) => void submit(e)}>
-        <div className="login__eyebrow mono">MOD-07 · STOREFRONT ADMIN</div>
-        <h1 className="login__title">Sign in</h1>
+        <div className="login__eyebrow mono">{verbatim('MOD-07')} · {t('STOREFRONT ADMIN')}</div>
+        <h1 className="login__title">{t('Sign in')}</h1>
         <label className="field">
-          <span className="field__label mono">USERNAME</span>
+          <span className="field__label mono">{t('USERNAME')}</span>
           <input
             className="field__input"
             value={username}
@@ -43,7 +45,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           />
         </label>
         <label className="field">
-          <span className="field__label mono">PASSWORD</span>
+          <span className="field__label mono">{t('PASSWORD')}</span>
           <input
             className="field__input"
             type="password"
@@ -54,9 +56,10 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         </label>
         {error && <div className="login__error mono" role="alert">{error}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
-          {busy ? 'SIGNING IN…' : 'SIGN IN →'}
+          {busy ? t('SIGNING IN…') : t('SIGN IN →')}
         </button>
-        {defaultLogin && <div className="login__hint mono">LOCAL DEV DEFAULT · admin / admin — SHOP IS AT /</div>}
+        {defaultLogin && <div className="login__hint mono">{t('LOCAL DEV DEFAULT · admin / admin — SHOP IS AT /')}</div>}
+        <LanguagePicker />
       </form>
     </div>
   );

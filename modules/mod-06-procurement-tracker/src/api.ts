@@ -1,5 +1,6 @@
 import type { AccessLevel } from './access';
 import type {
+  ContactErasure,
   AppConfig,
   FieldError,
   PoDetail,
@@ -8,6 +9,7 @@ import type {
   RfqRow,
   Supplier,
   SupplierRow, MatchSettings } from '../shared/types';
+import { t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -27,7 +29,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
@@ -81,6 +83,8 @@ export const api = {
     request<Supplier>('/api/suppliers', post(values)),
   updateSupplier: (id: number, values: Record<string, unknown>) =>
     request<Supplier>(`/api/suppliers/${id}`, put(values)),
+  supplierErasure: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erasure`),
+  eraseSupplierContact: (id: number) => request<ContactErasure>(`/api/suppliers/${id}/erase-contact`, post()),
   deleteSupplier: (id: number) => request<{ ok: true }>(`/api/suppliers/${id}`, { method: 'DELETE' }),
 
   rfqs: (params: URLSearchParams, signal?: AbortSignal) =>

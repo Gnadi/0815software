@@ -316,12 +316,16 @@ export function erasePrivate(db: Database.Database, employeeId: number, actor: s
 export function eraseEmployee(db: Database.Database, employeeId: number, actor: string): void {
   db.transaction(() => {
     const row = getEmployeeRow(db, employeeId);
-    if (row.status !== 'offboarded') throw new DomainError(409, 'Only somebody who has been offboarded can be erased');
+    if (row.status !== 'offboarded') {
+      throw new DomainError(409, `Only somebody who has been offboarded can be erased${row.last_day === null ? '' : ` — their last day is ${row.last_day}`}`);
+    }
     if (isErased(row.email)) throw new DomainError(409, 'This person has already been erased');
     db.prepare('DELETE FROM employee_private WHERE employee_id = ?').run(employeeId);
     blankRequests(db, employeeId);
+    // Without the address MOD-11 cannot be told any more.
+    db.prepare('DELETE FROM last_day_reports WHERE employee_id = ?').run(employeeId);
     // Their own steps carry their address as the actor.
-    for (const [table, column] of [['profile_requests', 'requested_by'], ['profile_requests', 'decided_by'], ['profile_changes', 'actor']]) {
+    for (const [table, column] of [['profile_requests', 'requested_by'], ['profile_requests', 'decided_by'], ['profile_changes', 'actor'], ['employment_events', 'actor']]) {
       db.prepare(`UPDATE ${table} SET ${column} = '(erased)' WHERE employee_id = ? AND ${column} = ? COLLATE NOCASE`).run(employeeId, row.email);
     }
     db.prepare("UPDATE employees SET name = ?, email = ?, job_title = '(erased)', phone = NULL, location = NULL WHERE id = ?").run(

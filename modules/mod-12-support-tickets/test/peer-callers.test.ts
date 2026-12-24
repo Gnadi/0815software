@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { peerCallersFromEnv, peerMay } from '../server/peer-callers.js';
+import { peerCaller, peerCallersFromEnv, peerMay } from '../server/peer-callers.js';
 
 const sha = (v: string) => createHash('sha256').update(v).digest('hex');
 
@@ -31,6 +31,14 @@ describe('which module may ask for what', () => {
     expect(peerMay(peerCallersFromEnv({}), 'shared', 'read')).toBe(false);
     // Listed as "no callers" is nobody, not the fallback.
     expect(peerMay(peerCallersFromEnv({ PEER_TOKEN: 'shared', PEER_CALLERS: '' }), 'shared', 'read')).toBe(false);
+  });
+
+  it('hands out a person\'s record to a listed caller only, never on a shared token', () => {
+    expect(peerMay(peerCallersFromEnv({ PEER_TOKEN: 'shared' }), 'shared', 'export')).toBe(false);
+    const listed = peerCallersFromEnv({ PEER_CALLERS: `operator:${sha('op')}:export mod-15-workspace:${sha('shell')}:read,session` });
+    expect(peerCaller(listed, 'op', 'export')).toBe('operator');
+    expect(peerCaller(listed, 'op', 'read')).toBeNull();
+    expect(peerCaller(listed, 'shell', 'export')).toBeNull();
   });
 
   it('refuses to start on an entry it cannot read', () => {

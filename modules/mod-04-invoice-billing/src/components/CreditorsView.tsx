@@ -5,6 +5,7 @@ import { fmtEur } from '../format';
 import { Can, useCan } from '../access';
 import { Modal } from './Modal';
 import { fmtDate, fmtDateTime } from '../when';
+import { t } from '../i18n';
 
 /**
  * CREDITORS — the people we pay, and the accounts we pay them into.
@@ -34,7 +35,7 @@ interface FormState {
   storedBic: string;
 }
 
-const FIELD_LABEL: Record<CreditorHistoryEntry['field'], string> = { name: 'NAME', iban: 'IBAN', bic: 'BIC', note: 'NOTE' };
+const FIELD_LABEL: Record<CreditorHistoryEntry['field'], string> = { name: t('NAME'), iban: t('IBAN'), bic: t('BIC'), note: t('NOTE') };
 
 const EMPTY: FormState = { id: null, name: '', iban: '', bic: '', note: '', storedIban: '', storedBic: '' };
 
@@ -64,7 +65,7 @@ export function CreditorsView({ onAuthLost }: Props) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load creditors');
+      else setError(err instanceof Error ? err.message : t('Failed to load creditors'));
     }
   }, [search, onAuthLost]);
 
@@ -100,7 +101,7 @@ export function CreditorsView({ onAuthLost }: Props) {
         onAuthLost();
         return;
       }
-      setFormError(err instanceof Error ? err.message : 'Request failed');
+      setFormError(err instanceof Error ? err.message : t('Request failed'));
       if (err instanceof ApiError) setFieldErrors(err.details);
     } finally {
       setBusy(false);
@@ -113,29 +114,29 @@ export function CreditorsView({ onAuthLost }: Props) {
       setHistory({ creditor, rows });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load the history');
+      else setError(err instanceof Error ? err.message : t('Failed to load the history'));
     }
   }
 
   async function confirmAccount(creditor: CreditorRow): Promise<void> {
-    if (!window.confirm(`Confirm that ${creditor.iban} is ${creditor.name}'s account? Check it with them on a number you already had.`)) return;
+    if (!window.confirm(t('Confirm that {iban} is {name}\'s account? Check it with them on a number you already had.', { iban: creditor.iban, name: creditor.name }))) return;
     try {
       await api.confirmCreditorBankAccount(creditor.id);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Confirmation failed');
+      else setError(err instanceof Error ? err.message : t('Confirmation failed'));
     }
   }
 
   async function remove(creditor: CreditorRow): Promise<void> {
-    if (!window.confirm(`Delete ${creditor.name}?`)) return;
+    if (!window.confirm(t('Delete {name}?', { name: creditor.name }))) return;
     try {
       await api.deleteCreditor(creditor.id);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Delete failed');
+      else setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
@@ -143,17 +144,16 @@ export function CreditorsView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.05 · MASTER DATA</div>
-          <h1 className="resource__title">Creditors</h1>
+          <div className="resource__eyebrow mono">{t('§ INV.05 · MASTER DATA')}</div>
+          <h1 className="resource__title">{t('Creditors')}</h1>
           <p className="resource__desc">
-            Who we pay, and into which account. IBANs are validated on entry — country, length and check
-            digits.
+            {t('Who we pay, and into which account. IBANs are validated on entry — country, length and check digits.')}
           </p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setForm({ ...EMPTY })}>
-              + NEW CREDITOR
+              {t('+ NEW CREDITOR')}
             </button>
           </Can>
         </div>
@@ -162,25 +162,25 @@ export function CreditorsView({ onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search name or IBAN"
+        <input aria-label={t('Search name or IBAN')}
           className="field__input toolbar__search"
-          placeholder="Search name or IBAN…"
+          placeholder={t('Search name or IBAN…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? `${rows.length} CREDITORS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? t('{count} CREDITORS', { count: rows.length }) : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NAME</th>
-              <th className="mono">IBAN</th>
-              <th className="mono">BIC</th>
-              <th className="mono">BILLS</th>
-              <th className="mono table__num">STILL OWED</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('IBAN')}</th>
+              <th className="mono">{t('BIC')}</th>
+              <th className="mono">{t('BILLS')}</th>
+              <th className="mono table__num">{t('STILL OWED')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -193,9 +193,9 @@ export function CreditorsView({ onAuthLost }: Props) {
                     <div>
                       <span
                         className="badge mono badge--overdue"
-                        title={`Changed by ${c.bank_hold.changed_by} on ${fmtDate(c.bank_hold.changed_at)}`}
+                        title={t('Changed by {changed_by} on {changed_at}', { changed_by: c.bank_hold.changed_by, changed_at: fmtDate(c.bank_hold.changed_at) })}
                       >
-                        NEW ACCOUNT · HELD UNTIL {c.bank_hold.held_until}
+                        {t('NEW ACCOUNT · HELD UNTIL {held_until}', { held_until: c.bank_hold.held_until })}
                       </span>
                     </div>
                   )}
@@ -206,16 +206,16 @@ export function CreditorsView({ onAuthLost }: Props) {
                 <td>
                   <div className="table__rowactions">
                     <button className="rowbtn mono" onClick={() => void showHistory(c)}>
-                      HISTORY
+                      {t('HISTORY')}
                     </button>
                     {c.bank_hold && (
                       <Can level="manage">
                         <button
                           className="rowbtn mono"
-                          title="A second person checks the new account; its bills are held until then"
+                          title={t('A second person checks the new account; its bills are held until then')}
                           onClick={() => void confirmAccount(c)}
                         >
-                          CONFIRM ACCOUNT
+                          {t('CONFIRM ACCOUNT')}
                         </button>
                       </Can>
                     )}
@@ -234,17 +234,17 @@ export function CreditorsView({ onAuthLost }: Props) {
                           })
                         }
                       >
-                        EDIT
+                        {t('EDIT')}
                       </button>
                     </Can>
                     <Can>
                       <button
                         className="rowbtn rowbtn--danger mono"
                         disabled={c.bill_count > 0}
-                        title={c.bill_count > 0 ? 'Creditors with bills cannot be deleted' : undefined}
+                        title={c.bill_count > 0 ? t('Creditors with bills cannot be deleted') : undefined}
                         onClick={() => void remove(c)}
                       >
-                        DELETE
+                        {t('DELETE')}
                       </button>
                     </Can>
                   </div>
@@ -254,7 +254,7 @@ export function CreditorsView({ onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO CREDITORS MATCH
+                  {t('NO CREDITORS MATCH')}
                 </td>
               </tr>
             )}
@@ -265,8 +265,8 @@ export function CreditorsView({ onAuthLost }: Props) {
       {form && (
         <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">{form.id === null ? 'NEW CREDITOR' : 'EDIT CREDITOR'}</div>
-            <h2 className="modal__title">{form.id === null ? 'Create creditor' : form.name}</h2>
+            <div className="modal__eyebrow mono">{form.id === null ? t('NEW CREDITOR') : t('EDIT CREDITOR')}</div>
+            <h2 className="modal__title">{form.id === null ? t('Create creditor') : form.name}</h2>
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
@@ -276,7 +276,7 @@ export function CreditorsView({ onAuthLost }: Props) {
             <div className="modal__fields">
               <label className="field" style={{ gridColumn: '1 / -1' }}>
                 <span className="field__label mono">
-                  NAME <span className="field__req">*</span>
+                  {t('NAME')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input"
@@ -287,29 +287,29 @@ export function CreditorsView({ onAuthLost }: Props) {
               </label>
               <label className="field">
                 <span className="field__label mono">
-                  IBAN <span className="field__req">*</span>
+                  {t('IBAN')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input mono"
-                  placeholder="AT61 1904 3002 3457 3201"
+                  placeholder={t('AT61 1904 3002 3457 3201')}
                   disabled={form.id !== null && !canManage}
-                  title={form.id !== null && !canManage ? 'Changing the account needs manage' : undefined}
+                  title={form.id !== null && !canManage ? t('Changing the account needs manage') : undefined}
                   value={form.iban}
                   onChange={(e) => setForm({ ...form, iban: e.target.value })}
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">BIC</span>
+                <span className="field__label mono">{t('BIC')}</span>
                 <input
                   className="field__input mono"
-                  placeholder="optional inside the EEA"
+                  placeholder={t('optional inside the EEA')}
                   disabled={form.id !== null && !canManage}
                   value={form.bic}
                   onChange={(e) => setForm({ ...form, bic: e.target.value })}
                 />
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">NOTE</span>
+                <span className="field__label mono">{t('NOTE')}</span>
                 <textarea
                   className="field__input"
                   rows={2}
@@ -320,10 +320,10 @@ export function CreditorsView({ onAuthLost }: Props) {
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
+                {busy ? t('SAVING…') : t('SAVE →')}
               </button>
             </div>
           </form>
@@ -333,17 +333,17 @@ export function CreditorsView({ onAuthLost }: Props) {
       {history && (
         <Modal onClose={() => setHistory(null)}>
           <div className="modal__card">
-            <div className="modal__eyebrow mono">HISTORY</div>
+            <div className="modal__eyebrow mono">{t('HISTORY')}</div>
             <h2 className="modal__title">{history.creditor.name}</h2>
             <div className="table-wrap">
               <table className="table">
                 <thead>
                   <tr>
-                    <th className="mono">WHEN</th>
-                    <th className="mono">WHO</th>
-                    <th className="mono">WHAT</th>
-                    <th className="mono">BEFORE</th>
-                    <th className="mono">AFTER</th>
+                    <th className="mono">{t('WHEN')}</th>
+                    <th className="mono">{t('WHO')}</th>
+                    <th className="mono">{t('WHAT')}</th>
+                    <th className="mono">{t('BEFORE')}</th>
+                    <th className="mono">{t('AFTER')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -352,7 +352,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                       <td className="mono">{fmtDateTime(h.at)}</td>
                       <td>{h.actor}</td>
                       <td className="mono">
-                        {h.event === 'confirmed' ? 'ACCOUNT CONFIRMED' : `${h.event.toUpperCase()} · ${FIELD_LABEL[h.field]}`}
+                        {h.event === 'confirmed' ? t('ACCOUNT CONFIRMED') : `${h.event.toUpperCase()} · ${FIELD_LABEL[h.field]}`}
                       </td>
                       <td className="mono table__id">{h.old_value ?? '—'}</td>
                       <td className="mono table__id">{h.new_value ?? '—'}</td>
@@ -363,7 +363,7 @@ export function CreditorsView({ onAuthLost }: Props) {
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setHistory(null)}>
-                CLOSE
+                {t('CLOSE')}
               </button>
             </div>
           </div>

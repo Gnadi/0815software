@@ -3,6 +3,7 @@ import type { Project, RunningTimer } from '../../shared/types';
 import { api, ApiError, timer as timerApi } from '../api';
 import { Can } from '../access';
 import { fmtHm } from '../format';
+import { t } from '../i18n';
 
 /**
  * Start, change, stop or discard the person's timer (server/timer.ts). The
@@ -73,12 +74,12 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
   return (
     <div className={`timer ${running ? 'is-running' : ''}`}>
       <div className="timer__head mono">
-        <span>{running ? `⏱ RUNNING ${fmtHm(elapsed)}` : '⏱ TIMER'}</span>
-        {running && <span className="table__id">since {new Date(running.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>}
+        <span>{running ? t('⏱ RUNNING {elapsed}', { elapsed: fmtHm(elapsed) }) : t('⏱ TIMER')}</span>
+        {running && <span className="table__id">{t('since {value}', { value: new Date(running.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</span>}
       </div>
       <div className="editbar">
-        <select aria-label="Project" className="field__input" value={projectId} onChange={(e) => (setProjectId(e.target.value), setTaskId(''))}>
-          <option value="">Project…</option>
+        <select aria-label={t('Project')} className="field__input" value={projectId} onChange={(e) => (setProjectId(e.target.value), setTaskId(''))}>
+          <option value="">{t('Project…')}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
@@ -86,8 +87,8 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
             </option>
           ))}
         </select>
-        <select aria-label="Task" className="field__input" value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project || project.tasks.length === 0}>
-          <option value="">No task</option>
+        <select aria-label={t('Task')} className="field__input" value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project || project.tasks.length === 0}>
+          <option value="">{t('No task')}</option>
           {project?.tasks
             .filter((t) => t.active)
             .map((t) => (
@@ -96,21 +97,21 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
               </option>
             ))}
         </select>
-        <input aria-label="Note" className="field__input" placeholder="Note" value={note} onChange={(e) => setNote(e.target.value)} />
+        <input aria-label={t('Note')} className="field__input" placeholder={t('Note')} value={note} onChange={(e) => setNote(e.target.value)} />
         <Can>
           {!running ? (
             <button className="btn btn--primary" disabled={busy || projectId === ''} onClick={() => void run(async () => void (await timerApi.start(body())))}>
-              START
+              {t('START')}
             </button>
           ) : (
             <>
-              <button className="btn" disabled={busy || projectId === ''} title="Book the running time to this project instead" onClick={() => void run(async () => void (await timerApi.update(body())))}>
-                CHANGE
+              <button className="btn" disabled={busy || projectId === ''} title={t('Book the running time to this project instead')} onClick={() => void run(async () => void (await timerApi.update(body())))}>
+                {t('CHANGE')}
               </button>
-              <input aria-label="When you finished today"
+              <input aria-label={t('When you finished today')}
                 className="field__input field__input--narrow"
                 type="time"
-                title="Forgot to stop? When did you finish (today)"
+                title={t('Forgot to stop? When did you finish (today)')}
                 value={stoppedAt}
                 onChange={(e) => setStoppedAt(e.target.value)}
               />
@@ -130,21 +131,21 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
                     const r = await timerApi.stop({ employee_id: employeeId, stopped_at: at });
                     setStoppedAt('');
                     onStopped?.();
-                    if (r.discarded) return 'Under a minute — nothing was booked.';
-                    return r.capped ? `Booked ${fmtHm(r.minutes)} — capped at midnight or the daily maximum; correct it if you worked on.` : `Booked ${fmtHm(r.minutes)}.`;
+                    if (r.discarded) return t('Under a minute — nothing was booked.');
+                    return r.capped ? t('Booked {minutes} — capped at midnight or the daily maximum; correct it if you worked on.', { minutes: fmtHm(r.minutes) }) : `Booked ${fmtHm(r.minutes)}.`;
                   })
                 }
               >
-                STOP
+                {t('STOP')}
               </button>
               <button
                 className="rowbtn rowbtn--danger"
                 disabled={busy}
                 onClick={() => {
-                  if (confirm('Throw this timer away? Nothing is booked.')) void run(async () => void (await timerApi.discard({ employee_id: employeeId })));
+                  if (confirm(t('Throw this timer away? Nothing is booked.'))) void run(async () => void (await timerApi.discard({ employee_id: employeeId })));
                 }}
               >
-                DISCARD
+                {t('DISCARD')}
               </button>
             </>
           )}

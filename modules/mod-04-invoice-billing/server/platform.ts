@@ -10,6 +10,9 @@ export interface InvoicedLine {
 }
 import {
   DocumentReadingClient,
+  IntegrationClient,
+  type MailFetchResult,
+  type MailboxProbeResult,
   ServiceError,
   type ReadInvoiceInput,
   type InvoiceExtraction,
@@ -60,6 +63,7 @@ export interface BookingRange {
  *                               instead of a human downloading the file, AND
  *                               read back what arrived on the account so
  *                               incoming payments can be matched to invoices
+ *   - PS-05 Integration Hub   — read the mailbox suppliers send invoices to
  *   - PS-11 Customers         — resolve an imported customer against the
  *                               stack's party master data, so billing an offer
  *                               bills the same party the quote was for
@@ -104,6 +108,8 @@ export interface PlatformConfig {
   procurementUrl?: string;
   /** Base URL of PS-15 Document Reading, which reads supplier invoices into bills. */
   readingUrl?: string;
+  /** Base URL of PS-05 Integration Hub, which reads the mailbox suppliers write to. */
+  integrationUrl?: string;
   /** READING_TIMEOUT_SECONDS: how long one reading may take (default 90). */
   readingTimeoutSeconds?: number;
   /** Base URL of MOD-11 Time Tracking, whose approved expense claims are paid here. */
@@ -117,6 +123,21 @@ export interface PlatformConfig {
   numberScope?: string;
 }
 
+/** The PS-05 calls the mailbox poller makes (server/bill-mailbox.ts). */
+export interface MailboxApi {
+  connections(): Promise<{ id: number; name: string; account: string | null; status: string }[]>;
+  probe(connectionId: number): Promise<MailboxProbeResult>;
+  fetch(connectionId: number, limit: number): Promise<MailFetchResult>;
+  ack(connectionId: number, uidvalidity: number, uids: number[]): Promise<number>;
+}
+
+/**
+ * How long PS-05 gets to read the mailbox: it allows the mail server
+ * MAIL_TIMEOUT_SECONDS (30) for every step and carries up to 25 MB. Given up
+ * earlier, a slow batch would come back unread every time.
+ */
+export const MAIL_READ_TIMEOUT_MS = 10 * 60_000;
+
 /** The PS-06 bucket of the issued documents; the registry grants this module exactly it. */
 const ARCHIVE_BUCKET = 'invoices';
 
@@ -125,6 +146,15 @@ export interface ArchivedDocument {
   filename: string;
   contentType: string;
   content: Buffer;
+  /** Last day (YYYY-MM-DD) the archive may neither replace nor delete it. */
+  retainUntil: string;
+}
+
+/** What the archive says it holds now. */
+export interface ArchiveReceipt {
+  sha256?: string | undefined;
+  /** Null: a PS-06 that does not know retention yet took the file and ignored the day. */
+  retainUntil: string | null;
 }
 
 export interface InvoiceIssuedInfo {
@@ -289,11 +319,11 @@ export interface PlatformHooks {
   masterCustomers?(): Promise<MasterParty[] | null>;
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
   /**
-   * Put a file into the archive (PS-06) and say which bytes it holds. Absent
+   * Put a file into the archive (PS-06) and say what it holds. Absent
    * without FILES_URL. Throws when it was not taken: the caller writes that
    * down and tries again (server/document-archive.ts).
    */
-  archiveDocument?(document: ArchivedDocument): Promise<string>;
+  archiveDocument?(document: ArchivedDocument): Promise<ArchiveReceipt>;
   /**
    * Create a PS-08 intent for an invoice WITHOUT charging it, so the route can
    * re-check the open amount before anything moves. Null when PAYMENTS_URL is
@@ -382,6 +412,8 @@ export interface PlatformHooks {
    * then types the bill as before.
    */
   readInvoice?(input: ReadInvoiceInput): Promise<InvoiceExtraction>;
+  /** The mailbox suppliers write to, through PS-05 — absent without INTEGRATION_URL and the service token. */
+  mailbox?: MailboxApi;
   /**
    * The stack owner's own party from PS-11 — the seller letterhead. Null when
    * PS-11 is unset or has no `self` party yet: the module then uses Settings /
@@ -576,6 +608,17 @@ function intentResult(intent: PaymentIntent): PaymentResult {
   return { id: intent.id, public_id: intent.public_id, status: intent.status, amount_minor: intent.amount_minor, amount_refunded_minor: intent.amount_refunded_minor, ...(intent.checkout_url ? { checkout_url: intent.checkout_url } : {}) };
 }
 
+function mailboxApi(options: { baseUrl: string; serviceToken: string }): MailboxApi {
+  const hub = new IntegrationClient(options);
+  const reader = new IntegrationClient({ ...options, timeoutMs: MAIL_READ_TIMEOUT_MS });
+  return {
+    connections: async () => (await hub.listMailboxes()).connections.map((c) => ({ id: c.id, name: c.name, account: c.external_account, status: c.status })),
+    probe: (id) => reader.probeMailbox(id),
+    fetch: (id, limit) => reader.fetchMail(id, { limit }),
+    ack: async (id, uidvalidity, uids) => (await reader.ackMail(id, uidvalidity, uids)).acknowledged,
+  };
+}
+
 export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const notify = cfg.notificationUrl
     ? new NotificationClient({ baseUrl: cfg.notificationUrl, serviceToken: cfg.serviceToken })
@@ -598,7 +641,9 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const timeTrackingUrl = cfg.timeTrackingUrl ? cfg.timeTrackingUrl.replace(/\/+$/, '') : null;
   // A vision model reading a scan takes far longer than any other call here.
   const reading = cfg.readingUrl ? new DocumentReadingClient({ baseUrl: cfg.readingUrl, serviceToken: cfg.serviceToken, timeoutMs: (cfg.readingTimeoutSeconds ?? 90) * 1000 }) : null;
-  if (!notify && !files && !audit && !payments && !numbers && !customers && !banking && !offersUrl && !ordersUrl && !procurementUrl && !reading && !timeTrackingUrl) {
+  // The mailbox is read as a machine: PS-05 opens its mail routes to the service token, and to nothing less.
+  const integration = cfg.integrationUrl && cfg.serviceToken ? { baseUrl: cfg.integrationUrl, serviceToken: cfg.serviceToken } : null;
+  if (!notify && !files && !audit && !payments && !numbers && !customers && !banking && !offersUrl && !ordersUrl && !procurementUrl && !reading && !timeTrackingUrl && !integration) {
     return noopPlatform;
   }
 
@@ -608,8 +653,10 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   let bucketReady = false;
 
   return {
+    ...(integration && { mailbox: mailboxApi(integration) }),
+
     ...(files && {
-      async archiveDocument(document: ArchivedDocument): Promise<string> {
+      async archiveDocument(document: ArchivedDocument): Promise<ArchiveReceipt> {
         if (!bucketReady) {
           // PS-06 answers 404 to an object in a bucket nobody made.
           await files.createBucket(ARCHIVE_BUCKET).catch((err) => {
@@ -618,7 +665,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
           bucketReady = true;
         }
         try {
-          return (await files.put(ARCHIVE_BUCKET, document.filename, document.content, { content_type: document.contentType })).sha256;
+          const held = await files.put(ARCHIVE_BUCKET, document.filename, document.content, { content_type: document.contentType, retain_until: document.retainUntil });
+          return { sha256: held.sha256, retainUntil: held.retain_until ?? null };
         } catch (err) {
           // Restored or replaced underneath: make the bucket again next time.
           if (err instanceof ServiceError && err.status === 404) bucketReady = false;

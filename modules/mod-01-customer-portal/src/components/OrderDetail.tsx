@@ -3,6 +3,7 @@ import { formatMoney, type OrderDetailResponse } from '../../shared/types';
 import { api, ApiError, documentDownloadUrl } from '../api';
 import { formatDateTime } from '../format';
 import { StatusBadge } from './StatusBadge';
+import { t } from '../i18n';
 
 interface Props {
   id: number;
@@ -20,7 +21,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       .then(setData)
       .catch((err: unknown) => {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : 'Failed to load');
+        else setError(err instanceof Error ? err.message : t('Failed to load'));
       });
   }, [id, onAuthLost]);
 
@@ -28,14 +29,14 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
     return (
       <section>
         <button className="backlink mono" onClick={onBack}>
-          ← ALL ORDERS
+          {t('← ALL ORDERS')}
         </button>
         <div className="page__error mono" role="alert">{error}</div>
       </section>
     );
   }
   if (!data) {
-    return <div className="boot mono">LOADING…</div>;
+    return <div className="boot mono">{t('LOADING…')}</div>;
   }
 
   const { order, items, events, documents } = data;
@@ -43,11 +44,11 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
   return (
     <section>
       <button className="backlink mono" onClick={onBack}>
-        ← ALL ORDERS
+        {t('← ALL ORDERS')}
       </button>
       <header className="page__head page__head--split">
         <div>
-          <div className="page__eyebrow mono">ORDER · {order.order_no}</div>
+          <div className="page__eyebrow mono">{t('ORDER · {order_no}', { order_no: order.order_no })}</div>
           <h1 className="page__title">{formatMoney(order.total_cents, order.currency)}</h1>
         </div>
         <StatusBadge status={order.status} />
@@ -55,16 +56,16 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
 
       <div className="detail">
         <div className="detail__col">
-          <h2 className="detail__heading mono">LINE ITEMS</h2>
+          <h2 className="detail__heading mono">{t('LINE ITEMS')}</h2>
           <div className="table-wrap">
             <table className="table table--tight">
               <thead>
                 <tr>
-                  <th className="mono">SKU</th>
-                  <th className="mono">DESCRIPTION</th>
-                  <th className="mono">QTY</th>
-                  <th className="mono">UNIT</th>
-                  <th className="mono">AMOUNT</th>
+                  <th className="mono">{t('SKU')}</th>
+                  <th className="mono">{t('DESCRIPTION')}</th>
+                  <th className="mono">{t('QTY')}</th>
+                  <th className="mono">{t('UNIT')}</th>
+                  <th className="mono">{t('AMOUNT')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -83,9 +84,9 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             </table>
           </div>
 
-          <h2 className="detail__heading mono">DOCUMENTS</h2>
+          <h2 className="detail__heading mono">{t('DOCUMENTS')}</h2>
           {documents.length === 0 ? (
-            <p className="detail__none mono">NO DOCUMENTS YET</p>
+            <p className="detail__none mono">{t('NO DOCUMENTS YET')}</p>
           ) : (
             <ul className="doclist">
               {documents.map((doc) => (
@@ -93,7 +94,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                   <span className="doclist__type mono">{doc.doc_type.replace('_', ' ').toUpperCase()}</span>
                   <span className="doclist__title">{doc.title}</span>
                   <a className="rowbtn mono" href={documentDownloadUrl(doc.id)} download>
-                    DOWNLOAD ↓
+                    {t('DOWNLOAD ↓')}
                   </a>
                 </li>
               ))}
@@ -102,7 +103,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
         </div>
 
         <div className="detail__col">
-          <h2 className="detail__heading mono">STATUS TIMELINE</h2>
+          <h2 className="detail__heading mono">{t('STATUS TIMELINE')}</h2>
           <ol className="timeline">
             {events.map((event, index) => (
               <li

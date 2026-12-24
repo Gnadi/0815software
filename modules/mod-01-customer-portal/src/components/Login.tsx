@@ -1,5 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError } from '../api';
+import { LanguagePicker } from './LanguagePicker';
+import { t, verbatim } from '../i18n';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [email, setEmail] = useState('');
@@ -21,7 +23,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
       await api.login(email, password);
       onSuccess();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Login failed');
+      setError(err instanceof ApiError ? err.message : t('Login failed'));
     } finally {
       setBusy(false);
     }
@@ -30,10 +32,10 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
   return (
     <div className="login">
       <form className="login__card" onSubmit={(e) => void submit(e)}>
-        <div className="login__eyebrow mono">MOD-01 · CUSTOMER PORTAL</div>
-        <h1 className="login__title">Sign in</h1>
+        <div className="login__eyebrow mono">{verbatim('MOD-01')} · {t('CUSTOMER PORTAL')}</div>
+        <h1 className="login__title">{t('Sign in')}</h1>
         <label className="field">
-          <span className="field__label mono">EMAIL</span>
+          <span className="field__label mono">{t('EMAIL')}</span>
           <input
             className="field__input"
             type="email"
@@ -44,7 +46,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           />
         </label>
         <label className="field">
-          <span className="field__label mono">PASSWORD</span>
+          <span className="field__label mono">{t('PASSWORD')}</span>
           <input
             className="field__input"
             type="password"
@@ -55,13 +57,14 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         </label>
         {error && <div className="login__error mono" role="alert">{error}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
-          {busy ? 'SIGNING IN…' : 'SIGN IN →'}
+          {busy ? t('SIGNING IN…') : t('SIGN IN →')}
         </button>
         {demoAccounts && (
           <div className="login__hint mono">
-            DEMO ACCOUNT · anna.berger@example.de / demo-anna
+            {t('DEMO ACCOUNT · anna.berger@example.de / demo-anna')}
           </div>
         )}
+        <LanguagePicker />
       </form>
     </div>
   );

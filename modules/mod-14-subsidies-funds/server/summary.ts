@@ -49,7 +49,7 @@ function applicationItem(app: ApplicationRow): SummaryItem {
     badge: app.status.replace(/_/g, ' ').toUpperCase(),
     tone: app.status === 'approved' ? 'good' : app.status === 'rejected' ? 'bad' : 'warn',
     at: app.submission_date ?? app.created_at,
-    href: `/applications/${app.id}`,
+    href: `/#application?id=${app.id}`,
   };
 }
 
@@ -61,7 +61,7 @@ function programItem(program: ProgramRow): SummaryItem {
     badge: program.application_deadline ? `DUE ${program.application_deadline}` : 'ROLLING',
     tone: 'warn',
     at: program.application_deadline,
-    href: `/programs/${program.id}`,
+    href: `/#program?id=${program.id}`,
   };
 }
 
@@ -112,7 +112,7 @@ export function moduleSummary(
         value: String(open.length),
         unit: 'undecided',
         tone: 'neutral',
-        href: '/applications',
+        href: '/#applications',
       },
       {
         key: 'requested',
@@ -120,7 +120,7 @@ export function moduleSummary(
         value: fmtEur(requested),
         unit: null,
         tone: 'neutral',
-        href: '/applications',
+        href: '/#applications',
       },
       {
         key: 'secured',
@@ -128,7 +128,7 @@ export function moduleSummary(
         value: fmtEur(secured),
         unit: null,
         tone: secured > 0 ? 'good' : 'neutral',
-        href: '/applications?status=approved',
+        href: '/#applications?status=approved',
       },
       {
         key: 'outstanding',
@@ -136,7 +136,7 @@ export function moduleSummary(
         value: fmtEur(outstanding),
         unit: `${awaitingMoney.length} grants`,
         tone: outstanding > 0 ? 'warn' : 'good',
-        href: '/applications?status=approved',
+        href: '/#applications?status=approved',
       },
     ],
     lists: [
@@ -147,13 +147,13 @@ export function moduleSummary(
         key: 'applications_in_play',
         label: 'Applications in play',
         items: open.slice(0, LIST_LIMIT).map(applicationItem),
-        href: '/applications',
+        href: '/#applications',
       },
       {
         key: 'upcoming_deadlines',
         label: 'Deadlines coming up',
         items: deadlines.slice(0, LIST_LIMIT).map(programItem),
-        href: '/programs',
+        href: '/#deadlines',
       },
     ],
     context: { supported: SUPPORTED, applied },

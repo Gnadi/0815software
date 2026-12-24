@@ -16,6 +16,8 @@ operator has to do. From 1.0, they need a major version.
 - Run a customer stack in the company network only — own certificate or
   Caddy's internal CA, its own mail server (SMTP in PS-03), and an install
   without internet from a bundle (`deploy/bundle.mjs`). See `docs/NETWORK.md`.
+- MOD-04 collects supplier invoices from a mailbox (PS-05); a person enters
+  each one or sets it aside.
 - PS-15 Document Reading: supplier invoices read into fields, through PS-04.
 - Contribution guidelines, security policy, code of conduct, governance, and
   issue and pull request templates.
@@ -29,12 +31,26 @@ operator has to do. From 1.0, they need a major version.
   (MOD-01), and erase a customer, a buyer or a former employee (MOD-01, 05, 07,
   11, 17). `deploy/export-subject.mjs` asks every platform service that knows
   people.
-- Every module records who made which change (`GET /api/change-log`).
+- Erase a requester with everything on their tickets (MOD-12, Settings), and the
+  contact person of a supplier (MOD-03, MOD-06).
+- Every module records who made which change, and shows it to those who manage
+  it: the screen *Change log*, by person and date.
+- Archived documents cannot be replaced or deleted in PS-06 before their
+  retention period is over: issued invoices for 8 (DE), 7 (AT) or 10 years,
+  documents in MOD-09 for the period of their class. The day can only move later.
 - Every screen has an address: Back, reload and links to a record work.
+- A notification, an inbox entry and a figure on a board open the record they
+  are about, also after signing in first.
 - `npm run typecheck` in every package.
 - What the platform services write to people — briefing, alerts, security
   notices, INI letters, an agent's questions — in German or English:
   `deploy/provision.mjs --language de`. See `docs/LANGUAGES.md`.
+- Every module answers what it holds about a person (`GET /api/subject-export`,
+  the operator's token only), and `deploy/export-subject.mjs` collects report and
+  files from the whole stack, naming whatever could not be asked. `--out` is a
+  folder now. See `docs/SUBJECT-EXPORT.md`.
+- Offboarding (MOD-05) asks for the last working day, today or ahead, and tells
+  time tracking (MOD-11), which ends reminders, flexitime and leave with it.
 
 ### Changed
 

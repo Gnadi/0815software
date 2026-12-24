@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { Can } from '../access';
 import { fmtHm, parseHours } from '../format';
 import { fmtDate } from '../when';
+import { t } from '../i18n';
 
 const DAY_LETTERS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
 
@@ -17,7 +18,7 @@ export function fmtWorkDays(days: string): string {
 /** Which ISO weekdays the person works — a part-timer's leave counts only those. */
 function WorkDaysPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
   return (
-    <span className="inline-check mono" title="Days worked — leave and the daily target fall only on these">
+    <span className="inline-check mono" title={t('Days worked — leave and the daily target fall only on these')}>
       {DAY_LETTERS.map((label, i) => {
         const d = String(i + 1);
         return (
@@ -62,7 +63,7 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
       setRows(found.schedules);
       setCorrections(found.corrections);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Failed to load');
+      onError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [employee.id, onError]);
 
@@ -92,14 +93,14 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
       await load();
       onChanged();
     } catch (err) {
-      onError(err instanceof ApiError && err.details.length > 0 ? err.details.map((d) => d.message).join(' · ') : err instanceof Error ? err.message : 'Failed to save');
+      onError(err instanceof ApiError && err.details.length > 0 ? err.details.map((d) => d.message).join(' · ') : err instanceof Error ? err.message : t('Failed to save'));
     }
   }
 
   async function add() {
     const weekly = hours.trim() === '' ? null : parseHours(hours);
     if (hours.trim() !== '' && (weekly === null || weekly <= 0)) {
-      onError('Weekly hours as e.g. 38,5 or 38:30 — or empty for no flexitime account');
+      onError(t('Weekly hours as e.g. 38,5 or 38:30 — or empty for no flexitime account'));
       return;
     }
     await saved(() => api.addSchedule(employee.id, { valid_from: validFrom, weekly_minutes: weekly, work_days: workDays, note: note || null, correct: correcting !== null }));
@@ -107,21 +108,21 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
 
   return (
     <>
-      <div className="section-title mono">WORKING TIME · {employee.name.toUpperCase()}</div>
+      <div className="section-title mono">{t('WORKING TIME · {name}', { name: employee.name.toUpperCase() })}</div>
       <Can level="manage">
         <div className="editbar">
-          <input aria-label="Valid from" className="field__input field__input--narrow" type="date" value={validFrom} title="Valid from" disabled={correcting !== null} onChange={(e) => setValidFrom(e.target.value)} />
-          <input aria-label="Hours per week — empty: no flexitime account"
+          <input aria-label={t('Valid from')} className="field__input field__input--narrow" type="date" value={validFrom} title={t('Valid from')} disabled={correcting !== null} onChange={(e) => setValidFrom(e.target.value)} />
+          <input aria-label={t('Hours per week — empty: no flexitime account')}
             className="field__input field__input--narrow"
-            placeholder="Hours/week, e.g. 38,5"
-            title="Empty: no flexitime account, only the work days"
+            placeholder={t('Hours/week, e.g. 38,5')}
+            title={t('Empty: no flexitime account, only the work days')}
             value={hours}
             onChange={(e) => setHours(e.target.value)}
           />
           <WorkDaysPicker value={workDays} onChange={setWorkDays} />
-          <input aria-label={correcting ? 'Why it is corrected' : 'Note (optional)'} className="field__input" placeholder={correcting ? 'Why it is corrected' : 'Note (optional)'} value={note} onChange={(e) => setNote(e.target.value)} />
+          <input aria-label={correcting ? t('Why it is corrected') : t('Note (optional)')} className="field__input" placeholder={correcting ? t('Why it is corrected') : t('Note (optional)')} value={note} onChange={(e) => setNote(e.target.value)} />
           <button className="btn btn--primary" onClick={() => void add()} disabled={validFrom === '' || workDays === '' || (correcting !== null && note.trim() === '')}>
-            {correcting ? 'SAVE CORRECTION' : 'ADD FROM DATE'}
+            {correcting ? t('SAVE CORRECTION') : t('ADD FROM DATE')}
           </button>
           {correcting && (
             <>
@@ -129,12 +130,12 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
                 className="btn btn--ghost"
                 onClick={() => void saved(() => api.removeSchedule(employee.id, { valid_from: correcting, note }))}
                 disabled={note.trim() === ''}
-                title="It should not start on that date at all"
+                title={t('It should not start on that date at all')}
               >
-                TAKE AWAY
+                {t('TAKE AWAY')}
               </button>
               <button className="btn btn--ghost" onClick={reset}>
-                CANCEL
+                {t('CANCEL')}
               </button>
             </>
           )}
@@ -144,11 +145,11 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
         <table className="table">
           <thead>
             <tr>
-              <th>Valid from</th>
-              <th>Hours/week</th>
-              <th>Works</th>
-              <th>Note</th>
-              <th>By</th>
+              <th>{t('Valid from')}</th>
+              <th>{t('Hours/week')}</th>
+              <th>{t('Works')}</th>
+              <th>{t('Note')}</th>
+              <th>{t('By')}</th>
               <th></th>
             </tr>
           </thead>
@@ -156,21 +157,21 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
             {rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO SCHEDULE — MONDAY TO FRIDAY, NO FLEXITIME ACCOUNT
+                  {t('NO SCHEDULE — MONDAY TO FRIDAY, NO FLEXITIME ACCOUNT')}
                 </td>
               </tr>
             )}
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className="mono">{r.valid_from}</td>
-                <td className="mono">{r.weekly_minutes === null ? '— (no account)' : fmtHm(r.weekly_minutes)}</td>
+                <td className="mono">{r.weekly_minutes === null ? t('— (no account)') : fmtHm(r.weekly_minutes)}</td>
                 <td className="mono">{fmtWorkDays(r.work_days)}</td>
                 <td className="cell-note">{r.note}</td>
                 <td className="table__id">{r.actor}</td>
                 <td>
                   <Can level="manage">
                     <button className="rowbtn" onClick={() => correct(r)}>
-                      CORRECT
+                      {t('CORRECT')}
                     </button>
                   </Can>
                 </td>
@@ -181,12 +182,12 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
       </div>
       {corrections.length > 0 && (
         <details>
-          <summary className="mono">CORRECTED · {corrections.length}</summary>
+          <summary className="mono">{t('CORRECTED · {count}', { count: corrections.length })}</summary>
           <ul>
             {corrections.map((c) => (
               <li key={c.id}>
                 {c.removed ? 'Taken away: ' : 'Until corrected: '}
-                {c.valid_from} · {c.weekly_minutes === null ? 'no account' : fmtHm(c.weekly_minutes)} · {fmtWorkDays(c.work_days)}
+                {c.valid_from} · {c.weekly_minutes === null ? t('no account') : fmtHm(c.weekly_minutes)} · {fmtWorkDays(c.work_days)}
                 {c.note && ` — ${c.note}`} ({c.actor}, {fmtDate(c.created_at)})
               </li>
             ))}

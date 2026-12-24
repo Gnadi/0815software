@@ -388,6 +388,7 @@ export interface PutObjectInput {
   content_base64: string;
   content_type?: string;
   metadata?: Record<string, string>;
+  retain_until?: string;
 }
 export interface ObjectInfo {
   bucket: string;
@@ -397,6 +398,8 @@ export interface ObjectInfo {
   sha256: string;
   metadata: Record<string, string>;
   created_at: string;
+  /** Last day it can be neither replaced nor deleted. Absent from a PS-06 that does not know retention yet. */
+  retain_until?: string | null;
 }
 
 // ── PS-08 Payments ─────────────────────────────────────────────────────

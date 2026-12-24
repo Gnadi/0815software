@@ -4,6 +4,7 @@ import { api, ApiError, type CompanyOption } from '../api';
 import { centsToInput, parseEurToCents } from '../format';
 import { DecimalInput } from './DecimalInput';
 import { Field, Modal, activeStages } from './ui';
+import { t } from '../i18n';
 
 export function DealEditor({
   config,
@@ -66,7 +67,7 @@ export function DealEditor({
   async function save() {
     const cents = value.trim() === '' ? 0 : parseEurToCents(value);
     if (cents === null) {
-      setError('Value must be an amount like 12.000 or 12.000,00');
+      setError(t('Value must be an amount like 12.000 or 12.000,00'));
       return;
     }
     setBusy(true);
@@ -84,38 +85,38 @@ export function DealEditor({
       onSaved(saved.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Save failed');
+      else setError(err instanceof Error ? err.message : t('Save failed'));
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      eyebrow={editing ? 'EDIT DEAL' : 'NEW DEAL'}
-      title={editing ? deal!.title : 'Create a deal'}
+      eyebrow={editing ? t('EDIT DEAL') : t('NEW DEAL')}
+      title={editing ? deal!.title : t('Create a deal')}
       error={error}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn--ghost" onClick={onClose} disabled={busy}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" onClick={() => void save()} disabled={busy}>
-            {busy ? 'SAVING…' : 'SAVE'}
+            {busy ? t('SAVING…') : t('SAVE')}
           </button>
         </>
       }
     >
       <div className="modal__fields">
-        <Field label="TITLE" required>
+        <Field label={t('TITLE')} required>
           <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
         </Field>
-        <Field label="VALUE (EUR)">
+        <Field label={t('VALUE (EUR)')}>
           <DecimalInput money value={value} onText={setValue} placeholder="0,00" />
         </Field>
-        <Field label="COMPANY" required>
+        <Field label={t('COMPANY')} required>
           <select className="field__input" value={companyId} onChange={(e) => { setCompanyId(e.target.value); setContactId(''); }}>
-            <option value="">— select —</option>
+            <option value="">{t('— select —')}</option>
             {companies.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -123,9 +124,9 @@ export function DealEditor({
             ))}
           </select>
         </Field>
-        <Field label="PRIMARY CONTACT">
+        <Field label={t('PRIMARY CONTACT')}>
           <select className="field__input" value={contactId} onChange={(e) => setContactId(e.target.value)} disabled={!companyId}>
-            <option value="">— none —</option>
+            <option value="">{t('— none —')}</option>
             {contacts.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
@@ -134,7 +135,7 @@ export function DealEditor({
           </select>
         </Field>
         {!editing && (
-          <Field label="STARTING STAGE">
+          <Field label={t('STARTING STAGE')}>
             <select className="field__input" value={stage} onChange={(e) => setStage(e.target.value)}>
               {activeStages(config.stages).map((s) => (
                 <option key={s.key} value={s.key}>
@@ -145,7 +146,7 @@ export function DealEditor({
           </Field>
         )}
       </div>
-      <Field label="NOTE">
+      <Field label={t('NOTE')}>
         <textarea className="field__input" rows={2} value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
     </Modal>

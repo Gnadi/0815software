@@ -46,15 +46,15 @@ function summaryOf(module: string, overrides: Partial<ModuleSummary> = {}): Modu
     summary_version: SUMMARY_VERSION,
     module,
     generated_at: '2026-07-20T10:00:00.000Z',
-    tiles: [{ key: 'open', label: 'Offers out', value: '3', unit: 'awaiting', tone: 'warn', href: '/offers?status=sent' }],
+    tiles: [{ key: 'open', label: 'Offers out', value: '3', unit: 'awaiting', tone: 'warn', href: '/#offers?status=sent' }],
     lists: [
       {
         key: 'accepted_offers',
         label: 'Accepted, ready to bill',
         items: [
-          { id: 'AN-2026-0007', title: 'AN-2026-0007 · Rollout', subtitle: 'Blaustern', badge: 'ACCEPTED', tone: 'good', at: '2026-07-05', href: '/offers/7' },
+          { id: 'AN-2026-0007', title: 'AN-2026-0007 · Rollout', subtitle: 'Blaustern', badge: 'ACCEPTED', tone: 'good', at: '2026-07-05', href: '/#offer?id=7' },
         ],
-        href: '/offers?status=accepted',
+        href: '/#offers?status=accepted',
       },
     ],
     context: { supported: ['party', 'from', 'to'], applied: [] },
@@ -805,8 +805,8 @@ describe('the credentials the board holds for a person', () => {
     });
     const sessions = createModuleSessions(client);
 
-    await sessions.cookieFor('ada', 'mod-04-invoice-billing');
-    await sessions.cookieFor('ada smith', 'mod-04-invoice-billing');
+    await sessions.cookieFor('ada', 'mod-04-invoice-billing', 'edit');
+    await sessions.cookieFor('ada smith', 'mod-04-invoice-billing', 'edit');
     expect(sessions.size()).toBe(2);
 
     // Keys join on NUL for exactly this reason: on a space, "ada" would be a
@@ -887,6 +887,7 @@ describe('the activity feed', () => {
         ok: true as const,
         actor: 'ada@example',
         access: 'manage' as const,
+        recoveryCodes: null,
         identityToken: 'ps01-token',
         permissions: ['platform:admin'],
       }),
@@ -961,6 +962,7 @@ describe('signing someone into another module at the level PS-01 grants there', 
         ok: true as const,
         actor: 'ada@example',
         access: 'view' as const,
+        recoveryCodes: null,
         identityToken: 'ps01-token',
         permissions,
       }),

@@ -1,3 +1,4 @@
+import { t } from './i18n';
 /**
  * The shell's account, notification and inbox calls (server/account.ts) —
  * copy-in for MOD-15 and MOD-16, with its own tiny fetch so it does not
@@ -28,7 +29,7 @@ async function call<T>(path: string, init?: { method?: string; body?: unknown })
   });
   const text = await res.text();
   const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  if (!res.ok) throw new AccountError(res.status, String(json.error ?? `Request failed (${res.status})`), (json.details as FieldProblem[]) ?? []);
+  if (!res.ok) throw new AccountError(res.status, String(json.error ?? t('Request failed ({status})', { status: res.status })), (json.details as FieldProblem[]) ?? []);
   return json as T;
 }
 
@@ -144,7 +145,7 @@ export type PushSupport = 'ok' | 'unsupported' | 'install-first' | 'denied';
 export function pushSupport(): PushSupport {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     const ios = /iPhone|iPad/.test(navigator.userAgent);
-    const standalone = window.matchMedia('(display-mode: standalone)').matches;
+    const standalone = window.matchMedia(t('(display-mode: standalone)')).matches;
     return ios && !standalone ? 'install-first' : 'unsupported';
   }
   if (Notification.permission === 'denied') return 'denied';
@@ -161,7 +162,7 @@ export async function currentEndpoint(): Promise<string | null> {
 /** Ask for permission (only ever after a tap) and register this device. */
 export async function enablePush(publicKey: string): Promise<void> {
   const permission = await Notification.requestPermission();
-  if (permission !== 'granted') throw new AccountError(403, 'Notifications were not allowed for this app');
+  if (permission !== 'granted') throw new AccountError(403, t('Notifications were not allowed for this app'));
   const reg = await navigator.serviceWorker.ready;
   const sub =
     (await reg.pushManager.getSubscription()) ??

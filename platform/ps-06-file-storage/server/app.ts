@@ -14,7 +14,7 @@ import {
   type SeamFetch,
   sessionCookieOf,
 } from './auth.js';
-import { DomainError, fail, optionalInt, pageParams, reqText } from './errors.js';
+import { DomainError, fail, optionalDay, optionalInt, pageParams, reqText } from './errors.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { requestError } from './request-errors.js';
 import { MIGRATIONS } from './db.js';
@@ -29,6 +29,7 @@ import {
   listObjects,
   MAX_SIGN_TTL_SECONDS,
   putObject,
+  retainedCount,
   signDownloadUrl,
   statObject,
   verifyDownload,
@@ -115,7 +116,13 @@ export function createApp(opts: AppOptions): express.Express {
     res.json({ ok: true });
   });
 
-  const gauges: Gauge[] = [];
+  const gauges: Gauge[] = [
+    {
+      name: 'files_objects_retained',
+      help: 'Objects under retention: neither replaced nor deleted before their day.',
+      value: () => retainedCount(db, now()),
+    },
+  ];
 
   // Readiness: DB reachable and schema fully migrated (liveness is /api/health).
   app.get('/api/ready', (_req, res) => {
@@ -183,6 +190,7 @@ export function createApp(opts: AppOptions): express.Express {
         content,
         contentType: typeof b.content_type === 'string' ? b.content_type : undefined,
         metadata: (b.metadata ?? {}) as Record<string, string>,
+        retainUntil: optionalDay(b, 'retain_until', now()),
       },
       now(),
     );
@@ -217,7 +225,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.delete('/api/objects/:bucket/:key', requireCaller(inPathBucket), (req, res) => {
-    const deleted = deleteObject(db, req.params.bucket as string, req.params.key as string);
+    const deleted = deleteObject(db, req.params.bucket as string, req.params.key as string, now());
     if (!deleted) fail(404, 'Object not found');
     res.json({ deleted: true });
   });

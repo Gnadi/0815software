@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { fmtDateTime } from '../format';
 import { PriorityBadge, StatusBadge } from './Badges';
 import { AttachmentList, FilePicker, toUploads } from './Files';
+import { t, verbatim } from '../i18n';
 
 /**
  * Rate a resolved ticket: five stars and an optional word. Once per
@@ -18,17 +19,17 @@ function Rating({ ticket, onRate }: { ticket: PublicTicket; onRate: (score: numb
   if (!can_rate && !given) return null;
   return (
     <div className="public__panel" id="rating">
-      <div className="panel__title mono">HOW DID WE DO?</div>
+      <div className="panel__title mono">{t('HOW DID WE DO?')}</div>
       {can_rate ? (
         <>
-          <div className="stars" role="radiogroup" aria-label="Your rating">
+          <div className="stars" role="radiogroup" aria-label={t('Your rating')}>
             {[1, 2, 3, 4, 5].map((n) => (
-              <button key={n} type="button" role="radio" aria-checked={score === n} aria-label={`${n} of 5`} className={`stars__star ${n <= score ? 'is-on' : ''}`} onClick={() => setScore(n)}>
+              <button key={n} type="button" role="radio" aria-checked={score === n} aria-label={t('{n} of 5', { n })} className={`stars__star ${n <= score ? 'is-on' : ''}`} onClick={() => setScore(n)}>
                 ★
               </button>
             ))}
           </div>
-          <textarea aria-label="Anything you want to tell us? (optional)" className="field__input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Anything you want to tell us? (optional)" maxLength={2000} />
+          <textarea aria-label={t('Anything you want to tell us? (optional)')} className="field__input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder={t('Anything you want to tell us? (optional)')} maxLength={2000} />
           <button
             className="btn btn--primary"
             disabled={busy || score === 0}
@@ -37,7 +38,7 @@ function Rating({ ticket, onRate }: { ticket: PublicTicket; onRate: (score: numb
               void onRate(score, comment).finally(() => setBusy(false));
             }}
           >
-            SEND RATING →
+            {t('SEND RATING →')}
           </button>
         </>
       ) : (
@@ -83,7 +84,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
       setTicket(await api.publicTicket(ticketRef, token));
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) setNotFound(true);
-      else setError(err instanceof Error ? err.message : 'Could not load the ticket');
+      else setError(err instanceof Error ? err.message : t('Could not load the ticket'));
     }
   }, [ticketRef, token]);
 
@@ -101,7 +102,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
       setReply('');
       setFiles([]);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not add your follow-up');
+      setError(err instanceof ApiError ? err.message : t('Could not add your follow-up'));
     } finally {
       setBusy(false);
     }
@@ -112,15 +113,14 @@ export function PublicStatus({ ticketRef, token }: Props) {
       <div className="public">
         <div className="public__card">
           <div className="public__head">
-            <div className="public__eyebrow mono">MOD-12 · SUPPORT DESK</div>
-            <h1 className="public__title">Ticket not found</h1>
+            <div className="public__eyebrow mono">{verbatim('MOD-12')} · {t('SUPPORT DESK')}</div>
+            <h1 className="public__title">{t('Ticket not found')}</h1>
             <p className="public__lede">
-              This link is invalid or has expired. Check that you used the full link from your confirmation,
-              including the token.
+              {t('This link is invalid or has expired. Check that you used the full link from your confirmation, including the token.')}
             </p>
           </div>
           <div className="public__foot mono">
-            <a href="/">← SUBMIT A NEW TICKET</a>
+            <a href="/">{t('← SUBMIT A NEW TICKET')}</a>
           </div>
         </div>
       </div>
@@ -128,7 +128,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
   }
 
   if (!ticket) {
-    return <div className="boot mono">LOADING…</div>;
+    return <div className="boot mono">{t('LOADING…')}</div>;
   }
 
   const isResolved = ticket.status === 'resolved' || ticket.status === 'closed';
@@ -137,19 +137,19 @@ export function PublicStatus({ ticketRef, token }: Props) {
     <div className="public">
       <div className="public__card">
         <div className="public__head">
-          <div className="public__eyebrow mono">MOD-12 · TICKET {ticket.ref}</div>
+          <div className="public__eyebrow mono">{t('MOD-12 · TICKET {ref}', { ref: ticket.ref })}</div>
           <h1 className="public__title">{ticket.subject}</h1>
           <div className="status-hero">
             <StatusBadge status={ticket.status} />
             <PriorityBadge priority={ticket.priority} />
             <span className="mono" style={{ fontSize: 10, color: 'var(--fg-mute)' }}>
-              OPENED {fmtDateTime(ticket.created_at)}
+              {t('OPENED {created_at}', { created_at: fmtDateTime(ticket.created_at) })}
             </span>
           </div>
         </div>
 
         <div className="public__panel">
-          <div className="panel__title mono">CONVERSATION</div>
+          <div className="panel__title mono">{t('CONVERSATION')}</div>
           {error && <div className="resource__error mono" role="alert">{error}</div>}
           <div className="thread">
             {ticket.events.map((ev, i) => (
@@ -161,12 +161,12 @@ export function PublicStatus({ ticketRef, token }: Props) {
                 <div className="event__body">
                   {ev.type === 'created' && (
                     <>
-                      <span className="event__line">Ticket submitted.</span>
+                      <span className="event__line">{t('Ticket submitted.')}</span>
                       <AttachmentList attachments={ev.attachments} href={(id) => api.publicAttachmentUrl(ticket.ref, token, id)} />
                     </>
                   )}
                   {ev.type === 'status_change' && (
-                    <span className="event__line">Status changed to {ev.to?.toUpperCase()}.</span>
+                    <span className="event__line">{t('Status changed to {to}.', { to: ev.to?.toUpperCase() })}</span>
                   )}
                   {ev.type === 'comment' && (
                     <div className={`comment comment--${ev.author_type === 'agent' ? 'agent' : 'requester'}`}>
@@ -186,33 +186,33 @@ export function PublicStatus({ ticketRef, token }: Props) {
             try {
               setTicket(await api.publicRate(ticketRef, token, score, comment));
             } catch (err) {
-              setError(err instanceof ApiError ? err.message : 'Could not send your rating');
+              setError(err instanceof ApiError ? err.message : t('Could not send your rating'));
             }
           }}
         />
 
         <form className="public__panel" onSubmit={(e) => void submit(e)}>
-          <div className="panel__title mono">ADD A FOLLOW-UP</div>
+          <div className="panel__title mono">{t('ADD A FOLLOW-UP')}</div>
           {isResolved && (
             <p className="field__label mono" style={{ color: 'var(--warn)' }}>
-              THIS TICKET IS {ticket.status.toUpperCase()} — POSTING A FOLLOW-UP WILL REOPEN IT.
+              {t('THIS TICKET IS {status} — POSTING A FOLLOW-UP WILL REOPEN IT.', { status: ticket.status.toUpperCase() })}
             </p>
           )}
-          <textarea aria-label="Your reply"
+          <textarea aria-label={t('Your reply')}
             className="field__input"
             value={reply}
             onChange={(e) => setReply(e.target.value)}
-            placeholder="Add more detail or reply to support…"
+            placeholder={t('Add more detail or reply to support…')}
           />
           {limits && <FilePicker files={files} onChange={setFiles} maxBytes={limits.max_bytes} perMessage={limits.per_message} disabled={busy} />}
           <button className="btn btn--primary" type="submit" disabled={busy || reply.trim() === ''}>
-            {busy ? 'SENDING…' : 'SEND FOLLOW-UP →'}
+            {busy ? t('SENDING…') : t('SEND FOLLOW-UP →')}
           </button>
         </form>
 
         <div className="public__foot mono">
-          <a href="/">← SUBMIT A NEW TICKET</a>
-          <span>0815SOFTWARE · MIT</span>
+          <a href="/">{t('← SUBMIT A NEW TICKET')}</a>
+          <span>{verbatim('0815SOFTWARE · MIT')}</span>
         </div>
       </div>
     </div>

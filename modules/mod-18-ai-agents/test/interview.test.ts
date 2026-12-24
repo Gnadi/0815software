@@ -32,6 +32,8 @@ const connectors: Connectors = {
   async catalogue() {
     return { actions: [SUPPORT], problems: [] };
   },
+  links: [],
+  refresh() {},
   async forget() {},
 };
 
@@ -91,7 +93,7 @@ describe('the interview', () => {
       async chat(input) {
         calls.push(input);
         if (answer instanceof Error) throw answer;
-        return { id: 1, model_id: 7, provider: 'x', model: 'm', text: '', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 5, ...answer };
+        return { id: 1, model_id: 7, provider: 'mock', model: 'm', text: '', tool_calls: [], stop_reason: 'end', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 5, ...answer };
       },
     });
     build(model({ json: { reply: 'Gut.', done: true, draft: { title: 'T', goal: 'G', instructions: '', tools: [], schedule_kind: 'manual', cron: '', at: '', run_budget_cents: null } } }));

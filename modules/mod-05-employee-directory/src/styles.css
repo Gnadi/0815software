@@ -499,6 +499,11 @@ select.field__input {
   text-decoration: line-through;
 }
 
+.badge--warn {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
 .badge--dept {
   color: var(--fg-dim);
   border-color: var(--line);
@@ -717,6 +722,13 @@ select.field__input {
   color: var(--danger);
 }
 
+.modal__note {
+  margin: 0 0 16px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--fg-dim);
+}
+
 .modal__actions {
   display: flex;
   justify-content: flex-end;
@@ -760,6 +772,45 @@ select.field__input {
   .modal__fields {
     grid-template-columns: 1fr;
   }
+}
+
+/* Under the badge, not beside it: the last column has no room for a date. */
+.table__until {
+  display: block;
+  max-width: 11ch;
+  margin-top: 4px;
+  font-size: 11px;
+  white-space: normal;
+  color: var(--fg-dim);
+}
+
+.table__until span {
+  white-space: nowrap;
+}
+
+/* ── Leaving ─────────────────────────────────────────────────────────── */
+.notice {
+  margin-bottom: 20px;
+  padding: 10px 14px;
+  font-size: 11px;
+  letter-spacing: 0.5px;
+  color: var(--fg);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+
+.lastday {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin-bottom: 14px;
+}
+
+.lastday__text {
+  flex: 1 1 280px;
+  font-size: 13px;
+  line-height: 1.5;
 }
 
 /* ── Self-service forms ─────────────────────────────────────────────── */

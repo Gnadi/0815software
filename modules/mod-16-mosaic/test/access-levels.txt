@@ -3,6 +3,8 @@ manage POST /api/sessions/revoke
 own    GET /api/auth-mode
 own    GET /api/health
 own    GET /api/ready
+own    GET /api/subject-export
+own    GET /api/subject-export/file
 own    POST /api/login
 view   DELETE /api/boards/:id
 view   DELETE /api/boards/:id/panes/:paneId

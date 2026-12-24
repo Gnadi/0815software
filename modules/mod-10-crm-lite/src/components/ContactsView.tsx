@@ -4,6 +4,7 @@ import type { ContactRow } from '../../shared/types';
 import { api, ApiError, type CompanyOption } from '../api';
 import { Field, Modal } from './ui';
 import { Can } from '../access';
+import { t } from '../i18n';
 
 export function ContactsView({
   onOpen,
@@ -30,7 +31,7 @@ export function ContactsView({
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load contacts');
+      else setError(err instanceof Error ? err.message : t('Failed to load contacts'));
     },
     [onAuthLost],
   );
@@ -41,13 +42,13 @@ export function ContactsView({
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">CONTACTS</div>
-          <h1 className="resource__title">People</h1>
+          <div className="resource__eyebrow mono">{t('CONTACTS')}</div>
+          <h1 className="resource__title">{t('People')}</h1>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setCreating(true)}>
-              + NEW CONTACT
+              {t('+ NEW CONTACT')}
             </button>
           </Can>
         </div>
@@ -56,32 +57,32 @@ export function ContactsView({
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search name, email, title"
+        <input aria-label={t('Search name, email, title')}
           className="field__input toolbar__search"
-          placeholder="Search name, email, title…"
+          placeholder={t('Search name, email, title…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{page.total} CONTACTS</span>
+        <span className="toolbar__count mono">{t('{total} CONTACTS', { total: page.total })}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>NAME</th>
-              <th>TITLE</th>
-              <th>COMPANY</th>
-              <th>EMAIL</th>
-              <th>DEALS</th>
-              <th>OPEN FOLLOW-UPS</th>
+              <th>{t('NAME')}</th>
+              <th>{t('TITLE')}</th>
+              <th>{t('COMPANY')}</th>
+              <th>{t('EMAIL')}</th>
+              <th>{t('DEALS')}</th>
+              <th>{t('OPEN FOLLOW-UPS')}</th>
             </tr>
           </thead>
           <tbody>
             {contacts.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO CONTACTS
+                  {t('NO CONTACTS')}
                 </td>
               </tr>
             )}
@@ -164,44 +165,44 @@ export function ContactEditor({
       onSaved(saved.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Save failed');
+      else setError(err instanceof Error ? err.message : t('Save failed'));
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      eyebrow={editing ? 'EDIT CONTACT' : 'NEW CONTACT'}
-      title={editing ? contact!.name : 'Create a contact'}
+      eyebrow={editing ? t('EDIT CONTACT') : t('NEW CONTACT')}
+      title={editing ? contact!.name : t('Create a contact')}
       error={error}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn--ghost" onClick={onClose} disabled={busy}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" onClick={() => void save()} disabled={busy}>
-            {busy ? 'SAVING…' : 'SAVE'}
+            {busy ? t('SAVING…') : t('SAVE')}
           </button>
         </>
       }
     >
       <div className="modal__fields">
-        <Field label="NAME" required>
+        <Field label={t('NAME')} required>
           <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
-        <Field label="TITLE">
+        <Field label={t('TITLE')}>
           <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
-        <Field label="EMAIL">
+        <Field label={t('EMAIL')}>
           <input className="field__input" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Field label="PHONE">
+        <Field label={t('PHONE')}>
           <input className="field__input" value={phone} onChange={(e) => setPhone(e.target.value)} />
         </Field>
-        <Field label="COMPANY">
+        <Field label={t('COMPANY')}>
           <select className="field__input" value={companyId} onChange={(e) => setCompanyId(e.target.value)}>
-            <option value="">— none —</option>
+            <option value="">{t('— none —')}</option>
             {companies.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}

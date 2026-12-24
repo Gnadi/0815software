@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type AuthMode } from '../api';
 import { QrCode } from './QrCode';
+import { LanguagePicker } from './LanguagePicker';
+import { t, tx, verbatim } from '../i18n';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [username, setUsername] = useState('');
@@ -51,10 +53,10 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         const offered = (factor as { setup?: { secret: string; otpauth_uri: string } }).setup;
         if (offered) setSetup(offered);
         setError(
-          factor.message === 'is invalid' ? 'That code did not work. Enter the current one.' : '',
+          factor.message === 'is invalid' ? t('That code did not work. Enter the current one.') : '',
         );
       } else {
-        setError(err instanceof ApiError ? err.message : 'Login failed');
+        setError(err instanceof ApiError ? err.message : t('Login failed'));
       }
     } finally {
       setBusy(false);
@@ -65,10 +67,9 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
     return (
       <div className="login">
         <div className="login__card">
-          <h1 className="login__title">Save your recovery codes</h1>
+          <h1 className="login__title">{t('Save your recovery codes')}</h1>
           <p className="login__hint mono">
-            EACH CODE SIGNS YOU IN ONCE IF YOUR PHONE IS LOST. THEY ARE SHOWN ONLY NOW — PRINT THEM OR KEEP THEM IN A PASSWORD
-            MANAGER.
+            {t('EACH CODE SIGNS YOU IN ONCE IF YOUR PHONE IS LOST. THEY ARE SHOWN ONLY NOW — PRINT THEM OR KEEP THEM IN A PASSWORD MANAGER.')}
           </p>
           <ol className="login__codes mono">
             {recoveryCodes.map((c) => (
@@ -76,7 +77,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
             ))}
           </ol>
           <button className="btn btn--primary" type="button" onClick={onSuccess}>
-            I HAVE SAVED THEM →
+            {t('I HAVE SAVED THEM →')}
           </button>
         </div>
       </div>
@@ -86,10 +87,10 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
   return (
     <div className="login">
       <form className="login__card" onSubmit={(e) => void submit(e)}>
-        <div className="login__eyebrow mono">MOD-15 · WORKSPACE</div>
-        <h1 className="login__title">Sign in</h1>
+        <div className="login__eyebrow mono">{verbatim('MOD-15')} · {t('WORKSPACE')}</div>
+        <h1 className="login__title">{t('Sign in')}</h1>
         <label className="field">
-          <span className="field__label mono">{authMode?.sso ? 'EMAIL' : 'USERNAME'}</span>
+          <span className="field__label mono">{authMode?.sso ? t('EMAIL') : t('USERNAME')}</span>
           <input
             className="field__input"
             value={username}
@@ -99,7 +100,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           />
         </label>
         <label className="field">
-          <span className="field__label mono">PASSWORD</span>
+          <span className="field__label mono">{t('PASSWORD')}</span>
           <input
             className="field__input"
             type="password"
@@ -111,39 +112,39 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         {setup && (
           <div className="login__setup">
             <p className="login__hint mono">
-              YOUR ORGANIZATION REQUIRES TWO-FACTOR SIGN-IN. SCAN THIS WITH AN AUTHENTICATOR APP, THEN ENTER THE CODE IT
-              SHOWS.
+              {t('YOUR ORGANIZATION REQUIRES TWO-FACTOR SIGN-IN. SCAN THIS WITH AN AUTHENTICATOR APP, THEN ENTER THE CODE IT SHOWS.')}
             </p>
-            <QrCode text={setup.otpauth_uri} label="QR code for your authenticator app" />
+            <QrCode text={setup.otpauth_uri} label={t('QR code for your authenticator app')} />
             <p className="login__hint mono">
-              OR TYPE THIS KEY: <span className="login__secret">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</span>
+              {tx('OR TYPE THIS KEY: {key}', { key: <span className="login__secret">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</span> })}
             </p>
           </div>
         )}
         {needsCode && (
           <label className="field">
-            <span className="field__label mono">CODE FROM YOUR AUTHENTICATOR APP</span>
+            <span className="field__label mono">{t('CODE FROM YOUR AUTHENTICATOR APP')}</span>
             <input
               className="field__input"
               value={otp}
               onChange={(e) => setOtp(e.target.value)}
               autoComplete="one-time-code"
-              placeholder="123456 · or a recovery code"
+              placeholder={t('123456 · or a recovery code')}
               autoFocus
             />
           </label>
         )}
         {error && <div className="login__error mono" role="alert">{error}</div>}
         <button className="btn btn--primary" type="submit" disabled={busy}>
-          {busy ? 'SIGNING IN…' : 'SIGN IN →'}
+          {busy ? t('SIGNING IN…') : t('SIGN IN →')}
         </button>
         {authMode && (authMode.sso || authMode.defaultCredentials) && (
           <div className="login__hint mono">
             {authMode.sso
-              ? `SINGLE SIGN-ON · PS-01 IDENTITY · ORG ${authMode.org.toUpperCase()}`
-              : 'LOCAL DEV DEFAULT · admin / admin'}
+              ? t('SINGLE SIGN-ON · PS-01 IDENTITY · ORG {org}', { org: authMode.org.toUpperCase() })
+              : t('LOCAL DEV DEFAULT · admin / admin')}
           </div>
         )}
+        <LanguagePicker />
       </form>
     </div>
   );

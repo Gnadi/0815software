@@ -3,6 +3,7 @@ import type { DepartmentRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can } from '../access';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -25,7 +26,7 @@ export function DepartmentsView({ onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load departments');
+      else setError(err instanceof Error ? err.message : t('Failed to load departments'));
     }
   }, [onAuthLost]);
 
@@ -34,14 +35,14 @@ export function DepartmentsView({ onAuthLost }: Props) {
   }, [load]);
 
   async function remove(dept: DepartmentRow) {
-    if (!window.confirm(`Delete department ${dept.code} · ${dept.name}?`)) return;
+    if (!window.confirm(t('Delete department {code} · {name}?', { code: dept.code, name: dept.name }))) return;
     try {
       await api.deleteDepartment(dept.id);
       await load();
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Delete failed');
+      else setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
@@ -49,14 +50,14 @@ export function DepartmentsView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ DIR.02 · STRUCTURE</div>
-          <h1 className="resource__title">Departments</h1>
-          <p className="resource__desc">The department tree — deletable only while empty.</p>
+          <div className="resource__eyebrow mono">{t('§ DIR.02 · STRUCTURE')}</div>
+          <h1 className="resource__title">{t('Departments')}</h1>
+          <p className="resource__desc">{t('The department tree — deletable only while empty.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setModal({ editing: null })}>
-              + ADD DEPARTMENT
+              {t('+ ADD DEPARTMENT')}
             </button>
           </Can>
         </div>
@@ -68,11 +69,11 @@ export function DepartmentsView({ onAuthLost }: Props) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">CODE</th>
-              <th className="mono">NAME</th>
-              <th className="mono">PARENT</th>
-              <th className="mono">EMPLOYEES</th>
-              <th className="mono">CHILDREN</th>
+              <th className="mono">{t('CODE')}</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('PARENT')}</th>
+              <th className="mono">{t('EMPLOYEES')}</th>
+              <th className="mono">{t('CHILDREN')}</th>
               <th className="mono"></th>
             </tr>
           </thead>
@@ -90,7 +91,7 @@ export function DepartmentsView({ onAuthLost }: Props) {
                   <div className="table__rowactions">
                     <Can>
                       <button className="rowbtn mono" onClick={() => setModal({ editing: dept })}>
-                        EDIT
+                        {t('EDIT')}
                       </button>
                     </Can>
                     <Can>
@@ -99,7 +100,7 @@ export function DepartmentsView({ onAuthLost }: Props) {
                         disabled={dept.employee_count > 0 || dept.child_count > 0}
                         onClick={() => void remove(dept)}
                       >
-                        DELETE
+                        {t('DELETE')}
                       </button>
                     </Can>
                   </div>
@@ -109,7 +110,7 @@ export function DepartmentsView({ onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO DEPARTMENTS YET
+                  {t('NO DEPARTMENTS YET')}
                 </td>
               </tr>
             )}
@@ -165,7 +166,7 @@ function DepartmentModal({
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.details.length > 0) {
         setError(err.details.map((d) => `${d.field}: ${d.message}`).join(' · '));
-      } else setError(err instanceof Error ? err.message : 'Save failed');
+      } else setError(err instanceof Error ? err.message : t('Save failed'));
     } finally {
       setBusy(false);
     }
@@ -174,26 +175,26 @@ function DepartmentModal({
   return (
     <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
-        <div className="modal__eyebrow mono">{initial ? `DEPARTMENT #${initial.id}` : 'NEW DEPARTMENT'}</div>
-        <h2 className="modal__title">{initial ? 'Edit department' : 'Add department'}</h2>
+        <div className="modal__eyebrow mono">{initial ? t('DEPARTMENT #{id}', { id: initial.id }) : t('NEW DEPARTMENT')}</div>
+        <h2 className="modal__title">{initial ? t('Edit department') : t('Add department')}</h2>
         {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field">
             <span className="field__label mono">
-              NAME <span className="field__req">*</span>
+              {t('NAME')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
           </label>
           <label className="field">
             <span className="field__label mono">
-              CODE <span className="field__req">*</span>
+              {t('CODE')} <span className="field__req">*</span>
             </span>
             <input className="field__input mono" value={code} onChange={(e) => setCode(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">PARENT DEPARTMENT</span>
+            <span className="field__label mono">{t('PARENT DEPARTMENT')}</span>
             <select className="field__input" value={parentId} onChange={(e) => setParentId(e.target.value)}>
-              <option value="">— none (top level) —</option>
+              <option value="">{t('— none (top level) —')}</option>
               {all
                 .filter((d) => d.id !== initial?.id)
                 .map((d) => (
@@ -206,10 +207,10 @@ function DepartmentModal({
         </div>
         <div className="modal__actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button type="submit" className="btn btn--primary" disabled={busy}>
-            {busy ? 'SAVING…' : 'SAVE'}
+            {busy ? t('SAVING…') : t('SAVE')}
           </button>
         </div>
       </form>

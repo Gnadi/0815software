@@ -1,5 +1,7 @@
 import type { AccessLevel } from './access';
 import type {
+  BillMailboxPoll,
+  BillMailboxStatus,
   BillProposal,
   BillReadingSettings,
   BillRow,
@@ -8,6 +10,9 @@ import type {
   CreditorRow,
   Customer,
   FieldError,
+  IncomingBillDocument,
+  IncomingMail,
+  IncomingState,
   InvoiceDetail,
   InvoiceRow,
   Ledger,
@@ -23,6 +28,7 @@ import type { EInvoiceFormat } from '../shared/ebinterface';
 import type { UnitCode } from '../shared/units';
 import type { DunningNotice, DunningRow, DunningRunSkip, DunningSettings, OnlinePaymentRow } from '../shared/types';
 import type { CreditNote, EInvoiceFormatChoice, RecurringInterval, RecurringTemplate, TaxExemptionCategory } from '../shared/types';
+import { t } from './i18n';
 
 /** What the recurring-template form sends: the schedule plus a draft's fields. */
 export interface RecurringPayload {
@@ -65,7 +71,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
   });
   if (!res.ok) {
-    let message = `Request failed (${res.status})`;
+    let message = t('Request failed ({status})', { status: res.status });
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
@@ -217,7 +223,7 @@ export const api = {
   exportFile: async (path: string): Promise<{ blob: Blob; filename: string; bookings: number }> => {
     const res = await fetch(path, { credentials: 'same-origin' });
     if (!res.ok) {
-      let message = `Request failed (${res.status})`;
+      let message = t('Request failed ({status})', { status: res.status });
       let details: FieldError[] = [];
       try {
         const body = (await res.json()) as { error?: string; details?: FieldError[] };
@@ -257,6 +263,7 @@ export const api = {
 
   bills: (params: URLSearchParams, signal?: AbortSignal) =>
     request<{ bills: BillRow[]; total: number; limit: number; offset: number; totals: PayablesTotals; today: string }>(`/api/bills?${params}`, { signal }),
+  bill: (id: number) => request<BillRow>(`/api/bills/${id}`),
   createBill: (values: Record<string, unknown>) => request<BillRow>('/api/bills', post(values)),
   updateBill: (id: number, values: Record<string, unknown>) =>
     request<BillRow>(`/api/bills/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
@@ -275,6 +282,17 @@ export const api = {
   importExpenseClaim: (claimNumber: string) => request<BillRow>('/api/bills/import-expense-claim', post({ claim_number: claimNumber })),
   readBill: (document: { content_base64: string; content_type: string; filename: string }) =>
     request<{ extraction: { source: string; syntax: string | null; embedded: boolean; provider: string }; proposal: BillProposal }>('/api/bills/read', post(document)),
+  /** Supplier invoices that came in by mail, and how many stand where. */
+  incoming: (params: URLSearchParams) => request<IncomingList>(`/api/bills/incoming?${params}`),
+  incomingMails: (params: URLSearchParams) => request<{ mails: IncomingMail[]; total: number }>(`/api/bills/incoming-mails?${params}`),
+  /** Have PS-15 read one into a proposal for the form, like `readBill`. */
+  readIncoming: (id: number) => request<{ proposal: BillProposal }>(`/api/bills/incoming/${id}/read`, post()),
+  setIncomingAside: (id: number, reason: string) => request<IncomingBillDocument>(`/api/bills/incoming/${id}/set-aside`, post({ reason })),
+  reopenIncoming: (id: number) => request<IncomingBillDocument>(`/api/bills/incoming/${id}/reopen`, post()),
+  billMailbox: () => request<BillMailboxStatus>('/api/settings/bill-mailbox'),
+  saveBillMailbox: (values: Record<string, unknown>) => request<BillMailboxStatus>('/api/settings/bill-mailbox', { method: 'PUT', body: JSON.stringify(values) }),
+  testBillMailbox: () => request<{ mailbox: string; exists: number; unseen: number }>('/api/settings/bill-mailbox/test', post()),
+  pollBillMailbox: () => request<BillMailboxPoll>('/api/settings/bill-mailbox/poll', post()),
   billReading: () => request<BillReadingState>('/api/settings/bill-reading'),
   saveBillReading: (model: BillReadingSettings['model']) =>
     request<BillReadingState>('/api/settings/bill-reading', { method: 'PUT', body: JSON.stringify({ model }) }),
@@ -434,6 +452,18 @@ export function invoiceAccountPdfUrl(id: number): string {
 /** The supplier's invoice as it arrived. */
 export function billDocumentUrl(billId: number, documentId: number): string {
   return `/api/bills/${billId}/documents/${documentId}`;
+}
+
+/** A supplier invoice that came in by mail, as it arrived. */
+export function incomingFileUrl(id: number): string {
+  return `/api/bills/incoming/${id}/file`;
+}
+
+export interface IncomingList {
+  documents: IncomingBillDocument[];
+  total: number;
+  counts: Record<IncomingState | 'nothing_usable', number>;
+  mailbox: { enabled: boolean; last_poll: BillMailboxStatus['last_poll'] };
 }
 
 /** Whether every issued document has its copy in PS-06 (server/document-archive.ts). */

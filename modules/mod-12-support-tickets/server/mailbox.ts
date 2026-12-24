@@ -90,6 +90,8 @@ export interface MailboxDeps {
   platform: PlatformHooks;
   now: () => number;
   limits: AttachmentLimits;
+  /** What a message is remembered by once its sender was erased (server/tokens.ts). */
+  seenKey: (dedupeKey: string) => string;
   /** Acknowledge a new ticket to its requester, as web intake does. */
   ticketCreated: (info: { ref: string; subject: string; requesterName: string; requesterEmail: string }) => Promise<void>;
 }
@@ -129,7 +131,7 @@ interface IngestOutcome {
 export async function ingestMessage(deps: MailboxDeps, connectionId: number, uidvalidity: number, m: MailMessage): Promise<MailIngest | null> {
   const { db } = deps;
   const key = m.message_id ? `mid:${m.message_id.toLowerCase()}` : `uid:${connectionId}:${uidvalidity}:${m.uid}`;
-  if (db.prepare('SELECT 1 FROM mail_ingests WHERE dedupe_key = ?').get(key)) return null; // taken over before
+  if (db.prepare('SELECT 1 FROM mail_ingests WHERE dedupe_key IN (?, ?)').get(key, deps.seenKey(key))) return null; // taken over before
   const at = nowIso(deps.now());
   const record = (o: IngestOutcome): MailIngest => {
     const info = db

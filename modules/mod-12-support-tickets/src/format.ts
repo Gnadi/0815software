@@ -1,3 +1,4 @@
+import { t } from './i18n';
 export { fmtDateTime } from './when';
 
 /** Compact human duration for SLA targets: 30 → "30m", 240 → "4h", 1920 → "32h". */
@@ -20,11 +21,11 @@ export function fmtRelative(iso: string, now: number = Date.now()): string {
 }
 
 const SLA_LABELS: Record<string, string> = {
-  met: 'MET',
-  breached: 'BREACHED',
-  at_risk: 'AT RISK',
-  pending: 'PENDING',
-  paused: 'PAUSED',
+  met: t('MET'),
+  breached: t('BREACHED'),
+  at_risk: t('AT RISK'),
+  pending: t('PENDING'),
+  paused: t('PAUSED'),
 };
 
 export function slaLabel(state: string): string {

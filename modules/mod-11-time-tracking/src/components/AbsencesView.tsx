@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
 import { todayIso } from '../format';
 import { LeaveSettingsPanel } from './LeaveSettingsPanel';
+import { t } from '../i18n';
 
 /**
  * Absences: vacation, sick leave and the rest, next to the time they replace.
@@ -13,18 +14,20 @@ import { LeaveSettingsPanel } from './LeaveSettingsPanel';
  */
 
 interface Props {
+  /** From a link: whose absences, and of which year. */
+  link?: { employee?: number; year?: number };
   /** The employee the signed-in identity is (`GET /api/me`), or null. */
   ownEmployeeId: number | null;
   onAuthLost: () => void;
 }
 
 export const LEAVE_LABEL: Record<ShownLeaveType, string> = {
-  vacation: 'Vacation',
-  sick: 'Sick leave',
-  special: 'Special leave',
-  unpaid: 'Unpaid leave',
-  comp_time: 'Comp time',
-  absent: 'Absent',
+  vacation: t('Vacation'),
+  sick: t('Sick leave'),
+  special: t('Special leave'),
+  unpaid: t('Unpaid leave'),
+  comp_time: t('Comp time'),
+  absent: t('Absent'),
 };
 
 /** One letter per type for the calendar grid; the title carries the word. */
@@ -44,11 +47,11 @@ function shiftMonth(month: string, by: number): string {
   return new Date(Date.UTC(y, m - 1 + by, 1)).toISOString().slice(0, 7);
 }
 
-export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
+export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
   const [employees, setEmployees] = useState<Employee[]>([]);
-  const [employeeId, setEmployeeId] = useState<number | null>(ownEmployeeId);
-  const [year, setYear] = useState(thisYear());
+  const [employeeId, setEmployeeId] = useState<number | null>((canManage ? link?.employee : undefined) ?? ownEmployeeId);
+  const [year, setYear] = useState(link?.year ?? thisYear());
   const [balance, setBalance] = useState<LeaveBalance | null>(null);
   const [requests, setRequests] = useState<LeaveRequest[]>([]);
   const [toDecide, setToDecide] = useState<LeaveRequest[]>([]);
@@ -66,7 +69,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -158,11 +161,10 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.06 · ABSENCES</div>
-          <h1 className="resource__title">Absences</h1>
+          <div className="resource__eyebrow mono">{t('§ TT.06 · ABSENCES')}</div>
+          <h1 className="resource__title">{t('Absences')}</h1>
           <p className="resource__desc">
-            Vacation is requested and approved by a manager — never by the person themselves. Sick leave is recorded, not asked for. Only the person and managers see
-            what kind of absence it is; everyone else sees “absent”, once it is approved. Days are counted from work days and the holiday calendar.
+            {t('Vacation is requested and approved by a manager — never by the person themselves. Sick leave is recorded, not asked for. Only the person and managers see what kind of absence it is; everyone else sees “absent”, once it is approved. Days are counted from work days and the holiday calendar.')}
           </p>
         </div>
       </div>
@@ -170,12 +172,12 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {employeeId === null && !canManage && (
-        <div className="lockbar mono">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.</div>
+        <div className="lockbar mono">{t('NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.')}</div>
       )}
 
       <div className="toolbar">
         {canManage && (
-          <select aria-label="Person" className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
+          <select aria-label={t('Person')} className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}
@@ -184,32 +186,32 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
             ))}
           </select>
         )}
-        <select aria-label="Year" className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
-          {[thisYear() - 1, thisYear(), thisYear() + 1].map((y) => (
+        <select aria-label={t('Year')} className="field__input field__input--narrow" value={year} onChange={(e) => setYear(Number(e.target.value))}>
+          {[...new Set([thisYear() - 1, thisYear(), thisYear() + 1, year])].map((y) => (
             <option key={y} value={y}>
               {y}
             </option>
           ))}
         </select>
-        {person && <span className="toolbar__count mono">WORKS {person.work_days.split('').map((d) => 'MTWTFSS'[Number(d) - 1]).join(' ')}</span>}
+        {person && <span className="toolbar__count mono">{t('WORKS {value}', { value: person.work_days.split('').map((d) => 'MTWTFSS'[Number(d) - 1]).join(' ') })}</span>}
       </div>
 
       {balance && (
         <div className="stat-row">
           <div className="stat">
-            <div className="stat__label mono">ENTITLED {year}</div>
+            <div className="stat__label mono">{t('ENTITLED {year}', { year })}</div>
             <div className="stat__value">{fmtDays(balance.entitled)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">TAKEN</div>
+            <div className="stat__label mono">{t('TAKEN')}</div>
             <div className="stat__value">{fmtDays(balance.taken)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">PENDING</div>
+            <div className="stat__label mono">{t('PENDING')}</div>
             <div className="stat__value">{fmtDays(balance.pending)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">FREE</div>
+            <div className="stat__label mono">{t('FREE')}</div>
             <div className="stat__value">{fmtDays(balance.free)}</div>
           </div>
         </div>
@@ -218,7 +220,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
       {employeeId !== null && (own || canManage) && (
         <Can>
           <form className="editbar" onSubmit={submit}>
-            <select aria-label="Kind of absence" className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
+            <select aria-label={t('Kind of absence')} className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
               {(Object.keys(LEAVE_LABEL) as ShownLeaveType[])
                 .filter((t): t is LeaveType => t !== 'absent')
                 .map((t) => (
@@ -227,18 +229,18 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
                   </option>
                 ))}
             </select>
-            <input aria-label="First day" className="field__input field__input--narrow" type="date" required value={start} onChange={(e) => setStart(e.target.value)} title="First day" />
-            {!halfDay && <input aria-label="Last day — empty for one day" className="field__input field__input--narrow" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} title="Last day — empty for one day" />}
+            <input aria-label={t('First day')} className="field__input field__input--narrow" type="date" required value={start} onChange={(e) => setStart(e.target.value)} title={t('First day')} />
+            {!halfDay && <input aria-label={t('Last day — empty for one day')} className="field__input field__input--narrow" type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} title={t('Last day — empty for one day')} />}
             <label className="inline-check mono">
-              <input type="checkbox" checked={halfDay} onChange={(e) => setHalfDay(e.target.checked)} /> HALF DAY
+              <input type="checkbox" checked={halfDay} onChange={(e) => setHalfDay(e.target.checked)} /> {t('HALF DAY')}
             </label>
             {type === 'sick' ? (
-              <span className="field__hint">The dates are enough — no reason, no diagnosis. Also during vacation.</span>
+              <span className="field__hint">{t('The dates are enough — no reason, no diagnosis. Also during vacation.')}</span>
             ) : (
-              <input aria-label="Note (optional)" className="field__input" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+              <input aria-label={t('Note (optional)')} className="field__input" placeholder={t('Note (optional)')} value={note} onChange={(e) => setNote(e.target.value)} />
             )}
             <button className="btn btn--primary" type="submit" disabled={busy || start === ''}>
-              {type === 'sick' ? 'RECORD' : 'REQUEST'}
+              {type === 'sick' ? t('RECORD') : t('REQUEST')}
               {!own && person ? ` FOR ${person.name.toUpperCase()}` : ''} →
             </button>
           </form>
@@ -247,8 +249,8 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
 
       {canManage && (
         <>
-          <div className="section-title mono">TO DECIDE ({toDecide.length})</div>
-          <RequestTable requests={toDecide} showPerson busy={busy} run={run} empty="NOTHING WAITING" />
+          <div className="section-title mono">{t('TO DECIDE ({count})', { count: toDecide.length })}</div>
+          <RequestTable requests={toDecide} showPerson busy={busy} run={run} empty={t('NOTHING WAITING')} />
         </>
       )}
 
@@ -257,7 +259,7 @@ export function AbsencesView({ ownEmployeeId, onAuthLost }: Props) {
           <div className="section-title mono">
             {own ? 'YOUR' : (person?.name.toUpperCase() ?? '')} ABSENCES {year}
           </div>
-          <RequestTable requests={requests} busy={busy} run={run} empty="NONE IN THIS YEAR" />
+          <RequestTable requests={requests} busy={busy} run={run} empty={t('NONE IN THIS YEAR')} />
         </>
       )}
 
@@ -300,12 +302,12 @@ function RequestTable({
       <table className="table">
         <thead>
           <tr>
-            {showPerson && <th>Person</th>}
-            <th>Type</th>
-            <th>From – to</th>
-            <th>Days</th>
-            <th>Status</th>
-            <th>Note</th>
+            {showPerson && <th>{t('Person')}</th>}
+            <th>{t('Type')}</th>
+            <th>{t('From – to')}</th>
+            <th>{t('Days')}</th>
+            <th>{t('Status')}</th>
+            <th>{t('Note')}</th>
             <th />
           </tr>
         </thead>
@@ -335,25 +337,25 @@ function RequestTable({
               <td className="cell-note">
                 {r.note}
                 {r.decision_note && <> — {r.decision_note}</>}
-                {r.certificate === 'missing' && 'During vacation — the days come back once a certificate is seen'}
-                {r.certificate === 'seen' && 'Certificate seen'}
+                {r.certificate === 'missing' && t('During vacation — the days come back once a certificate is seen')}
+                {r.certificate === 'seen' && t('Certificate seen')}
               </td>
               <td>
                 <div className="table__rowactions">
                   {r.can_decide && (
                     <>
                       <button className="rowbtn" disabled={busy} onClick={() => void run(() => api.approveLeave(r.id, null))}>
-                        APPROVE
+                        {t('APPROVE')}
                       </button>
                       <button
                         className="rowbtn rowbtn--danger"
                         disabled={busy}
                         onClick={() => {
-                          const why = window.prompt('Why is it rejected? The person sees this.');
+                          const why = window.prompt(t('Why is it rejected? The person sees this.'));
                           if (why && why.trim()) void run(() => api.rejectLeave(r.id, why.trim()));
                         }}
                       >
-                        REJECT
+                        {t('REJECT')}
                       </button>
                     </>
                   )}
@@ -362,25 +364,25 @@ function RequestTable({
                       className="rowbtn"
                       disabled={busy}
                       onClick={() => {
-                        if (confirm('Withdraw this absence?')) void run(() => api.withdrawLeave(r.id));
+                        if (confirm(t('Withdraw this absence?'))) void run(() => api.withdrawLeave(r.id));
                       }}
                     >
-                      WITHDRAW
+                      {t('WITHDRAW')}
                     </button>
                   )}
                   {r.can_certify && (
                     <button
                       className="rowbtn"
                       disabled={busy}
-                      title="A medical certificate was presented: the proven days no longer count as vacation"
+                      title={t('A medical certificate was presented: the proven days no longer count as vacation')}
                       onClick={() => void run(() => api.certifyLeave(r.id))}
                     >
-                      CERTIFICATE SEEN
+                      {t('CERTIFICATE SEEN')}
                     </button>
                   )}
                   {r.can_correct && (
                     <button className="rowbtn" disabled={busy} aria-expanded={correcting === r.id} onClick={() => setCorrecting(correcting === r.id ? null : r.id)}>
-                      CORRECT
+                      {t('CORRECT')}
                     </button>
                   )}
                 </div>
@@ -421,15 +423,15 @@ function CorrectionForm({ request: r, busy, run, onDone }: { request: LeaveReque
     >
       {!cancel && (
         <label className="inline-check mono">
-          NEW LAST DAY <input className="field__input field__input--narrow" type="date" required min={r.start_date} max={r.end_date} value={end} onChange={(e) => setEnd(e.target.value)} />
+          {t('NEW LAST DAY')} <input className="field__input field__input--narrow" type="date" required min={r.start_date} max={r.end_date} value={end} onChange={(e) => setEnd(e.target.value)} />
         </label>
       )}
       <label className="inline-check mono">
-        <input type="checkbox" checked={cancel} disabled={single} onChange={(e) => setCancel(e.target.checked)} /> NOT AWAY AT ALL
+        <input type="checkbox" checked={cancel} disabled={single} onChange={(e) => setCancel(e.target.checked)} /> {t('NOT AWAY AT ALL')}
       </label>
-      {!sick && <input className="field__input" required maxLength={300} placeholder="Why — the person sees this" aria-label="Why" value={why} onChange={(e) => setWhy(e.target.value)} />}
+      {!sick && <input className="field__input" required maxLength={300} placeholder={t('Why — the person sees this')} aria-label={t('Why')} value={why} onChange={(e) => setWhy(e.target.value)} />}
       <button className="btn btn--primary" type="submit" disabled={busy}>
-        {cancel ? 'CANCEL THIS ABSENCE' : 'SAVE CORRECTION'}
+        {cancel ? t('CANCEL THIS ABSENCE') : t('SAVE CORRECTION')}
       </button>
     </form>
   );
@@ -441,7 +443,7 @@ function TeamCalendar({ days, rows }: { days: CalendarDay[]; rows: CalendarRow[]
       <table className="table leavecal">
         <thead>
           <tr>
-            <th>Person</th>
+            <th>{t('Person')}</th>
             {days.map((d) => (
               <th key={d.date} className={`leavecal__day ${d.holiday || d.weekday > 5 ? 'is-off' : ''}`} title={d.holiday ?? undefined}>
                 {Number(d.date.slice(8))}
@@ -473,10 +475,9 @@ function TeamCalendar({ days, rows }: { days: CalendarDay[]; rows: CalendarRow[]
         </tbody>
       </table>
       <div className="toolbar__count mono">
-        {Object.entries(LEAVE_MARK)
+        {t('{value} · FILLED = APPROVED, OUTLINED = REQUESTED · SHADED = WEEKEND OR HOLIDAY', { value: Object.entries(LEAVE_MARK)
           .map(([t, m]) => `${m} ${LEAVE_LABEL[t as ShownLeaveType]}`)
-          .join(' · ')}{' '}
-        · FILLED = APPROVED, OUTLINED = REQUESTED · SHADED = WEEKEND OR HOLIDAY
+          .join(' · ') })}
       </div>
     </div>
   );

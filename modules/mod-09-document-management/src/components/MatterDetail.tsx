@@ -12,6 +12,7 @@ import {
 import { api, ApiError, errorText } from '../api';
 import { formatDate } from '../format';
 import { Pager } from './Pager';
+import { t } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -51,7 +52,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.status === 404) setNotFound(true);
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [id, docOffset, onAuthLost]);
 
@@ -63,13 +64,13 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
     return (
       <>
         <button className="backlink mono" onClick={onBack}>
-          ← MATTERS
+          {t('← MATTERS')}
         </button>
-        <p className="detail__none mono">MATTER NOT FOUND</p>
+        <p className="detail__none mono">{t('MATTER NOT FOUND')}</p>
       </>
     );
   }
-  if (!matter) return <div className="boot mono">LOADING…</div>;
+  if (!matter) return <div className="boot mono">{t('LOADING…')}</div>;
 
   const canEdit = MATTER_ROLE_RANK[matter.role] >= MATTER_ROLE_RANK.editor;
   const canOwn = MATTER_ROLE_RANK[matter.role] >= MATTER_ROLE_RANK.owner;
@@ -77,10 +78,10 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
   return (
     <>
       <button className="backlink mono" onClick={onBack}>
-        ← MATTERS
+        {t('← MATTERS')}
       </button>
       <div className="page__head">
-        <div className="page__eyebrow mono">{matter.key} · YOUR ROLE {matter.role.toUpperCase()}</div>
+        <div className="page__eyebrow mono">{t('{key} · YOUR ROLE {role}', { key: matter.key, role: matter.role.toUpperCase() })}</div>
         <h1 className="page__title">{matter.name}</h1>
         {matter.description && <p className="page__desc">{matter.description}</p>}
       </div>
@@ -89,15 +90,15 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
 
       {canEdit && <UploadForm matterId={id} onDone={() => void load()} />}
 
-      <h2 className="detail__heading mono">DOCUMENTS ({docTotal})</h2>
+      <h2 className="detail__heading mono">{t('DOCUMENTS ({docTotal})', { docTotal })}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Title</th>
-              <th>Tags</th>
-              <th className="table__num">Version</th>
-              <th>Updated</th>
+              <th>{t('Title')}</th>
+              <th>{t('Tags')}</th>
+              <th className="table__num">{t('Version')}</th>
+              <th>{t('Updated')}</th>
               <th />
             </tr>
           </thead>
@@ -105,7 +106,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
             {documents.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={5}>
-                  NO DOCUMENTS
+                  {t('NO DOCUMENTS')}
                 </td>
               </tr>
             )}
@@ -129,10 +130,10 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
       </div>
       <Pager offset={docOffset} limit={PAGE_SIZE} total={docTotal} onOffset={setDocOffset} />
 
-      <h2 className="detail__heading mono">RETENTION</h2>
+      <h2 className="detail__heading mono">{t('RETENTION')}</h2>
       <MatterRetention matter={matter} canOwn={canOwn} onChange={() => void load()} />
 
-      <h2 className="detail__heading mono">MEMBERS ({members.length})</h2>
+      <h2 className="detail__heading mono">{t('MEMBERS ({count})', { count: members.length })}</h2>
       <MembersPanel
         matterId={id}
         members={members}
@@ -154,7 +155,7 @@ function UploadForm({ matterId, onDone }: { matterId: number; onDone: () => void
     event.preventDefault();
     const file = fileRef.current?.files?.[0];
     if (!file) {
-      setError('Choose a file');
+      setError(t('Choose a file'));
       return;
     }
     setBusy(true);
@@ -165,7 +166,7 @@ function UploadForm({ matterId, onDone }: { matterId: number; onDone: () => void
       if (fileRef.current) fileRef.current.value = '';
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Upload failed');
+      setError(err instanceof Error ? err.message : t('Upload failed'));
     } finally {
       setBusy(false);
     }
@@ -175,17 +176,17 @@ function UploadForm({ matterId, onDone }: { matterId: number; onDone: () => void
     <form className="card card--form" onSubmit={(e) => void submit(e)}>
       <div className="formrow">
         <label className="field field--grow">
-          <span className="field__label mono">NEW DOCUMENT TITLE</span>
-          <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Defaults to file name" />
+          <span className="field__label mono">{t('NEW DOCUMENT TITLE')}</span>
+          <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('Defaults to file name')} />
         </label>
         <label className="field">
-          <span className="field__label mono">FILE</span>
+          <span className="field__label mono">{t('FILE')}</span>
           <input className="field__input field__input--file" type="file" ref={fileRef} />
         </label>
       </div>
       {error && <div className="login__error mono" role="alert">{error}</div>}
       <button className="btn btn--primary" type="submit" disabled={busy}>
-        {busy ? 'UPLOADING…' : 'UPLOAD DOCUMENT'}
+        {busy ? t('UPLOADING…') : t('UPLOAD DOCUMENT')}
       </button>
     </form>
   );
@@ -222,18 +223,18 @@ function MembersPanel({
       setPickUser('');
       onChange();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('Failed'));
     }
   }
 
   async function remove(userId: number, name: string) {
-    if (!window.confirm(`Take ${name} off this matter? They lose access to its documents at once.`)) return;
+    if (!window.confirm(t('Take {name} off this matter? They lose access to its documents at once.', { name }))) return;
     setError('');
     try {
       await api.removeMember(matterId, userId);
       onChange();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('Failed'));
     }
   }
 
@@ -245,9 +246,9 @@ function MembersPanel({
       <table className="table table--tight">
         <thead>
           <tr>
-            <th>Name</th>
-            <th>Username</th>
-            <th>Role</th>
+            <th>{t('Name')}</th>
+            <th>{t('Username')}</th>
+            <th>{t('Role')}</th>
             {canManage && <th />}
           </tr>
         </thead>
@@ -263,7 +264,7 @@ function MembersPanel({
                 <td>
                   {m.user_id !== currentUserId && (
                     <button className="rowbtn" onClick={() => void remove(m.user_id, m.name)}>
-                      REMOVE
+                      {t('REMOVE')}
                     </button>
                   )}
                 </td>
@@ -274,21 +275,21 @@ function MembersPanel({
       </table>
       {canManage && (
         <form className="memberadd" onSubmit={(e) => void add(e)}>
-          <select aria-label="Add member" className="field__input toolbar__select" value={pickUser} onChange={(e) => setPickUser(e.target.value)}>
-            <option value="">Add member…</option>
+          <select aria-label={t('Add member')} className="field__input toolbar__select" value={pickUser} onChange={(e) => setPickUser(e.target.value)}>
+            <option value="">{t('Add member…')}</option>
             {candidates.map((u) => (
               <option key={u.id} value={u.id}>
                 {u.name} ({u.username})
               </option>
             ))}
           </select>
-          <select aria-label="Role" className="field__input toolbar__select" value={pickRole} onChange={(e) => setPickRole(e.target.value as MatterRole)}>
-            <option value="viewer">viewer</option>
-            <option value="editor">editor</option>
-            <option value="owner">owner</option>
+          <select aria-label={t('Role')} className="field__input toolbar__select" value={pickRole} onChange={(e) => setPickRole(e.target.value as MatterRole)}>
+            <option value={t('viewer')}>{t('viewer')}</option>
+            <option value={t('editor')}>{t('editor')}</option>
+            <option value={t('owner')}>{t('owner')}</option>
           </select>
           <button className="btn btn--primary" type="submit" disabled={!pickUser}>
-            ADD
+            {t('ADD')}
           </button>
           {error && <span className="login__error mono" role="alert">{error}</span>}
         </form>
@@ -321,12 +322,12 @@ function MatterRetention({ matter, canOwn, onChange }: { matter: MatterSummary; 
     <div className="card">
       {canOwn ? (
         <label className="field">
-          <span className="field__label mono">CLASS FOR NEW DOCUMENTS</span>
+          <span className="field__label mono">{t('CLASS FOR NEW DOCUMENTS')}</span>
           <select className="field__input" value={matter.retention_class_id ?? ''} onChange={(e) => void choose(e.target.value)}>
-            <option value="">None</option>
+            <option value="">{t('None')}</option>
             {classes.map((c) => (
               <option key={c.id} value={c.id}>
-                {c.name} · {c.years} years
+                {t('{name} · {years} years', { name: c.name, years: c.years })}
               </option>
             ))}
           </select>

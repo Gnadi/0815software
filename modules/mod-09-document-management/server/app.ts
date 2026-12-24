@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import express, { type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import { isGlobalRole, isMatterRole, type DocumentDetail, type GlobalRole, type UserProfile } from '../shared/types.js';
@@ -19,6 +20,8 @@ import {
   type SessionConfig,
 } from './auth.js';
 import { peerMay, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import { createMirror, type Mirror } from './mirror.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
@@ -255,6 +258,11 @@ export function createApp({
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: session.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -681,7 +689,9 @@ export function createApp({
     requireAdmin(res);
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Retention class not found');
-    res.json({ class: updateClass(db, actor(res), id, (req.body ?? {}) as Record<string, unknown>) });
+    const changed = updateClass(db, mirror, actor(res), id, (req.body ?? {}) as Record<string, unknown>);
+    void mirror.sync();
+    res.json({ class: changed });
   });
 
   app.delete('/api/retention-classes/:id', (req, res) => {
@@ -695,7 +705,9 @@ export function createApp({
   app.put('/api/documents/:id/retention', (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Document not found');
-    res.json({ retention: setDocumentRetention(db, actor(res), id, (req.body ?? {}) as Record<string, unknown>, now()) });
+    const retention = setDocumentRetention(db, mirror, actor(res), id, (req.body ?? {}) as Record<string, unknown>, now());
+    void mirror.sync();
+    res.json({ retention });
   });
 
   app.post('/api/documents/:id/legal-hold', (req, res) => {

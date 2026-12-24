@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { t } from '../i18n';
 
 export interface ErasureReport {
   erased: string[];
@@ -25,7 +26,7 @@ export function EraseCustomer({ label, run }: { label: string; run: (subject: st
       if (!dryRun) setSubject('');
     } catch (err) {
       setFound(null);
-      setError(err instanceof Error ? err.message : 'Request failed');
+      setError(err instanceof Error ? err.message : t('Request failed'));
     } finally {
       setBusy(false);
     }
@@ -39,11 +40,9 @@ export function EraseCustomer({ label, run }: { label: string; run: (subject: st
         void ask(subject.trim(), true);
       }}
     >
-      <h2 className="section-title mono">ERASE A CUSTOMER</h2>
+      <h2 className="section-title mono">{t('ERASE A CUSTOMER')}</h2>
       <p className="resource__desc">
-        For a request under Art. 17 GDPR. Name, address and contact are taken off the orders; numbers, articles and
-        amounts stay. Orders the law makes you keep are left alone and listed with their date. Other modules and backups
-        hold their own copies.
+        {t('For a request under Art. 17 GDPR. Name, address and contact are taken off the orders; numbers, articles and amounts stay. Orders the law makes you keep are left alone and listed with their date. Other modules and backups hold their own copies.')}
       </p>
       <label className="field">
         <span className="field__label mono">{label}</span>
@@ -59,18 +58,18 @@ export function EraseCustomer({ label, run }: { label: string; run: (subject: st
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {found && (
         <div role="status">
-          {erased.length + kept.length === 0 && <p className="resource__desc">Nothing is stored under {found.subject}.</p>}
-          {erased.length > 0 && <p className="resource__desc">{found.done ? 'Erased from' : 'Can be erased from'}: {erased.join(', ')}</p>}
+          {erased.length + kept.length === 0 && <p className="resource__desc">{t('Nothing is stored under {subject}.', { subject: found.subject })}</p>}
+          {erased.length > 0 && <p className="resource__desc">{found.done ? t('Erased from') : t('Can be erased from')}: {erased.join(', ')}</p>}
           {kept.length > 0 && (
             <p className="resource__desc">
-              Has to stay: {kept.map((k) => `${k.ref} (${k.until ? `until ${k.until}` : 'not closed yet'})`).join(', ')}
+              {t('Has to stay: {value}', { value: kept.map((k) => `${k.ref} (${k.until ? `until ${k.until}` : 'not closed yet'})`).join(', ') })}
             </p>
           )}
         </div>
       )}
       <div className="modal__actions">
         <button className="btn btn--ghost" type="submit" disabled={busy || subject.trim() === ''}>
-          CHECK
+          {t('CHECK')}
         </button>
         {found && !found.done && erased.length > 0 && (
           <button className="btn btn--primary" type="button" disabled={busy} onClick={() => void ask(found.subject, false)}>

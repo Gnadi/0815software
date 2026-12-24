@@ -4,6 +4,7 @@ import { TASK_STATUSES } from '../../shared/types';
 import { api, ApiError, planning } from '../api';
 import { Can } from '../access';
 import { fmtHm, parseHours } from '../format';
+import { t } from '../i18n';
 
 /**
  * One project as a board. Where a task stands is moved by the person doing it
@@ -12,7 +13,7 @@ import { fmtHm, parseHours } from '../format';
  * on the server from the hours booked and the date (server/planning.ts).
  */
 
-export const STATUS_LABEL: Record<TaskStatus, string> = { todo: 'To do', in_progress: 'In progress', review: 'Review', done: 'Done' };
+export const STATUS_LABEL: Record<TaskStatus, string> = { todo: t('To do'), in_progress: t('In progress'), review: t('Review'), done: t('Done') };
 
 interface Props {
   projectId: number;
@@ -34,12 +35,12 @@ export function MoveButtons({ task, busy, onMove }: { task: BoardTask; busy: boo
   return (
     <span className="kcard__moves">
       {prev && (
-        <button type="button" className="rowbtn mono" disabled={busy} title={`Back to ${STATUS_LABEL[prev]}`} onClick={() => onMove(prev)}>
+        <button type="button" className="rowbtn mono" disabled={busy} title={t('Back to {STATUS_LABEL}', { STATUS_LABEL: STATUS_LABEL[prev] })} onClick={() => onMove(prev)}>
           ←
         </button>
       )}
       {next && (
-        <button type="button" className="rowbtn mono" disabled={busy} title={`On to ${STATUS_LABEL[next]}`} onClick={() => onMove(next)}>
+        <button type="button" className="rowbtn mono" disabled={busy} title={t('On to {STATUS_LABEL}', { STATUS_LABEL: STATUS_LABEL[next] })} onClick={() => onMove(next)}>
           {STATUS_LABEL[next].toUpperCase()} →
         </button>
       )}
@@ -62,7 +63,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -96,25 +97,25 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
     }
   }
 
-  if (!progress) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!progress) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
   const milestoneName = (id: number | null) => milestones.find((m) => m.id === id)?.name;
   const overBudget = progress.budget_minutes !== null && progress.spent_minutes > progress.budget_minutes;
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← PROJECTS
+        {t('← PROJECTS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.04 · BOARD</div>
+          <div className="resource__eyebrow mono">{t('§ TT.04 · BOARD')}</div>
           <h1 className="resource__title">{progress.project_name}</h1>
           <p className="resource__desc">
-            {progress.client ?? 'no client'}
+            {progress.client ?? t('no client')}
             {progress.next_milestone && (
               <>
                 {' '}
-                · next milestone {progress.next_milestone.name} on {progress.next_milestone.due_date}
+                {t('· next milestone {name} on {due_date}', { name: progress.next_milestone.name, due_date: progress.next_milestone.due_date })}
               </>
             )}
           </p>
@@ -132,30 +133,30 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
           </div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">ESTIMATED (TASKS)</div>
+          <div className="stat__label mono">{t('ESTIMATED (TASKS)')}</div>
           <div className="stat__value">{fmtHm(progress.estimate_minutes)}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">DONE</div>
+          <div className="stat__label mono">{t('DONE')}</div>
           <div className="stat__value">
             {progress.counts.done} / {Object.values(progress.counts).reduce((a, b) => a + b, 0)}
           </div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">OVERDUE</div>
+          <div className="stat__label mono">{t('OVERDUE')}</div>
           <div className={`stat__value ${progress.overdue_tasks > 0 ? 'qty-neg' : ''}`}>{progress.overdue_tasks}</div>
         </div>
       </div>
 
       <Can level="manage">
         <div className="editbar" style={{ marginTop: 14 }}>
-          <input aria-label="New task" className="field__input" placeholder="New task" value={newTask} onChange={(e) => setNewTask(e.target.value)} />
+          <input aria-label={t('New task')} className="field__input" placeholder={t('New task')} value={newTask} onChange={(e) => setNewTask(e.target.value)} />
           <button
             className="btn btn--primary"
             disabled={busy || newTask.trim() === ''}
             onClick={() => void run(() => api.createTask(projectId, newTask.trim()).then(() => setNewTask('')))}
           >
-            ADD TASK
+            {t('ADD TASK')}
           </button>
         </div>
       </Can>
@@ -172,8 +173,8 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
                 <div key={t.id} className={`kcard ${t.overdue ? 'is-overdue' : ''}`}>
                   <div className="kcard__name">{t.name}</div>
                   <div className="kcard__meta mono">
-                    {t.assignee_name ?? 'unassigned'}
-                    {t.due_date && <span className={t.overdue ? 'qty-neg' : ''}> · due {t.due_date}</span>}
+                    {t.assignee_name ?? t('unassigned')}
+                    {t.due_date && <span className={t.overdue ? 'qty-neg' : ''}> {t('· due {due_date}', { due_date: t.due_date })}</span>}
                   </div>
                   <div className="kcard__meta mono">
                     <span className={t.over_estimate ? 'qty-neg' : ''}>{fmtEffort(t)}</span>
@@ -183,7 +184,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
                     <MoveButtons task={t} busy={busy} onMove={(to) => void run(() => planning.move(t.id, to))} />
                     <Can level="manage">
                       <button type="button" className="rowbtn mono" onClick={() => setPlanning(planning_?.id === t.id ? null : t)}>
-                        PLAN
+                        {t('PLAN')}
                       </button>
                     </Can>
                   </div>
@@ -207,11 +208,11 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
         ))}
       </div>
 
-      <div className="section-title mono">MILESTONES</div>
+      <div className="section-title mono">{t('MILESTONES')}</div>
       <Can level="manage">
         <div className="editbar">
-          <input aria-label="Milestone" className="field__input" placeholder="Milestone, e.g. Go-live" value={msName} onChange={(e) => setMsName(e.target.value)} />
-          <input aria-label="Milestone due" className="field__input field__input--narrow" type="date" value={msDate} onChange={(e) => setMsDate(e.target.value)} />
+          <input aria-label={t('Milestone')} className="field__input" placeholder={t('Milestone, e.g. Go-live')} value={msName} onChange={(e) => setMsName(e.target.value)} />
+          <input aria-label={t('Milestone due')} className="field__input field__input--narrow" type="date" value={msDate} onChange={(e) => setMsDate(e.target.value)} />
           <button
             className="btn btn--primary"
             disabled={busy || msName.trim() === '' || msDate === ''}
@@ -223,7 +224,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
               })
             }
           >
-            ADD MILESTONE
+            {t('ADD MILESTONE')}
           </button>
         </div>
       </Can>
@@ -233,7 +234,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
             {milestones.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={4}>
-                  NO MILESTONES
+                  {t('NO MILESTONES')}
                 </td>
               </tr>
             )}
@@ -243,11 +244,11 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
                 <td>◆ {m.name}</td>
                 <td className="mono">
                   {m.reached ? (
-                    <span className="badge badge--active">REACHED</span>
+                    <span className="badge badge--active">{t('REACHED')}</span>
                   ) : m.late ? (
-                    <span className="qty-neg">LATE</span>
+                    <span className="qty-neg">{t('LATE')}</span>
                   ) : (
-                    'OPEN'
+                    t('OPEN')
                   )}{' '}
                   · {m.done_count} / {m.task_count} tasks done
                 </td>
@@ -258,10 +259,10 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
                         className="rowbtn rowbtn--danger"
                         disabled={busy}
                         onClick={() => {
-                          if (confirm(`Delete milestone "${m.name}"? Its tasks stay.`)) void run(() => planning.deleteMilestone(m.id));
+                          if (confirm(t('Delete milestone "{name}"? Its tasks stay.', { name: m.name }))) void run(() => planning.deleteMilestone(m.id));
                         }}
                       >
-                        DELETE
+                        {t('DELETE')}
                       </button>
                     </div>
                   </Can>
@@ -297,25 +298,25 @@ function PlanForm({
 
   return (
     <div className="kcard__plan">
-      <select aria-label="Assignee" className="field__input" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-        <option value="">Unassigned</option>
+      <select aria-label={t('Assignee')} className="field__input" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+        <option value="">{t('Unassigned')}</option>
         {employees.map((e) => (
           <option key={e.id} value={e.id}>
             {e.name}
           </option>
         ))}
       </select>
-      <input aria-label="Due" className="field__input" type="date" value={due} title="Due" onChange={(e) => setDue(e.target.value)} />
-      <input aria-label="Estimate in hours" className="field__input" placeholder="Estimate, e.g. 8 or 7:30" value={estimate} onChange={(e) => setEstimate(e.target.value)} />
-      <select aria-label="Milestone" className="field__input" value={milestone} onChange={(e) => setMilestone(e.target.value)}>
-        <option value="">No milestone</option>
+      <input aria-label={t('Due')} className="field__input" type="date" value={due} title={t('Due')} onChange={(e) => setDue(e.target.value)} />
+      <input aria-label={t('Estimate in hours')} className="field__input" placeholder={t('Estimate, e.g. 8 or 7:30')} value={estimate} onChange={(e) => setEstimate(e.target.value)} />
+      <select aria-label={t('Milestone')} className="field__input" value={milestone} onChange={(e) => setMilestone(e.target.value)}>
+        <option value="">{t('No milestone')}</option>
         {milestones.map((m) => (
           <option key={m.id} value={m.id}>
             {m.name}
           </option>
         ))}
       </select>
-      <textarea aria-label="Description" className="field__input" rows={2} placeholder="Description" value={description} onChange={(e) => setDescription(e.target.value)} />
+      <textarea aria-label={t('Description')} className="field__input" rows={2} placeholder={t('Description')} value={description} onChange={(e) => setDescription(e.target.value)} />
       {problem && <div className="qty-neg mono">{problem}</div>}
       <button
         type="button"
@@ -324,7 +325,7 @@ function PlanForm({
         onClick={() => {
           const minutes = estimate.trim() === '' ? null : parseHours(estimate);
           if (estimate.trim() !== '' && (minutes === null || minutes <= 0)) {
-            setProblem('Estimate in hours, e.g. 8 or 7:30');
+            setProblem(t('Estimate in hours, e.g. 8 or 7:30'));
             return;
           }
           onSave({
@@ -336,7 +337,7 @@ function PlanForm({
           });
         }}
       >
-        SAVE PLAN
+        {t('SAVE PLAN')}
       </button>
     </div>
   );

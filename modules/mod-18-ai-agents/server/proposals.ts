@@ -334,7 +334,7 @@ export function watchProposals(db: Database.Database, people: People): void {
       // Lock-screen safe: what the agent wants to do can name a customer.
       title: 'An agent proposes an action',
       detail: `${p.agent_title}: ${p.title}`,
-      href: `/proposals/${p.id}`,
+      href: `/#proposal?id=${p.id}`,
       key: `proposal-${p.id}`,
     });
   });

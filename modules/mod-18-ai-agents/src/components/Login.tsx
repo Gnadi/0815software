@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type AuthMode } from '../api';
 import { QrCode } from './QrCode';
+import { LanguagePicker } from './LanguagePicker';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [username, setUsername] = useState('');
@@ -144,6 +145,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
               : 'LOCAL DEV DEFAULT · admin / admin'}
           </div>
         )}
+        <LanguagePicker />
       </form>
     </div>
   );

@@ -16,7 +16,7 @@ const NOW = Date.parse('2026-10-23T14:00:00Z');
 let db: Database.Database;
 
 const rowOf = (ref: string): TicketRow => {
-  const { body: _b, first_response_at: _f, resolved_at: _r, events: _e, allowed_transitions: _a, ratings: _x, ...row } = ticketDetail(db, ref, NOW);
+  const { body: _b, first_response_at: _f, resolved_at: _r, erased_by: _w, events: _e, allowed_transitions: _a, ratings: _x, ...row } = ticketDetail(db, ref, NOW);
   return row;
 };
 
@@ -65,7 +65,7 @@ describe('lists read the timelines in bulk', () => {
     expect(settled.length).toBeGreaterThan(0);
     const expected = dashboard(db, NOW);
     // Unreadable now: whoever still builds these rows fails.
-    db.exec(`DROP TRIGGER IF EXISTS ticket_events_no_update; UPDATE ticket_events SET payload = '{"body":' WHERE type = 'comment' AND ticket_id IN (${settled.join(',')})`);
+    db.exec(`DROP TRIGGER ticket_events_only_text_erased; UPDATE ticket_events SET payload = '{"body":' WHERE type = 'comment' AND ticket_id IN (${settled.join(',')})`);
     expect(dashboard(db, NOW)).toEqual(expected);
     expect(() => listTickets(db, {}, NOW)).toThrow();
   });

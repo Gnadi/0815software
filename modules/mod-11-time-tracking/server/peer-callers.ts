@@ -14,11 +14,13 @@ import { createHash, timingSafeEqual } from 'node:crypto';
  * - `read`: the summary and what waits for one person — shells, MOD-18
  * - `session`: a session under somebody's name — the shells alone
  * - `transfer`: handing records over — the modules on either side of it
+ * - `employment`: saying when somebody's last working day is — MOD-05 alone, to MOD-11
+ * - `export`: everything held about one person — the operator's script alone, no module
  *
- * Without PEER_CALLERS the one PEER_TOKEN is accepted for all of it: two
- * modules wired up by hand, on one machine.
+ * Without PEER_CALLERS the one PEER_TOKEN is accepted for all of it but the
+ * last: two modules wired up by hand, on one machine.
  */
-export const PEER_SCOPES = ['read', 'transfer', 'session'] as const;
+export const PEER_SCOPES = ['read', 'transfer', 'session', 'employment', 'export'] as const;
 export type PeerScope = (typeof PEER_SCOPES)[number];
 
 export interface PeerCaller {
@@ -50,11 +52,17 @@ export function peerCallersFromEnv(env: NodeJS.ProcessEnv): PeerTokens {
 
 const digest = (value: string): Buffer => createHash('sha256').update(value).digest();
 
-/** May whoever sent this X-Service-Token ask for `scope`? */
-export function peerMay(tokens: PeerTokens, provided: unknown, scope: PeerScope): boolean {
-  if (tokens === undefined || typeof provided !== 'string' || provided === '') return false;
+/** Who sent this X-Service-Token, if they may ask for `scope`; null when nobody listed did. */
+export function peerCaller(tokens: PeerTokens, provided: unknown, scope: PeerScope): string | null {
+  if (tokens === undefined || typeof provided !== 'string' || provided === '') return null;
   const given = digest(provided);
   // Digests of equal length, so the comparison gives neither content nor length away.
-  if (typeof tokens === 'string') return tokens !== '' && timingSafeEqual(given, digest(tokens));
-  return tokens.some((c) => timingSafeEqual(given, Buffer.from(c.sha256, 'hex')) && c.scopes.includes(scope));
+  // A token two modules share is a module's token, and no module may ask for a person's whole record.
+  if (typeof tokens === 'string') return scope !== 'export' && tokens !== '' && timingSafeEqual(given, digest(tokens)) ? 'peer' : null;
+  return tokens.find((c) => timingSafeEqual(given, Buffer.from(c.sha256, 'hex')) && c.scopes.includes(scope))?.id ?? null;
+}
+
+/** May whoever sent this X-Service-Token ask for `scope`? */
+export function peerMay(tokens: PeerTokens, provided: unknown, scope: PeerScope): boolean {
+  return peerCaller(tokens, provided, scope) !== null;
 }

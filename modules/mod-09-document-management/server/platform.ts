@@ -49,7 +49,8 @@ export type MirrorOutcome = Record<string, 'removed' | 'failed' | 'not configure
 export interface PlatformHooks {
   filesConfigured: boolean;
   searchConfigured: boolean;
-  putVersion(docId: number, version: number, bytes: Buffer, contentType: string): Promise<void>;
+  /** `retainUntil`: the last day (YYYY-MM-DD) PS-06 lets nobody replace or delete the copy; undefined without a retention class. */
+  putVersion(docId: number, version: number, bytes: Buffer, contentType: string, retainUntil?: string): Promise<void>;
   removeVersion(docId: number, version: number): Promise<void>;
   indexDocument(info: IndexInfo): Promise<void>;
   unindexDocument(docId: number): Promise<void>;
@@ -100,7 +101,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     filesConfigured: files !== null,
     searchConfigured: searchClient !== null,
 
-    async putVersion(docId, version, bytes, contentType) {
+    async putVersion(docId, version, bytes, contentType, retainUntil) {
       if (!files) return;
       if (!bucketReady) {
         await files.createBucket(bucket).catch((err) => {
@@ -109,7 +110,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
         });
         bucketReady = true;
       }
-      await files.put(bucket, `${docId}/v${version}`, bytes, { content_type: contentType });
+      await files.put(bucket, `${docId}/v${version}`, bytes, { content_type: contentType, ...(retainUntil !== undefined && { retain_until: retainUntil }) });
     },
 
     async removeVersion(docId, version) {

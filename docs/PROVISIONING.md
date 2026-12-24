@@ -99,8 +99,8 @@ node deploy/provision.mjs \
 
 What it decides for you:
 
-- **The minimal service set.** MOD-04 + MOD-13 reference PS-01, PS-03, PS-06,
-  PS-07, PS-08, PS-10 and PS-11 — seven, not twelve. Services nobody references
+- **The minimal service set.** MOD-04 + MOD-13 bring up PS-01, PS-03 to
+  PS-08, PS-10 to PS-12 and PS-15 — eleven, not fifteen. Services nobody references
   are not started. `--all-services` overrides this when you want the full
   platform available for later.
 - **The browser's memory.** With PS-13 in the stack, `--browsers <n>` (1–20,
@@ -121,15 +121,18 @@ What it decides for you:
   MOD-01 has nothing PS-12 knows, the shop (MOD-07) may start and refund payments
   on PS-08 — its own, not MOD-04's — but not read the ledger. The ticker (`STACK_TICKER_TOKEN`, `tick`),
   alerting and the backup's ops events (`STACK_OPS_TOKEN`, `ops` on PS-03) and
-  the subject export (`STACK_OPERATOR_TOKEN`, `export` on the services that know people) are callers of
+  the subject export (`STACK_OPERATOR_TOKEN`, `export` on the services that know people and,
+  by its SHA-256 in `PEER_CALLERS`, on every module) are callers of
   their own; PS-01 has its own towards PS-03. Modules that call each other work the
   same way: the caller has a `MODxx_PEER_TOKEN` of its own, the module it calls
   gets `PEER_CALLERS` with only that token's SHA-256 and what the caller may ask
-  for — `transfer`, `read` (summary, inbox) or `session`, which signs somebody
+  for — `transfer`, `read` (summary, inbox), `employment` (MOD-05 tells MOD-11
+  somebody's last working day), `export` (what a module holds about a person, the
+  operator's alone: [`SUBJECT-EXPORT.md`](./SUBJECT-EXPORT.md)) or `session`, which signs somebody
   in and is given to the shells (MOD-15, MOD-16) alone. The public shop calls
   nobody and holds no such token: whoever breaks into it finds nothing that
   opens another module. Rotate a token by replacing it in `.env` (a peer token
-  with its `_SHA256` line) and restarting.
+  and the operator's with its `_SHA256` line) and restarting.
 - **Narrow egress.** Services refuse outbound calls into private address space.
   Only a `callsModules` service (PS-02, PS-03) is given `EGRESS_ALLOW_HOSTS`,
   and it lists the stack's module hosts — never a service, so a webhook cannot

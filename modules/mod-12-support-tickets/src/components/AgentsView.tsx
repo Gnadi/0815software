@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { Agent } from '../../shared/types';
 import { Can } from '../access';
 import { api, ApiError } from '../api';
+import { t } from '../i18n';
 
 interface Props {
   agents: Agent[];
@@ -23,7 +24,7 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
       onChanged();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(err instanceof ApiError && err.details.length > 0 ? err.details.map((d) => d.message).join(' · ') : err instanceof Error ? err.message : 'Save failed');
+      setError(err instanceof ApiError && err.details.length > 0 ? err.details.map((d) => d.message).join(' · ') : err instanceof Error ? err.message : t('Save failed'));
     }
   }
 
@@ -31,16 +32,15 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ SUP.03 · TEAM</div>
-          <h1 className="resource__title">Agents</h1>
+          <div className="resource__eyebrow mono">{t('§ SUP.03 · TEAM')}</div>
+          <h1 className="resource__title">{t('Agents')}</h1>
           <p className="resource__desc">
-            The support team tickets can be assigned to. This is no sign-in: people sign in through PS-01, and the email here
-            is what ties them to their tickets. An agent is not deleted — past tickets name them.
+            {t('The support team tickets can be assigned to. This is no sign-in: people sign in through PS-01, and the email here is what ties them to their tickets. An agent is not deleted — past tickets name them.')}
           </p>
         </div>
         <Can level="manage">
           <button className="btn btn--primary" onClick={() => setForm({ id: null, name: '', email: '' })}>
-            + ADD AGENT
+            {t('+ ADD AGENT')}
           </button>
         </Can>
       </div>
@@ -48,18 +48,18 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
       {form && (
         <form className="editbar" onSubmit={(e) => void submit(e)}>
           <label className="field">
-            <span className="field__label mono">NAME</span>
+            <span className="field__label mono">{t('NAME')}</span>
             <input className="field__input" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} autoFocus />
           </label>
           <label className="field">
-            <span className="field__label mono">EMAIL</span>
+            <span className="field__label mono">{t('EMAIL')}</span>
             <input className="field__input" type="email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           </label>
           <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" type="submit">
-            SAVE →
+            {t('SAVE →')}
           </button>
         </form>
       )}
@@ -69,9 +69,9 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
         <table className="table" style={{ minWidth: 520 }}>
           <thead>
             <tr>
-              <th className="mono">NAME</th>
-              <th className="mono">EMAIL</th>
-              <th className="mono" aria-label="Actions" />
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('EMAIL')}</th>
+              <th className="mono" aria-label={t('Actions')} />
             </tr>
           </thead>
           <tbody>
@@ -82,7 +82,7 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
                 <td>
                   <Can level="manage">
                     <button className="btn btn--ghost" onClick={() => setForm({ id: a.id, name: a.name, email: a.email })}>
-                      EDIT
+                      {t('EDIT')}
                     </button>
                   </Can>
                 </td>
@@ -91,7 +91,7 @@ export function AgentsView({ agents, onChanged, onAuthLost }: Props) {
             {agents.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={3}>
-                  NO AGENTS YET — ADD THE TEAM TO ASSIGN TICKETS
+                  {t('NO AGENTS YET — ADD THE TEAM TO ASSIGN TICKETS')}
                 </td>
               </tr>
             )}

@@ -5,6 +5,7 @@ import { fmtEur } from '../../format';
 import { CATEGORY_LABEL, ClaimBadge, fmtKm, fmtLocal } from './common';
 import { Pager, usePagedList, type PageRequest } from '../../paging';
 import { fmtDate, fmtDateTime } from '../../when';
+import { t } from '../../i18n';
 
 /**
  * Claims: one's own, and — for `manage` — the office's desk: what is to be
@@ -14,20 +15,22 @@ import { fmtDate, fmtDateTime } from '../../when';
 
 interface Props {
   scope: 'mine' | 'office';
+  /** From a link: the claim to open. */
+  openId?: number;
   onAuthLost: () => void;
 }
 
 const EVENT_LABEL: Record<string, string> = {
-  submitted: 'Submitted',
-  approved: 'Approved',
-  rejected: 'Returned',
-  withdrawn: 'Withdrawn',
-  handed_over: 'Handed to invoicing',
-  paid: 'Paid',
-  payment_returned: 'Payment sent back by the bank',
+  submitted: t('Submitted'),
+  approved: t('Approved'),
+  rejected: t('Returned'),
+  withdrawn: t('Withdrawn'),
+  handed_over: t('Handed to invoicing'),
+  paid: t('Paid'),
+  payment_returned: t('Payment sent back by the bank'),
 };
 
-export function ClaimsPanel({ scope, onAuthLost }: Props) {
+export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
   const [toDecide, setToDecide] = useState<ExpenseClaim[]>([]);
   const [status, setStatus] = useState(scope === 'office' ? 'approved' : '');
   const [open, setOpen] = useState<ClaimDetail | null>(null);
@@ -37,7 +40,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed');
+      else setError(err instanceof Error ? err.message : t('Failed'));
     },
     [onAuthLost],
   );
@@ -72,6 +75,10 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
   useEffect(() => {
     void loadToDecide();
   }, [loadToDecide]);
+
+  useEffect(() => {
+    if (openId !== undefined) void api.claim(openId).then(setOpen, handle);
+  }, [openId, handle]);
 
   const load = useCallback(async () => {
     await Promise.all([loadToDecide(), page.reload()]);
@@ -113,27 +120,27 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
       <div className="claims__list">
         {scope === 'office' && (
           <>
-            <div className="section-title mono">TO DECIDE · {toDecide.length}</div>
-            {toDecide.length === 0 && <div className="table__empty mono">Nothing waits for a decision.</div>}
+            <div className="section-title mono">{t('TO DECIDE · {count}', { count: toDecide.length })}</div>
+            {toDecide.length === 0 && <div className="table__empty mono">{t('Nothing waits for a decision.')}</div>}
             {toDecide.map(row)}
             <div className="toolbar">
-              <select aria-label="Status" className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="approved">Approved</option>
-                <option value="paid">Paid</option>
-                <option value="submitted">Submitted</option>
-                <option value="rejected">Returned</option>
-                <option value="withdrawn">Withdrawn</option>
-                <option value="">All</option>
+              <select aria-label={t('Status')} className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
+                <option value="approved">{t('Approved')}</option>
+                <option value="paid">{t('Paid')}</option>
+                <option value="submitted">{t('Submitted')}</option>
+                <option value="rejected">{t('Returned')}</option>
+                <option value="withdrawn">{t('Withdrawn')}</option>
+                <option value="">{t('All')}</option>
               </select>
               {status === 'approved' && (
                 <a className="btn btn--sm" href={expensesCsvUrl('approved')}>
-                  PAYROLL CSV ↓
+                  {t('PAYROLL CSV ↓')}
                 </a>
               )}
             </div>
           </>
         )}
-        {scope === 'mine' && claims.length === 0 && <div className="table__empty mono">No claims yet.</div>}
+        {scope === 'mine' && claims.length === 0 && <div className="table__empty mono">{t('No claims yet.')}</div>}
         {claims.map(row)}
         <Pager offset={page.offset} total={page.total} onChange={page.setOffset} />
       </div>
@@ -145,24 +152,24 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
           </div>
           <h2 className="claims__title">{open.claim.title}</h2>
           <div className="mono item__meta">
-            {open.claim.employee_name} · {open.claim.per_diem_mode === '24h' ? 'PER DIEM BY 24 HOURS' : 'PER DIEM BY CALENDAR DAY'}
+            {open.claim.employee_name} · {open.claim.per_diem_mode === '24h' ? t('PER DIEM BY 24 HOURS') : t('PER DIEM BY CALENDAR DAY')}
             {open.claim.payout_mode ? ` · PAID ${open.claim.payout_mode === 'payroll' ? 'WITH THE SALARY' : 'BY TRANSFER'}` : ''}
           </div>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label mono">PER DIEM + NIGHTS</div>
+              <div className="stat__label mono">{t('PER DIEM + NIGHTS')}</div>
               <div className="stat__value">{fmtEur(open.claim.totals.per_diem_cents + open.claim.totals.nights_cents)}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">MILEAGE</div>
+              <div className="stat__label mono">{t('MILEAGE')}</div>
               <div className="stat__value">{fmtEur(open.claim.totals.mileage_cents)}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">RECEIPTS</div>
+              <div className="stat__label mono">{t('RECEIPTS')}</div>
               <div className="stat__value">{fmtEur(open.claim.totals.receipts_cents)}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">TOTAL</div>
+              <div className="stat__label mono">{t('TOTAL')}</div>
               <div className="stat__value">{fmtEur(open.claim.totals.total_cents)}</div>
             </div>
           </div>
@@ -188,7 +195,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
               <div key={`m${m.id}`} className="item">
                 <div className="item__main">
                   <div>
-                    Drive · {m.from_place} – {m.to_place} — {m.purpose}
+                    {t('Drive · {from_place} – {to_place} — {purpose}', { from_place: m.from_place, to_place: m.to_place, purpose: m.purpose })}
                   </div>
                   <div className="mono item__meta">
                     {m.travel_date} · {fmtKm(m.km_tenths)} × {fmtEur(m.rate_cents)}
@@ -214,7 +221,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
                       <>
                         {' · '}
                         <a href={receiptFileUrl(r.id)} target="_blank" rel="noreferrer">
-                          PICTURE ↗
+                          {t('PICTURE ↗')}
                         </a>
                       </>
                     )}
@@ -225,7 +232,7 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
             ))}
           </div>
 
-          <div className="section-title mono">HISTORY</div>
+          <div className="section-title mono">{t('HISTORY')}</div>
           <div className="itemlist">
             {open.events.map((e, i) => (
               <div key={i} className="item">
@@ -252,24 +259,24 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
             {open.claim.can_decide && (
               <>
                 <button type="button" className="btn btn--primary" disabled={busy} onClick={() => void act(() => api.approveClaim(open.claim.id, null))}>
-                  APPROVE
+                  {t('APPROVE')}
                 </button>
                 <button
                   type="button"
                   className="btn"
                   disabled={busy}
                   onClick={() => {
-                    const note = window.prompt('Why is it returned? The person reads this.');
+                    const note = window.prompt(t('Why is it returned? The person reads this.'));
                     if (note && note.trim()) void act(() => api.rejectClaim(open.claim.id, note.trim()));
                   }}
                 >
-                  RETURN
+                  {t('RETURN')}
                 </button>
               </>
             )}
             {open.claim.can_withdraw && (
-              <button type="button" className="btn" disabled={busy} onClick={() => window.confirm('Withdraw this claim? Its items become free again.') && void act(() => api.withdrawClaim(open.claim.id))}>
-                WITHDRAW
+              <button type="button" className="btn" disabled={busy} onClick={() => window.confirm(t('Withdraw this claim? Its items become free again.')) && void act(() => api.withdrawClaim(open.claim.id))}>
+                {t('WITHDRAW')}
               </button>
             )}
             {open.claim.can_mark_paid && (
@@ -277,13 +284,13 @@ export function ClaimsPanel({ scope, onAuthLost }: Props) {
                 type="button"
                 className="btn"
                 disabled={busy}
-                title={open.claim.payout_mode === 'invoicing' ? 'Normally the invoicing module says so; mark it here only if it was paid another way' : undefined}
+                title={open.claim.payout_mode === 'invoicing' ? t('Normally the invoicing module says so; mark it here only if it was paid another way') : undefined}
                 onClick={() => {
-                  const reference = window.prompt('Paid with — e.g. "Payroll 10/2026" (optional)', '');
+                  const reference = window.prompt(t('Paid with — e.g. "Payroll 10/2026" (optional)'), '');
                   if (reference !== null) void act(() => api.markClaimPaid(open.claim.id, reference.trim() || null));
                 }}
               >
-                MARK PAID
+                {t('MARK PAID')}
               </button>
             )}
           </div>

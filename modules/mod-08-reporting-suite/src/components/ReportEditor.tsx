@@ -4,6 +4,7 @@ import { PARAM_TYPES } from '../../shared/types';
 import { api, ApiError, errorText, type SourceSchema } from '../api';
 import { cell } from '../format';
 import { DateValueInput, ParamForm, given } from './ParamForm';
+import { t } from '../i18n';
 
 /** A parameter as the editor holds it: choices as one comma-separated line. */
 interface DraftParam {
@@ -44,7 +45,7 @@ interface Props {
 export function ReportEditor({ id, onDone, onAuthLost }: Props) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [sql, setSql] = useState('SELECT * FROM orders LIMIT 50');
+  const [sql, setSql] = useState(t('SELECT * FROM orders LIMIT 50'));
   const [params, setParams] = useState<DraftParam[]>([]);
   const [values, setValues] = useState<ParamValues>({});
   const [schema, setSchema] = useState<SourceSchema | null>(null);
@@ -64,7 +65,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
       }
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(err instanceof Error ? err.message : 'Failed to load');
+      setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [id, onAuthLost]);
 
@@ -79,7 +80,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       setPreview(null);
-      setError(errorText(err, 'Preview failed'));
+      setError(errorText(err, t('Preview failed')));
     }
   }
 
@@ -92,7 +93,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
       onDone(saved.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(errorText(err, 'Save failed'));
+      setError(errorText(err, t('Save failed')));
     } finally {
       setSaving(false);
     }
@@ -101,12 +102,12 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
   return (
     <div>
       <button className="backlink mono" onClick={() => onDone(id)}>
-        ← BACK
+        {t('← BACK')}
       </button>
       <div className="resource__head">
         <div>
           <div className="resource__eyebrow mono">{id === null ? 'NEW' : 'EDIT'} REPORT</div>
-          <h1 className="resource__title">{id === null ? 'New report' : name || 'Edit report'}</h1>
+          <h1 className="resource__title">{id === null ? t('New report') : name || t('Edit report')}</h1>
         </div>
       </div>
 
@@ -114,11 +115,11 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
 
       <div className="editor">
         <label className="field">
-          <span className="field__label mono">NAME</span>
+          <span className="field__label mono">{t('NAME')}</span>
           <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <label className="field" style={{ marginTop: 14 }}>
-          <span className="field__label mono">DESCRIPTION</span>
+          <span className="field__label mono">{t('DESCRIPTION')}</span>
           <input
             className="field__input"
             value={description}
@@ -126,7 +127,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
           />
         </label>
         <label className="field" style={{ marginTop: 14 }}>
-          <span className="field__label mono">SQL — SELECT ONLY</span>
+          <span className="field__label mono">{t('SQL — SELECT ONLY')}</span>
           <textarea
             className="field__input sql-input"
             value={sql}
@@ -159,7 +160,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <button className="btn btn--ghost" onClick={() => void runPreview()}>
-            RUN PREVIEW
+            {t('RUN PREVIEW')}
           </button>
         </div>
 
@@ -175,10 +176,10 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
 
         <div className="editor__actions">
           <button className="btn btn--ghost" onClick={() => onDone(id)}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" onClick={() => void save()} disabled={saving}>
-            {saving ? 'SAVING…' : 'SAVE REPORT'}
+            {saving ? t('SAVING…') : t('SAVE REPORT')}
           </button>
         </div>
       </div>
@@ -192,18 +193,18 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
   const undeclared = namesIn(sql).filter((n) => !params.some((p) => p.name.trim() === n));
   return (
     <div style={{ marginTop: 14 }}>
-      <div className="section-title mono">PARAMETERS · {params.length}</div>
+      <div className="section-title mono">{t('PARAMETERS · {count}', { count: params.length })}</div>
       {params.length > 0 && (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>:name</th>
-                <th>Label</th>
-                <th>Type</th>
-                <th>Required</th>
-                <th>Default</th>
-                <th>Choices</th>
+                <th>{t(':name')}</th>
+                <th>{t('Label')}</th>
+                <th>{t('Type')}</th>
+                <th>{t('Required')}</th>
+                <th>{t('Default')}</th>
+                <th>{t('Choices')}</th>
                 <th></th>
               </tr>
             </thead>
@@ -211,13 +212,13 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
               {params.map((p, i) => (
                 <tr key={i}>
                   <td>
-                    <input aria-label={`Parameter ${i + 1}: name`} className="field__input mono" style={{ minWidth: 100 }} value={p.name} onChange={(e) => set(i, { name: e.target.value })} />
+                    <input aria-label={t('Parameter {value}: name', { value: i + 1 })} className="field__input mono" style={{ minWidth: 100 }} value={p.name} onChange={(e) => set(i, { name: e.target.value })} />
                   </td>
                   <td>
-                    <input aria-label={`Parameter ${i + 1}: label`} className="field__input" style={{ minWidth: 100 }} value={p.label} placeholder={p.name} onChange={(e) => set(i, { label: e.target.value })} />
+                    <input aria-label={t('Parameter {value}: label', { value: i + 1 })} className="field__input" style={{ minWidth: 100 }} value={p.label} placeholder={p.name} onChange={(e) => set(i, { label: e.target.value })} />
                   </td>
                   <td>
-                    <select aria-label={`Parameter ${i + 1}: type`} className="field__input" style={{ minWidth: 100 }} value={p.type} onChange={(e) => set(i, { type: e.target.value as ParamType, default: '' })}>
+                    <select aria-label={t('Parameter {value}: type', { value: i + 1 })} className="field__input" style={{ minWidth: 100 }} value={p.type} onChange={(e) => set(i, { type: e.target.value as ParamType, default: '' })}>
                       {PARAM_TYPES.map((t) => (
                         <option key={t} value={t}>
                           {t}
@@ -226,13 +227,13 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
                     </select>
                   </td>
                   <td>
-                    <input aria-label={`Parameter ${i + 1}: required`} type="checkbox" checked={p.required} onChange={(e) => set(i, { required: e.target.checked })} />
+                    <input aria-label={t('Parameter {value}: required', { value: i + 1 })} type="checkbox" checked={p.required} onChange={(e) => set(i, { required: e.target.checked })} />
                   </td>
                   <td style={{ minWidth: 290 }}>
                     {p.type === 'date' ? (
-                      <DateValueInput label={`Parameter ${i + 1}: default`} value={p.default} onChange={(v) => set(i, { default: v })} />
+                      <DateValueInput label={t('Parameter {value}: default', { value: i + 1 })} value={p.default} onChange={(v) => set(i, { default: v })} />
                     ) : p.type === 'choice' ? (
-                      <select aria-label={`Parameter ${i + 1}: default`} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })}>
+                      <select aria-label={t('Parameter {value}: default', { value: i + 1 })} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })}>
                         <option value="">—</option>
                         {fromDraft(p).choices.map((c) => (
                           <option key={c} value={c}>
@@ -241,12 +242,12 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
                         ))}
                       </select>
                     ) : (
-                      <input aria-label={`Parameter ${i + 1}: default`} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })} />
+                      <input aria-label={t('Parameter {value}: default', { value: i + 1 })} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })} />
                     )}
                   </td>
                   <td>
                     {p.type === 'choice' ? (
-                      <input aria-label={`Parameter ${i + 1}: choices, separated by commas`} className="field__input" style={{ minWidth: 140 }} placeholder="North, South, East" value={p.choices} onChange={(e) => set(i, { choices: e.target.value })} />
+                      <input aria-label={t('Parameter {value}: choices, separated by commas', { value: i + 1 })} className="field__input" style={{ minWidth: 140 }} placeholder={t('North, South, East')} value={p.choices} onChange={(e) => set(i, { choices: e.target.value })} />
                     ) : (
                       <span className="mono" style={{ color: 'var(--fg-mute)' }}>
                         —
@@ -254,7 +255,7 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
                     )}
                   </td>
                   <td className="table__rowactions">
-                    <button className="rowbtn rowbtn--danger" title="Remove" aria-label={`Remove :${p.name}`} onClick={() => onChange(params.filter((_, j) => j !== i))}>
+                    <button className="rowbtn rowbtn--danger" title={t('Remove')} aria-label={t('Remove :{name}', { name: p.name })} onClick={() => onChange(params.filter((_, j) => j !== i))}>
                       ✕
                     </button>
                   </td>
@@ -266,11 +267,11 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
       )}
       <div className="chips">
         <button className="chip" onClick={() => onChange([...params, blank()])}>
-          + PARAMETER
+          {t('+ PARAMETER')}
         </button>
         {undeclared.map((n) => (
           <button key={n} className="chip" onClick={() => onChange([...params, blank(n)])}>
-            + DECLARE :{n}
+            {t('+ DECLARE :{n}', { n })}
           </button>
         ))}
       </div>
@@ -282,7 +283,7 @@ export function ResultTable({ result }: { result: QueryResult }) {
   if (result.columns.length === 0) {
     return (
       <div className="table-wrap">
-        <div className="table__empty mono">NO COLUMNS</div>
+        <div className="table__empty mono">{t('NO COLUMNS')}</div>
       </div>
     );
   }
@@ -300,7 +301,7 @@ export function ResultTable({ result }: { result: QueryResult }) {
           {result.rows.length === 0 ? (
             <tr>
               <td className="table__empty mono" colSpan={result.columns.length}>
-                NO ROWS
+                {t('NO ROWS')}
               </td>
             </tr>
           ) : (

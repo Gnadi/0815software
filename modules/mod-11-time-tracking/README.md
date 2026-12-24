@@ -306,7 +306,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
 | `NOTIFICATION_URL`  | —                      | PS-03 Notification Hub: the reminders switched on in Settings, and the expense mails (decisions, payout account changes, new claims) |
 | `PLATFORM_SERVICE_TOKEN` | This module's own token towards the Platform Services; each service grants it only the scopes this module calls (its `SERVICE_CALLERS`). — |
-| `PEER_TOKEN` | What this module presents to other modules; never sent to a service. `PEER_CALLERS` is the other direction: who may ask this one (summary, inbox, transfers, shell sign-in), by the hash of their token. Both unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
+| `PEER_TOKEN` | What this module presents to other modules; never sent to a service. `PEER_CALLERS` is the other direction: who may ask this one (summary, inbox, transfers, last working day, shell sign-in), by the hash of their token. Both unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
 | `REMINDER_TICK_SECONDS` | `300`              | How often the reminder tick looks for what is due (30–86400) |
 | `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in until a time zone is saved in Settings; an unknown zone stops the start |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
@@ -350,6 +350,7 @@ GET    /api/employees
 POST   /api/employees                    {name, email?, work_days?}   work_days "12345" = Mon–Fri
 GET    /api/employees/:id
 PUT    /api/employees/:id                {name, email?, left_on?}  left_on: the last day; null takes it back, left out it stays
+PUT    /api/directory/last-day           {email, last_day|null, actor}  MOD-05 only (peer scope `employment`)
 DELETE /api/employees/:id                409 if the employee has entries or leave on record
 POST   /api/employees/:id/erase          take the person out, keep hours and amounts; 409 with the date
                                          while the retention period runs, or with an open claim  (manage)
@@ -788,8 +789,8 @@ own screens' functions, own only, no flexitime account).
 - **The last day.** `left_on` on the employee ends the account: nothing is
   due after it, no hours or leave can be entered after it, no reminder goes
   out, and the balance stands until it is settled. It is refused while hours
-  or leave lie after it. MOD-05's offboarding does not set it — the two
-  modules do not know each other.
+  or leave lie after it. With MOD-05 in the stack its offboarding sets it,
+  too ([below](#the-last-day-from-the-directory)).
 - **What a day asks for.** The weekly hours spread over the work days;
   minutes that do not divide go one each to the first days, so a week adds
   up exactly (37.5 h on four days: 9:23, 9:23, 9:22, 9:22). Holidays and
@@ -814,6 +815,10 @@ Pinned by `test/flextime.test.ts` (target distribution, balance, holidays,
 absence credit and comp time, schedule changes and corrections, the last
 day, daily maximum, cap and payout, a payout dated back, floor, who may book, own account, payroll CSV, team overview) and
 the part-time case in `test/leave.test.ts`.
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 
@@ -859,6 +864,25 @@ project, because one job's hours split across two projects is a mistake nobody
 notices until billing. With `OFFERS_URL` unset — the standalone default — the
 route answers `501` and says which variable is missing. See
 [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
+
+## The last day from the directory
+
+MOD-05 sends `PUT /api/directory/last-day` when somebody is offboarded there,
+the day is corrected or they stay after all (`server/directory-peer.ts`). It
+goes through the same rule as the Employees screen, with a token whose scope,
+`employment`, opens only this route and is held by MOD-05 alone.
+
+- Exactly one person must carry the address, whatever its case: none is `404
+  {error, matches: 0}`, several are `409 {error, matches}`. Nobody is created.
+- Hours or leave after the day: `409 {error, booked_after: {what: "hours" |
+  "leave", last}}`, and nothing changes — MOD-05 shows it and asks again.
+- The change log (`GET /api/change-log`) and PS-07 name the person who entered
+  the day in MOD-05, and that it came from there.
+- `left_on` stays editable here. The two do not compare themselves: MOD-05
+  sends its day when it changes there, not when somebody changes this one.
+
+Pinned by `test/directory-peer.test.ts`; `deploy/smoke-stack.mjs` runs both
+real modules together.
 
 ## Expenses
 

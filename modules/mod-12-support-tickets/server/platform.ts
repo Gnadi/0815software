@@ -75,6 +75,8 @@ export interface PlatformHooks {
   notificationConfigured?: boolean;
   mailRequester?(mail: RequesterMail): Promise<void>;
   attachmentStored?(copy: AttachmentCopy): Promise<void>;
+  /** Delete the copy PS-06 keeps under this key (attachmentKey); settles too when there is none. Throws when it is not sure. */
+  attachmentRemoved?(key: string): Promise<void>;
   mailbox?: MailboxApi;
 }
 
@@ -87,7 +89,11 @@ export const noopPlatform: PlatformHooks = {
   },
 };
 
+/** An ordinary bucket: an erasure has to be able to delete from it. */
 const BUCKET = 'mod-12-attachments';
+
+/** Where in the bucket a file's copy lies. */
+export const attachmentKey = (ref: string, id: number, filename: string): string => `${ref}/${id}-${filename}`;
 
 /**
  * How long PS-05 gets to read the mailbox. It allows the mail server up to
@@ -138,7 +144,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
       }
       if (audit) {
         tasks.push(
-          audit.record({ actor: info.requesterEmail || 'requester', action: 'ticket.created', resource: `ticket:${info.ref}` }),
+          // Not whom: the trail cannot forget, and the ticket says it as long as it may.
+          audit.record({ actor: 'requester', action: 'ticket.created', resource: `ticket:${info.ref}` }),
         );
       }
       const results = await Promise.allSettled(tasks);
@@ -184,7 +191,15 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
               await files.createBucket(BUCKET).catch(() => undefined);
               bucketReady = true;
             }
-            await files.put(BUCKET, `${copy.ref}/${copy.id}-${copy.filename}`, copy.bytes, { content_type: copy.contentType, metadata: { ticket: copy.ref } });
+            await files.put(BUCKET, attachmentKey(copy.ref, copy.id, copy.filename), copy.bytes, { content_type: copy.contentType, metadata: { ticket: copy.ref } });
+          },
+          async attachmentRemoved(key: string): Promise<void> {
+            try {
+              await files.remove(BUCKET, key);
+            } catch (err) {
+              // No such file, or no bucket at all: nothing was ever copied.
+              if (!(err instanceof ServiceError && err.status === 404)) throw err;
+            }
           },
         }
       : {}),

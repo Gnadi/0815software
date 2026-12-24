@@ -1,9 +1,12 @@
 import { useState } from 'react';
 import type { UserProfile } from '../shared/types';
 import { api } from './api';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { MattersList } from './components/MattersList';
 import { MatterDetail } from './components/MatterDetail';
+import { ChangeLog } from './components/ChangeLog';
 import { DocumentDetail } from './components/DocumentDetail';
 import { DocumentsView } from './components/DocumentsView';
 import { UsersView } from './components/UsersView';
@@ -22,6 +25,7 @@ export type View =
   | { name: 'users' }
   | { name: 'retention' }
   | { name: 'settings' }
+  | { name: 'changes' }
   | { name: 'account' };
 
 /** A share link (/s/<token>) is the public page — no login, no shell. */
@@ -40,7 +44,14 @@ const SCREENS: Screens<View> = {
   users: [],
   retention: [],
   settings: [],
+  changes: [],
   account: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  documents: (id) => ({ name: 'document', id: Number(id) }),
+  matters: (id) => ({ name: 'matter', id: Number(id) }),
 };
 
 function Signed() {
@@ -63,16 +74,17 @@ function Signed() {
   }
 
   const nav: { view: View; label: string }[] = [
-    { view: { name: 'matters' }, label: 'Matters' },
-    { view: { name: 'documents' }, label: 'All Documents' },
+    { view: { name: 'matters' }, label: t('Matters') },
+    { view: { name: 'documents' }, label: t('All Documents') },
     ...(user.role === 'admin'
       ? [
-          { view: { name: 'users' } as View, label: 'Users' },
-          { view: { name: 'retention' } as View, label: 'Retention' },
-          { view: { name: 'settings' } as View, label: 'Settings' },
+          { view: { name: 'users' } as View, label: t('Users') },
+          { view: { name: 'retention' } as View, label: t('Retention') },
+          { view: { name: 'settings' } as View, label: t('Settings') },
+          { view: { name: 'changes' } as View, label: t('Change log') },
         ]
       : []),
-    { view: { name: 'account' }, label: 'Account' },
+    { view: { name: 'account' }, label: t('Account') },
   ];
   const activeNav =
     view.name === 'matter' ? 'matters' : view.name === 'document' ? 'documents' : view.name;
@@ -84,8 +96,8 @@ function Signed() {
       </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
-          <span className="sidebar__num">MOD-09</span>
-          <span>DOCUMENT MANAGEMENT</span>
+          <span className="sidebar__num">{verbatim('MOD-09')}</span>
+          <span>{t('DOCUMENT MANAGEMENT')}</span>
         </div>
         <nav className="sidebar__nav">
           {nav.map(({ view: target, label }) => (
@@ -102,14 +114,15 @@ function Signed() {
           <span className="sidebar__who">
             {user.name} · {user.role.toUpperCase()}
           </span>
-          <span>0815SOFTWARE · MIT</span>
+          <span>{verbatim('0815SOFTWARE · MIT')}</span>
+          <LanguagePicker />
           <button
             className="sidebar__logout mono"
             onClick={() => {
               void session.signOut(api.logout);
             }}
           >
-            LOG OUT ↗
+            {t('LOG OUT ↗')}
           </button>
         </div>
       </aside>
@@ -140,6 +153,7 @@ function Signed() {
         {view.name === 'users' && <UsersView me={user.id} onAuthLost={onAuthLost} />}
         {view.name === 'retention' && <RetentionView onOpenDocument={(id) => setView({ name: 'document', id })} onAuthLost={onAuthLost} />}
         {view.name === 'settings' && <SettingsView onAuthLost={onAuthLost} />}
+        {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         {view.name === 'account' && <Account user={user} onAuthLost={onAuthLost} />}
       </main>
     </div>

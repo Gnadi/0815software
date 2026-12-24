@@ -94,7 +94,7 @@ function event(overrides: Record<string, unknown> = {}) {
     actor: 'bob@acme.test',
     title: 'A ticket was assigned to you',
     detail: 'T-104 · Printer on fire · Acme GmbH',
-    href: '/tickets/104',
+    href: '/agent#ticket?ref=T-104',
     idempotency_key: 'support:ticket-assigned:104:1',
     ...overrides,
   };
@@ -156,6 +156,15 @@ describe('events in', () => {
     const res = await send(event({ urgency: 'whenever', href: 'https://evil.test', recipients: ['not-an-email'] }));
     expect(res.status).toBe(422);
     expect(res.body.details.map((d: { field: string }) => d.field).sort()).toEqual(['href', 'recipients', 'urgency']);
+  });
+
+  it('take an address inside the module, and nothing a browser would read as another host', async () => {
+    for (const href of ['//evil.test/x', '/\\evil.test', '/\t/evil.test', 'evil.test', 'javascript:alert(1)']) {
+      const res = await send(event({ href }));
+      expect(res.status, JSON.stringify(href)).toBe(422);
+      expect(res.body.details[0].field).toBe('href');
+    }
+    expect((await send(event({ href: '/agent#ticket?ref=T-104' }))).body).toEqual({ recorded: 1, skipped: 0 });
   });
 
   it('never notify the person who caused them, and dedupe per person', async () => {
@@ -320,7 +329,7 @@ describe('preferences and the administrator’s defaults', () => {
     await send(event({ idempotency_key: 'k1' }));
     await tickAsAdmin();
     const hidden = decrypt(pushes[0]!.body);
-    expect(hidden).toMatchObject({ title: 'A ticket was assigned to you', body: 'Open the app to see it.', module: 'support', href: '/tickets/104', badge: 'recount' });
+    expect(hidden).toMatchObject({ title: 'A ticket was assigned to you', body: 'Open the app to see it.', module: 'support', href: '/agent#ticket?ref=T-104', badge: 'recount' });
     expect(JSON.stringify(hidden)).not.toContain('Printer');
 
     await request(app).put('/api/prefs').set(svc).send({ recipient: 'ada@acme.test', prefs: { lock_screen_details: true } });

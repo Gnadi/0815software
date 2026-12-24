@@ -43,6 +43,9 @@ Fassung vom ____________ · gültig ab ____________ · verantwortlich: _________
 ### 3. Eingangsrechnungen
 
 - Auf welchen Wegen kommen sie an (E-Mail, Post, Portal), wer nimmt sie an:
+- Liest die Software ein Postfach (MOD-04, *From a mailbox*): welches, wer
+  sieht täglich nach, wer legt mit welcher Begründung beiseite. Was kein Beleg
+  wird, löscht sie nach der eingestellten Frist (Standard 180 Tage):
 - Papier: Wer scannt, in welcher Qualität, was geschieht mit dem Original:
 - Die **Originaldatei** wird beim Erfassen des Belegs hochgeladen; bei einer
   E-Rechnung ist das die XML-Datei oder das hybride PDF, nicht ein Ausdruck davon.
@@ -77,5 +80,10 @@ Fassung vom ____________ · gültig ab ____________ · verantwortlich: _________
 ### 8. Aufbewahrung
 
 - Fristen, die der Betrieb anwendet (vor allem: DE acht Jahre, AT sieben für Belege):
+- Belege, die länger gebraucht werden (laufende Prüfung, Rechtsstreit): Die
+  Software verlängert die Frist der Archivkopie (PS-06) nicht von selbst. Wer
+  achtet darauf:
+- Wer hat Zugriff auf den Server und seine Datenträger — die Sperre gegen
+  Ändern und Löschen in der Software schützt nicht vor diesen Personen:
 - Wo liegen die Belege aus der Zeit vor dieser Software:
 - Wie bleiben die Daten lesbar, wenn die Software abgelöst wird:

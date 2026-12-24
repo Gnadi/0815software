@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { FIELD_LABEL } from './MyProfileView';
 import { Pager, usePagedList, type PageRequest } from '../paging';
+import { t } from '../i18n';
 
 /**
  * HR's queue: name and address changes people asked for (server/profile.ts).
@@ -19,7 +20,7 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -50,32 +51,32 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ EMP.06 · CHANGE REQUESTS</div>
-          <h1 className="resource__title">Change requests</h1>
-          <p className="resource__desc">Names and private addresses people asked to change. Approving writes the new value into the record.</p>
+          <div className="resource__eyebrow mono">{t('§ EMP.06 · CHANGE REQUESTS')}</div>
+          <h1 className="resource__title">{t('Change requests')}</h1>
+          <p className="resource__desc">{t('Names and private addresses people asked to change. Approving writes the new value into the record.')}</p>
         </div>
       </div>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <label className="mono table__id">
-        <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> SHOW DECIDED ONES TOO
+        <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} /> {t('SHOW DECIDED ONES TOO')}
       </label>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">ASKED</th>
-              <th className="mono">WHO</th>
-              <th className="mono">WHAT</th>
-              <th className="mono">NOW</th>
-              <th className="mono">NEW</th>
-              <th className="mono">STATUS</th>
+              <th className="mono">{t('ASKED')}</th>
+              <th className="mono">{t('WHO')}</th>
+              <th className="mono">{t('WHAT')}</th>
+              <th className="mono">{t('NOW')}</th>
+              <th className="mono">{t('NEW')}</th>
+              <th className="mono">{t('STATUS')}</th>
             </tr>
           </thead>
           <tbody>
             {requests?.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NOTHING WAITING
+                  {t('NOTHING WAITING')}
                 </td>
               </tr>
             )}
@@ -99,15 +100,15 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
                       {r.decision_note && ` · ${r.decision_note}`}
                     </span>
                   ) : r.employee_id === ownEmployeeId ? (
-                    <span className="mono table__id">YOUR OWN — ANOTHER PERSON DECIDES</span>
+                    <span className="mono table__id">{t('YOUR OWN — ANOTHER PERSON DECIDES')}</span>
                   ) : (
                     <div className="table__rowactions">
                       <button className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.approveChange(r.id))}>
-                        APPROVE
+                        {t('APPROVE')}
                       </button>
-                      <input aria-label="Reason for refusing" className="field__input" placeholder="Why not?" value={notes[r.id] ?? ''} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} />
+                      <input aria-label={t('Reason for refusing')} className="field__input" placeholder={t('Why not?')} value={notes[r.id] ?? ''} onChange={(e) => setNotes({ ...notes, [r.id]: e.target.value })} />
                       <button className="rowbtn rowbtn--danger mono" disabled={busy || !(notes[r.id] ?? '').trim()} onClick={() => void run(() => api.rejectChange(r.id, notes[r.id]!.trim()))}>
-                        REJECT
+                        {t('REJECT')}
                       </button>
                     </div>
                   )}

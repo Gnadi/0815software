@@ -99,7 +99,8 @@ export const RETENTION_SETTINGS = [
  * one scope each needs: the ticker drives /api/tick on every tick-driven
  * service; `ops` is Alertmanager and the backup's ops-event script reporting
  * to PS-03; `operator` is deploy/export-subject.mjs asking every service that
- * knows people for a data subject's record. None of them is a module, so none is in the registry.
+ * knows people, and every module (planPeers), for a data subject's record. None
+ * of them is a module, so none is in the registry.
  */
 export const STACK_CALLERS = [
   { id: 'ticker', tokenVar: 'STACK_TICKER_TOKEN', grants: (service) => (service.tickDriven ? ['tick'] : null) },
@@ -627,24 +628,6 @@ export function renderServiceCallers(entries) {
   return entries.map(({ caller, tokenVar, scopes }) => `${caller}:\${${tokenVar}}:${scopes.join(',')}`).join(' ');
 }
 
-/**
- * Modules that talk to each other in this stack — a declared peer, in either
- * direction. Only they are told of each other; a module nothing calls and that
- * calls nothing knows of no module-to-module credential at all.
- */
-export function peerParticipants(modules) {
-  const ids = new Set(modules.map((m) => m.id));
-  const out = new Set();
-  for (const mod of modules) {
-    for (const peer of peersOf(mod)) {
-      if (!ids.has(peer.id)) continue;
-      out.add(mod.id);
-      out.add(peer.id);
-    }
-  }
-  return out;
-}
-
 /** The .env variable holding the token one module presents to its peers. */
 const peerTokenVar = (id) => `${envPrefix(id)}PEER_TOKEN`;
 
@@ -654,9 +637,12 @@ const peerTokenVar = (id) => `${envPrefix(id)}PEER_TOKEN`;
  *
  * A token opens no more than its holder needs: the shells (registry
  * `peers.scopes`) read summaries and sign people in, every other caller hands
- * records over. The shop calls nobody, so it holds no token at all.
+ * records over. The shop calls nobody, so it holds no token at all. The
+ * operator asks every module what it holds about a person (`export`,
+ * server/subject-export.ts), and no module may ask another that.
  */
 export function planPeers(modules) {
+  const operator = STACK_CALLERS.find((c) => c.id === 'operator');
   const byModule = new Map(modules.map((m) => [m.id, []]));
   for (const mod of modules) {
     for (const peer of peersOf(mod)) {
@@ -667,6 +653,7 @@ export function planPeers(modules) {
       byModule.get(peer.id).push({ caller: mod.id, tokenVar: peerTokenVar(mod.id), scopes });
     }
   }
+  for (const entries of byModule.values()) entries.push({ caller: operator.id, tokenVar: operator.tokenVar, scopes: ['export'] });
   return byModule;
 }
 
@@ -781,7 +768,6 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
 
   const secrets = generateSecrets(stack, secret);
   const callers = planCallers(stack);
-  const peering = peerParticipants(stack.modules);
   const peers = planPeers(stack.modules);
 
   const placeholders = [];
@@ -838,8 +824,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     const ownToken = `${prefix}PLATFORM_SERVICE_TOKEN`;
     if (secrets[ownToken] !== undefined) env.PLATFORM_SERVICE_TOKEN = `\${${ownToken}}`;
     if (secrets[peerTokenVar(mod.id)] !== undefined) env.PEER_TOKEN = `\${${peerTokenVar(mod.id)}}`;
-    // Set even when empty: nobody may ask, rather than whoever holds PEER_TOKEN.
-    if (peering.has(mod.id)) env.PEER_CALLERS = renderPeerCallers(peers.get(mod.id));
+    env.PEER_CALLERS = renderPeerCallers(peers.get(mod.id));
     for (const name of mod.env.secrets) env[name] = `\${${prefix}${name}}`;
 
     for (const service of servicesOf(mod)) {
@@ -1176,6 +1161,8 @@ export function carryOver(plan, existingEnvText) {
   for (const line of existingEnvText.split(/\r?\n/)) {
     const match = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
     if (!match || match[1] in secrets || match[1] in settings || match[2] === PLACEHOLDER) continue;
+    // Written anew from the token it belongs to: a second line further down would win, with the old one's hash.
+    if (match[1].endsWith('_SHA256') && match[1].slice(0, -'_SHA256'.length) in secrets) continue;
     extras[match[1]] = match[2];
   }
   return { plan: { ...plan, secrets, settings, placeholders, extras }, kept, leftOver: Object.keys(extras) };
@@ -1990,18 +1977,19 @@ export function renderEnv(plan) {
     '# stack; nothing else holds it.',
     ...machine.map((name) => `${name}=${plan.secrets[name]}`),
   );
-  const peerTokens = Object.keys(plan.secrets).filter((name) => name.endsWith('_PEER_TOKEN'));
-  if (peerTokens.length > 0) {
+  // Every token a module is asked with, by its hash: the modules' own, and the
+  // operator's, whose token stands with the machine tokens above.
+  const asking = [...new Set([...planPeers(plan.modules.map(({ mod }) => mod)).values()].flat().map(({ tokenVar }) => tokenVar))];
+  const hashOf = (name) => `${name}_SHA256=${createHash('sha256').update(plan.secrets[name]).digest('hex')}`;
+  if (asking.length > 0) {
     lines.push(
       '',
-      '# ── Module-to-module tokens (summaries, transfers, shell sign-in) ────',
-      '# One per calling module. Whom it calls holds only the SHA-256 and what the',
-      '# caller may ask for (PEER_CALLERS in docker-compose.yml). To rotate one,',
-      '# replace both lines and restart: printf %s "$TOKEN" | sha256sum',
-      ...peerTokens.flatMap((name) => [
-        `${name}=${plan.secrets[name]}`,
-        `${name}_SHA256=${createHash('sha256').update(plan.secrets[name]).digest('hex')}`,
-      ]),
+      '# ── Who may ask a module (summaries, transfers, sign-in, a person\u2019s data) ─',
+      '# One token per calling module, and the operator\u2019s from above. Whom it asks',
+      '# holds only the SHA-256 and what the caller may ask for (PEER_CALLERS in',
+      '# docker-compose.yml). To rotate one, replace the token and its _SHA256 line',
+      '# and restart: printf %s "$TOKEN" | sha256sum',
+      ...asking.flatMap((name) => (name.startsWith('STACK_') ? [hashOf(name)] : [`${name}=${plan.secrets[name]}`, hashOf(name)])),
     );
   }
 
@@ -2423,6 +2411,13 @@ to phones and anything else that leaves the network are listed in
   return lines.join('\n');
 }
 
+/** The setup image as this stack names it: pinned where the release said how, by tag in a bundle. */
+function setupImageOf(plan) {
+  return plan.images.digests?.[SETUP_IMAGE] && !plan.offline
+    ? imageRef(SETUP_IMAGE, plan.images)
+    : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
+}
+
 export function renderReadme(plan) {
   const table = (rows) => rows.map((cells) => `| ${cells.join(' | ')} |`).join('\n');
   const credRows = plan.modules
@@ -2785,6 +2780,38 @@ are gone.**`
     : ''
 }
 
+## When somebody asks for their data
+
+"Send me everything you hold about me" (Art. 15 GDPR) has to be answered within a
+month. One command asks every service and every module of this stack:
+
+\`\`\`sh
+${
+  plan.images
+    ? `docker run --rm${plan.offline ? ' --pull never' : ''} --user "$(id -u):$(id -g)" -v "$PWD:/stack"${plan.tls === 'internal' ? ` -e NODE_EXTRA_CA_CERTS=/stack/${CADDY_ROOT_FILE}` : ''} \\
+  ${setupImageOf(plan)} export-subject \\
+  --manifest /stack/manifest.json --subject ada@example.com \\
+  --also DE89370400440532013000 --also "Ada Example" --out /stack/subject-ada`
+    : `${plan.tls === 'internal' ? `NODE_EXTRA_CA_CERTS=${CADDY_ROOT_FILE} ` : ''}node <repo>/deploy/export-subject.mjs --manifest manifest.json --subject ada@example.com \\
+  --also DE89370400440532013000 --also "Ada Example" --out subject-ada`
+}
+\`\`\`
+
+The folder then holds \`report.json\` and the files, readable by you alone. Before
+it goes out:
+
+1. **Nothing missing.** The command fails while a source could not be asked, and
+   names it (\`gaps\` in the report). Run it again into a new folder.
+2. **Read \`check_by_hand\`** in each module's answer: records that carry only the
+   same name, internal notes, free text that may name somebody else. Whether they
+   belong into the answer is for a person to decide.
+3. **Make sure who is asking**, send it safely, and delete the folder.
+
+The modules' change logs and PS-07 say that somebody was asked about, never who.${plan.tls === 'files' ? `
+
+If this machine does not know the company's certificate authority, name its file:
+\`NODE_EXTRA_CA_CERTS\`${plan.images ? ' (with `-e` and a path under `/stack`)' : ''}.` : ''}
+
 ## Decommissioning
 
 \`docker compose down -v\` alone is not the erasure of this customer: the backups
@@ -2884,9 +2911,7 @@ export function checkStackCertificate(plan, dir, now = Date.now()) {
  * hide an unmounted NAS behind a backup that "worked".
  */
 export function renderBackupScript(plan) {
-  const ref = plan.images.digests?.[SETUP_IMAGE] && !plan.offline
-    ? imageRef(SETUP_IMAGE, plan.images)
-    : imageRef(SETUP_IMAGE, { version: plan.images.version, registry: plan.images.registry });
+  const ref = setupImageOf(plan);
   return `#!/bin/sh
 # GENERATED by deploy/provision.mjs on ${plan.generatedAt} — backups of this stack.
 #

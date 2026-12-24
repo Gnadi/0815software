@@ -4,6 +4,7 @@ import type { Warehouse } from '../shared/types';
 import { api } from './api';
 import { AiApps } from './components/AiApps';
 import { LanguagePicker } from './components/LanguagePicker';
+import { ChangeLog } from './components/ChangeLog';
 import { Login } from './components/Login';
 import { ProductDetail } from './components/ProductDetail';
 import { ProductsView } from './components/ProductsView';
@@ -22,14 +23,16 @@ export type View =
   | { name: 'pos' }
   | { name: 'po'; id: number }
   | { name: 'sites' }
-  | { name: 'ai' };
+  | { name: 'ai' }
+  | { name: 'changes' };
 
-const NAV: { view: View; label: string }[] = [
+const NAV: { view: View; label: string; manage?: true }[] = [
   { view: { name: 'stock' }, label: t('Stock') },
   { view: { name: 'products' }, label: t('Products') },
   { view: { name: 'pos' }, label: t('Purchase Orders') },
   { view: { name: 'sites' }, label: t('Warehouses & suppliers') },
   { view: { name: 'ai' }, label: t('AI apps') },
+  { view: { name: 'changes' }, label: t('Change log'), manage: true },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -41,6 +44,13 @@ const SCREENS: Screens<View> = {
   po: ['id'],
   sites: [],
   ai: [],
+  changes: [],
+};
+
+/** Where a line of the change log leads: the collection in its route, and the screen of one record. */
+const RECORDS: Record<string, (id: string) => View> = {
+  products: (id) => ({ name: 'product', id: Number(id) }),
+  'purchase-orders': (id) => ({ name: 'po', id: Number(id) }),
 };
 
 export function App() {
@@ -79,7 +89,7 @@ export function App() {
             <span>{t('INVENTORY MANAGEMENT')}</span>
           </div>
           <nav className="sidebar__nav">
-            {NAV.map(({ view: target, label }) => (
+            {NAV.filter((n) => !n.manage || access === 'manage').map(({ view: target, label }) => (
               <button
                 key={target.name}
                 className={`sidebar__item mono ${target.name === activeNav ? 'is-active' : ''}`}
@@ -133,6 +143,7 @@ export function App() {
           )}
           {view.name === 'sites' && <SitesView warehouses={warehouses} onWarehousesChanged={session.start} onAuthLost={onAuthLost} />}
           {view.name === 'ai' && <AiApps onAuthLost={onAuthLost} />}
+          {view.name === 'changes' && <ChangeLog records={RECORDS} onOpen={setView} onAuthLost={onAuthLost} />}
         </main>
       </div>
     </AccessProvider>

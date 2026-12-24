@@ -87,7 +87,7 @@ function stack() {
     },
     async chat(input: ModelChatInput): Promise<ModelChatResult> {
       toolsSeen.push(input.tools ?? []);
-      const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+      const base = { id: 1, model_id: 7, provider: 'mock' as const, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
       const last = input.messages[input.messages.length - 1]!;
       // The web search when it is offered, else the first action.
       const pick = input.tools?.find((t) => t.name === 'web__web_search') ?? input.tools?.[0];

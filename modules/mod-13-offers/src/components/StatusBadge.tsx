@@ -1,13 +1,14 @@
 import type { OfferStatus } from '../../shared/types';
+import { t } from '../i18n';
 
 const LABELS: Record<OfferStatus, string> = {
-  draft: 'DRAFT',
-  sent: 'SENT',
-  accepted: 'ACCEPTED',
-  rejected: 'REJECTED',
-  withdrawn: 'WITHDRAWN',
-  superseded: 'SUPERSEDED',
-  expired: 'EXPIRED',
+  draft: t('DRAFT'),
+  sent: t('SENT'),
+  accepted: t('ACCEPTED'),
+  rejected: t('REJECTED'),
+  withdrawn: t('WITHDRAWN'),
+  superseded: t('SUPERSEDED'),
+  expired: t('EXPIRED'),
 };
 
 export function StatusBadge({ status }: { status: OfferStatus }) {

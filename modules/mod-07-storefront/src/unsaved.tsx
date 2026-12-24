@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from 'react';
+import { t } from './i18n';
 
 /**
  * What somebody typed and has not saved yet (copy-in).
@@ -8,11 +9,6 @@ import { useEffect, useRef, type ReactNode } from 'react';
  * (`Modal`) and editors (`Draft`) note that something was typed in them; what
  * would drop it asks first. Buttons that say so — CANCEL, SAVE — do not ask.
  */
-
-const TEXT = {
-  en: 'What you entered here is not saved. Drop it?',
-  de: 'Die Eingaben hier sind noch nicht gespeichert. Verwerfen?',
-};
 
 const open = new Set<object>();
 
@@ -31,7 +27,7 @@ function forget(form: object): void {
 
 /** Nothing typed, or the person says it may go. */
 export function mayLeave(): boolean {
-  return open.size === 0 || window.confirm(TEXT[document.documentElement.lang === 'de' ? 'de' : 'en']);
+  return open.size === 0 || window.confirm(t('What you entered here is not saved. Drop it?'));
 }
 
 /** Before a reload that must not ask: another person has signed in. */

@@ -113,7 +113,7 @@ describe('POST /api/session/handoff', () => {
   });
 
   it('refuses an empty actor and a destination outside this module', async () => {
-    const post = (payload: unknown) =>
+    const post = (payload: object) =>
       request(shell).post('/api/session/handoff').set('X-Service-Token', SERVICE_TOKEN).send(payload);
 
     await post({}).expect(422);
@@ -129,7 +129,7 @@ describe('POST /api/session/handoff', () => {
   it('refuses a ticket that names no level, or one that is not a level', async () => {
     // A missing level used to mean `manage`: a shell that forgot the field
     // handed out the highest level to everyone it framed.
-    const post = (payload: unknown) =>
+    const post = (payload: object) =>
       request(shell).post('/api/session/handoff').set('X-Service-Token', SERVICE_TOKEN).send(payload);
     for (const access of [undefined, null, '', 'admin', 'MANAGE']) {
       const res = await post({ actor: 'ada@example', access }).expect(422);
@@ -150,10 +150,12 @@ describe('GET /session/handoff', () => {
   }
 
   it('sets this module’s own session and lands on the signed destination', async () => {
-    const redeemPath = await mint('ada@example', '/?view=x');
+    // The record stands behind the `#` (src/view.ts); a redirect that dropped it
+    // would open the start screen for every notification.
+    const redeemPath = await mint('ada@example', '/?view=x#record?id=12');
     const res = await request(shell).get(redeemPath).expect(302);
 
-    expect(res.headers.location).toBe('/?view=x');
+    expect(res.headers.location).toBe('/?view=x#record?id=12');
     const token = parseCookies(res.headers['set-cookie']![0]!.replace(/;/g, ';'))[COOKIE_NAME];
     // The session is a NORMAL session of this module, carrying the identity
     // the shell asserted — which is what makes the audit trail name a person.
@@ -294,6 +296,7 @@ describe('isRedeemPath', () => {
   it('accepts this module’s own paths only', () => {
     expect(isRedeemPath('/')).toBe(true);
     expect(isRedeemPath('/?view=x')).toBe(true);
+    expect(isRedeemPath('/#record?id=12')).toBe(true);
     expect(isRedeemPath('//evil.example')).toBe(false);
     expect(isRedeemPath('https://evil.example')).toBe(false);
     expect(isRedeemPath('offers')).toBe(false);

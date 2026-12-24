@@ -961,6 +961,95 @@ textarea.field__input {
 .readbox__warn {
   color: var(--danger);
 }
+/* ── Supplier invoices from the mailbox ──────────────────────────────── */
+.incoming__head,
+.incoming__buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.incoming__head {
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.incoming__tab {
+  width: auto;
+}
+.incoming .table__rowactions {
+  flex-wrap: wrap;
+}
+/* A subject or a file name is as long as its sender likes: it wraps, or the
+   buttons at the end of the row leave the screen. */
+.incoming__cell {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.incoming__dates {
+  white-space: nowrap;
+}
+.incoming__note {
+  max-width: 44ch;
+  color: var(--fg-dim);
+}
+.incoming__switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 12px 0;
+}
+.incoming__buttons {
+  margin: 12px 0;
+}
+
+/* The document beside the form it is typed from; above it where there is no room. */
+.modal__card--beside {
+  max-width: 1240px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 520px);
+  gap: 24px;
+}
+.beside__document {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: calc(100vh - 114px);
+  min-width: 0;
+}
+.beside__frame,
+.beside__text {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 1px solid var(--line-strong);
+}
+.beside__text {
+  overflow: auto;
+  padding: 10px;
+  font-size: 11px;
+}
+.beside__image {
+  align-self: flex-start;
+  max-width: 100%;
+  min-height: 0;
+  object-fit: contain;
+  object-position: top left;
+}
+@media (max-width: 900px) {
+  .modal__card--beside {
+    display: block;
+  }
+  .beside__document {
+    position: static;
+    height: auto;
+    max-height: 45vh;
+    margin-bottom: 20px;
+  }
+}
+
 .checkmark {
   margin-left: 6px;
   padding: 0 4px;

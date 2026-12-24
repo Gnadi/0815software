@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MailboxStatus } from '../../shared/types';
 import { api, ApiError, type SettingsView as SettingsData } from '../api';
 import { fmtDateTime } from '../format';
+import { EraseRequester } from './EraseRequester';
+import { t } from '../i18n';
 
 /**
  * How the desk talks to requesters — a manager's screen: satisfaction
@@ -9,7 +11,7 @@ import { fmtDateTime } from '../format';
  * What needs a platform service says so when the service is not wired.
  */
 
-const ACTION_LABEL: Record<string, string> = { created: 'NEW TICKET', appended: 'REPLY', noted: 'INTERNAL NOTE', ignored: 'IGNORED', failed: 'FAILED' };
+const ACTION_LABEL: Record<string, string> = { created: t('NEW TICKET'), appended: t('REPLY'), noted: t('INTERNAL NOTE'), ignored: t('IGNORED'), failed: t('FAILED') };
 
 export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
   const [data, setData] = useState<SettingsData | null>(null);
@@ -21,7 +23,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
   const fail = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -60,7 +62,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
       return 'Saved.';
     });
 
-  if (!data || !mailbox) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!data || !mailbox) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
   const { settings } = data;
 
   return (
@@ -68,7 +70,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
       <div className="resource__head">
         <div>
           <div className="resource__eyebrow mono">§ SUP.06 · SETTINGS{data.updated_by ? ` · LAST CHANGED BY ${data.updated_by.toUpperCase()} · ${fmtDateTime(data.updated_at!)}` : ''}</div>
-          <h1 className="resource__title">Settings</h1>
+          <h1 className="resource__title">{t('Settings')}</h1>
           <p className="resource__desc">
             How the desk reaches requesters. Mail goes out through PS-03 ({data.notification_configured ? 'connected' : 'not connected — set NOTIFICATION_URL'}); links in it point to{' '}
             <span className="mono">{data.public_base_url}</span>.
@@ -79,17 +81,17 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && <div className="mono table__id">{notice}</div>}
 
-      <div className="section-title mono">SATISFACTION RATINGS</div>
+      <div className="section-title mono">{t('SATISFACTION RATINGS')}</div>
       <label className="check">
         <input type="checkbox" checked={settings.csat.enabled} disabled={busy} onChange={(e) => void save({ csat: { enabled: e.target.checked, invite_by_email: e.target.checked && settings.csat.invite_by_email } })} />
-        <span>The requester may rate a resolved ticket, 1 to 5 stars, on their status page — once per resolution.</span>
+        <span>{t('The requester may rate a resolved ticket, 1 to 5 stars, on their status page — once per resolution.')}</span>
       </label>
       <label className="check">
         <input type="checkbox" checked={settings.csat.invite_by_email} disabled={busy || !settings.csat.enabled || !data.notification_configured} onChange={(e) => void save({ csat: { invite_by_email: e.target.checked } })} />
         <span>And is invited by email when a ticket is resolved.{!data.notification_configured && ' (Needs PS-03.)'}</span>
       </label>
 
-      <div className="section-title mono">REPLIES BY EMAIL</div>
+      <div className="section-title mono">{t('REPLIES BY EMAIL')}</div>
       <label className="check">
         <input type="checkbox" checked={settings.reply_by_email} disabled={busy || !data.notification_configured} onChange={(e) => void save({ reply_by_email: e.target.checked })} />
         <span>
@@ -98,29 +100,29 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         </span>
       </label>
 
-      <div className="section-title mono">SUPPORT MAILBOX · PS-05</div>
+      <div className="section-title mono">{t('SUPPORT MAILBOX · PS-05')}</div>
       {!mailbox.configured ? (
         <p className="resource__desc">
-          Not connected. Set <span className="mono">INTEGRATION_URL</span> and <span className="mono">PLATFORM_SERVICE_TOKEN</span>, and create an IMAP mailbox connection in PS-05. Until then mail
-          can still come in through <span className="mono">POST /api/intake/email</span>.
+          Not connected. Set <span className="mono">{t('INTEGRATION_URL')}</span> and <span className="mono">{t('PLATFORM_SERVICE_TOKEN')}</span>, and create an IMAP mailbox connection in PS-05. Until then mail
+          can still come in through <span className="mono">{t('POST /api/intake/email')}</span>.
         </p>
       ) : (
         <>
           <p className="resource__desc">
-            New mail opens a ticket; a reply with <span className="mono">[TKT-…]</span> in the subject lands on that ticket — as an internal note when it is not from the requester. Auto-replies and
+            New mail opens a ticket; a reply with <span className="mono">{t('[TKT-…]')}</span> in the subject lands on that ticket — as an internal note when it is not from the requester. Auto-replies and
             bounces are ignored. Each message is taken once, then marked read in the mailbox.
           </p>
-          {mailbox.connections_error && <div className="resource__error mono" role="alert">PS-05: {mailbox.connections_error}</div>}
+          {mailbox.connections_error && <div className="resource__error mono" role="alert">{t('PS-05: {connections_error}', { connections_error: mailbox.connections_error })}</div>}
           <div className="policy-grid">
             <label className="field">
-              <span className="field__label mono">MAILBOX</span>
+              <span className="field__label mono">{t('MAILBOX')}</span>
               <select
                 className="field__input"
                 value={settings.mailbox.connection_id ?? ''}
                 disabled={busy}
                 onChange={(e) => void save({ mailbox: { connection_id: e.target.value === '' ? null : Number(e.target.value), enabled: e.target.value === '' ? false : settings.mailbox.enabled } })}
               >
-                <option value="">— choose —</option>
+                <option value="">{t('— choose —')}</option>
                 {mailbox.connections.map((c) => (
                   <option key={c.id} value={c.id}>
                     {c.name} · {c.account ?? '—'} {c.status !== 'connected' ? `(${c.status})` : ''}
@@ -129,13 +131,13 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
               </select>
             </label>
             <label className="field">
-              <span className="field__label mono">CHECK EVERY (SECONDS)</span>
+              <span className="field__label mono">{t('CHECK EVERY (SECONDS)')}</span>
               <input className="field__input" type="number" min={30} max={3600} defaultValue={settings.mailbox.poll_seconds} disabled={busy} onBlur={(e) => Number(e.target.value) !== settings.mailbox.poll_seconds && void save({ mailbox: { poll_seconds: Number(e.target.value) } })} />
             </label>
           </div>
           <label className="check">
             <input type="checkbox" checked={settings.mailbox.enabled} disabled={busy || settings.mailbox.connection_id === null} onChange={(e) => void save({ mailbox: { enabled: e.target.checked } })} />
-            <span>Read it automatically while the server runs.</span>
+            <span>{t('Read it automatically while the server runs.')}</span>
           </label>
           <div className="editbar">
             <button
@@ -144,11 +146,11 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
               onClick={() =>
                 void run(async () => {
                   const probe = await api.testMailbox();
-                  return `Connected to ${probe.mailbox}: ${probe.exists} messages, ${probe.unseen} unread.`;
+                  return t('Connected to {mailbox}: {exists} messages, {unseen} unread.', { mailbox: probe.mailbox, exists: probe.exists, unseen: probe.unseen });
                 })
               }
             >
-              TEST CONNECTION
+              {t('TEST CONNECTION')}
             </button>
             <button
               className="btn btn--primary"
@@ -160,7 +162,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
                 })
               }
             >
-              CHECK NOW →
+              {t('CHECK NOW →')}
             </button>
           </div>
           {mailbox.last_poll && (
@@ -173,10 +175,10 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
               <table className="table">
                 <thead>
                   <tr>
-                    <th className="mono">RECEIVED</th>
-                    <th className="mono">FROM</th>
-                    <th className="mono">SUBJECT</th>
-                    <th className="mono">BECAME</th>
+                    <th className="mono">{t('RECEIVED')}</th>
+                    <th className="mono">{t('FROM')}</th>
+                    <th className="mono">{t('SUBJECT')}</th>
+                    <th className="mono">{t('BECAME')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -199,11 +201,18 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         </>
       )}
 
-      <div className="section-title mono">ATTACHMENTS</div>
+      <div className="section-title mono">{t('ATTACHMENTS')}</div>
       <p className="resource__desc">
         Stored in this module's database, so a backup carries them{data.files_configured ? '; PS-06 keeps a copy of each' : ''}. Limits are set with{' '}
-        <span className="mono">ATTACHMENT_MAX_BYTES</span> and <span className="mono">ATTACHMENTS_PER_MESSAGE</span>.
+        <span className="mono">{t('ATTACHMENT_MAX_BYTES')}</span> and <span className="mono">{t('ATTACHMENTS_PER_MESSAGE')}</span>.
       </p>
+      {data.files_pending > 0 && (
+        <p className="resource__desc">
+          {data.files_pending} cop{data.files_pending === 1 ? 'y' : 'ies'} of erased files still in PS-06. This is tried again every few minutes until PS-06 has deleted them.
+        </p>
+      )}
+
+      <EraseRequester onAuthLost={onAuthLost} onErased={() => void load()} />
     </div>
   );
 }

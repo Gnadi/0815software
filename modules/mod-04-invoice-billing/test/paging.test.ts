@@ -19,6 +19,7 @@ import type { BillRow, InvoiceRow } from '../shared/types.js';
  */
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
+const seller = { name: 'Beispiel GmbH', addressLines: ['Ring 1', '1010 Wien'], vatId: 'ATU00000000', iban: 'AT611904300234573201', bic: 'BKAUATWW', email: 'office@example.at' };
 const TODAY = '2026-06-30';
 
 let db: Database.Database;
@@ -27,7 +28,7 @@ let cookie: string;
 
 beforeEach(async () => {
   db = openDb(':memory:');
-  app = createApp({ db, auth });
+  app = createApp({ db, auth, seller });
   const res = await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' });
   cookie = res.headers['set-cookie']![0]!.split(';')[0]!;
 });

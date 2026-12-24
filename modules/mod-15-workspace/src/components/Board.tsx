@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { GRID_COLUMNS, MAX_WIDGET_H, MAX_WIDGET_W, MIN_WIDGET_H, MIN_WIDGET_W, type Widget, type WidgetPlacement } from '../../shared/types';
+import { t } from '../i18n';
 
 /**
  * The board grid: plain CSS grid, moved and resized with pointer events.
@@ -132,8 +133,8 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
     return (
       <div className="board board--empty">
         <div>
-          <p className="mono">THIS BOARD IS EMPTY</p>
-          <p style={{ marginTop: 8, fontSize: 12 }}>Use ADD WIDGET to put something on it.</p>
+          <p className="mono">{t('THIS BOARD IS EMPTY')}</p>
+          <p style={{ marginTop: 8, fontSize: 12 }}>{t('Use ADD WIDGET to put something on it.')}</p>
         </div>
       </div>
     );
@@ -169,7 +170,7 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
               <button
                 type="button"
                 className="widget__handle"
-                title="Arrow keys move it, Shift and arrow keys resize it"
+                title={t('Arrow keys move it, Shift and arrow keys resize it')}
                 aria-describedby={`place-${widget.id}`}
                 onKeyDown={(e) => onArrow(e, widget.id)}
                 onKeyUp={end}
@@ -179,13 +180,13 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
                 <span>{head.label}</span>
               </button>
               <span className="sr-only" id={`place-${widget.id}`} aria-live={preview ? 'polite' : 'off'}>
-                {`Column ${place.x + 1}, row ${place.y + 1}, ${place.w} wide, ${place.h} high`}
+                {t('Column {value}, row {value2}, {w} wide, {h} high', { value: place.x + 1, value2: place.y + 1, w: place.w, h: place.h })}
               </span>
               <span style={{ flex: 1 }} />
               <button
                 className="widget__x"
-                title="Remove from this board"
-                aria-label={`Remove ${name} from this board`}
+                title={t('Remove from this board')}
+                aria-label={t('Remove {name} from this board', { name })}
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onRemove(widget.id)}
               >
@@ -195,7 +196,7 @@ export function Board({ widgets, onLayout, onRemove, children, title }: Props) {
             <div className="widget__body">{children(widget)}</div>
             <div
               className="widget__grip"
-              title="Resize"
+              title={t('Resize')}
               onPointerDown={(e) =>
                 begin(e, { kind: 'resize', id: widget.id, startX: e.clientX, startY: e.clientY, originW: place.w, originH: place.h })
               }

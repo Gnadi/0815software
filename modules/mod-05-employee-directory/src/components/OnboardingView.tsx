@@ -3,6 +3,7 @@ import type { OnboardingEntry, OnboardingFlags, OnboardingLists } from '../../sh
 import { api, ApiError } from '../api';
 import { fmtDate, fmtRelativeDays } from '../format';
 import { useCan } from '../access';
+import { t } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -10,9 +11,9 @@ interface Props {
 }
 
 const FLAGS: { key: keyof OnboardingFlags; label: string }[] = [
-  { key: 'account_created', label: 'ACCOUNT' },
-  { key: 'hardware_issued', label: 'HARDWARE' },
-  { key: 'intro_meeting_booked', label: 'INTRO MEETING' },
+  { key: 'account_created', label: t('ACCOUNT') },
+  { key: 'hardware_issued', label: t('HARDWARE') },
+  { key: 'intro_meeting_booked', label: t('INTRO MEETING') },
 ];
 
 export function OnboardingView({ onOpen, onAuthLost }: Props) {
@@ -27,7 +28,7 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load onboarding');
+      else setError(err instanceof Error ? err.message : t('Failed to load onboarding'));
     }
   }, [onAuthLost]);
 
@@ -41,7 +42,7 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Update failed');
+      else setError(err instanceof Error ? err.message : t('Update failed'));
     }
   }
 
@@ -50,11 +51,11 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
       <table className="table">
         <thead>
           <tr>
-            <th className="mono">NAME</th>
-            <th className="mono">TITLE</th>
-            <th className="mono">DEPT</th>
-            <th className="mono">STARTS</th>
-            <th className="mono">CHECKLIST</th>
+            <th className="mono">{t('NAME')}</th>
+            <th className="mono">{t('TITLE')}</th>
+            <th className="mono">{t('DEPT')}</th>
+            <th className="mono">{t('STARTS')}</th>
+            <th className="mono">{t('CHECKLIST')}</th>
           </tr>
         </thead>
         <tbody>
@@ -105,10 +106,10 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ DIR.04 · HR ONBOARDING</div>
-          <h1 className="resource__title">Onboarding</h1>
+          <div className="resource__eyebrow mono">{t('§ DIR.04 · HR ONBOARDING')}</div>
+          <h1 className="resource__title">{t('Onboarding')}</h1>
           <p className="resource__desc">
-            Starting within 30 days or started within the last 14 — with the three stored checklist flags.
+            {t('Starting within 30 days or started within the last 14 — with the three stored checklist flags.')}
           </p>
         </div>
       </div>
@@ -117,9 +118,9 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
 
       {lists && (
         <>
-          <div className="section-title mono">STARTING SOON ({lists.upcoming.length})</div>
+          <div className="section-title mono">{t('STARTING SOON ({count})', { count: lists.upcoming.length })}</div>
           {renderTable(lists.upcoming, 'NOBODY STARTS IN THE NEXT 30 DAYS')}
-          <div className="section-title mono">JUST STARTED ({lists.recent.length})</div>
+          <div className="section-title mono">{t('JUST STARTED ({count})', { count: lists.recent.length })}</div>
           {renderTable(lists.recent, 'NOBODY STARTED IN THE LAST 14 DAYS')}
         </>
       )}

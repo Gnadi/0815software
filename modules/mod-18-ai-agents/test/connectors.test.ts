@@ -100,7 +100,7 @@ function stack(): { db: Database.Database; app: express.Express; connectors: Con
       return [{ id: 7, label: 'Firmenmodell', personal_data: true, supports_tools: true, demo: false }];
     },
     async chat(input: ModelChatInput): Promise<ModelChatResult> {
-      const base = { id: 1, model_id: 7, provider: 'x', model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
+      const base = { id: 1, model_id: 7, provider: 'mock' as const, model: 'm', usage: { prompt_tokens: 1, completion_tokens: 1 }, cost_microcents: 0 };
       const last = input.messages[input.messages.length - 1]!;
       if (last.role === 'user' && input.tools?.length) return { ...base, text: '', tool_calls: [{ id: 'c1', name: input.tools[0]!.name, arguments: {} }], stop_reason: 'tool_calls' };
       return { ...base, text: `Gesehen: ${input.messages.filter((m) => m.role === 'tool').map((m) => m.content).join(' | ')}`, tool_calls: [], stop_reason: 'end' };
@@ -128,7 +128,8 @@ describe('0815 modules as actions', () => {
     expect(res.body.actions).toEqual([expect.objectContaining({ name: 'inventory-management.stock_low', module_label: 'Lager' })]);
     expect(res.body.problems).toEqual([expect.stringMatching(/CRM is not reachable/)]);
     // The list's delegation is ended as soon as it was read.
-    const left = await new IdentityClient({ baseUrl: identityUrl, serviceToken: 'agents-token' }).apiGet<{ delegations: { revoked_at: string | null }[] }>('/api/delegations?org_slug=acme');
+    const listed = await fetch(`${identityUrl}/api/delegations?org_slug=acme`, { headers: { 'X-Service-Token': 'agents-token' } });
+    const left = (await listed.json()) as { delegations: { revoked_at: string | null }[] };
     expect(left.delegations.every((d) => d.revoked_at !== null)).toBe(true);
   });
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { OrgNode } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { t } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -19,7 +20,7 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load the org chart');
+      else setError(err instanceof Error ? err.message : t('Failed to load the org chart'));
     }
   }, [onAuthLost]);
 
@@ -41,7 +42,7 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
       <div key={node.id}>
         <div className="tree__row" style={{ paddingLeft: depth * 26 }}>
           {node.report_count > 0 ? (
-            <button className="tree__toggle mono" onClick={() => toggle(node.id)} aria-label="toggle">
+            <button className="tree__toggle mono" onClick={() => toggle(node.id)} aria-label={t('toggle')}>
               {isCollapsed ? '▸' : '▾'}
             </button>
           ) : (
@@ -52,9 +53,10 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
           </button>
           <span className="tree__title">{node.job_title}</span>
           <span className="badge badge--dept mono">{node.department_code}</span>
+          {node.manager_left !== null && <span className="badge badge--warn mono">{t('MANAGER LEFT: {manager_left}', { manager_left: node.manager_left })}</span>}
           {node.report_count > 0 && (
             <span className="tree__count mono">
-              {node.report_count} {node.report_count === 1 ? 'REPORT' : 'REPORTS'}
+              {node.report_count} {node.report_count === 1 ? t('REPORT') : t('REPORTS')}
             </span>
           )}
         </div>
@@ -67,15 +69,15 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ DIR.03 · HIERARCHY</div>
-          <h1 className="resource__title">Org chart</h1>
+          <div className="resource__eyebrow mono">{t('§ DIR.03 · HIERARCHY')}</div>
+          <h1 className="resource__title">{t('Org chart')}</h1>
           <p className="resource__desc">
-            Active employees only — the manager graph is a forest, enforced server-side.
+            {t('Active employees only — the manager graph is a forest, enforced server-side. Somebody whose manager has left stands at the top until another is named.')}
           </p>
         </div>
         <div className="resource__actions">
           <button className="btn btn--ghost" onClick={() => setCollapsed(new Set())}>
-            EXPAND ALL
+            {t('EXPAND ALL')}
           </button>
         </div>
       </div>
@@ -84,7 +86,7 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
 
       <div className="tree">
         {roots?.map((root) => renderNode(root, 0))}
-        {roots && roots.length === 0 && <div className="table__empty mono">NO ACTIVE EMPLOYEES</div>}
+        {roots && roots.length === 0 && <div className="table__empty mono">{t('NO ACTIVE EMPLOYEES')}</div>}
       </div>
     </div>
   );

@@ -1,4 +1,5 @@
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { t } from './i18n';
 import { forgetAll } from './unsaved';
 
 /**
@@ -9,37 +10,6 @@ import { forgetAll } from './unsaved';
  * that ended while somebody typed threw the form away with it; and a sign-out
  * that did not reach the server looked like one that did.
  */
-
-const TEXT = {
-  en: {
-    loading: 'LOADING…',
-    offline: 'No connection to the server.',
-    failed: (status: number) => `The server answers with an error (${status}). It may still be starting.`,
-    retrying: 'Trying again by itself every few seconds.',
-    retry: 'TRY AGAIN',
-    ended: 'Your session has ended. Sign in to go on — what you entered is still there.',
-    stillIn: 'You are still signed in: the server could not be reached. Try again before you hand the device on.',
-    broken: 'This screen has stopped working.',
-    brokenHint: 'What was saved is safe. If it happens again, tell whoever runs this software what you did last.',
-    reload: 'RELOAD',
-    home: 'START PAGE',
-  },
-  de: {
-    loading: 'LÄDT…',
-    offline: 'Keine Verbindung zum Server.',
-    failed: (status: number) => `Der Server antwortet mit einem Fehler (${status}). Vielleicht startet er noch.`,
-    retrying: 'Es wird alle paar Sekunden von selbst neu versucht.',
-    retry: 'ERNEUT VERSUCHEN',
-    ended: 'Die Sitzung ist abgelaufen. Melden Sie sich an, um weiterzuarbeiten – Ihre Eingaben sind noch da.',
-    stillIn: 'Sie sind noch angemeldet: Der Server war nicht erreichbar. Versuchen Sie es erneut, bevor Sie das Gerät weitergeben.',
-    broken: 'Diese Ansicht funktioniert nicht mehr.',
-    brokenHint: 'Gespeichertes ist sicher. Passiert es wieder, sagen Sie Ihrer IT, was Sie zuletzt getan haben.',
-    reload: 'NEU LADEN',
-    home: 'STARTSEITE',
-  },
-};
-
-const text = () => TEXT[document.documentElement.lang === 'de' ? 'de' : 'en'];
 
 /**
  * - `starting`   the first answer is not there yet
@@ -64,7 +34,7 @@ export async function signedOut(logout: () => Promise<unknown>): Promise<boolean
     await logout();
   } catch (err) {
     if (statusOf(err) !== 401) {
-      window.alert(text().stillIn);
+      window.alert(t('You are still signed in: the server could not be reached. Try again before you hand the device on.'));
       return false;
     }
   }
@@ -99,7 +69,7 @@ export function useSession(load: () => Promise<string>, onSignedOut: () => void 
       if (status === 401) setPhase(before === 'ready' || before === 'ended' ? 'ended' : 'signed-out');
       else if (before === 'ready' || before === 'ended') console.error(err);
       else {
-        setProblem(status === undefined ? text().offline : text().failed(status));
+        setProblem(status === undefined ? t('No connection to the server.') : t('The server answers with an error ({status}). It may still be starting.', { status }));
         setPhase('failed');
       }
     }
@@ -137,14 +107,14 @@ export type Session = ReturnType<typeof useSession>;
 /** What is on the screen while the app is not: waiting, a problem, or `children`, the sign-in. */
 export function NotRunning({ session, children }: { session: Session; children: ReactNode }) {
   if (session.phase === 'signed-out') return children;
-  if (session.phase !== 'failed') return <div className="boot mono">{text().loading}</div>;
+  if (session.phase !== 'failed') return <div className="boot mono">{t('LOADING…')}</div>;
   return (
     <div className="boot mono">
       <div role="alert" style={{ display: 'grid', gap: 12, justifyItems: 'center', padding: 24, textAlign: 'center' }}>
         <span>{session.problem}</span>
-        <span>{text().retrying}</span>
+        <span>{t('Trying again by itself every few seconds.')}</span>
         <button className="btn btn--primary" type="button" onClick={session.start}>
-          {text().retry}
+          {t('TRY AGAIN')}
         </button>
       </div>
     </div>
@@ -175,7 +145,7 @@ function Overlay({ children }: { children: ReactNode }) {
   return (
     <dialog
       ref={ref}
-      aria-label={text().ended}
+      aria-label={t('Your session has ended. Sign in to go on — what you entered is still there.')}
       // Opaque: whoever stands before it now need not be who worked here.
       style={{ position: 'fixed', inset: 0, width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', margin: 0, padding: 0, border: 0, overflow: 'auto', background: 'var(--bg, Canvas)', color: 'inherit' }}
       onCancel={(e) => {
@@ -186,7 +156,7 @@ function Overlay({ children }: { children: ReactNode }) {
       }}
     >
       <p className="mono" role="status" style={{ margin: 0, padding: '16px 24px', textAlign: 'center' }}>
-        {text().ended}
+        {t('Your session has ended. Sign in to go on — what you entered is still there.')}
       </p>
       {children}
     </dialog>
@@ -206,14 +176,14 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { failed: 
     return (
       <div className="boot mono">
         <div role="alert" style={{ display: 'grid', gap: 12, justifyItems: 'center', padding: 24, textAlign: 'center' }}>
-          <strong>{text().broken}</strong>
-          <span>{text().brokenHint}</span>
+          <strong>{t('This screen has stopped working.')}</strong>
+          <span>{t('What was saved is safe. If it happens again, tell whoever runs this software what you did last.')}</span>
           <button className="btn btn--primary" type="button" onClick={() => window.location.reload()}>
-            {text().reload}
+            {t('RELOAD')}
           </button>
           {/* The address may name the very screen that fails. */}
           <button className="btn" type="button" onClick={() => window.location.assign(window.location.pathname)}>
-            {text().home}
+            {t('START PAGE')}
           </button>
         </div>
       </div>

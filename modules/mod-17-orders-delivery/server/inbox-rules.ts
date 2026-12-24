@@ -54,7 +54,7 @@ export function collectInbox(db: Database.Database, _person: string, level: Acce
     detail: `${o.number} · ${o.customer_name} · ${o.open_lines} line${o.open_lines === 1 ? '' : 's'} open`,
     tone: 'neutral',
     at: o.order_date,
-    href: `/orders/${o.id}`,
+    href: `/#order?id=${o.id}`,
   }));
   return { count: items.length, items };
 }
@@ -71,7 +71,7 @@ export function watchOrders(db: Database.Database, people: People): void {
       actor: ev.actor,
       title: 'A new order waits for dispatch',
       detail: `${o.number} · ${o.customer_name}${ev.detail ? ` · ${ev.detail}` : ''}`,
-      href: `/orders/${ev.order_id}`,
+      href: `/#order?id=${ev.order_id}`,
       key: `order:${ev.id}`,
     });
   });

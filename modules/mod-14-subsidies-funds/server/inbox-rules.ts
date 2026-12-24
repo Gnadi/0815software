@@ -91,7 +91,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       detail: `${d.ref} · ${d.title} · ${d.due}`,
       tone: d.due < today ? 'bad' : 'warn',
       at: d.due,
-      href: `/applications/${d.application_id}`,
+      href: `/#application?id=${d.application_id}`,
     }));
   return { count: items.length, items };
 }
@@ -106,7 +106,7 @@ export function watchSubsidies(db: Database.Database, people: People, nowMs: num
     const owner = owners.get(d.application_id) ?? null;
     const what = d.kind === 'obligation' ? 'A funding obligation' : 'A funding programme deadline';
     const detail = `${d.ref} · ${d.title} · ${d.due}`;
-    const href = `/applications/${d.application_id}`;
+    const href = `/#application?id=${d.application_id}`;
     if (d.due < today) {
       people.notify({
         kind: 'deadline-passed',

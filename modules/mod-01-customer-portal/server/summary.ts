@@ -89,7 +89,7 @@ export function moduleSummary(
         value: String(customers),
         unit: null,
         tone: 'neutral',
-        href: '/',
+        href: '/#orders',
       },
       {
         key: 'orders',
@@ -97,7 +97,7 @@ export function moduleSummary(
         value: String(total),
         unit: null,
         tone: 'neutral',
-        href: '/',
+        href: '/#orders',
       },
       {
         key: 'in_flight',
@@ -105,7 +105,7 @@ export function moduleSummary(
         value: String(inFlight),
         unit: 'not delivered',
         tone: inFlight > 0 ? 'warn' : 'good',
-        href: '/',
+        href: '/#orders',
       },
       {
         key: 'documents',
@@ -113,7 +113,7 @@ export function moduleSummary(
         value: String(documents),
         unit: null,
         tone: 'neutral',
-        href: '/',
+        href: '/#documents',
       },
     ],
     lists: [],

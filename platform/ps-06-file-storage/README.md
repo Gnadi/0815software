@@ -16,6 +16,9 @@ MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
 - **Signed download URLs** — mint a short-lived HMAC-signed URL that serves
   the bytes **without a session**, so a module can hand a link straight to a
   browser. Tampered or expired links are rejected.
+- **Write-once until a day** — an object stored with `retain_until` can be
+  neither replaced nor deleted before that day is over
+  ([Retention](#retention)).
 - **Self-contained storage** — object bytes live in SQLite as BLOBs by
   default (zero external services); a real deployment can swap in an
   S3-compatible backend behind the same API.
@@ -65,14 +68,57 @@ curl -s -X POST localhost:4006/api/objects/documents/hello.txt/sign \
 | `POST /api/login` · `POST /api/logout` | public | Admin session. |
 | `GET /api/download?bucket=&key=&expires=&sig=` | signature | Public, signed object download. |
 | `POST /api/buckets` · `GET /api/buckets` | caller | Create / list buckets. |
-| `PUT /api/objects/:bucket/:key` | caller | Store (create/overwrite) an object. |
+| `PUT /api/objects/:bucket/:key` | caller | Store (create/overwrite) an object; `retain_until` (YYYY-MM-DD) puts it under retention. 409 for other bytes while it is. |
 | `GET /api/objects/:bucket/:key` | caller | Fetch object bytes (base64) + metadata. |
 | `GET /api/objects/:bucket/:key/meta` | caller | Object metadata only. |
 | `POST /api/objects/:bucket/:key/sign` | caller | Mint a signed, time-limited download URL. |
-| `DELETE /api/objects/:bucket/:key` | caller | Delete an object. |
+| `DELETE /api/objects/:bucket/:key` | caller | Delete an object. 409 while it is under retention. |
 | `GET /api/objects/:bucket` | caller | List objects in a bucket by key, paged — `?limit=` (default 50, max 200), `?offset=` — answering `{ objects, total, limit, offset }`. Buckets stay whole: a handful of names, not a growing record. |
 
 A **caller** is the admin session or a module presenting `X-Service-Token`.
+
+## Retention
+
+A document somebody has to keep by law is stored with its last day:
+`{"content_base64": "…", "retain_until": "2034-12-31"}`. Until that day is over
+— everywhere, counted in UTC−12 —
+
+- the **same bytes** succeed, so a caller can retry. Content type and metadata
+  stay as first stored;
+- **other bytes** are a 409. A corrected rendering is another document and goes
+  under a **new key**, beside the one it corrects; there are no versions here;
+- a **deletion** is a 409 that names the day, for the administrator as well;
+- the day can be moved **later**, by the same bytes with a later one, and never
+  earlier. An earlier one is no error: the answer's `retain_until` says what
+  stands. A day more than a hundred years ahead is refused, since a typing
+  mistake could not be taken back.
+
+After it, and without `retain_until`, an object is replaced and deleted as
+ever. The day belongs to the object and not to the bucket, because the caller
+knows the document: its date, the country, the kind. What is stored already
+gets its day by being sent again. The metric `files_objects_retained` counts
+what is held today.
+
+The route refuses, and so do triggers on the row (`server/db.ts`): a repair
+script, an emptied bucket or `INSERT OR REPLACE` fail there. Pinned by
+`test/retention.test.ts`.
+
+| Module | Bucket | Kept until |
+| --- | --- | --- |
+| MOD-04 | `invoices` | end of the year on the document plus 8 years (DE), 7 (AT), 10 (elsewhere) |
+| MOD-09 | `documents` | the end of the document's retention class; no class, no day |
+| MOD-12 | `mod-12-attachments` | not at all: attachments have to stay erasable |
+
+**What this does not protect from.** Whoever has the database file, its volume
+or the server can drop the triggers, change the file, set the clock ahead, or
+delete everything. An altered object is **not detected on reading**: bytes and
+`sha256` sit in the same row, and reading does not compare them. MOD-04 compares
+with its own checksum when it hands a document over, not later. Against loss
+and tampering on the server, keep backups on a target with an object lock
+([BACKUP-RESTORE](../../docs/BACKUP-RESTORE.md)). There are no signatures and no
+trusted timestamps, and there is no legal hold here: MOD-09 has one for its own
+documents, which keeps MOD-09 from asking for the deletion, but does not
+lengthen the day in PS-06.
 
 ## Consumed by
 

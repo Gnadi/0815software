@@ -6,6 +6,7 @@ import { ActivityBadge, StageBadge } from './ui';
 import { ActivityForm } from './ActivityForm';
 import { ContactEditor } from './ContactsView';
 import { Can } from '../access';
+import { t } from '../i18n';
 
 export function ContactDetailView({
   id,
@@ -32,7 +33,7 @@ export function ContactDetailView({
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load contact');
+      else setError(err instanceof Error ? err.message : t('Failed to load contact'));
     }
   }, [id, onAuthLost]);
 
@@ -41,20 +42,20 @@ export function ContactDetailView({
   }, [load]);
 
   if (!contact) {
-    return <div className="boot mono">{error || 'LOADING…'}</div>;
+    return <div className="boot mono">{error || t('LOADING…')}</div>;
   }
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← BACK TO CONTACTS
+        {t('← BACK TO CONTACTS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">CONTACT #{contact.id}</div>
+          <div className="resource__eyebrow mono">{t('CONTACT #{id}', { id: contact.id })}</div>
           <h1 className="resource__title">{contact.name}</h1>
           <p className="resource__desc">
-            {contact.title ?? 'No title'}
+            {contact.title ?? t('No title')}
             {contact.company_id && contact.company_name && (
               <>
                 {' · '}
@@ -68,7 +69,7 @@ export function ContactDetailView({
         <div className="resource__actions">
           <Can>
             <button className="btn btn--ghost" onClick={() => setEditing(true)}>
-              EDIT
+              {t('EDIT')}
             </button>
           </Can>
         </div>
@@ -78,22 +79,22 @@ export function ContactDetailView({
 
       <div className="detail-grid">
         <div>
-          <div className="section-title mono">LINKED DEALS</div>
+          <div className="section-title mono">{t('LINKED DEALS')}</div>
           <div className="table-wrap">
             <table className="table">
               <thead>
                 <tr>
-                  <th>DEAL</th>
-                  <th>STAGE</th>
-                  <th>VALUE</th>
-                  <th>EXPECTED</th>
+                  <th>{t('DEAL')}</th>
+                  <th>{t('STAGE')}</th>
+                  <th>{t('VALUE')}</th>
+                  <th>{t('EXPECTED')}</th>
                 </tr>
               </thead>
               <tbody>
                 {contact.deals.length === 0 && (
                   <tr>
                     <td className="table__empty mono" colSpan={4}>
-                      NO DEALS
+                      {t('NO DEALS')}
                     </td>
                   </tr>
                 )}
@@ -115,12 +116,12 @@ export function ContactDetailView({
             </table>
           </div>
 
-          <div className="section-title mono">ACTIVITY TIMELINE</div>
+          <div className="section-title mono">{t('ACTIVITY TIMELINE')}</div>
           <Can>
             <ActivityForm config={config} contactId={contact.id} onLogged={() => void load()} onAuthLost={onAuthLost} />
           </Can>
           <div className="timeline" style={{ marginTop: 14 }}>
-            {contact.activities.length === 0 && <div className="board__empty mono">NO ACTIVITY YET</div>}
+            {contact.activities.length === 0 && <div className="board__empty mono">{t('NO ACTIVITY YET')}</div>}
             {contact.activities.map((a) => (
               <div key={a.id} className="tl-item">
                 <div className="tl-item__head">
@@ -143,15 +144,15 @@ export function ContactDetailView({
 
         <div className="detail-side">
           <div className="panel">
-            <div className="panel__label mono">DETAILS</div>
+            <div className="panel__label mono">{t('DETAILS')}</div>
             <dl className="kv">
-              <dt>Email</dt>
+              <dt>{t('Email')}</dt>
               <dd>{contact.email ?? '—'}</dd>
-              <dt>Phone</dt>
+              <dt>{t('Phone')}</dt>
               <dd>{contact.phone ?? '—'}</dd>
-              <dt>Company</dt>
+              <dt>{t('Company')}</dt>
               <dd>{contact.company_name ?? '—'}</dd>
-              <dt>Added</dt>
+              <dt>{t('Added')}</dt>
               <dd>{fmtDateTime(contact.created_at)}</dd>
             </dl>
           </div>

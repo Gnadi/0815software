@@ -286,9 +286,23 @@ describe('opening a pane', () => {
     expect(res.body.url).toBe('https://offers.example/session/handoff?ticket=abc');
     // …while the shell's own call went to the internal one.
     expect(calls[0]!.url).toBe('http://offers:3013/api/session/handoff');
-    // Always the module's front door: a pane shows the module, not a screen of
-    // it, because ten of the fourteen would ignore the path anyway.
+    // A pane asks for no record: the module's front door.
     expect(calls[0]!.body).toMatchObject({ actor: 'admin', path: '/' });
+  });
+
+  it('opens one record where it is asked for one, and nothing outside the module', async () => {
+    const paths: unknown[] = [];
+    const app = build(async (_input, init) => {
+      paths.push((JSON.parse(String(init?.body)) as { path: string }).path);
+      return new Response(JSON.stringify({ redeem_path: '/session/handoff?ticket=abc' }), { status: 200 });
+    });
+    const cookie = await signIn(app);
+    const embed = (path: string) => request(app).get('/api/embed/mod-13-offers').query({ path }).set('Cookie', cookie);
+
+    await embed('/#offer?id=12').expect(200);
+    expect(paths).toEqual(['/#offer?id=12']);
+    for (const path of ['//evil.example', 'https://evil.example', '/\\evil.example', '/\t/evil.example']) await embed(path).expect(422);
+    expect(paths).toHaveLength(1);
   });
 
   it('refuses to open a module it cannot frame', async () => {
@@ -328,6 +342,7 @@ describe('boards belong to one person', () => {
         ok: true as const,
         actor: String(username),
         access: 'manage' as const,
+        recoveryCodes: null,
         identityToken: 'ps01-token',
         permissions: ['platform:admin'],
       }),
@@ -375,6 +390,7 @@ describe('a pane opens at the level PS-01 grants on that module', () => {
         ok: true as const,
         actor: 'ada@example',
         access: 'view' as const,
+        recoveryCodes: null,
         identityToken: 'ps01-token',
         permissions,
       }),

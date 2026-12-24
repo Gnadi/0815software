@@ -355,7 +355,7 @@ connection months later, and the table only ever grows.
 
 ## 7 · PS-06 File Storage
 
-*Files:* `server/storage.ts`, `app.ts`.
+*Files:* `server/storage.ts`, `app.ts`; retention in `test/retention.test.ts`.
 
 **P6-1 · A signed download URL is time-limited, and stays that way** — **L**
 *Steps:* `POST /api/objects/:b/:k/sign` with `ttl_seconds` of `0`, `-5`, `1e11`,

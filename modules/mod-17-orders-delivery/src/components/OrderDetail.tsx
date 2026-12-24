@@ -7,6 +7,7 @@ import { DecimalInput } from './DecimalInput';
 import { STATUS_BADGE, STATUS_LABEL } from './OrdersView';
 import { Modal } from './Modal';
 import { fmtDate, fmtDateTime } from '../when';
+import { t } from '../i18n';
 
 /**
  * One order: what was ordered, what has been delivered (derived from the
@@ -39,7 +40,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -85,34 +86,34 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
     });
   }
 
-  if (!order) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">LOADING…</div>;
+  if (!order) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
   const deliverable = order.status === 'open' || order.status === 'partially_delivered';
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← ORDERS
+        {t('← ORDERS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ ORD.01 · SALES</div>
+          <div className="resource__eyebrow mono">{t('§ ORD.01 · SALES')}</div>
           <h1 className="resource__title">{order.number}</h1>
           <p className="resource__desc">
             {order.customer.name} · ordered {order.order_date}
-            {order.customer_reference && <> · their order {order.customer_reference}</>}
-            {order.source_reference && <> · from {order.source_reference}</>}
+            {order.customer_reference && <> {t('· their order {customer_reference}', { customer_reference: order.customer_reference })}</>}
+            {order.source_reference && <> {t('· from {source_reference}', { source_reference: order.source_reference })}</>}
             {' · '}
             <span className={`badge mono ${STATUS_BADGE[order.status]}`}>{STATUS_LABEL[order.status]}</span>
           </p>
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={orderPdfUrl(order.id)} target="_blank" rel="noreferrer">
-            CONFIRMATION PDF ↓
+            {t('CONFIRMATION PDF ↓')}
           </a>
           {deliverable && (
             <Can level="manage">
               <button className="btn btn--ghost" disabled={busy} onClick={() => { setReason(''); setCancelling('order'); }}>
-                CANCEL REST
+                {t('CANCEL REST')}
               </button>
             </Can>
           )}
@@ -122,7 +123,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {order.status === 'cancelled' && (
         <div className="resource__error mono" role="alert">
-          CANCELLED {fmtDate(order.cancelled_at)} — {order.cancel_reason}. Delivery notes already written stay valid.
+          {t('CANCELLED {cancelled_at} — {cancel_reason}. Delivery notes already written stay valid.', { cancelled_at: fmtDate(order.cancelled_at), cancel_reason: order.cancel_reason })}
         </div>
       )}
 
@@ -135,7 +136,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             <Can>
               {' '}
               <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.reserveStock(order.id))}>
-                RELEASE AGAIN
+                {t('RELEASE AGAIN')}
               </button>
             </Can>
           )}
@@ -143,7 +144,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             <Can>
               {' '}
               <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.reserveStock(order.id))}>
-                RESERVE AGAIN
+                {t('RESERVE AGAIN')}
               </button>
             </Can>
           )}
@@ -152,33 +153,33 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
 
       <div className="stat-row">
         <div className="stat">
-          <div className="stat__label mono">NET</div>
+          <div className="stat__label mono">{t('NET')}</div>
           <div className="stat__value">{fmtEur(order.totals.net_cents)}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">VAT</div>
+          <div className="stat__label mono">{t('VAT')}</div>
           <div className="stat__value">{fmtEur(order.totals.vat_cents)}</div>
         </div>
         <div className="stat stat--total">
-          <div className="stat__label mono">GROSS</div>
+          <div className="stat__label mono">{t('GROSS')}</div>
           <div className="stat__value">{fmtEur(order.totals.gross_cents)}</div>
         </div>
       </div>
 
       <form onSubmit={deliver}>
-        <div className="section-title mono">LINES</div>
+        <div className="section-title mono">{t('LINES')}</div>
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
                 <th>#</th>
-                <th>SKU</th>
-                <th>Description</th>
-                <th className="table__num">Ordered</th>
-                <th className="table__num">Delivered</th>
-                <th className="table__num">Open</th>
-                <th className="table__num">Net</th>
-                {deliverable && <th className="table__num">Deliver now</th>}
+                <th>{t('SKU')}</th>
+                <th>{t('Description')}</th>
+                <th className="table__num">{t('Ordered')}</th>
+                <th className="table__num">{t('Delivered')}</th>
+                <th className="table__num">{t('Open')}</th>
+                <th className="table__num">{t('Net')}</th>
+                {deliverable && <th className="table__num">{t('Deliver now')}</th>}
               </tr>
             </thead>
             <tbody>
@@ -190,13 +191,13 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                       <button
                         type="button"
                         className="linklike mono"
-                        title="MOD-03 article number — decides which stock a delivery issues"
+                        title={t('MOD-03 article number — decides which stock a delivery issues')}
                         onClick={() => {
-                          const next = window.prompt(`Article number (SKU) for line ${l.position} — empty for a service:`, l.sku ?? '');
+                          const next = window.prompt(t('Article number (SKU) for line {position} — empty for a service:', { position: l.position }), l.sku ?? '');
                           if (next !== null) void run(() => api.setSku(order.id, l.id, next.trim()));
                         }}
                       >
-                        {l.sku ?? 'set…'}
+                        {l.sku ?? t('set…')}
                       </button>
                     ) : (
                       (l.sku ?? '—')
@@ -210,7 +211,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                   {deliverable && (
                     <td className="table__num">
                       {l.remaining_quantity > 0 && (
-                        <DecimalInput aria-label={`Deliver now: ${l.description}`} className="field__input receive-input" value={quantities[l.id] ?? ''} onText={(q) => setQuantities({ ...quantities, [l.id]: q })} />
+                        <DecimalInput aria-label={t('Deliver now: {description}', { description: l.description })} className="field__input receive-input" value={quantities[l.id] ?? ''} onText={(q) => setQuantities({ ...quantities, [l.id]: q })} />
                       )}
                     </td>
                   )}
@@ -223,33 +224,33 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
           <Can>
             <div className="receive-bar">
               <label className="field">
-                <span className="field__label mono">DELIVERED ON</span>
-                <input className="field__input" type="date" value={deliveredOn} title="Empty → today" onChange={(e) => setDeliveredOn(e.target.value)} />
+                <span className="field__label mono">{t('DELIVERED ON')}</span>
+                <input className="field__input" type="date" value={deliveredOn} title={t('Empty → today')} onChange={(e) => setDeliveredOn(e.target.value)} />
               </label>
               <label className="field" style={{ minWidth: 240 }}>
-                <span className="field__label mono">NOTE</span>
+                <span className="field__label mono">{t('NOTE')}</span>
                 <input className="field__input" value={note} onChange={(e) => setNote(e.target.value)} />
               </label>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                WRITE DELIVERY NOTE →
+                {t('WRITE DELIVERY NOTE →')}
               </button>
-              <span className="receive-bar__hint mono">NEVER MORE THAN IS OPEN</span>
+              <span className="receive-bar__hint mono">{t('NEVER MORE THAN IS OPEN')}</span>
             </div>
           </Can>
         )}
       </form>
 
-      <div className="section-title mono">DELIVERY NOTES</div>
+      <div className="section-title mono">{t('DELIVERY NOTES')}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Number</th>
-              <th>Delivered</th>
-              <th>Lines</th>
-              <th>By</th>
-              <th>Stock</th>
-              <th>Invoicing</th>
+              <th>{t('Number')}</th>
+              <th>{t('Delivered')}</th>
+              <th>{t('Lines')}</th>
+              <th>{t('By')}</th>
+              <th>{t('Stock')}</th>
+              <th>{t('Invoicing')}</th>
               <th />
             </tr>
           </thead>
@@ -257,7 +258,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             {order.delivery_notes.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NOTHING DELIVERED YET
+                  {t('NOTHING DELIVERED YET')}
                 </td>
               </tr>
             )}
@@ -265,46 +266,46 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
               <tr key={n.id}>
                 <td className="mono">
                   {n.number}
-                  {n.cancelled_at && <div className="qty-neg">CANCELLED — {n.cancel_reason} ({n.cancelled_by})</div>}
+                  {n.cancelled_at && <div className="qty-neg">{t('CANCELLED — {cancel_reason} ({cancelled_by})', { cancel_reason: n.cancel_reason, cancelled_by: n.cancelled_by })}</div>}
                 </td>
                 <td className="mono table__id">{n.delivered_on}</td>
                 <td className="note-cell">{n.lines.map((l) => `${fmtQty(l.quantity)} × ${l.description}`).join(' · ')}</td>
                 <td className="table__id">{n.created_by}</td>
                 <td className="mono">
                   {n.cancelled_at !== null && n.stock_status !== null && (
-                    n.stock_returned_at !== null ? (n.stock_status === 'booked' ? `BOOKED BACK · ${n.stock_warehouse}` : '—') : (
+                    n.stock_returned_at !== null ? (n.stock_status === 'booked' ? t('BOOKED BACK · {stock_warehouse}', { stock_warehouse: n.stock_warehouse }) : '—') : (
                       <>
-                        <span className="qty-neg">NOT BOOKED BACK{n.stock_return_error && ` — ${n.stock_return_error}`}</span>
+                        <span className="qty-neg">{t('NOT BOOKED BACK')}{n.stock_return_error && ` — ${n.stock_return_error}`}</span>
                         <Can>
                           {' '}
                           <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.bookStock(n.id))}>
-                            BOOK BACK
+                            {t('BOOK BACK')}
                           </button>
                         </Can>
                       </>
                     )
                   )}
-                  {n.cancelled_at === null && n.stock_status === 'booked' && `BOOKED · ${n.stock_warehouse}`}
-                  {n.cancelled_at === null && n.stock_status === 'failed' && <span className="qty-neg" title={n.stock_error ?? ''}>FAILED — {n.stock_error}</span>}
-                  {n.stock_status === null && (n.lines.some((l) => l.sku) ? 'NOT BOOKED' : '—')}
+                  {n.cancelled_at === null && n.stock_status === 'booked' && t('BOOKED · {stock_warehouse}', { stock_warehouse: n.stock_warehouse })}
+                  {n.cancelled_at === null && n.stock_status === 'failed' && <span className="qty-neg" title={n.stock_error ?? ''}>{t('FAILED — {stock_error}', { stock_error: n.stock_error })}</span>}
+                  {n.stock_status === null && (n.lines.some((l) => l.sku) ? t('NOT BOOKED') : '—')}
                   {n.cancelled_at === null && n.stock_status !== 'booked' && n.lines.some((l) => l.sku) && (
                     <Can>
                       {' '}
                       <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.bookStock(n.id))}>
-                        BOOK STOCK
+                        {t('BOOK STOCK')}
                       </button>
                     </Can>
                   )}
                 </td>
-                <td className="mono">{n.invoiced_at ? `${n.invoice_reference} · ${fmtDate(n.invoiced_at)}` : n.cancelled_at ? '—' : 'NOT YET — bill it in MOD-04 by its number'}</td>
+                <td className="mono">{n.invoiced_at ? `${n.invoice_reference} · ${fmtDate(n.invoiced_at)}` : n.cancelled_at ? '—' : t('NOT YET — bill it in MOD-04 by its number')}</td>
                 <td className="table__rowactions">
                   <a className="rowbtn mono" href={deliveryNotePdfUrl(n.id)} target="_blank" rel="noreferrer">
-                    PDF ↓
+                    {t('PDF ↓')}
                   </a>
                   {n.cancelled_at === null && (
                     <Can level="manage">
                       <button type="button" className="rowbtn mono" disabled={busy} onClick={() => { setReason(''); setCancelling(n); }}>
-                        CANCEL
+                        {t('CANCEL')}
                       </button>
                     </Can>
                   )}
@@ -315,7 +316,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
         </table>
       </div>
 
-      <div className="section-title mono">HISTORY</div>
+      <div className="section-title mono">{t('HISTORY')}</div>
       <div className="table-wrap">
         <table className="table">
           <tbody>
@@ -341,24 +342,24 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             }}
           >
             <div className="modal__eyebrow mono">CANCEL {cancelling === 'order' ? order.number : cancelling.number}</div>
-            <h2 className="modal__title">{cancelling === 'order' ? 'Cancel what is still open' : 'Cancel this delivery note'}</h2>
+            <h2 className="modal__title">{cancelling === 'order' ? t('Cancel what is still open') : t('Cancel this delivery note')}</h2>
             <p className="resource__desc">
               {cancelling === 'order'
-                ? 'Nothing more is delivered on this order. Delivery notes already written stay, and can still be billed.'
-                : 'For a note written twice or with wrong quantities. It keeps its number, marked as cancelled; its quantities are open again and go back into stock. Billed already, its invoice goes first.'}
+                ? t('Nothing more is delivered on this order. Delivery notes already written stay, and can still be billed.')
+                : t('For a note written twice or with wrong quantities. It keeps its number, marked as cancelled; its quantities are open again and go back into stock. Billed already, its invoice goes first.')}
             </p>
             <label className="field">
               <span className="field__label mono">
-                REASON <span className="field__req">*</span>
+                {t('REASON')} <span className="field__req">*</span>
               </span>
               <input className="field__input" value={reason} autoFocus onChange={(e) => setReason(e.target.value)} />
             </label>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setCancelling(null)}>
-                {cancelling === 'order' ? 'KEEP ORDER' : 'KEEP NOTE'}
+                {cancelling === 'order' ? t('KEEP ORDER') : t('KEEP NOTE')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy || reason.trim() === ''}>
-                {cancelling === 'order' ? 'CANCEL REST →' : 'CANCEL NOTE →'}
+                {cancelling === 'order' ? t('CANCEL REST →') : t('CANCEL NOTE →')}
               </button>
             </div>
           </form>

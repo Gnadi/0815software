@@ -4,6 +4,7 @@ import { api, ApiError } from '../api';
 import { Field, Modal } from './ui';
 import { Can } from '../access';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
+import { t } from '../i18n';
 
 export function CompaniesView({
   onOpen,
@@ -28,7 +29,7 @@ export function CompaniesView({
   const onError = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load companies');
+      else setError(err instanceof Error ? err.message : t('Failed to load companies'));
     },
     [onAuthLost],
   );
@@ -39,13 +40,13 @@ export function CompaniesView({
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">COMPANIES</div>
-          <h1 className="resource__title">Accounts</h1>
+          <div className="resource__eyebrow mono">{t('COMPANIES')}</div>
+          <h1 className="resource__title">{t('Accounts')}</h1>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setCreating(true)}>
-              + NEW COMPANY
+              {t('+ NEW COMPANY')}
             </button>
           </Can>
         </div>
@@ -54,30 +55,30 @@ export function CompaniesView({
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search name or domain"
+        <input aria-label={t('Search name or domain')}
           className="field__input toolbar__search"
-          placeholder="Search name or domain…"
+          placeholder={t('Search name or domain…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{page.total} COMPANIES</span>
+        <span className="toolbar__count mono">{t('{total} COMPANIES', { total: page.total })}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>NAME</th>
-              <th>DOMAIN</th>
-              <th>CONTACTS</th>
-              <th>DEALS</th>
+              <th>{t('NAME')}</th>
+              <th>{t('DOMAIN')}</th>
+              <th>{t('CONTACTS')}</th>
+              <th>{t('DEALS')}</th>
             </tr>
           </thead>
           <tbody>
             {companies.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={4}>
-                  NO COMPANIES
+                  {t('NO COMPANIES')}
                 </td>
               </tr>
             )}
@@ -139,37 +140,37 @@ export function CompanyEditor({
       onSaved(saved.id);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Save failed');
+      else setError(err instanceof Error ? err.message : t('Save failed'));
       setBusy(false);
     }
   }
 
   return (
     <Modal
-      eyebrow={editing ? 'EDIT COMPANY' : 'NEW COMPANY'}
-      title={editing ? company!.name : 'Create a company'}
+      eyebrow={editing ? t('EDIT COMPANY') : t('NEW COMPANY')}
+      title={editing ? company!.name : t('Create a company')}
       error={error}
       onClose={onClose}
       actions={
         <>
           <button className="btn btn--ghost" onClick={onClose} disabled={busy}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button className="btn btn--primary" onClick={() => void save()} disabled={busy}>
-            {busy ? 'SAVING…' : 'SAVE'}
+            {busy ? t('SAVING…') : t('SAVE')}
           </button>
         </>
       }
     >
       <div className="modal__fields">
-        <Field label="NAME" required>
+        <Field label={t('NAME')} required>
           <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
-        <Field label="DOMAIN">
-          <input className="field__input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="example.com" />
+        <Field label={t('DOMAIN')}>
+          <input className="field__input" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder={t('example.com')} />
         </Field>
       </div>
-      <Field label="NOTES">
+      <Field label={t('NOTES')}>
         <textarea className="field__input" rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} />
       </Field>
     </Modal>

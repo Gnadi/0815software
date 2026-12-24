@@ -1,5 +1,6 @@
 import type { AppConfig } from '../../shared/types';
 import { fmtEur } from '../format';
+import { t } from '../i18n';
 
 /**
  * Renders the approval brackets exactly as configured on the server
@@ -37,7 +38,7 @@ export function ApprovalRules({
         );
       })}
       <div className="rules__hint mono">
-        THRESHOLDS ARE SERVER CONFIG (server/approval-config.ts) — FROZEN PER PO AT SUBMIT
+        {t('THRESHOLDS ARE SERVER CONFIG (server/approval-config.ts) — FROZEN PER PO AT SUBMIT')}
       </div>
     </div>
   );

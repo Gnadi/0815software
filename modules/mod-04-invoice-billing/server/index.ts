@@ -9,6 +9,7 @@ import { hardeningFromEnv } from './hardening.js';
 import { refreshSellerSource, startSellerSourceRefresh } from './seller.js';
 import { SellerSource } from './seller-settings.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
@@ -23,6 +24,7 @@ import { MODULE_SLUG } from './access.js';
 import { startOnlinePaymentPolling } from './online-payments.js';
 import { startSourceReports } from './source-reports.js';
 import { startArchive } from './document-archive.js';
+import { startIncomingRetention, type BillMailboxPoller } from './bill-mailbox.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -33,6 +35,8 @@ assertProductionConfig([
 ]);
 // Before the database: the report views count overdue days in this zone.
 setBusinessTimeZone(config.businessTimeZone);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // When running the compiled server (dist/server/server/index.js), the built
@@ -102,6 +106,11 @@ if (config.platform.offersUrl !== undefined || config.platform.ordersUrl !== und
 
 // Every issued document has its second copy in PS-06 — what it missed, too.
 if (config.platform.filesUrl !== undefined) startArchive(db, platform, config.seller);
+
+// The mailbox suppliers write to, once it is switched on in Settings — and only
+// with PS-05 wired. What came in earlier is deleted in time either way.
+(app.locals.billMailbox as BillMailboxPoller).start();
+startIncomingRetention(db);
 
 // Links an older version made to the wrong company (server/party-links.ts).
 void repairPartyLinks(

@@ -7,8 +7,16 @@ export class FilesClient extends BaseClient {
     return this.apiPost('/api/buckets', { name });
   }
 
-  /** Store an object. `content` is any Buffer/Uint8Array or a base64 string. */
-  put(bucket: string, key: string, content: Uint8Array | string, opts?: { content_type?: string; metadata?: Record<string, string> }): Promise<ObjectInfo> {
+  /**
+   * Store an object. `content` is any Buffer/Uint8Array or a base64 string.
+   *
+   * `retain_until` (YYYY-MM-DD) is the last day it can be neither replaced nor
+   * deleted, by anybody, and can only be moved later — by the same bytes with a
+   * later day. Until then other bytes under this key are a 409: a new version
+   * needs a new key. Read `retain_until` from the answer: an older PS-06
+   * stores the object and ignores the day.
+   */
+  put(bucket: string, key: string, content: Uint8Array | string, opts?: { content_type?: string; metadata?: Record<string, string>; retain_until?: string }): Promise<ObjectInfo> {
     const content_base64 = typeof content === 'string' ? content : Buffer.from(content).toString('base64');
     const input: PutObjectInput = { bucket, key, content_base64, ...opts };
     return this.request<ObjectInfo>('PUT', `/api/objects/${encodeURIComponent(bucket)}/${encodeURIComponent(key)}`, input);
@@ -28,6 +36,7 @@ export class FilesClient extends BaseClient {
     return this.apiPost(`/api/objects/${encodeURIComponent(bucket)}/${encodeURIComponent(key)}/sign`, { ttl_seconds: ttlSeconds });
   }
 
+  /** Delete an object: 409 while it is under retention. */
   remove(bucket: string, key: string): Promise<{ deleted: boolean }> {
     return this.apiDelete(`/api/objects/${encodeURIComponent(bucket)}/${encodeURIComponent(key)}`);
   }

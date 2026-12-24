@@ -20,7 +20,8 @@ const RECORDS = {
     [
       'Eine Rechnung bekommt ihre Nummer beim Ausstellen und ist ab dann nicht mehr änderbar; berichtigt wird nur durch Storno oder Gutschrift mit eigener Nummer.',
       'Verkäufer und Käufer werden beim Ausstellen in die Rechnung kopiert. Jede ausgelieferte Datei (PDF, XRechnung, ZUGFeRD, ebInterface) wird bei der ersten Auslieferung mit SHA-256 gespeichert und danach unverändert ausgegeben (`issued_documents`); die Datenbank lehnt Ändern und Löschen ab.',
-      'Eine Eingangsrechnung wird als Originaldatei zum Beleg gespeichert, sofern sie beim Erfassen hochgeladen wird (`bill_documents`); auch hier lehnt die Datenbank Ändern und Löschen ab. Ein Beleg mit Original lässt sich nur stornieren, nicht löschen.',
+      'Eine Eingangsrechnung wird als Originaldatei zum Beleg gespeichert, sofern sie beim Erfassen hochgeladen wird oder aus dem Postfach kam (`bill_documents`); auch hier lehnt die Datenbank Ändern und Löschen ab. Ein Beleg mit Original lässt sich nur stornieren, nicht löschen.',
+      'Dokumente aus dem Postfach werden erst durch die Erfassung einer Person zum Beleg. Was beiseitegelegt oder nicht erfasst wurde, ist kein Beleg und wird nach der eingestellten Frist gelöscht; wer beiseitegelegt hat und warum, steht dabei.',
       'Zahlungen werden nicht überschrieben, sondern durch eine Gegenbuchung mit Grund und Person zurückgenommen. Ein Zahlungslauf friert Konto, Empfänger und Beträge ein.',
       'Entwürfe sind keine Belege, haben keine Nummer und können gelöscht werden.',
     ],
@@ -54,8 +55,12 @@ const RECORDS = {
     ['Eine neue Fassung ersetzt keine alte: Versionen werden fortlaufend nummeriert. Die Aufbewahrung richtet sich nach den dort eingestellten Fristen.'],
   ],
   'ps-06-file-storage': [
-    'Zweitkopie jedes ausgestellten Dokuments aus der Rechnungsstellung.',
-    ['Die Kopie wird nach dem Ausstellen übertragen und mit dem SHA-256 des Originals verglichen; was nicht ankam, wird alle fünf Minuten nachgereicht und in der Rechnungsliste gemeldet. Die Objekte können überschrieben und gelöscht werden: maßgeblich ist das Original in der Rechnungsstellung.'],
+    'Zweitkopien: ausgestellte Dokumente aus der Rechnungsstellung und Dokumente aus der Dokumentenverwaltung, soweit diese Programme eingesetzt sind.',
+    [
+      'Ein ausgestelltes Dokument wird nach dem Ausstellen übertragen und mit dem SHA-256 des Originals verglichen; was nicht ankam, wird alle fünf Minuten nachgereicht und in der Rechnungsliste gemeldet.',
+      'Es wird mit dem letzten Tag seiner Aufbewahrungsfrist abgelegt: Ende des Kalenderjahres des Dokuments plus acht Jahre bei Sitz in Deutschland, sieben in Österreich, sonst zehn. Bis dahin lehnen Dienst und Datenbank Überschreiben und Löschen ab, auch für die Verwaltung; der Tag lässt sich nur verlängern. Ein Dokument der Dokumentenverwaltung wird ebenso gehalten, wenn es dort eine Aufbewahrungsklasse hat.',
+      'Das schützt nicht vor jemandem mit Zugriff auf den Server oder seine Datenträger. Maßgeblich ist das Original in dem Programm, aus dem die Kopie stammt.',
+    ],
   ],
   'ps-07-audit-log': [
     'Protokoll der Vorgänge über alle Module.',

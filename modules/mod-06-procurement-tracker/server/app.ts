@@ -1,8 +1,9 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { inReadersLanguage } from './language.js';
 import { isCalendarDay, requestError, rowsOf } from './request-errors.js';
 import type Database from 'better-sqlite3';
-import { PO_STATUSES, RFQ_STATUSES, type FieldError, type InvoicedLine, type PoStatus, type RfqStatus } from '../shared/types.js';
+import { PO_STATUSES, RFQ_STATUSES, type ContactErasure, type FieldError, type InvoicedLine, type PoStatus, type RfqStatus } from '../shared/types.js';
 import { APPROVAL_RULES, APPROVAL_TIERS } from './approval-config.js';
 import {
   accessOf,
@@ -20,12 +21,15 @@ import {
   usesDefaultCredentials,
 } from './auth.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { mountChangeLog } from './change-log.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { exportOrderedPos } from './csv.js';
+import { eraseSupplierContact } from './erase.js';
 import { EXPORT_PROFILES, getProfile } from './export-profiles.js';
 import { noopPlatform, PeerError, type PlatformHooks } from './platform.js';
 import {
@@ -361,6 +365,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // What this module looks like on a shell's board (shared/summary.ts).
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
+
+  app.use(['/api/summary', '/api/inbox'], inReadersLanguage);
+
   app.get('/api/inbox', inboxHandler(serviceToken, INBOX_MODULE, (person, level) => collectInbox(db, person, level)));
 
   app.get('/api/summary', (req, res, next) => {
@@ -546,6 +555,28 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       req.params.id,
     );
     res.json(db.prepare('SELECT * FROM suppliers WHERE id = ?').get(req.params.id));
+  });
+
+  // Erasing the person behind a supplier (server/erase.ts). `erasure` looks, `erase-contact` does it.
+  const eraseContact = async (id: number, dryRun: boolean): Promise<ContactErasure> => {
+    const report = eraseSupplierContact(db, id, { today: businessDate(), dryRun });
+    const { party_id } = db.prepare('SELECT party_id FROM suppliers WHERE id = ?').get(id) as { party_id: number | null };
+    const master = party_id === null ? 'unknown' : await platform.partyContact(party_id);
+    if (master === 'held') report.not_reached.push(`PS-11 holds a contact for this supplier too (party ${party_id}). Other modules use it: clear it there.`);
+    if (master === 'unknown' && platform.partiesConfigured) report.not_reached.push('PS-11 could not say whether it holds this contact. Look it up there.');
+    report.not_reached.push('MOD-03 and MOD-04 keep their own suppliers: erase the contact there too.');
+    return report;
+  };
+
+  app.get('/api/suppliers/:id/erasure', async (req, res) => {
+    res.json(await eraseContact(Number(req.params.id), true));
+  });
+
+  app.post('/api/suppliers/:id/erase-contact', async (req, res) => {
+    const report = await eraseContact(Number(req.params.id), false);
+    // Which rows, never whom: the trail cannot forget.
+    void platform.audit({ actor: actorOf(res, auth), action: 'supplier.contact_erased', resource: `supplier:${req.params.id}`, metadata: { fields: report.fields, documents: report.erased } });
+    res.json(report);
   });
 
   app.delete('/api/suppliers/:id', (req, res) => {

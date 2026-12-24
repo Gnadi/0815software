@@ -473,6 +473,10 @@ and the check before each run; PS-04 AI Platform for the approved models
 for agents created, changed, published, withdrawn and reports shared or
 deleted.
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## The shell contract — appearing on a dashboard
 
 `GET /api/summary` (machine token) and, with `SHELL_ORIGIN` set, the

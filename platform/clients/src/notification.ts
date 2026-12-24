@@ -22,6 +22,7 @@ export interface NotifyEventInput {
   actor?: string | null;
   title: string;
   detail?: string | null;
+  /** The module's own address of the record (`/#invoice?id=12`): a path in it, never another host. */
   href?: string | null;
   /** Through quiet hours (stand-by duty). */
   oncall?: boolean;

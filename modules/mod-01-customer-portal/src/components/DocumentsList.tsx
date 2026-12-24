@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DocumentMeta } from '../../shared/types';
 import { api, ApiError, documentDownloadUrl } from '../api';
 import { formatBytes, formatDate } from '../format';
+import { t } from '../i18n';
 
 export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
   const [documents, setDocuments] = useState<DocumentMeta[] | null>(null);
@@ -13,16 +14,16 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
       .then((data) => setDocuments(data.documents))
       .catch((err: unknown) => {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : 'Failed to load');
+        else setError(err instanceof Error ? err.message : t('Failed to load'));
       });
   }, [onAuthLost]);
 
   return (
     <section>
       <header className="page__head">
-        <div className="page__eyebrow mono">SELF-SERVICE · DOCUMENTS</div>
-        <h1 className="page__title">Your documents</h1>
-        <p className="page__desc">Invoices, delivery notes and statements — download any time.</p>
+        <div className="page__eyebrow mono">{t('SELF-SERVICE · DOCUMENTS')}</div>
+        <h1 className="page__title">{t('Your documents')}</h1>
+        <p className="page__desc">{t('Invoices, delivery notes and statements — download any time.')}</p>
       </header>
 
       {error && <div className="page__error mono" role="alert">{error}</div>}
@@ -31,11 +32,11 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">TYPE</th>
-              <th className="mono">TITLE</th>
-              <th className="mono">ORDER</th>
-              <th className="mono">DATE</th>
-              <th className="mono">SIZE</th>
+              <th className="mono">{t('TYPE')}</th>
+              <th className="mono">{t('TITLE')}</th>
+              <th className="mono">{t('ORDER')}</th>
+              <th className="mono">{t('DATE')}</th>
+              <th className="mono">{t('SIZE')}</th>
               <th />
             </tr>
           </thead>
@@ -49,7 +50,7 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
                 <td className="table__num">{formatBytes(doc.size_bytes)}</td>
                 <td>
                   <a className="rowbtn mono" href={documentDownloadUrl(doc.id)} download>
-                    DOWNLOAD ↓
+                    {t('DOWNLOAD ↓')}
                   </a>
                 </td>
               </tr>
@@ -57,7 +58,7 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
             {documents !== null && documents.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO DOCUMENTS
+                  {t('NO DOCUMENTS')}
                 </td>
               </tr>
             )}

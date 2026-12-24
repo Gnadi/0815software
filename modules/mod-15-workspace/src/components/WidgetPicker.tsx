@@ -1,6 +1,7 @@
 import type { PeerSummary } from '../../shared/types';
 import type { CatalogueModule } from '../api';
 import { Sheet } from './Sheet';
+import { t } from '../i18n';
 
 /**
  * What can go on a board.
@@ -22,16 +23,16 @@ export function WidgetPicker({ modules, summaries, onAdd, onClose }: Props) {
   const labelOf = (id: string): string => modules.find((m) => m.id === id)?.label ?? id;
 
   return (
-    <Sheet className="picker" label="Add a widget" onClose={onClose}>
+    <Sheet className="picker" label={t('Add a widget')} onClose={onClose}>
       <div className="picker__card">
         <div className="picker__group">
-          <h3 className="mono">THE WORKSPACE ITSELF</h3>
+          <h3 className="mono">{t('THE WORKSPACE ITSELF')}</h3>
           <div className="picker__opts">
             <button className="picker__opt" onClick={() => onAdd({ kind: 'launcher', w: 12, h: 2 })}>
-              Module launcher
+              {t('Module launcher')}
             </button>
             <button className="picker__opt" onClick={() => onAdd({ kind: 'activity', w: 6, h: 4 })}>
-              Activity feed
+              {t('Activity feed')}
             </button>
           </div>
         </div>
@@ -66,7 +67,7 @@ export function WidgetPicker({ modules, summaries, onAdd, onClose }: Props) {
                     className="picker__opt"
                     onClick={() => onAdd({ kind: 'embed', module_id: peer.module, w: 4, h: 2 })}
                   >
-                    Open {labelOf(peer.module)} …
+                    {t('Open {module} …', { module: labelOf(peer.module) })}
                   </button>
                 )}
               </div>
@@ -75,11 +76,11 @@ export function WidgetPicker({ modules, summaries, onAdd, onClose }: Props) {
         ))}
 
         {summaries.length === 0 && (
-          <p className="widget__stale mono">NO MODULES ARE WIRED TO THIS WORKSPACE YET</p>
+          <p className="widget__stale mono">{t('NO MODULES ARE WIRED TO THIS WORKSPACE YET')}</p>
         )}
 
         <button className="btn" onClick={onClose} style={{ marginTop: 8 }}>
-          DONE
+          {t('DONE')}
         </button>
       </div>
     </Sheet>

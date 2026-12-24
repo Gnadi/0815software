@@ -4,6 +4,7 @@ import { api, ApiError, errorText } from '../api';
 import { ts } from '../format';
 import { Can, useCan } from '../access';
 import { describeValue } from './ParamForm';
+import { t } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -32,7 +33,7 @@ export function SettingsView({ onAuthLost }: Props) {
       setTimezone(s.timezone);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(errorText(err, 'Failed to load settings'));
+      setError(errorText(err, t('Failed to load settings')));
     }
   }, [onAuthLost]);
 
@@ -49,7 +50,7 @@ export function SettingsView({ onAuthLost }: Props) {
       setSaved(true);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(errorText(err, 'Save failed'));
+      setError(errorText(err, t('Save failed')));
     }
   }
 
@@ -57,13 +58,10 @@ export function SettingsView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">MODULE SETTINGS</div>
-          <h1 className="resource__title">Settings</h1>
+          <div className="resource__eyebrow mono">{t('MODULE SETTINGS')}</div>
+          <h1 className="resource__title">{t('Settings')}</h1>
           <p className="resource__desc">
-            Relative dates in report parameters — {describeValue('today').toLowerCase()},{' '}
-            {describeValue('prev_month_start').toLowerCase()}, {describeValue('today-7')} — are days
-            where the office is. The time zone decides when &ldquo;today&rdquo; begins, so a monthly
-            export that runs just after midnight covers the right month.
+            {t('Relative dates in report parameters — {value}, {value2}, {value3} — are days where the office is. The time zone decides when &ldquo;today&rdquo; begins, so a monthly export that runs just after midnight covers the right month.', { value: describeValue('today').toLowerCase(), value2: describeValue('prev_month_start').toLowerCase(), value3: describeValue('today-7') })}
           </p>
         </div>
       </div>
@@ -73,7 +71,7 @@ export function SettingsView({ onAuthLost }: Props) {
       {settings && (
         <div className="builder">
           <label className="field" style={{ minWidth: 260 }}>
-            <span className="field__label mono">TIME ZONE (IANA)</span>
+            <span className="field__label mono">{t('TIME ZONE (IANA)')}</span>
             {ZONES.length > 0 ? (
               <select className="field__input" value={timezone} disabled={!canManage} onChange={(e) => setTimezone(e.target.value)}>
                 {!ZONES.includes(timezone) && <option value={timezone}>{timezone}</option>}
@@ -89,12 +87,12 @@ export function SettingsView({ onAuthLost }: Props) {
           </label>
           <Can level="manage">
             <button className="btn btn--primary" onClick={() => void save()} disabled={timezone === settings.timezone}>
-              SAVE
+              {t('SAVE')}
             </button>
           </Can>
           <span className="hint mono" style={{ margin: 0 }}>
             {saved ? 'SAVED · ' : ''}
-            {settings.updated_by ? `LAST CHANGED BY ${settings.updated_by} · ${ts(settings.updated_at)}` : 'DEFAULT — NEVER CHANGED'}
+            {settings.updated_by ? t('LAST CHANGED BY {updated_by} · {updated_at}', { updated_by: settings.updated_by, updated_at: ts(settings.updated_at) }) : t('DEFAULT — NEVER CHANGED')}
           </span>
         </div>
       )}

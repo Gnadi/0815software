@@ -8,6 +8,7 @@ import { ResultTable } from './ReportEditor';
 import { ParamForm, describeValues, given } from './ParamForm';
 import { Can } from '../access';
 import { AlertsPanel } from './AlertsPanel';
+import { t } from '../i18n';
 
 type Tab = 'preview' | 'pivot' | 'chart';
 
@@ -48,7 +49,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
         if (asked !== latest.current) return;
         if (err instanceof ApiError && err.status === 401) return onAuthLost();
         setResult(null);
-        setRunError(errorText(err, 'Failed to run report'));
+        setRunError(errorText(err, t('Failed to run report')));
       }
     },
     [onAuthLost],
@@ -62,7 +63,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       await run(r, {});
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(errorText(err, 'Failed to load report'));
+      setError(errorText(err, t('Failed to load report')));
     }
   }, [id, onAuthLost, run]);
 
@@ -78,49 +79,49 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       const r = await api.runNow(id, format, applied);
       setRunMsg(
         r.status === 'ok'
-          ? `Export ok — ${r.row_count} rows → ${r.file_path}`
-          : `Export failed: ${r.error}`,
+          ? t('Export ok — {row_count} rows → {file_path}', { row_count: r.row_count, file_path: r.file_path })
+          : t('Export failed: {error}', { error: r.error }),
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setRunMsg(errorText(err, 'Run failed'));
+      setRunMsg(errorText(err, t('Run failed')));
     }
   }
 
   if (error) return <div className="resource__error mono" role="alert">{error}</div>;
-  if (!report) return <div className="boot mono">RUNNING…</div>;
+  if (!report) return <div className="boot mono">{t('RUNNING…')}</div>;
   const missing = missingRequired(report.params, applied);
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← ALL REPORTS
+        {t('← ALL REPORTS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">REPORT #{report.id}</div>
+          <div className="resource__eyebrow mono">{t('REPORT #{id}', { id: report.id })}</div>
           <h1 className="resource__title">{report.name}</h1>
           {report.description && <p className="resource__desc">{report.description}</p>}
         </div>
         <div className="resource__actions">
           <Can level="manage">
             <button className="btn btn--ghost" onClick={() => onEdit(report.id)}>
-              EDIT SQL
+              {t('EDIT SQL')}
             </button>
           </Can>
           <a className="btn btn--ghost" href={exportCsvUrl(report.id, applied)}>
-            CSV
+            {t('CSV')}
           </a>
           <a className="btn btn--ghost" href={exportXlsxUrl(report.id, applied)}>
-            EXCEL
+            {t('EXCEL')}
           </a>
           <Can>
-            <select className="field__input" style={{ width: 90 }} value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} aria-label="Export format">
-              <option value="xlsx">xlsx</option>
-              <option value="csv">csv</option>
+            <select className="field__input" style={{ width: 90 }} value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} aria-label={t('Export format')}>
+              <option value={t('xlsx')}>{t('xlsx')}</option>
+              <option value={t('csv')}>{t('csv')}</option>
             </select>
             <button className="btn btn--primary" onClick={() => void once(runNow)} disabled={missing.length > 0 || busy}>
-              RUN EXPORT NOW
+              {t('RUN EXPORT NOW')}
             </button>
           </Can>
         </div>
@@ -128,7 +129,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
 
       <ParamForm params={report.params} values={values} onChange={setValues}>
         <button className="btn btn--primary" onClick={() => void run(report, given(values))}>
-          RUN
+          {t('RUN')}
         </button>
       </ParamForm>
 
@@ -148,7 +149,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       {!result && !runError && missing.length > 0 && (
         <div className="table-wrap">
           <div className="table__empty mono">
-            FILL IN {missing.map((p) => p.label.toUpperCase()).join(', ')} AND RUN
+            {t('FILL IN {value} AND RUN', { value: missing.map((p) => p.label.toUpperCase()).join(', ') })}
           </div>
         </div>
       )}
@@ -203,7 +204,7 @@ function PivotBuilder({
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       setPivot(null);
       setBuilt(null);
-      setError(errorText(err, 'Pivot failed'));
+      setError(errorText(err, t('Pivot failed')));
     }
   }
 
@@ -211,7 +212,7 @@ function PivotBuilder({
     <div>
       <div className="builder">
         <label className="field">
-          <span className="field__label mono">ROW DIMENSION</span>
+          <span className="field__label mono">{t('ROW DIMENSION')}</span>
           <select className="field__input" value={row} onChange={(e) => setRow(e.target.value)}>
             {cols.map((c) => (
               <option key={c} value={c}>
@@ -221,9 +222,9 @@ function PivotBuilder({
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">COLUMN DIMENSION</span>
+          <span className="field__label mono">{t('COLUMN DIMENSION')}</span>
           <select className="field__input" value={col} onChange={(e) => setCol(e.target.value)}>
-            <option value="">(none)</option>
+            <option value="">{t('(none)')}</option>
             {cols.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -232,9 +233,9 @@ function PivotBuilder({
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">MEASURE</span>
+          <span className="field__label mono">{t('MEASURE')}</span>
           <select className="field__input" value={measure} onChange={(e) => setMeasure(e.target.value)}>
-            {aggregation === 'count' && <option value="*">* (rows)</option>}
+            {aggregation === 'count' && <option value="*">{t('* (rows)')}</option>}
             {cols.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -243,7 +244,7 @@ function PivotBuilder({
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">AGGREGATION</span>
+          <span className="field__label mono">{t('AGGREGATION')}</span>
           <select
             className="field__input"
             value={aggregation}
@@ -257,11 +258,11 @@ function PivotBuilder({
           </select>
         </label>
         <button className="btn btn--primary" onClick={() => void build()}>
-          BUILD PIVOT
+          {t('BUILD PIVOT')}
         </button>
         {built && (
-          <a className="btn btn--ghost" href={exportXlsxUrl(reportId, values, built)} title="The result and this pivot, as two sheets">
-            EXCEL WITH PIVOT
+          <a className="btn btn--ghost" href={exportXlsxUrl(reportId, values, built)} title={t('The result and this pivot, as two sheets')}>
+            {t('EXCEL WITH PIVOT')}
           </a>
         )}
       </div>
@@ -279,7 +280,7 @@ function PivotBuilder({
                     {c}
                   </th>
                 ))}
-                {!pivot.flat && <th className="table__num is-total">Total</th>}
+                {!pivot.flat && <th className="table__num is-total">{t('Total')}</th>}
               </tr>
             </thead>
             <tbody>
@@ -295,7 +296,7 @@ function PivotBuilder({
                 </tr>
               ))}
               <tr>
-                <td className="pivot__rowhead is-total">Total</td>
+                <td className="pivot__rowhead is-total">{t('Total')}</td>
                 {pivot.columnTotals.map((v, i) => (
                   <td key={i} className="table__num is-total">
                     {pivotCell(v)}
@@ -345,7 +346,7 @@ function ChartBuilder({
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
       setSvg('');
-      setError(errorText(err, 'Chart preview failed'));
+      setError(errorText(err, t('Chart preview failed')));
     }
   }
 
@@ -364,7 +365,7 @@ function ChartBuilder({
       setEmbed(`${window.location.origin}${e.path}`);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(errorText(err, 'Save failed'));
+      setError(errorText(err, t('Save failed')));
     }
   }
 
@@ -372,17 +373,17 @@ function ChartBuilder({
     <div>
       <div className="builder">
         <label className="field">
-          <span className="field__label mono">KIND</span>
+          <span className="field__label mono">{t('KIND')}</span>
           <select className="field__input" value={kind} onChange={(e) => setKind(e.target.value)}>
             {CHART_KINDS.map((k) => (
               <option key={k} value={k}>
-                {k === 'pie' ? 'pie (donut)' : k}
+                {k === 'pie' ? t('pie (donut)') : k}
               </option>
             ))}
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">X COLUMN</span>
+          <span className="field__label mono">{t('X COLUMN')}</span>
           <select className="field__input" value={x} onChange={(e) => setX(e.target.value)}>
             {cols.map((c) => (
               <option key={c} value={c}>
@@ -392,7 +393,7 @@ function ChartBuilder({
           </select>
         </label>
         <label className="field">
-          <span className="field__label mono">Y COLUMN</span>
+          <span className="field__label mono">{t('Y COLUMN')}</span>
           <select className="field__input" value={y} onChange={(e) => setY(e.target.value)}>
             {cols.map((c) => (
               <option key={c} value={c}>
@@ -403,9 +404,9 @@ function ChartBuilder({
         </label>
         {kind !== 'pie' && (
           <label className="field">
-            <span className="field__label mono">SERIES (ONE LINE / BAR PER VALUE)</span>
+            <span className="field__label mono">{t('SERIES (ONE LINE / BAR PER VALUE)')}</span>
             <select className="field__input" value={series} onChange={(e) => setSeries(e.target.value)}>
-              <option value="">(none)</option>
+              <option value="">{t('(none)')}</option>
               {cols.map((c) => (
                 <option key={c} value={c}>
                   {c}
@@ -416,20 +417,20 @@ function ChartBuilder({
         )}
         {series !== '' && (kind === 'bar' || kind === 'area') && (
           <label className="field" style={{ minWidth: 0 }}>
-            <span className="field__label mono">STACKED</span>
+            <span className="field__label mono">{t('STACKED')}</span>
             <input type="checkbox" checked={stacked} onChange={(e) => setStacked(e.target.checked)} style={{ height: 38 }} />
           </label>
         )}
         <label className="field">
-          <span className="field__label mono">CHART NAME</span>
+          <span className="field__label mono">{t('CHART NAME')}</span>
           <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         <button className="btn btn--ghost" onClick={() => void preview()}>
-          PREVIEW
+          {t('PREVIEW')}
         </button>
         <Can>
           <button className="btn btn--primary" onClick={() => void once(save)} disabled={!svg || busy}>
-            SAVE + EMBED
+            {t('SAVE + EMBED')}
           </button>
         </Can>
       </div>
@@ -437,25 +438,25 @@ function ChartBuilder({
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       {Object.keys(values).length > 0 && (
-        <p className="hint mono">Saved with these values — an embed always shows them: {describeValues(values)}</p>
+        <p className="hint mono">{t('Saved with these values — an embed always shows them: {values}', { values: describeValues(values) })}</p>
       )}
 
       {svg && <div className="chart-panel" dangerouslySetInnerHTML={{ __html: svg }} />}
 
       {embed && (
         <div className="embed-box">
-          <span className="embed-box__label mono">EMBED URL — RENDERS WITHOUT A SESSION</span>
+          <span className="embed-box__label mono">{t('EMBED URL — RENDERS WITHOUT A SESSION')}</span>
           <div className="embed-box__row">
             <span className="embed-box__url">{embed}</span>
             <button
               className="btn btn--ghost btn--sm"
               onClick={() => void navigator.clipboard?.writeText(embed)}
             >
-              COPY
+              {t('COPY')}
             </button>
           </div>
           <span className="embed-box__code">
-            {`<iframe src="${embed}" width="720" height="360" frameborder="0"></iframe>`}
+            {t('<iframe src="{embed}" width="720" height="360" frameborder="0"></iframe>', { embed })}
           </span>
         </div>
       )}

@@ -28,7 +28,7 @@ import type { Page, PageResult } from './paging.js';
 import { csatStats, ratingsOf, rateableResolution } from './csat.js';
 
 /** A LIKE pattern that matches the term literally — see the ESCAPE clauses below. */
-function likeTerm(term: string): string {
+export function likeTerm(term: string): string {
   return `%${term.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
 }
 
@@ -67,6 +67,8 @@ interface TicketStoredRow {
   subject: string;
   body: string;
   created_at: string;
+  erased_at: string | null;
+  erased_by: string | null;
 }
 
 interface EventStoredRow {
@@ -85,6 +87,13 @@ function getTicketRow(db: Database.Database, ref: string): TicketStoredRow {
     db.prepare('SELECT * FROM tickets WHERE ref = ?').get(ref) as TicketStoredRow | undefined,
     'Ticket',
   );
+}
+
+/** A ticket that still takes something. An erased one is a record of times, with nobody to answer (server/erase.ts). */
+function getLiveTicketRow(db: Database.Database, ref: string): TicketStoredRow {
+  const ticket = getTicketRow(db, ref);
+  if (ticket.erased_at !== null) throw new DomainError(409, `The requester of ${ref} was erased; the ticket takes nothing more`);
+  return ticket;
 }
 
 function toEvent(row: EventStoredRow, files: Map<number, AttachmentInfo[]>): TicketEvent {
@@ -260,6 +269,7 @@ function buildRow(
     channel: state.channel,
     created_at: ticket.created_at,
     updated_at: state.updated_at,
+    erased_at: ticket.erased_at,
     sla,
   };
 }
@@ -275,7 +285,8 @@ export function ticketDetail(db: Database.Database, ref: string, nowMs: number):
     first_response_at: state.first_response_at,
     resolved_at: state.resolved_at,
     events,
-    allowed_transitions: allowedTransitions(row.status),
+    erased_by: ticket.erased_by,
+    allowed_transitions: ticket.erased_at === null ? allowedTransitions(row.status) : [],
     ratings: ratingsOf(db, ticket.id),
   };
 }
@@ -521,7 +532,7 @@ export function changeStatus(
   actorType: ActorType,
   at: string,
 ): number {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   if (to === state.status) {
     throw new DomainError(422, 'Validation failed', [
@@ -553,7 +564,7 @@ export function changePriority(
   actor: string,
   at: string,
 ): void {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   if (to === state.priority) {
     throw new DomainError(422, 'Validation failed', [
@@ -577,7 +588,7 @@ export function assignTicket(
   actor: string,
   at: string,
 ): void {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   let name: string | null = null;
   if (assigneeId !== null) {
     const agent = db.prepare('SELECT name FROM agents WHERE id = ?').get(assigneeId) as
@@ -630,7 +641,7 @@ export interface CommentInput {
  * the mailbox keeps internal. Returns the comment's event id.
  */
 export function addComment(db: Database.Database, ref: string, input: CommentInput): number {
-  const ticket = getTicketRow(db, ref);
+  const ticket = getLiveTicketRow(db, ref);
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   // A note from someone other than the requester is the one exception: it is
   // an agent's to judge, so it stays internal whoever wrote it.
@@ -668,12 +679,13 @@ export function addComment(db: Database.Database, ref: string, input: CommentInp
 }
 
 // ── Email intake matching ──────────────────────────────────────────────
-/** A ticket the given ref points at, if it exists and is NOT closed. */
+/** A ticket the given ref points at, if it exists and is neither closed nor erased. */
 export function openTicketByRef(db: Database.Database, ref: string): TicketStoredRow | null {
   const ticket = db.prepare('SELECT * FROM tickets WHERE ref = ?').get(ref) as
     | TicketStoredRow
     | undefined;
-  if (!ticket) return null;
+  // Whoever writes after an erasure is a new requester.
+  if (!ticket || ticket.erased_at !== null) return null;
   const state = deriveState(eventsOf(db, ticket.id), ticket.created_at);
   return state.status === 'closed' ? null : ticket;
 }

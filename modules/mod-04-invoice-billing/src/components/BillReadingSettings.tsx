@@ -3,6 +3,7 @@ import type { BillReadingSettings as Settings } from '../../shared/types';
 import { api, type BillReadingState } from '../api';
 import { useCan } from '../access';
 import { fmtDateTime } from '../when';
+import { t } from '../i18n';
 
 /**
  * Which model may read supplier invoices (server/bill-reading.ts). E-invoices
@@ -14,14 +15,14 @@ import { fmtDateTime } from '../when';
  */
 
 const MODELS: { value: Settings['model']; label: string }[] = [
-  { value: null, label: 'None — e-invoices and printed PDFs only, no model is asked' },
-  { value: 'tier:small', label: 'Class small — models on our own server first (text only)' },
-  { value: 'tier:medium', label: 'Class medium — models on our own server first (text only)' },
-  { value: 'anthropic', label: 'Anthropic (reads scans and photos)' },
-  { value: 'openai', label: 'OpenAI (text only)' },
-  { value: 'gemini', label: 'Google Gemini (text only)' },
-  { value: 'ollama', label: 'Ollama, self-hosted (text only)' },
-  { value: 'kimi', label: 'Kimi (text only)' },
+  { value: null, label: t('None — e-invoices and printed PDFs only, no model is asked') },
+  { value: 'tier:small', label: t('Class small — models on our own server first (text only)') },
+  { value: 'tier:medium', label: t('Class medium — models on our own server first (text only)') },
+  { value: 'anthropic', label: t('Anthropic (reads scans and photos)') },
+  { value: 'openai', label: t('OpenAI (text only)') },
+  { value: 'gemini', label: t('Google Gemini (text only)') },
+  { value: 'ollama', label: t('Ollama, self-hosted (text only)') },
+  { value: 'kimi', label: t('Kimi (text only)') },
 ];
 
 export function BillReadingSettings({ onError }: { onError: (err: unknown) => void }) {
@@ -48,16 +49,16 @@ export function BillReadingSettings({ onError }: { onError: (err: unknown) => vo
 
   return (
     <>
-      <div className="section-title mono">BILLS · READING THEM FROM THE DOCUMENT</div>
+      <div className="section-title mono">{t('BILLS · READING THEM FROM THE DOCUMENT')}</div>
       <p className="resource__desc mono">
         {state.available
-          ? 'PS-15 reads e-invoices (XRechnung, ZUGFeRD, ebInterface) exactly and printed PDFs from their labels. A model, through PS-04, reads what has no text layer — the invoice is then sent to that provider.'
-          : 'Not connected: set READING_URL to PS-15 Document Reading to read bills from their documents. Bills are typed until then.'}
+          ? t('PS-15 reads e-invoices (XRechnung, ZUGFeRD, ebInterface) exactly and printed PDFs from their labels. A model, through PS-04, reads what has no text layer — the invoice is then sent to that provider.')
+          : t('Not connected: set READING_URL to PS-15 Document Reading to read bills from their documents. Bills are typed until then.')}
         {state.updated_at && ` · Last changed ${fmtDateTime(state.updated_at)} by ${state.updated_by}`}
       </p>
       <div className="editor__meta">
         <label className="field" style={{ gridColumn: '1 / -1' }}>
-          <span className="field__label mono">MODEL FOR DOCUMENTS WITHOUT STRUCTURED DATA</span>
+          <span className="field__label mono">{t('MODEL FOR DOCUMENTS WITHOUT STRUCTURED DATA')}</span>
           <select
             className="field__input"
             value={state.model ?? ''}

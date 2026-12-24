@@ -1,11 +1,12 @@
 import type { PoStatus, RfqStatus } from '../../shared/types';
+import { t } from '../i18n';
 
 const PO_LABELS: Record<PoStatus, string> = {
-  draft: 'DRAFT',
-  submitted: 'SUBMITTED',
-  approved: 'APPROVED',
-  ordered: 'ORDERED',
-  closed: 'CLOSED',
+  draft: t('DRAFT'),
+  submitted: t('SUBMITTED'),
+  approved: t('APPROVED'),
+  ordered: t('ORDERED'),
+  closed: t('CLOSED'),
 };
 
 export function PoBadge({ status }: { status: PoStatus }) {
@@ -13,10 +14,10 @@ export function PoBadge({ status }: { status: PoStatus }) {
 }
 
 const RFQ_LABELS: Record<RfqStatus, string> = {
-  open: 'OPEN',
-  quoted: 'QUOTED',
-  awarded: 'AWARDED',
-  closed: 'CLOSED',
+  open: t('OPEN'),
+  quoted: t('QUOTED'),
+  awarded: t('AWARDED'),
+  closed: t('CLOSED'),
 };
 
 export function RfqBadge({ status }: { status: RfqStatus }) {
@@ -38,7 +39,7 @@ export function TierProgress({
         <span
           key={tier}
           className={`tiers__dot ${approved.includes(tier) ? 'is-approved' : 'is-pending'}`}
-          title={approved.includes(tier) ? `Tier ${tier} approved` : `Tier ${tier} pending`}
+          title={approved.includes(tier) ? t('Tier {tier} approved', { tier }) : t('Tier {tier} pending', { tier })}
         >
           {tier}
         </span>

@@ -1,5 +1,6 @@
 import type { PeerStatus } from '../../shared/types';
 import { Sheet } from './Sheet';
+import { t } from '../i18n';
 
 /**
  * Which modules can be tiled.
@@ -31,13 +32,13 @@ export function PanePicker({ modules, onAdd, onClose }: Props) {
   const absent = modules.filter((m) => !m.configured);
 
   return (
-    <Sheet className="picker" label="Add a module" onClose={onClose}>
+    <Sheet className="picker" label={t('Add a module')} onClose={onClose}>
       <div className="picker__card">
         <div className="picker__group">
-          <h3 className="mono">ADD A MODULE</h3>
+          <h3 className="mono">{t('ADD A MODULE')}</h3>
           {tileable.length === 0 ? (
             <p className="picker__empty mono">
-              NOTHING CAN BE TILED YET — EACH MODULE NEEDS ITS URL, ITS PUBLIC URL, AND THIS ORIGIN IN ITS SHELL_ORIGIN
+              {t('NOTHING CAN BE TILED YET — EACH MODULE NEEDS ITS URL, ITS PUBLIC URL, AND THIS ORIGIN IN ITS SHELL_ORIGIN')}
             </p>
           ) : (
             <div className="picker__opts">
@@ -53,7 +54,7 @@ export function PanePicker({ modules, onAdd, onClose }: Props) {
 
         {blocked.length > 0 && (
           <div className="picker__group">
-            <h3 className="mono">IN THIS STACK, BUT NOT FRAMABLE</h3>
+            <h3 className="mono">{t('IN THIS STACK, BUT NOT FRAMABLE')}</h3>
             <div className="picker__opts">
               {blocked.map((m) => (
                 <span className="picker__opt is-off" key={m.id}>
@@ -67,7 +68,7 @@ export function PanePicker({ modules, onAdd, onClose }: Props) {
 
         {absent.length > 0 && (
           <div className="picker__group">
-            <h3 className="mono">NOT IN THIS STACK</h3>
+            <h3 className="mono">{t('NOT IN THIS STACK')}</h3>
             <div className="picker__opts">
               {absent.map((m) => (
                 <span className="picker__opt is-off" key={m.id}>
@@ -80,7 +81,7 @@ export function PanePicker({ modules, onAdd, onClose }: Props) {
         )}
 
         <button className="btn mono picker__close" onClick={onClose}>
-          CLOSE
+          {t('CLOSE')}
         </button>
       </div>
     </Sheet>

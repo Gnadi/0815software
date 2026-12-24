@@ -35,6 +35,8 @@ import { noopPlatform, type PlatformHooks } from './platform.js';
 import type { PeerClient } from './peers.js';
 import type { ModuleSessions } from './sessions.js';
 import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { mountSubjectExport } from './subject-export.js';
+import { subjectRules } from './subject-rows.js';
 import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { createGrants, type Grants } from './grants.js';
 import { accountRouter, collectShellInbox } from './account.js';
@@ -274,6 +276,9 @@ export function createApp({
     res.setHeader('Set-Cookie', sessionCookie(auth, logins.create(actor, access, verdict?.ok ? { kind: 'token', token: verdict.identityToken } : null)));
     res.json({ ok: true, username: actor, access, ...(verdict?.ok && verdict.recoveryCodes ? { recovery_codes: verdict.recoveryCodes } : {}) });
   });
+
+  // Subject access for the operator's token alone, never for a session (subject-export.ts).
+  mountSubjectExport(app, { db, tokens: serviceToken, rules: subjectRules(), secret: auth.secret, audit: platform.audit });
 
   // ── Everything below requires a valid session ────────────────────────
   // Writes from pages of another origin are refused there (auth.ts:

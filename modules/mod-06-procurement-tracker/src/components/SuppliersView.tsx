@@ -3,7 +3,9 @@ import type { FieldError, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
+import { EraseContact } from './EraseContact';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -27,6 +29,7 @@ export function SuppliersView({ onAuthLost }: Props) {
   const [formError, setFormError] = useState('');
   const [fieldErrors, setFieldErrors] = useState<FieldError[]>([]);
   const [busy, setBusy] = useState(false);
+  const [erasing, setErasing] = useState<SupplierRow | null>(null);
 
   /** The newest request wins: a slow answer to the last choice must not land on this one. */
   const latest = useRef(0);
@@ -40,7 +43,7 @@ export function SuppliersView({ onAuthLost }: Props) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load suppliers');
+      else setError(err instanceof Error ? err.message : t('Failed to load suppliers'));
     }
   }, [search, onAuthLost]);
 
@@ -75,7 +78,7 @@ export function SuppliersView({ onAuthLost }: Props) {
         setFormError(err.message);
         setFieldErrors(err.details);
       } else {
-        setFormError('Request failed');
+        setFormError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -83,13 +86,13 @@ export function SuppliersView({ onAuthLost }: Props) {
   }
 
   async function remove(supplier: SupplierRow) {
-    if (!window.confirm(`Delete ${supplier.name}?`)) return;
+    if (!window.confirm(t('Delete {name}?', { name: supplier.name }))) return;
     try {
       await api.deleteSupplier(supplier.id);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Delete failed');
+      else setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
@@ -97,14 +100,14 @@ export function SuppliersView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ PRC.03 · MASTER DATA</div>
-          <h1 className="resource__title">Suppliers</h1>
-          <p className="resource__desc">Who you invite to RFQs and order from — name, contact, email, notes.</p>
+          <div className="resource__eyebrow mono">{t('§ PRC.03 · MASTER DATA')}</div>
+          <h1 className="resource__title">{t('Suppliers')}</h1>
+          <p className="resource__desc">{t('Who you invite to RFQs and order from — name, contact, email, notes.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setForm({ ...EMPTY })}>
-              + NEW SUPPLIER
+              {t('+ NEW SUPPLIER')}
             </button>
           </Can>
         </div>
@@ -113,26 +116,26 @@ export function SuppliersView({ onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search name, contact, email"
+        <input aria-label={t('Search name, contact, email')}
           className="field__input toolbar__search"
-          placeholder="Search name, contact, email…"
+          placeholder={t('Search name, contact, email…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? `${rows.length} SUPPLIERS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? t('{count} SUPPLIERS', { count: rows.length }) : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NAME</th>
-              <th className="mono">CONTACT</th>
-              <th className="mono">EMAIL</th>
-              <th className="mono">RFQS</th>
-              <th className="mono">POS</th>
-              <th className="mono">SINCE</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('CONTACT')}</th>
+              <th className="mono">{t('EMAIL')}</th>
+              <th className="mono">{t('RFQS')}</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('SINCE')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -145,7 +148,7 @@ export function SuppliersView({ onAuthLost }: Props) {
                 <td className="table__num mono">{s.po_count}</td>
                 <td className="mono table__id">{fmtDate(s.created_at)}</td>
                 <td>
-                  <div className="table__rowactions">
+                  <div className="table__rowactions" style={{ flexWrap: 'wrap' }}>
                     <Can>
                       <button
                         className="rowbtn mono"
@@ -159,23 +162,23 @@ export function SuppliersView({ onAuthLost }: Props) {
                           })
                         }
                       >
-                        EDIT
+                        {t('EDIT')}
                       </button>
                     </Can>
-                    <Can>
-                      <button
-                        className="rowbtn rowbtn--danger mono"
-                        disabled={s.rfq_count > 0 || s.po_count > 0}
-                        title={
-                          s.rfq_count > 0 || s.po_count > 0
-                            ? 'Suppliers referenced by RFQs or POs cannot be deleted'
-                            : undefined
-                        }
-                        onClick={() => void remove(s)}
-                      >
-                        DELETE
-                      </button>
-                    </Can>
+                    {/* One nobody refers to is deleted, contact and all; any other stays and loses its person. */}
+                    {s.rfq_count === 0 && s.po_count === 0 ? (
+                      <Can>
+                        <button className="rowbtn rowbtn--danger mono" onClick={() => void remove(s)}>
+                          {t('DELETE')}
+                        </button>
+                      </Can>
+                    ) : (
+                      <Can level="manage">
+                        <button className="rowbtn rowbtn--danger mono" onClick={() => setErasing(s)}>
+                          {t('ERASE CONTACT')}
+                        </button>
+                      </Can>
+                    )}
                   </div>
                 </td>
               </tr>
@@ -183,7 +186,7 @@ export function SuppliersView({ onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO SUPPLIERS MATCH
+                  {t('NO SUPPLIERS MATCH')}
                 </td>
               </tr>
             )}
@@ -191,11 +194,13 @@ export function SuppliersView({ onAuthLost }: Props) {
         </table>
       </div>
 
+      {erasing && <EraseContact supplier={erasing} onClose={() => setErasing(null)} onErased={() => void load()} onAuthLost={onAuthLost} />}
+
       {form && (
         <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">{form.id === null ? 'NEW SUPPLIER' : 'EDIT SUPPLIER'}</div>
-            <h2 className="modal__title">{form.id === null ? 'Create supplier' : form.name}</h2>
+            <div className="modal__eyebrow mono">{form.id === null ? t('NEW SUPPLIER') : t('EDIT SUPPLIER')}</div>
+            <h2 className="modal__title">{form.id === null ? t('Create supplier') : form.name}</h2>
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
@@ -205,7 +210,7 @@ export function SuppliersView({ onAuthLost }: Props) {
             <div className="modal__fields">
               <label className="field" style={{ gridColumn: '1 / -1' }}>
                 <span className="field__label mono">
-                  NAME <span className="field__req">*</span>
+                  {t('NAME')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input"
@@ -215,7 +220,7 @@ export function SuppliersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">CONTACT</span>
+                <span className="field__label mono">{t('CONTACT')}</span>
                 <input
                   className="field__input"
                   value={form.contact}
@@ -223,7 +228,7 @@ export function SuppliersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">EMAIL</span>
+                <span className="field__label mono">{t('EMAIL')}</span>
                 <input
                   className="field__input"
                   value={form.email}
@@ -231,7 +236,7 @@ export function SuppliersView({ onAuthLost }: Props) {
                 />
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">NOTES</span>
+                <span className="field__label mono">{t('NOTES')}</span>
                 <textarea
                   className="field__input"
                   rows={3}
@@ -242,10 +247,10 @@ export function SuppliersView({ onAuthLost }: Props) {
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
+                {busy ? t('SAVING…') : t('SAVE →')}
               </button>
             </div>
           </form>

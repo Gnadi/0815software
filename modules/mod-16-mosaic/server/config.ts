@@ -1,3 +1,4 @@
+import { peerCallersFromEnv, type PeerTokens } from './peer-callers.js';
 import type { AuthConfig } from './auth.js';
 import type { PlatformConfig } from './platform.js';
 import type { SsoConfig } from './sso.js';
@@ -40,6 +41,8 @@ export interface ServerConfig {
    * service grants only what this module calls.
    */
   peerToken?: string;
+  /** Who may ask THIS module for something, and for what (PEER_CALLERS). */
+  peerCallers?: PeerTokens;
   sso: SsoConfig;
 }
 
@@ -179,6 +182,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       identityPermission: env.IDENTITY_PERMISSION || undefined,
     },
     peerToken: env.PEER_TOKEN || undefined,
+    peerCallers: peerCallersFromEnv(env),
     platform: {
       // PS-07 only. This module shows no figures, so there is nothing to
       // narrow by a customer and no feed to read — it writes what a person did

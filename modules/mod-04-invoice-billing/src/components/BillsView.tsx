@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import type { BillLine, BillMatchState, BillProposal, BillRow, BillStatus, CreditorRow, FieldError, PaymentConfig } from '../../shared/types';
+import type { BillLine, BillMatchState, BillProposal, BillRow, BillStatus, CreditorRow, FieldError, IncomingBillDocument, PaymentConfig } from '../../shared/types';
 import { api, ApiError, billDocumentUrl, type BillReadingState, type PayablesTotals } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
 import { DecimalInput } from './DecimalInput';
-import { Can } from '../access';
+import { Can, useCan } from '../access';
 import { ExpenseClaimsPanel } from './ExpenseClaimsPanel';
 import { Pager } from './Pager';
+import { fmtDate } from '../when';
 import { fmtRate } from '../../shared/vat';
+import { DocumentPreview, IncomingDocuments, senderOf } from './IncomingDocuments';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -23,6 +26,9 @@ const PAGE_SIZE = 50;
  */
 
 interface Props {
+  /** From a link or a notification: only this bill is listed. */
+  billId?: number;
+  onShowAll: () => void;
   onOpenRun: (id: number) => void;
   onAuthLost: () => void;
 }
@@ -58,19 +64,19 @@ const EMPTY_BILL: BillForm = {
 
 /** The three-way match, in one word; the reason is in the tooltip. */
 const MATCH_LABEL: Record<Exclude<BillMatchState, 'not_linked'>, { text: string; cls: string }> = {
-  not_checked: { text: 'NOT CHECKED', cls: 'badge--overdue' },
-  matched: { text: 'MATCHED', cls: 'badge--bill-paid' },
-  held: { text: 'HELD', cls: 'badge--overdue' },
-  released: { text: 'RELEASED', cls: 'badge--bill-scheduled' },
+  not_checked: { text: t('NOT CHECKED'), cls: t('badge--overdue') },
+  matched: { text: t('MATCHED'), cls: t('badge--bill-paid') },
+  held: { text: t('HELD'), cls: t('badge--overdue') },
+  released: { text: t('RELEASED'), cls: t('badge--bill-scheduled') },
 };
 
 /** How a bill was read, for people: "e-invoice:cii:pdf" → "ZUGFeRD / Factur-X (CII in PDF)". */
 export function readFromText(readFrom: string): string {
-  if (readFrom === 'text') return 'the document text';
-  if (readFrom.startsWith('model:')) return `a model (${readFrom.slice(6)}) — check every field`;
+  if (readFrom === 'text') return t('the document text');
+  if (readFrom.startsWith('model:')) return t('a model ({value}) — check every field', { value: readFrom.slice(6) });
   const [, syntax, pdf] = readFrom.split(':');
   const name = syntax === 'ubl' ? 'UBL' : syntax === 'ebinterface' ? 'ebInterface' : 'CII';
-  return pdf ? `the e-invoice inside the PDF (${name})` : `the e-invoice (${name})`;
+  return pdf ? t('the e-invoice inside the PDF ({name})', { name }) : t('the e-invoice ({name})', { name });
 }
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
@@ -86,22 +92,22 @@ async function fileToBase64(file: File): Promise<string> {
 }
 
 const STATUS_LABEL: Record<BillStatus, string> = {
-  open: 'OPEN',
-  scheduled: 'SCHEDULED',
-  paid: 'PAID',
-  cancelled: 'CANCELLED',
+  open: t('OPEN'),
+  scheduled: t('SCHEDULED'),
+  paid: t('PAID'),
+  cancelled: t('CANCELLED'),
 };
 
 const FILTERS: { value: string; label: string }[] = [
-  { value: '', label: 'ALL BILLS' },
-  { value: 'open', label: 'OPEN' },
-  { value: 'overdue', label: 'OVERDUE' },
-  { value: 'scheduled', label: 'SCHEDULED' },
-  { value: 'paid', label: 'PAID' },
-  { value: 'cancelled', label: 'CANCELLED' },
+  { value: '', label: t('ALL BILLS') },
+  { value: 'open', label: t('OPEN') },
+  { value: 'overdue', label: t('OVERDUE') },
+  { value: 'scheduled', label: t('SCHEDULED') },
+  { value: 'paid', label: t('PAID') },
+  { value: 'cancelled', label: t('CANCELLED') },
 ];
 
-export function BillsView({ onOpenRun, onAuthLost }: Props) {
+export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
   const [rows, setRows] = useState<BillRow[] | null>(null);
   const [totals, setTotals] = useState<PayablesTotals | null>(null);
   const [creditors, setCreditors] = useState<CreditorRow[]>([]);
@@ -124,6 +130,11 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   const [proposal, setProposal] = useState<BillProposal | null>(null);
   /** The file of a new bill, kept with it as it arrived. */
   const [original, setOriginal] = useState<{ content_base64: string; filename: string } | null>(null);
+  /** The document from the mailbox the form is for; it is the original of the bill. */
+  const [incoming, setIncoming] = useState<IncomingBillDocument | null>(null);
+  const [opening, setOpening] = useState<number | null>(null);
+  const [saved, setSaved] = useState(0);
+  const canEdit = useCan();
 
   const handle = useCallback(
     (err: unknown, fallback: string) => {
@@ -145,9 +156,11 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
         api.creditors(),
         api.paymentConfig(),
       ]);
+      // It may stand on any page of the list, or be paid by now.
+      const linked = billId === undefined ? null : await api.bill(billId);
       if (signal?.aborted) return;
-      setRows(bills.bills);
-      setTotal(bills.total);
+      setRows(linked ? [linked] : bills.bills);
+      setTotal(linked ? 1 : bills.total);
       setTotals(bills.totals);
       setCreditors(creditorList.creditors);
       setConfig(paymentConfig);
@@ -163,9 +176,9 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (signal?.aborted) return;
-      handle(err, 'Failed to load bills');
+      handle(err, t('Failed to load bills'));
     }
-  }, [filter, search, offset, executionDate, handle]);
+  }, [billId, filter, search, offset, executionDate, handle]);
 
   // A new search or filter starts again at the first page.
   useEffect(() => setOffset(0), [filter, search]);
@@ -185,9 +198,56 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     api.billReading().then(setReading, () => setReading(null));
   }, []);
 
+  /** The form with what was read — or empty, for a document nobody could read. */
+  function openForm(p: BillProposal | null, from: { original?: { content_base64: string; filename: string }; incoming?: IncomingBillDocument }): void {
+    setProposal(p);
+    setOriginal(from.original ?? null);
+    setIncoming(from.incoming ?? null);
+    setFormError('');
+    setFieldErrors([]);
+    setForm(
+      p === null
+        ? EMPTY_BILL
+        : {
+            ...EMPTY_BILL,
+            creditor_id: p.creditor ? String(p.creditor.id) : '',
+            reference: p.reference ?? '',
+            remittance: p.remittance ?? '',
+            amount: p.amount_cents === null ? '' : centsToInput(p.amount_cents),
+            issue_date: p.issue_date ?? '',
+            due_date: p.due_date ?? '',
+            po_number: p.po_number ?? '',
+            net: p.net_cents === null ? '' : centsToInput(p.net_cents),
+            lines: p.lines,
+          },
+    );
+  }
+
+  /** Reading happens now, not on arrival — and one that fails leaves the document beside an empty form. */
+  async function openIncoming(document: IncomingBillDocument): Promise<void> {
+    if (!reading?.available) {
+      openForm(null, { incoming: document });
+      return;
+    }
+    setOpening(document.id);
+    setError('');
+    try {
+      openForm((await api.readIncoming(document.id)).proposal, { incoming: document });
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthLost();
+        return;
+      }
+      openForm(null, { incoming: document });
+      setFormError(`Type it from the document — it could not be read: ${err instanceof Error ? err.message : 'request failed'}`);
+    } finally {
+      setOpening(null);
+    }
+  }
+
   async function readDocument(file: File): Promise<void> {
     if (file.size > MAX_DOCUMENT_BYTES) {
-      setError('The document is larger than 10 MB');
+      setError(t('The document is larger than 10 MB'));
       return;
     }
     setBusy(true);
@@ -195,24 +255,9 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     try {
       const content_base64 = await fileToBase64(file);
       const { proposal: p } = await api.readBill({ content_base64, content_type: file.type || 'application/octet-stream', filename: file.name });
-      setProposal(p);
-      setOriginal({ content_base64, filename: file.name });
-      setFormError('');
-      setFieldErrors([]);
-      setForm({
-        ...EMPTY_BILL,
-        creditor_id: p.creditor ? String(p.creditor.id) : '',
-        reference: p.reference ?? '',
-        remittance: p.remittance ?? '',
-        amount: p.amount_cents === null ? '' : centsToInput(p.amount_cents),
-        issue_date: p.issue_date ?? '',
-        due_date: p.due_date ?? '',
-        po_number: p.po_number ?? '',
-        net: p.net_cents === null ? '' : centsToInput(p.net_cents),
-        lines: p.lines,
-      });
+      openForm(p, { original: { content_base64, filename: file.name } });
     } catch (err) {
-      handle(err, 'Could not read the document');
+      handle(err, t('Could not read the document'));
     } finally {
       setBusy(false);
     }
@@ -222,14 +267,14 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   async function takeOriginal(file: File, billId: number | null): Promise<void> {
     const say = billId === null ? setFormError : setError;
     if (file.size > MAX_DOCUMENT_BYTES) {
-      say('The document is larger than 10 MB');
+      say(t('The document is larger than 10 MB'));
       return;
     }
     const document = { content_base64: await fileToBase64(file), filename: file.name };
     if (billId === null) {
       setOriginal(document);
       setFormError('');
-    } else await act(() => api.addBillDocument(billId, document), 'Could not keep the document');
+    } else await act(() => api.addBillDocument(billId, document), t('Could not keep the document'));
   }
 
   async function createProposedCreditor(): Promise<void> {
@@ -242,7 +287,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       setForm({ ...form, creditor_id: String(created.id) });
       setProposal({ ...proposal, new_creditor: null, creditor: { id: created.id, name: created.name, matched_by: 'iban' } });
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Could not create the creditor');
+      setFormError(err instanceof Error ? err.message : t('Could not create the creditor'));
       if (err instanceof ApiError) setFieldErrors(err.details);
     } finally {
       setBusy(false);
@@ -272,12 +317,12 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     try {
       const cents = parseEurToCents(form.amount);
       if (cents === null || cents <= 0) {
-        setFormError('Amount must be a positive number, e.g. 384,20');
+        setFormError(t('Amount must be a positive number, e.g. 384,20'));
         return;
       }
       const net = form.po_number.trim() === '' && form.net.trim() === '' ? null : parseEurToCents(form.net);
       if (form.po_number.trim() !== '' && (net === null || net < 0)) {
-        setFormError('A bill for a purchase order needs its net amount, e.g. 320,17');
+        setFormError(t('A bill for a purchase order needs its net amount, e.g. 320,17'));
         return;
       }
       const values = {
@@ -293,6 +338,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
         // A bill read from its document says so, and which document it was.
         ...(form.id === null && proposal ? { read_from: proposal.read_from, document_sha256: proposal.document_sha256 } : {}),
         ...(form.id === null && original ? { document: original } : {}),
+        ...(form.id === null && incoming ? { incoming_id: incoming.id } : {}),
         lines: form.lines.map(({ position: _position, ...line }) => line),
       };
       if (form.id === null) await api.createBill(values);
@@ -300,13 +346,15 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       setForm(null);
       setProposal(null);
       setOriginal(null);
+      setIncoming(null);
+      setSaved((n) => n + 1);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         onAuthLost();
         return;
       }
-      setFormError(err instanceof Error ? err.message : 'Request failed');
+      setFormError(err instanceof Error ? err.message : t('Request failed'));
       if (err instanceof ApiError) setFieldErrors(err.details);
     } finally {
       setBusy(false);
@@ -334,7 +382,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       await load();
       onOpenRun(run.id);
     } catch (err) {
-      handle(err, 'Could not produce the payment file');
+      handle(err, t('Could not produce the payment file'));
     } finally {
       setBusy(false);
     }
@@ -344,18 +392,17 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.04 · PAYABLES</div>
-          <h1 className="resource__title">Bills</h1>
+          <div className="resource__eyebrow mono">{t('§ INV.04 · PAYABLES')}</div>
+          <h1 className="resource__title">{t('Bills')}</h1>
           <p className="resource__desc">
-            What we owe, and the SEPA credit transfer file that pays it — pain.001, for upload in your
-            online banking.
+            {t('What we owe, and the SEPA credit transfer file that pays it — pain.001, for upload in your online banking.')}
           </p>
         </div>
         <div className="resource__actions">
           {reading?.available && (
             <Can>
-              <label className="btn" title="An e-invoice (XRechnung, ZUGFeRD, ebInterface), a PDF, or — with a model set in Settings — a scan">
-                READ FROM DOCUMENT
+              <label className="btn" title={t('An e-invoice (XRechnung, ZUGFeRD, ebInterface), a PDF, or — with a model set in Settings — a scan')}>
+                {t('READ FROM DOCUMENT')}
                 <input
                   type="file"
                   accept={DOCUMENT_TYPES}
@@ -374,14 +421,13 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
             <button
               className="btn btn--primary"
               disabled={creditors.length === 0}
-              title={creditors.length === 0 ? 'Add a creditor first' : undefined}
+              title={creditors.length === 0 ? t('Add a creditor first') : undefined}
               onClick={() => {
-                setProposal(null);
-                setOriginal(null);
+                openForm(null, {});
                 setForm({ ...EMPTY_BILL, creditor_id: String(creditors[0]?.id ?? '') });
               }}
             >
-              + NEW BILL
+              {t('+ NEW BILL')}
             </button>
           </Can>
         </div>
@@ -389,35 +435,37 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
+      {canEdit && <IncomingDocuments saved={saved} opening={opening} onOpen={(d) => void openIncoming(d)} onAuthLost={onAuthLost} />}
+
       <ExpenseClaimsPanel onImported={() => void load()} onAuthLost={onAuthLost} />
 
       {/* The debtor account. Unusable, and nothing can be paid at all — so it
           says so here, before anyone selects a single bill. */}
       {config && !config.ready && (
         <div className="resource__error mono" role="alert">
-          {config.problem} · set SELLER_IBAN to your own account and restart.
+          {t('{problem} · set SELLER_IBAN to your own account and restart.', { problem: config.problem })}
         </div>
       )}
 
       {totals && (
         <div className="stat-row">
           <div className="stat">
-            <div className="stat__label mono">OPEN</div>
+            <div className="stat__label mono">{t('OPEN')}</div>
             <div className="stat__value">{fmtEur(totals.open_cents)}</div>
-            <div className="stat__sub mono">{totals.open_count} BILLS</div>
+            <div className="stat__sub mono">{t('{open_count} BILLS', { open_count: totals.open_count })}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">OVERDUE</div>
+            <div className="stat__label mono">{t('OVERDUE')}</div>
             <div className="stat__value">{fmtEur(totals.overdue_cents)}</div>
-            <div className="stat__sub mono">{totals.overdue_count} BILLS</div>
+            <div className="stat__sub mono">{t('{overdue_count} BILLS', { overdue_count: totals.overdue_count })}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">SCHEDULED</div>
+            <div className="stat__label mono">{t('SCHEDULED')}</div>
             <div className="stat__value">{fmtEur(totals.scheduled_cents)}</div>
-            <div className="stat__sub mono">{totals.scheduled_count} IN A RUN</div>
+            <div className="stat__sub mono">{t('{scheduled_count} IN A RUN', { scheduled_count: totals.scheduled_count })}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">PAYING FROM</div>
+            <div className="stat__label mono">{t('PAYING FROM')}</div>
             <div className="stat__value stat__value--small mono">{config?.debtor_iban || '—'}</div>
             <div className="stat__sub mono">{config?.pain_version.toUpperCase()}</div>
           </div>
@@ -425,20 +473,28 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       )}
 
       <div className="toolbar">
-        <input aria-label="Search reference or creditor"
-          className="field__input toolbar__search"
-          placeholder="Search reference or creditor…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
-        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
-          {FILTERS.map((f) => (
-            <option key={f.value} value={f.value}>
-              {f.label}
-            </option>
-          ))}
-        </select>
-        <span className="toolbar__count mono">{rows ? `${total} BILLS` : ''}</span>
+        {billId === undefined ? (
+          <>
+            <input aria-label={t('Search reference or creditor')}
+              className="field__input toolbar__search"
+              placeholder={t('Search reference or creditor…')}
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            <select aria-label={t('Show')} className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              {FILTERS.map((f) => (
+                <option key={f.value} value={f.value}>
+                  {f.label}
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <button className="btn" onClick={onShowAll}>
+            {t('SHOW ALL BILLS')}
+          </button>
+        )}
+        <span className="toolbar__count mono">{rows ? t('{total} BILLS', { total }) : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -448,7 +504,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               <th className="mono">
                 <input
                   type="checkbox"
-                  aria-label="Select all payable bills"
+                  aria-label={t('Select all payable bills')}
                   checked={selectable.length > 0 && selectable.every((b) => selected.has(b.id))}
                   disabled={selectable.length === 0}
                   onChange={(e) => {
@@ -464,12 +520,12 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                   }}
                 />
               </th>
-              <th className="mono">CREDITOR</th>
-              <th className="mono">REFERENCE</th>
-              <th className="mono">DUE</th>
-              <th className="mono">STATUS</th>
-              <th className="mono table__num">AMOUNT</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('CREDITOR')}</th>
+              <th className="mono">{t('REFERENCE')}</th>
+              <th className="mono">{t('DUE')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono table__num">{t('AMOUNT')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -478,7 +534,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 <td>
                   <input
                     type="checkbox"
-                    aria-label={`Pay ${b.reference}`}
+                    aria-label={t('Pay {reference}', { reference: b.reference })}
                     disabled={b.status !== 'open'}
                     checked={selected.has(b.id)}
                     onChange={() => toggle(b)}
@@ -491,7 +547,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 <td>
                   <div
                     className="mono"
-                    title={[b.read_from ? `Read from ${readFromText(b.read_from)}` : null, b.lines.length > 0 ? `${b.lines.length} lines` : null].filter(Boolean).join(' · ') || undefined}
+                    title={[b.read_from ? t('Read from {read_from}', { read_from: readFromText(b.read_from) }) : null, b.lines.length > 0 ? `${b.lines.length} lines` : null].filter(Boolean).join(' · ') || undefined}
                   >
                     {b.reference}
                     {b.read_from && <span className="table__id"> ⎘</span>}
@@ -501,21 +557,26 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                   )}
                   {b.documents.map((d) => (
                     <div key={d.id}>
-                      <a className="linklike mono" href={billDocumentUrl(b.id, d.id)} title={`As it arrived · added by ${d.created_by} · SHA-256 ${d.sha256}`}>
+                      <a className="linklike mono" href={billDocumentUrl(b.id, d.id)} title={t('As it arrived · added by {created_by} · SHA-256 {sha256}', { created_by: d.created_by, sha256: d.sha256 })}>
                         {d.filename} ↓
                       </a>
                     </div>
                   ))}
+                  {b.incoming && (
+                    <div className="mono table__id" title={`${b.incoming.from_address ?? t('no sender')} · ${b.incoming.subject}`}>
+                      {t('BY MAIL · {received_at}', { received_at: fmtDate(b.incoming.received_at) })}
+                    </div>
+                  )}
                 </td>
                 <td className="mono table__id">{b.due_date}</td>
                 <td>
                   <span className={`badge mono badge--bill-${b.status}`}>{STATUS_LABEL[b.status]}</span>
-                  {b.overdue && <span className="badge mono badge--overdue">OVERDUE</span>}
-                  {b.expense_claim && <div className="mono table__id" title="An employee's approved expense claim from time tracking">EXPENSE CLAIM</div>}
+                  {b.overdue && <span className="badge mono badge--overdue">{t('OVERDUE')}</span>}
+                  {b.expense_claim && <div className="mono table__id" title={t('An employee\'s approved expense claim from time tracking')}>{t('EXPENSE CLAIM')}</div>}
                   {b.match.state !== 'not_linked' && (b.status === 'open' || b.match.state !== 'matched') && (
                     <div
                       className="mono table__id"
-                      title={[b.match.check?.message, b.match.release ? `Released by ${b.match.release.actor}: ${b.match.release.reason}` : null, b.match.last_error ? `Last attempt failed: ${b.match.last_error.message}` : null]
+                      title={[b.match.check?.message, b.match.release ? t('Released by {actor}: {reason}', { actor: b.match.release.actor, reason: b.match.release.reason }) : null, b.match.last_error ? t('Last attempt failed: {message}', { message: b.match.last_error.message }) : null]
                         .filter(Boolean)
                         .join('\n')}
                     >
@@ -529,8 +590,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                   <div className="table__rowactions">
                     {b.documents.length === 0 && !b.expense_claim && (
                       <Can>
-                        <label className="rowbtn mono" title="Keep the supplier's invoice as it arrived — it has to stay unaltered for years">
-                          ADD ORIGINAL
+                        <label className="rowbtn mono" title={t('Keep the supplier\'s invoice as it arrived — it has to stay unaltered for years')}>
+                          {t('ADD ORIGINAL')}
                           <input
                             type="file"
                             accept={DOCUMENT_TYPES}
@@ -547,7 +608,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                     )}
                     {b.status === 'scheduled' && b.payment_run_id !== null && (
                       <button className="rowbtn mono" onClick={() => onOpenRun(b.payment_run_id!)}>
-                        RUN →
+                        {t('RUN →')}
                       </button>
                     )}
                     {b.status === 'open' && (
@@ -555,7 +616,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                         <Can>
                           <button
                             className="rowbtn mono"
-                            onClick={() =>
+                            onClick={() => {
+                              openForm(null, {});
                               setForm({
                                 id: b.id,
                                 creditor_id: String(b.creditor_id),
@@ -568,10 +630,10 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                                 po_number: b.po_number ?? '',
                                 net: b.net_cents === null ? '' : centsToInput(b.net_cents),
                                 lines: b.lines,
-                              })
-                            }
+                              });
+                            }}
                           >
-                            EDIT
+                            {t('EDIT')}
                           </button>
                         </Can>
                         {(b.match.state === 'held' || b.match.state === 'not_checked') && (
@@ -579,10 +641,10 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                             <button
                               className="rowbtn mono"
                               disabled={busy}
-                              title="Ask MOD-06 again — after the goods arrived"
-                              onClick={() => void act(() => api.checkBillMatch(b.id), 'Could not check the match')}
+                              title={t('Ask MOD-06 again — after the goods arrived')}
+                              onClick={() => void act(() => api.checkBillMatch(b.id), t('Could not check the match'))}
                             >
-                              CHECK AGAIN
+                              {t('CHECK AGAIN')}
                             </button>
                           </Can>
                         )}
@@ -591,13 +653,13 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                             <button
                               className="rowbtn mono"
                               disabled={busy}
-                              title="Pay it anyway — with a reason that stays on record"
+                              title={t('Pay it anyway — with a reason that stays on record')}
                               onClick={() => {
-                                const reason = window.prompt(`Release ${b.reference} for payment although the match holds it? Why:`);
-                                if (reason && reason.trim()) void act(() => api.releaseBillMatch(b.id, reason.trim()), 'Could not release the bill');
+                                const reason = window.prompt(t('Release {reference} for payment although the match holds it? Why:', { reference: b.reference }));
+                                if (reason && reason.trim()) void act(() => api.releaseBillMatch(b.id, reason.trim()), t('Could not release the bill'));
                               }}
                             >
-                              RELEASE
+                              {t('RELEASE')}
                             </button>
                           </Can>
                         )}
@@ -605,10 +667,10 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                           <button
                             className="rowbtn mono"
                             disabled={busy}
-                            title="Settled outside this app — cash, card, standing order"
-                            onClick={() => void act(() => api.markBillPaid(b.id), 'Could not settle the bill')}
+                            title={t('Settled outside this app — cash, card, standing order')}
+                            onClick={() => void act(() => api.markBillPaid(b.id), t('Could not settle the bill'))}
                           >
-                            MARK PAID
+                            {t('MARK PAID')}
                           </button>
                         </Can>
                         {/* A claim's bill is paid, never cancelled (server/expense-claims.ts). */}
@@ -617,12 +679,12 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                             className="rowbtn rowbtn--danger mono"
                             disabled={busy}
                             onClick={() => {
-                              if (window.confirm(`Cancel ${b.reference}? It stays on file, unpaid.`)) {
-                                void act(() => api.cancelBill(b.id), 'Could not cancel the bill');
+                              if (window.confirm(t('Cancel {reference}? It stays on file, unpaid.', { reference: b.reference }))) {
+                                void act(() => api.cancelBill(b.id), t('Could not cancel the bill'));
                               }
                             }}
                           >
-                            CANCEL
+                            {t('CANCEL')}
                           </button>
                         </Can>}
                       </>
@@ -634,7 +696,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO BILLS MATCH
+                  {t('NO BILLS MATCH')}
                 </td>
               </tr>
             )}
@@ -646,12 +708,12 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       {/* The action the screen exists for. */}
       <div className="payrun">
         <div className="payrun__figure">
-          <div className="mono payrun__label">SELECTED</div>
+          <div className="mono payrun__label">{t('SELECTED')}</div>
           <div className="payrun__total">{fmtEur(selectedCents)}</div>
-          <div className="mono payrun__label">{selected.size} TRANSFER(S)</div>
+          <div className="mono payrun__label">{t('{size} TRANSFER(S)', { size: selected.size })}</div>
         </div>
         <label className="field payrun__date">
-          <span className="field__label mono">EXECUTION DATE</span>
+          <span className="field__label mono">{t('EXECUTION DATE')}</span>
           <input
             className="field__input"
             type="date"
@@ -666,178 +728,190 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
             title={config?.ready ? undefined : config?.problem ?? undefined}
             onClick={() => void pay()}
           >
-            {busy ? 'WORKING…' : 'CREATE PAYMENT FILE →'}
+            {busy ? t('WORKING…') : t('CREATE PAYMENT FILE →')}
           </button>
         </Can>
       </div>
 
       {form && (
         <Modal onClose={() => setForm(null)}>
-          <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">{form.id === null ? 'NEW BILL' : 'EDIT BILL'}</div>
-            <h2 className="modal__title">{form.id === null ? 'Record a bill' : form.reference}</h2>
-            {formError && <div className="modal__error mono" role="alert">{formError}</div>}
-            {fieldErrors.length > 0 && (
-              <div className="modal__error mono" role="alert">
-                {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
-              </div>
-            )}
-            {form.id === null && proposal && (
-              <div className="readbox mono">
-                <div>READ FROM {readFromText(proposal.read_from).toUpperCase()} — CHECK, THEN SAVE</div>
-                {proposal.creditor && (
-                  <div className="readbox__ok">
-                    Creditor {proposal.creditor.name}, found by {proposal.creditor.matched_by === 'iban' ? 'its IBAN' : 'its name'}
-                  </div>
-                )}
-                {proposal.new_creditor && (
+          <div className={incoming ? 'modal__card modal__card--beside' : 'modal__card'}>
+            {incoming && <DocumentPreview document={incoming} />}
+            <form onSubmit={(e) => void submit(e)}>
+              <div className="modal__eyebrow mono">{form.id === null ? t('NEW BILL') : t('EDIT BILL')}</div>
+              <h2 className="modal__title">{form.id === null ? t('Record a bill') : form.reference}</h2>
+              {formError && <div className="modal__error mono" role="alert">{formError}</div>}
+              {fieldErrors.length > 0 && (
+                <div className="modal__error mono" role="alert">
+                  {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+                </div>
+              )}
+              {incoming && (
+                <div className="readbox">
                   <div>
-                    Not a creditor yet: {proposal.new_creditor.name} <CheckMark how={proposal.check.supplier} /> · {proposal.new_creditor.iban}{' '}
-                    <CheckMark how={proposal.check.iban} />{' '}
-                    <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void createProposedCreditor()}>
-                      CREATE CREDITOR
-                    </button>
+                    {t('Came by mail on {received_at}, stating {incoming} as its sender. Anybody can write that: whom you pay, and into which account, is what the document says compared with the creditor on file.', { received_at: fmtDate(incoming.received_at), incoming: senderOf(incoming) })}
                   </div>
-                )}
-                {proposal.warnings.map((w) => (
-                  <div key={w} className="readbox__warn">
-                    ⚠ {w}
-                  </div>
-                ))}
-              </div>
-            )}
-            <div className="modal__fields">
-              <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">
-                  CREDITOR <span className="field__req">*</span>
-                </span>
-                <select
-                  className="field__input"
-                  value={form.creditor_id}
-                  onChange={(e) => setForm({ ...form, creditor_id: e.target.value })}
-                >
-                  {form.creditor_id === '' && <option value="">— choose a creditor —</option>}
-                  {creditors.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} — {c.iban}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="field">
-                <span className="field__label mono">
-                  THEIR INVOICE NO. <span className="field__req">*</span> <CheckMark how={marks.reference} />
-                </span>
-                <input
-                  className="field__input"
-                  value={form.reference}
-                  onChange={(e) => setForm({ ...form, reference: e.target.value })}
-                  autoFocus
-                />
-              </label>
-              <label className="field">
-                <span className="field__label mono">
-                  AMOUNT (GROSS) <span className="field__req">*</span> <CheckMark how={marks.amount} />
-                </span>
-                <DecimalInput
-                  money
-                  placeholder="384,20"
-                  value={form.amount}
-                  onText={(amount) => setForm({ ...form, amount })}
-                />
-              </label>
-              <label className="field">
-                <span className="field__label mono">BILL DATE <CheckMark how={marks.issue_date} /></span>
-                <input
-                  className="field__input"
-                  type="date"
-                  value={form.issue_date}
-                  onChange={(e) => setForm({ ...form, issue_date: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span className="field__label mono">
-                  DUE <span className="field__req">*</span> <CheckMark how={marks.due_date} />
-                </span>
-                <input
-                  className="field__input"
-                  type="date"
-                  value={form.due_date}
-                  onChange={(e) => setForm({ ...form, due_date: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span className="field__label mono">PURCHASE ORDER (MOD-06) <CheckMark how={marks.po_number} /></span>
-                <input
-                  className="field__input"
-                  placeholder="PO-2026-0007 — matched before payment"
-                  value={form.po_number}
-                  onChange={(e) => setForm({ ...form, po_number: e.target.value })}
-                />
-              </label>
-              <label className="field">
-                <span className="field__label mono">NET AMOUNT {form.po_number.trim() !== '' && <span className="field__req">*</span>} <CheckMark how={marks.net} /></span>
-                <DecimalInput
-                  money
-                  placeholder="POs are priced net"
-                  value={form.net}
-                  onText={(net) => setForm({ ...form, net })}
-                />
-              </label>
-              <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">PAYMENT REFERENCE <CheckMark how={marks.remittance} /></span>
-                <input
-                  className="field__input"
-                  placeholder="Leave blank to use their invoice number"
-                  value={form.remittance}
-                  onChange={(e) => setForm({ ...form, remittance: e.target.value })}
-                />
-              </label>
-              <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">NOTE</span>
-                <textarea
-                  className="field__input"
-                  rows={2}
-                  value={form.note}
-                  onChange={(e) => setForm({ ...form, note: e.target.value })}
-                />
-              </label>
-            </div>
-            {form.id === null && (
-              <label className="field">
-                <span className="field__label mono">ORIGINAL INVOICE — KEPT AS IT ARRIVED</span>
-                {original ? (
-                  <span className="mono">
-                    {original.filename}
-                    {!proposal && (
-                      <button type="button" className="rowbtn mono" onClick={() => setOriginal(null)}>
-                        REMOVE
+                  {!proposal && incoming.on_bill !== null && <div className="readbox__warn">{t('⚠ The same file is on bill #{on_bill} already', { on_bill: incoming.on_bill })}</div>}
+                  {creditors.length === 0 && !proposal?.new_creditor && <div className="readbox__warn">{t('There is no creditor yet: add the supplier under Creditors first.')}</div>}
+                </div>
+              )}
+              {form.id === null && proposal && (
+                <div className="readbox mono">
+                  <div>{t('READ FROM {read_from} — CHECK, THEN SAVE', { read_from: readFromText(proposal.read_from).toUpperCase() })}</div>
+                  {proposal.creditor && (
+                    <div className="readbox__ok">
+                      Creditor {proposal.creditor.name}, found by {proposal.creditor.matched_by === 'iban' ? 'its IBAN' : 'its name'}
+                    </div>
+                  )}
+                  {proposal.new_creditor && (
+                    <div>
+                      {t('Not a creditor yet: {name}', { name: proposal.new_creditor.name })} <CheckMark how={proposal.check.supplier} /> · {proposal.new_creditor.iban}{' '}
+                      <CheckMark how={proposal.check.iban} />{' '}
+                      <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void createProposedCreditor()}>
+                        {t('CREATE CREDITOR')}
                       </button>
-                    )}
+                    </div>
+                  )}
+                  {proposal.warnings.map((w) => (
+                    <div key={w} className="readbox__warn">
+                      ⚠ {w}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="modal__fields">
+                <label className="field" style={{ gridColumn: '1 / -1' }}>
+                  <span className="field__label mono">
+                    {t('CREDITOR')} <span className="field__req">*</span>
                   </span>
-                ) : (
+                  <select
+                    className="field__input"
+                    value={form.creditor_id}
+                    onChange={(e) => setForm({ ...form, creditor_id: e.target.value })}
+                  >
+                    {form.creditor_id === '' && <option value="">{t('— choose a creditor —')}</option>}
+                    {creditors.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name} — {c.iban}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="field">
+                  <span className="field__label mono">
+                    {t('THEIR INVOICE NO.')} <span className="field__req">*</span> <CheckMark how={marks.reference} />
+                  </span>
                   <input
                     className="field__input"
-                    type="file"
-                    accept={DOCUMENT_TYPES}
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void takeOriginal(file, null);
-                    }}
+                    value={form.reference}
+                    onChange={(e) => setForm({ ...form, reference: e.target.value })}
+                    autoFocus
                   />
-                )}
-              </label>
-            )}
-            {form.lines.length > 0 && <BillLines form={form} onChange={(lines) => setForm({ ...form, lines })} />}
-            <div className="modal__actions">
-              <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-                CANCEL
-              </button>
-              <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
-              </button>
-            </div>
-          </form>
+                </label>
+                <label className="field">
+                  <span className="field__label mono">
+                    {t('AMOUNT (GROSS)')} <span className="field__req">*</span> <CheckMark how={marks.amount} />
+                  </span>
+                  <DecimalInput
+                    money
+                    placeholder="384,20"
+                    value={form.amount}
+                    onText={(amount) => setForm({ ...form, amount })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label mono">{t('BILL DATE')} <CheckMark how={marks.issue_date} /></span>
+                  <input
+                    className="field__input"
+                    type="date"
+                    value={form.issue_date}
+                    onChange={(e) => setForm({ ...form, issue_date: e.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label mono">
+                    {t('DUE')} <span className="field__req">*</span> <CheckMark how={marks.due_date} />
+                  </span>
+                  <input
+                    className="field__input"
+                    type="date"
+                    value={form.due_date}
+                    onChange={(e) => setForm({ ...form, due_date: e.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label mono">{t('PURCHASE ORDER (MOD-06)')} <CheckMark how={marks.po_number} /></span>
+                  <input
+                    className="field__input"
+                    placeholder={t('PO-2026-0007 — matched before payment')}
+                    value={form.po_number}
+                    onChange={(e) => setForm({ ...form, po_number: e.target.value })}
+                  />
+                </label>
+                <label className="field">
+                  <span className="field__label mono">{t('NET AMOUNT')} {form.po_number.trim() !== '' && <span className="field__req">*</span>} <CheckMark how={marks.net} /></span>
+                  <DecimalInput
+                    money
+                    placeholder={t('POs are priced net')}
+                    value={form.net}
+                    onText={(net) => setForm({ ...form, net })}
+                  />
+                </label>
+                <label className="field" style={{ gridColumn: '1 / -1' }}>
+                  <span className="field__label mono">{t('PAYMENT REFERENCE')} <CheckMark how={marks.remittance} /></span>
+                  <input
+                    className="field__input"
+                    placeholder={t('Leave blank to use their invoice number')}
+                    value={form.remittance}
+                    onChange={(e) => setForm({ ...form, remittance: e.target.value })}
+                  />
+                </label>
+                <label className="field" style={{ gridColumn: '1 / -1' }}>
+                  <span className="field__label mono">{t('NOTE')}</span>
+                  <textarea
+                    className="field__input"
+                    rows={2}
+                    value={form.note}
+                    onChange={(e) => setForm({ ...form, note: e.target.value })}
+                  />
+                </label>
+              </div>
+              {form.id === null && !incoming && (
+                <label className="field">
+                  <span className="field__label mono">{t('ORIGINAL INVOICE — KEPT AS IT ARRIVED')}</span>
+                  {original ? (
+                    <span className="mono">
+                      {original.filename}
+                      {!proposal && (
+                        <button type="button" className="rowbtn mono" onClick={() => setOriginal(null)}>
+                          {t('REMOVE')}
+                        </button>
+                      )}
+                    </span>
+                  ) : (
+                    <input
+                      className="field__input"
+                      type="file"
+                      accept={DOCUMENT_TYPES}
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        if (file) void takeOriginal(file, null);
+                      }}
+                    />
+                  )}
+                </label>
+              )}
+              {form.lines.length > 0 && <BillLines form={form} onChange={(lines) => setForm({ ...form, lines })} />}
+              <div className="modal__actions">
+                <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
+                  {t('CANCEL')}
+                </button>
+                <button className="btn btn--primary" type="submit" disabled={busy}>
+                  {busy ? t('SAVING…') : t('SAVE →')}
+                </button>
+              </div>
+            </form>
+          </div>
         </Modal>
       )}
     </div>
@@ -847,7 +921,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
 /** Beside a field's label: nobody read this off a label for certain — compare it. */
 function CheckMark({ how }: { how?: 'model' | 'guess' | 'doubtful' }) {
   if (!how) return null;
-  return <span className={how === 'doubtful' ? 'checkmark checkmark--bad' : 'checkmark'}>{how === 'doubtful' ? 'DIFFERS FROM LABEL' : how === 'model' ? 'READ BY AI — CHECK' : 'GUESSED — CHECK'}</span>;
+  return <span className={how === 'doubtful' ? 'checkmark checkmark--bad' : 'checkmark'}>{how === 'doubtful' ? t('DIFFERS FROM LABEL') : how === 'model' ? t('READ BY AI — CHECK') : t('GUESSED — CHECK')}</span>;
 }
 
 /**
@@ -863,21 +937,21 @@ function BillLines({ form, onChange }: { form: BillForm; onChange: (lines: BillL
   return (
     <div className="billlines">
       <div className="billlines__head mono">
-        <span>THEIR LINES · {form.lines.length}</span>
+        <span>{t('THEIR LINES · {count}', { count: form.lines.length })}</span>
         <button type="button" className="rowbtn mono" onClick={() => onChange([])}>
-          REMOVE ALL
+          {t('REMOVE ALL')}
         </button>
       </div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">POS</th>
-              <th className="mono">DESCRIPTION</th>
-              <th className="mono table__num">QTY</th>
-              <th className="mono table__num">PRICE</th>
-              <th className="mono table__num">VAT</th>
-              <th className="mono table__num">NET</th>
+              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('DESCRIPTION')}</th>
+              <th className="mono table__num">{t('QTY')}</th>
+              <th className="mono table__num">{t('PRICE')}</th>
+              <th className="mono table__num">{t('VAT')}</th>
+              <th className="mono table__num">{t('NET')}</th>
               <th />
             </tr>
           </thead>
@@ -900,7 +974,7 @@ function BillLines({ form, onChange }: { form: BillForm; onChange: (lines: BillL
                   <button
                     type="button"
                     className="rowbtn mono"
-                    title="Remove this line"
+                    title={t('Remove this line')}
                     onClick={() => onChange(renumber(form.lines.filter((x) => x.position !== l.position)))}
                   >
                     ×

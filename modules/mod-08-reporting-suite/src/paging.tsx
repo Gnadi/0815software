@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { t } from './i18n';
 
 /** The server's default and this screen's page size (server/paging.ts). */
 export const PAGE_SIZE = 50;
@@ -82,15 +83,15 @@ export function Pager({ offset, total, onChange, limit = PAGE_SIZE }: PagerProps
   const first = total === 0 ? 0 : offset + 1;
   const last = Math.min(offset + limit, total);
   return (
-    <nav className="pager" aria-label="Pages">
+    <nav className="pager" aria-label={t('Pages')}>
       <button type="button" className="pager__btn mono" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>
-        ← PREV
+        {t('← PREV')}
       </button>
       <span className="pager__info mono">
-        {first}–{last} OF {total}
+        {t('{first}–{last} OF {total}', { first, last, total })}
       </span>
       <button type="button" className="pager__btn mono" disabled={last >= total} onClick={() => onChange(offset + limit)}>
-        NEXT →
+        {t('NEXT →')}
       </button>
     </nav>
   );

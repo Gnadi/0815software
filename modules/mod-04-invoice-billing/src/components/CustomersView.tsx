@@ -4,6 +4,7 @@ import { api, ApiError, type CustomerRow } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   onOpenLedger: (id: number) => void;
@@ -39,24 +40,24 @@ const EMPTY: FormState = {
  * once it renders in it — after sending, nothing in it can be completed.
  */
 const EINVOICE_FORMATS: { value: string; label: string }[] = [
-  { value: '', label: 'Not decided — show readiness, do not check' },
-  { value: 'xrechnung', label: 'XRechnung (German public sector, B2B)' },
-  { value: 'zugferd', label: 'ZUGFeRD (PDF/A-3 with EN 16931 XML, B2B)' },
-  { value: 'ebinterface', label: 'ebInterface 6.1 (Austria)' },
-  { value: 'none', label: 'None (consumers, abroad, small amounts)' },
+  { value: '', label: t('Not decided — show readiness, do not check') },
+  { value: 'xrechnung', label: t('XRechnung (German public sector, B2B)') },
+  { value: 'zugferd', label: t('ZUGFeRD (PDF/A-3 with EN 16931 XML, B2B)') },
+  { value: 'ebinterface', label: t('ebInterface 6.1 (Austria)') },
+  { value: 'none', label: t('None (consumers, abroad, small amounts)') },
 ];
 
 /** The e-invoice fields, optional: empty ones are read from the address block. */
 const EINVOICE_FIELDS: { key: keyof FormState; label: string; placeholder?: string }[] = [
-  { key: 'street', label: 'STREET', placeholder: 'from the address' },
-  { key: 'postcode', label: 'POSTCODE', placeholder: 'from the address' },
-  { key: 'city', label: 'CITY', placeholder: 'from the address' },
-  { key: 'country_code', label: 'COUNTRY (ISO)', placeholder: 'DE, AT … — else from the VAT id' },
-  { key: 'buyer_reference', label: 'BUYER REFERENCE · LEITWEG-ID · AUFTRAGSREFERENZ', placeholder: 'required for XRechnung and the Austrian federal government' },
-  { key: 'supplier_number', label: 'OUR SUPPLIER NUMBER (LIEFERANTENNUMMER)', placeholder: 'assigned by the customer — required by the Austrian federal government; identifies us in XRechnung and ZUGFeRD too (BT-29)' },
-  { key: 'registration', label: 'REGISTER NUMBER (BT-47)', placeholder: 'HRB 12345 — identifies a customer without a VAT id for domestic reverse charge' },
-  { key: 'einvoice_address', label: 'E-INVOICE ADDRESS', placeholder: 'email, Leitweg-ID or Peppol ID like 0088:4000001000005 — empty → email' },
-  { key: 'debtor_account', label: 'DEBTOR ACCOUNT (DATEV / BMD)', placeholder: 'empty → numbered' },
+  { key: 'street', label: t('STREET'), placeholder: t('from the address') },
+  { key: 'postcode', label: t('POSTCODE'), placeholder: t('from the address') },
+  { key: 'city', label: t('CITY'), placeholder: t('from the address') },
+  { key: 'country_code', label: t('COUNTRY (ISO)'), placeholder: t('DE, AT … — else from the VAT id') },
+  { key: 'buyer_reference', label: t('BUYER REFERENCE · LEITWEG-ID · AUFTRAGSREFERENZ'), placeholder: t('required for XRechnung and the Austrian federal government') },
+  { key: 'supplier_number', label: t('OUR SUPPLIER NUMBER (LIEFERANTENNUMMER)'), placeholder: t('assigned by the customer — required by the Austrian federal government; identifies us in XRechnung and ZUGFeRD too (BT-29)') },
+  { key: 'registration', label: t('REGISTER NUMBER (BT-47)'), placeholder: t('HRB 12345 — identifies a customer without a VAT id for domestic reverse charge') },
+  { key: 'einvoice_address', label: t('E-INVOICE ADDRESS'), placeholder: t('email, Leitweg-ID or Peppol ID like 0088:4000001000005 — empty → email') },
+  { key: 'debtor_account', label: t('DEBTOR ACCOUNT (DATEV / BMD)'), placeholder: t('empty → numbered') },
 ];
 
 export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
@@ -80,7 +81,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
     } catch (err) {
       if (asked !== latest.current) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load customers');
+      else setError(err instanceof Error ? err.message : t('Failed to load customers'));
     }
   }, [search, onAuthLost]);
 
@@ -125,7 +126,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
         setFormError(err.message);
         setFieldErrors(err.details);
       } else {
-        setFormError('Request failed');
+        setFormError(t('Request failed'));
       }
     } finally {
       setBusy(false);
@@ -133,13 +134,13 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
   }
 
   async function remove(customer: CustomerRow) {
-    if (!window.confirm(`Delete ${customer.name}?`)) return;
+    if (!window.confirm(t('Delete {name}?', { name: customer.name }))) return;
     try {
       await api.deleteCustomer(customer.id);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Delete failed');
+      else setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
@@ -147,14 +148,14 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.02 · MASTER DATA</div>
-          <h1 className="resource__title">Customers</h1>
-          <p className="resource__desc">Name, address, email, VAT id — and a full statement per customer.</p>
+          <div className="resource__eyebrow mono">{t('§ INV.02 · MASTER DATA')}</div>
+          <h1 className="resource__title">{t('Customers')}</h1>
+          <p className="resource__desc">{t('Name, address, email, VAT id — and a full statement per customer.')}</p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={() => setForm({ ...EMPTY })}>
-              + NEW CUSTOMER
+              {t('+ NEW CUSTOMER')}
             </button>
           </Can>
         </div>
@@ -163,25 +164,25 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search name, email, VAT id"
+        <input aria-label={t('Search name, email, VAT id')}
           className="field__input toolbar__search"
-          placeholder="Search name, email, VAT id…"
+          placeholder={t('Search name, email, VAT id…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? `${rows.length} CUSTOMERS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? t('{count} CUSTOMERS', { count: rows.length }) : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NAME</th>
-              <th className="mono">EMAIL</th>
-              <th className="mono">VAT ID</th>
-              <th className="mono">INVOICES</th>
-              <th className="mono">SINCE</th>
-              <th className="mono">ACTIONS</th>
+              <th className="mono">{t('NAME')}</th>
+              <th className="mono">{t('EMAIL')}</th>
+              <th className="mono">{t('VAT ID')}</th>
+              <th className="mono">{t('INVOICES')}</th>
+              <th className="mono">{t('SINCE')}</th>
+              <th className="mono">{t('ACTIONS')}</th>
             </tr>
           </thead>
           <tbody>
@@ -199,7 +200,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
                 <td>
                   <div className="table__rowactions">
                     <button className="rowbtn mono" onClick={() => onOpenLedger(c.id)}>
-                      LEDGER
+                      {t('LEDGER')}
                     </button>
                     <Can>
                       <button
@@ -224,17 +225,17 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
                           })
                         }
                       >
-                        EDIT
+                        {t('EDIT')}
                       </button>
                     </Can>
                     <Can>
                       <button
                         className="rowbtn rowbtn--danger mono"
                         disabled={c.invoice_count > 0}
-                        title={c.invoice_count > 0 ? 'Customers with invoices cannot be deleted' : undefined}
+                        title={c.invoice_count > 0 ? t('Customers with invoices cannot be deleted') : undefined}
                         onClick={() => void remove(c)}
                       >
-                        DELETE
+                        {t('DELETE')}
                       </button>
                     </Can>
                   </div>
@@ -244,7 +245,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO CUSTOMERS MATCH
+                  {t('NO CUSTOMERS MATCH')}
                 </td>
               </tr>
             )}
@@ -255,8 +256,8 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
       {form && (
         <Modal onClose={() => setForm(null)}>
           <form className="modal__card" onSubmit={(e) => void submit(e)}>
-            <div className="modal__eyebrow mono">{form.id === null ? 'NEW CUSTOMER' : 'EDIT CUSTOMER'}</div>
-            <h2 className="modal__title">{form.id === null ? 'Create customer' : form.name}</h2>
+            <div className="modal__eyebrow mono">{form.id === null ? t('NEW CUSTOMER') : t('EDIT CUSTOMER')}</div>
+            <h2 className="modal__title">{form.id === null ? t('Create customer') : form.name}</h2>
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
@@ -266,7 +267,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
             <div className="modal__fields">
               <label className="field" style={{ gridColumn: '1 / -1' }}>
                 <span className="field__label mono">
-                  NAME <span className="field__req">*</span>
+                  {t('NAME')} <span className="field__req">*</span>
                 </span>
                 <input
                   className="field__input"
@@ -276,7 +277,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">EMAIL</span>
+                <span className="field__label mono">{t('EMAIL')}</span>
                 <input
                   className="field__input"
                   value={form.email}
@@ -284,7 +285,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">VAT ID</span>
+                <span className="field__label mono">{t('VAT ID')}</span>
                 <input
                   className="field__input"
                   value={form.vat_id}
@@ -292,7 +293,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
                 />
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">ADDRESS</span>
+                <span className="field__label mono">{t('ADDRESS')}</span>
                 <textarea
                   className="field__input"
                   rows={3}
@@ -301,10 +302,10 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
                 />
               </label>
               <div className="field__label mono" style={{ gridColumn: '1 / -1', marginTop: 8 }}>
-                E-INVOICE (XRECHNUNG / ZUGFERD / EBINTERFACE) · OPTIONAL
+                {t('E-INVOICE (XRECHNUNG / ZUGFERD / EBINTERFACE) · OPTIONAL')}
               </div>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">E-INVOICE FORMAT</span>
+                <span className="field__label mono">{t('E-INVOICE FORMAT')}</span>
                 <select
                   className="field__input"
                   value={form.einvoice_format}
@@ -331,10 +332,10 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
             </div>
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>
-                CANCEL
+                {t('CANCEL')}
               </button>
               <button className="btn btn--primary" type="submit" disabled={busy}>
-                {busy ? 'SAVING…' : 'SAVE →'}
+                {busy ? t('SAVING…') : t('SAVE →')}
               </button>
             </div>
           </form>

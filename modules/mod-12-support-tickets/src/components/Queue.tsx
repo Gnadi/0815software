@@ -4,10 +4,13 @@ import { api, ApiError } from '../api';
 import { fmtRelative } from '../format';
 import { PriorityBadge, SlaBadge, StatusBadge } from './Badges';
 import { Pager } from './Pager';
+import { t } from '../i18n';
 
 const PAGE_SIZE = 50;
 
 interface Props {
+  /** From the address: only tickets in this state. */
+  initialStatus?: string;
   agents: Agent[];
   onOpen: (ref: string) => void;
   onAuthLost: () => void;
@@ -22,16 +25,16 @@ function SlaLegCell({ tag, leg }: { tag: string; leg: SlaLeg }) {
       <span className="sla-cell__tag">{tag}</span>
       <SlaBadge leg={leg} />
       <span className="sla-cell__when">
-        {leg.met_at ? '' : leg.state === 'breached' ? fmtRelative(leg.due_at) : `due ${fmtRelative(leg.due_at)}`}
+        {leg.met_at ? '' : leg.state === 'breached' ? fmtRelative(leg.due_at) : t('due {due_at}', { due_at: fmtRelative(leg.due_at) })}
       </span>
     </div>
   );
 }
 
-export function Queue({ agents, onOpen, onAuthLost }: Props) {
+export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props) {
   const [rows, setRows] = useState<TicketRow[] | null>(null);
   const [search, setSearch] = useState('');
-  const [status, setStatus] = useState('');
+  const [status, setStatus] = useState(initialStatus);
   const [priority, setPriority] = useState('');
   const [assignee, setAssignee] = useState('');
   const [error, setError] = useState('');
@@ -54,7 +57,7 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
     } catch (err) {
       if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load the queue');
+      else setError(err instanceof Error ? err.message : t('Failed to load the queue'));
     }
   }, [search, status, priority, assignee, onAuthLost, offset]);
 
@@ -76,11 +79,10 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ SUP.01 · INBOUND QUEUE</div>
-          <h1 className="resource__title">Queue</h1>
+          <div className="resource__eyebrow mono">{t('§ SUP.01 · INBOUND QUEUE')}</div>
+          <h1 className="resource__title">{t('Queue')}</h1>
           <p className="resource__desc">
-            new → open → pending → resolved → closed. Every change is an append-only event; SLA state is
-            derived at read time from the clock and the SLA policy.
+            {t('new → open → pending → resolved → closed. Every change is an append-only event; SLA state is derived at read time from the clock and the SLA policy.')}
           </p>
         </div>
       </div>
@@ -88,48 +90,48 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search ref, subject, requester"
+        <input aria-label={t('Search ref, subject, requester')}
           className="field__input toolbar__search"
-          placeholder="Search ref, subject, requester…"
+          placeholder={t('Search ref, subject, requester…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="Status" className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
+        <select aria-label={t('Status')} className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
           {STATUS_FILTERS.map((s) => (
             <option key={s} value={s}>
-              {s ? s.toUpperCase() : 'ALL STATUS'}
+              {s ? s.toUpperCase() : t('ALL STATUS')}
             </option>
           ))}
         </select>
-        <select aria-label="Priority" className="field__input toolbar__filter" value={priority} onChange={(e) => setPriority(e.target.value)}>
+        <select aria-label={t('Priority')} className="field__input toolbar__filter" value={priority} onChange={(e) => setPriority(e.target.value)}>
           {PRIORITY_FILTERS.map((p) => (
             <option key={p} value={p}>
-              {p ? p.toUpperCase() : 'ALL PRIORITY'}
+              {p ? p.toUpperCase() : t('ALL PRIORITY')}
             </option>
           ))}
         </select>
-        <select aria-label="Assignee" className="field__input toolbar__filter" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
-          <option value="">ALL ASSIGNEES</option>
-          <option value="unassigned">UNASSIGNED</option>
+        <select aria-label={t('Assignee')} className="field__input toolbar__filter" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
+          <option value="">{t('ALL ASSIGNEES')}</option>
+          <option value="unassigned">{t('UNASSIGNED')}</option>
           {agents.map((a) => (
             <option key={a.id} value={String(a.id)}>
               {a.name}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${total} TICKETS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? t('{total} TICKETS', { total }) : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">REF</th>
-              <th className="mono">SUBJECT</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">PRIORITY</th>
-              <th className="mono">ASSIGNEE</th>
-              <th className="mono">SLA</th>
+              <th className="mono">{t('REF')}</th>
+              <th className="mono">{t('SUBJECT')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('PRIORITY')}</th>
+              <th className="mono">{t('ASSIGNEE')}</th>
+              <th className="mono">{t('SLA')}</th>
             </tr>
           </thead>
           <tbody>
@@ -154,7 +156,7 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
                 <td>
                   <div className="sla-cell">
                     <SlaLegCell tag="FR" leg={t.sla.first_response} />
-                    <SlaLegCell tag="RES" leg={t.sla.resolution} />
+                    <SlaLegCell tag={t('RES')} leg={t.sla.resolution} />
                   </div>
                 </td>
               </tr>
@@ -162,7 +164,7 @@ export function Queue({ agents, onOpen, onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={6}>
-                  NO TICKETS MATCH
+                  {t('NO TICKETS MATCH')}
                 </td>
               </tr>
             )}

@@ -53,7 +53,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
         detail: `${r.ref} · ${r.subject}`,
         tone: sla.tone,
         at: sla.due,
-        href: `/tickets/${r.ref}`,
+        href: `/agent#ticket?ref=${r.ref}`,
       };
     }),
     ...unclaimed.map((r) => ({
@@ -63,7 +63,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       detail: `${r.ref} · ${r.subject}`,
       tone: slaOf(r).tone,
       at: r.created_at,
-      href: `/tickets/${r.ref}`,
+      href: `/agent#ticket?ref=${r.ref}`,
     })),
   ];
   return { count: items.length, items };
@@ -95,7 +95,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
         actor: ev.actor,
         title: 'A ticket was assigned to you',
         detail: `${t.ref} · ${t.subject}`,
-        href: `/tickets/${t.ref}`,
+        href: `/agent#ticket?ref=${t.ref}`,
         key: `assigned:${ev.id}`,
       });
     } else if (ev.type === 'comment' && ev.actor_type === 'requester') {
@@ -108,7 +108,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
           recipients: [agentEmail(db, row.assignee_id)],
           title: 'A customer replied on your ticket',
           detail: `${t.ref} · ${t.subject}`,
-          href: `/tickets/${t.ref}`,
+          href: `/agent#ticket?ref=${t.ref}`,
           key: `reply:${ev.id}`,
         });
       }
@@ -122,7 +122,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
           holders: 'edit',
           title: 'A new ticket nobody has taken',
           detail: `${t.ref} · ${t.subject}`,
-          href: `/tickets/${t.ref}`,
+          href: `/agent#ticket?ref=${t.ref}`,
           key: `new:${ev.id}`,
         });
       }
@@ -144,7 +144,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
         recipients: [agentEmail(db, row.assignee_id)],
         title: broken ? 'A ticket of yours broke its SLA' : 'A ticket of yours is about to break its SLA',
         detail: `${row.ref} · ${row.subject} · ${leg.replace('-', ' ')} due ${sla.due_at}`,
-        href: `/tickets/${row.ref}`,
+        href: `/agent#ticket?ref=${row.ref}`,
         key: `${broken ? 'breached' : 'risk'}:${row.ref}:${leg}:${sla.due_at}`,
       });
     }

@@ -6,7 +6,8 @@ import type { AccessLevel } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
-import { createDepartment, createEmployee, offboardEmployee } from '../server/directory.js';
+import { addDays, createDepartment, createEmployee, todayIso } from '../server/directory.js';
+import { offboardEmployee } from '../server/leaving.js';
 import type { AuditInfo, PlatformHooks } from '../server/platform.js';
 import { noopPlatform } from '../server/platform.js';
 import type { OwnProfile, ProfileRequest } from '../shared/types.js';
@@ -79,7 +80,7 @@ describe('what a person changes themselves', () => {
 
   it('a login without a record is told so; an offboarded record is read-only', async () => {
     expect((await mine(as('view', 'stranger@example.com')).expect(404)).body.error).toMatch(/No employee record carries stranger@example.com/);
-    offboardEmployee(db, anna);
+    offboardEmployee(db, anna, addDays(todayIso(), -1), 'hr@example.com');
     await request(app).put('/api/me/profile').set('Cookie', ANNA).send({ phone: '1234' }).expect(409);
     await request(app).post('/api/me/profile/requests').set('Cookie', ANNA).send({ field: 'name', value: 'X' }).expect(409);
   });

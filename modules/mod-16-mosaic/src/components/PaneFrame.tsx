@@ -1,7 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { PeerStatus } from '../../shared/types';
-import { FRAME_ALLOW, offlineUrl } from '../frame';
+import { offlineUrl } from '../frame';
+import { ModuleFrame } from './ModuleFrame';
+import { t } from '../i18n';
+
+interface Props {
+  module: PeerStatus | undefined;
+  offline?: boolean;
+  /** The module's own address of what to show; its front door by default. */
+  path?: string;
+  /** A new object asks again, also for the same path: whoever taps a notification twice may have gone elsewhere in the frame since. */
+  view?: object;
+}
 
 /**
  * One pane: a whole module, running in its own process, drawn into a frame and
@@ -19,7 +30,7 @@ import { FRAME_ALLOW, offlineUrl } from '../frame';
  * browser could do on its own: after the redirect the frame is cross-origin, so
  * this window cannot reach into it, and a fresh view needs a fresh ticket.
  */
-export function PaneFrame({ module: peer, offline = false }: { module: PeerStatus | undefined; offline?: boolean }) {
+export function PaneFrame({ module: peer, offline = false, path = '/', view }: Props) {
   const [src, setSrc] = useState('');
   const [problem, setProblem] = useState('');
   /** Bumped by RELOAD to ask for a new ticket; never by an ordinary render. */
@@ -32,15 +43,15 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
     // from the browser's copy instead (src/frame.ts), the rest say so below.
     if (!id || offline) return;
     try {
-      const { url } = await api.embed(id);
+      const { url } = await api.embed(id, path);
       if (live.current) {
         setSrc(url);
         setProblem('');
       }
     } catch (err) {
-      if (live.current) setProblem(err instanceof ApiError ? err.message : 'Could not open this module');
+      if (live.current) setProblem(err instanceof ApiError ? err.message : t('Could not open this module'));
     }
-  }, [id, offline]);
+  }, [id, offline, path]);
 
   useEffect(() => {
     live.current = true;
@@ -48,51 +59,37 @@ export function PaneFrame({ module: peer, offline = false }: { module: PeerStatu
     return () => {
       live.current = false;
     };
-  }, [open, attempt]);
+  }, [open, attempt, view]);
 
   if (!peer) {
-    return <p className="pane__state mono">THIS MODULE IS NOT IN THIS STACK</p>;
+    return <p className="pane__state mono">{t('THIS MODULE IS NOT IN THIS STACK')}</p>;
   }
   if (!peer.configured) {
-    return <p className="pane__state mono">{peer.label.toUpperCase()} IS NOT WIRED — SET {peer.id.replace(/^mod-\d+-/, '').toUpperCase()}_URL</p>;
+    return <p className="pane__state mono">{t('{label} IS NOT WIRED — SET {value}_URL', { label: peer.label.toUpperCase(), value: peer.id.replace(/^mod-\d+-/, '').toUpperCase() })}</p>;
   }
   if (!peer.embeddable) {
     return (
       <p className="pane__state mono">
-        {peer.label.toUpperCase()} CANNOT BE FRAMED — NO PUBLIC URL, OR IT AUTHENTICATES ITS OWN END USERS
+        {t('{label} CANNOT BE FRAMED — NO PUBLIC URL, OR IT AUTHENTICATES ITS OWN END USERS', { label: peer.label.toUpperCase() })}
       </p>
     );
   }
   if (offline) {
     const url = offlineUrl(peer);
-    if (!url) return <p className="pane__state mono">OFFLINE — {peer.label.toUpperCase()} NEEDS THE CONNECTION</p>;
-    return <iframe className="pane__frame" src={url} title={peer.label} allow={FRAME_ALLOW} referrerPolicy="no-referrer" />;
+    if (!url) return <p className="pane__state mono">{t('OFFLINE — {label} NEEDS THE CONNECTION', { label: peer.label.toUpperCase() })}</p>;
+    return <ModuleFrame className="pane__frame" url={url} title={peer.label} />;
   }
   if (problem) {
     return (
       <div className="pane__state mono">
         <p>{problem}</p>
         <button className="pane__retry mono" onClick={() => setAttempt((n) => n + 1)}>
-          TRY AGAIN
+          {t('TRY AGAIN')}
         </button>
       </div>
     );
   }
-  if (!src) return <p className="pane__state mono">OPENING {peer.label.toUpperCase()}…</p>;
+  if (!src) return <p className="pane__state mono">{t('OPENING {label}…', { label: peer.label.toUpperCase() })}</p>;
 
-  return (
-    <iframe
-      className="pane__frame"
-      src={src}
-      title={peer.label}
-      // The module is a first-party component of this same stack, named in its
-      // own SHELL_ORIGIN — not third-party content to be sandboxed away from
-      // its own cookies. Its CSP frame-ancestors is what authorises this frame,
-      // and that decision belongs to the module, not to this attribute.
-      referrerPolicy="no-referrer"
-      // The camera (a receipt's code, a barcode), the clipboard and full
-      // screen are the module's to ask for — the frame only lets it ask.
-      allow={FRAME_ALLOW}
-    />
-  );
+  return <ModuleFrame className="pane__frame" url={src} title={peer.label} />;
 }

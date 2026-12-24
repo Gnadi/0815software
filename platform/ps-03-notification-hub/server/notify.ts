@@ -303,7 +303,10 @@ export function parseEvent(body: Record<string, unknown>): EventInput {
   const detail = text('detail', 600, false);
   const href = text('href', 500, false);
   // Module-relative paths only: the app turns them into a pane of that module.
-  if (href && !href.startsWith('/')) errors.push({ field: 'href', message: 'must be a path starting with /' });
+  // It is joined to the module's own address where it is tapped. `//` or `/\`
+  // would name another host there, a control character is dropped by browsers.
+  if (href && (!/^\/(?!\/)/.test(href) || /[\u0000-\u001f\u007f\\]/.test(href)))
+    errors.push({ field: 'href', message: 'must be a path in the module, starting with one /' });
   const key = text('idempotency_key', 200, true);
   const actor = text('actor', 320, false);
   if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);

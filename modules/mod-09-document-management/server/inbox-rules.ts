@@ -62,7 +62,7 @@ export function collectInbox(db: Database.Database, person: string, _level: Acce
       detail: `${d.matter} · ${d.title} · since ${d.due_from}`,
       tone: 'warn',
       at: d.due_from,
-      href: `/documents/${d.id}`,
+      href: `/#document?id=${d.id}`,
     }));
   return { count: items.length, items };
 }
@@ -77,7 +77,7 @@ export function watchDocuments(db: Database.Database, people: People, nowMs: num
       recipients: owners(d.matter_id),
       title: 'A document is past its retention period',
       detail: `${d.matter} · ${d.title} · since ${d.due_from}`,
-      href: `/documents/${d.id}`,
+      href: `/#document?id=${d.id}`,
       key: `retention:${d.id}:${d.due_from}`,
     });
   }

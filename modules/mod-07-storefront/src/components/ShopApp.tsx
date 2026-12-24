@@ -11,6 +11,7 @@ import { LegalPage } from './LegalPage';
 import { ProductView } from './ProductView';
 import { WithdrawView } from './WithdrawView';
 import { useView, type Screens } from '../view';
+import { t, verbatim } from '../i18n';
 
 export type ShopView =
   | { name: 'catalogue' }
@@ -112,15 +113,15 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
     <div className="shop">
       <header className="shopbar">
         <button className="shopbar__brand mono" onClick={() => setView({ name: 'catalogue' })}>
-          <span className="shopbar__num">MOD-07</span>
-          <span>{settings.seller_name || 'STOREFRONT'}</span>
+          <span className="shopbar__num">{verbatim('MOD-07')}</span>
+          <span>{settings.seller_name || t('STOREFRONT')}</span>
         </button>
         <nav className="shopbar__nav mono">
           <button
             className={`shopbar__item ${view.name === 'catalogue' || view.name === 'product' ? 'is-active' : ''}`}
             onClick={() => setView({ name: 'catalogue' })}
           >
-            SHOP
+            {t('SHOP')}
           </button>
           <button
             className={`shopbar__item ${view.name === 'cart' ? 'is-active' : ''}`}
@@ -129,7 +130,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
             CART{cart.item_count > 0 ? ` (${cart.item_count})` : ''}
           </button>
           <a className="shopbar__item shopbar__item--dim" href="/admin">
-            ADMIN ↗
+            {t('ADMIN ↗')}
           </a>
         </nav>
       </header>
@@ -159,7 +160,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
         )}
         {needsConfig && !config && (
           <div className="boot mono" role={configFailed ? 'alert' : undefined}>
-            {configFailed ? 'THE SHOP DOES NOT ANSWER — PLEASE RELOAD THE PAGE' : 'LOADING…'}
+            {configFailed ? t('THE SHOP DOES NOT ANSWER — PLEASE RELOAD THE PAGE') : t('LOADING…')}
           </div>
         )}
         {view.name === 'legal' && config && <LegalPage page={view.page} settings={settings} onBrowse={browse} />}
@@ -203,7 +204,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
         )}
       </main>
       <footer className="shop__foot mono">
-        <nav className="shop__legal" aria-label="Legal">
+        <nav className="shop__legal" aria-label={t('Legal')}>
           {footerPages(settings).map((page) => (
             <a key={page} href={legalHref(page, settings)}>
               {LEGAL_PAGES[page].title.toUpperCase()}
@@ -215,7 +216,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
             </a>
           )}
         </nav>
-        0815SOFTWARE · MOD-07 STOREFRONT · MIT — NO SAAS FEES, NO REVENUE CUT
+        {t('0815SOFTWARE · MOD-07 STOREFRONT · MIT — NO SAAS FEES, NO REVENUE CUT')}
       </footer>
     </div>
   );

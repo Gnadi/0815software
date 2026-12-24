@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, errorText, type ReportAlert } from '../api';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
+import { t } from '../i18n';
 
 /**
  * "Tell me when …" — a person's thresholds on this report's figure: the named
@@ -19,7 +20,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
     try {
       setAlerts((await api.alerts(reportId)).alerts);
     } catch (err) {
-      setError(errorText(err, 'Could not load your alerts'));
+      setError(errorText(err, t('Could not load your alerts')));
     }
   }, [reportId]);
 
@@ -32,7 +33,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
 
   return (
     <div className="alerts">
-      <div className="field__label mono">TELL ME WHEN THE FIRST ROW’S …</div>
+      <div className="field__label mono">{t('TELL ME WHEN THE FIRST ROW’S …')}</div>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <form
         className="alerts__form"
@@ -45,23 +46,23 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
               setThreshold('');
               return load();
             })
-            .catch((err) => setError(errorText(err, 'Could not save the alert')));
+            .catch((err) => setError(errorText(err, t('Could not save the alert'))));
         }}
       >
-        <select className="field__input" value={column} onChange={(e) => setColumn(e.target.value)} aria-label="Column">
+        <select className="field__input" value={column} onChange={(e) => setColumn(e.target.value)} aria-label={t('Column')}>
           {columns.map((c) => (
             <option key={c} value={c}>
               {c}
             </option>
           ))}
         </select>
-        <select className="field__input" value={op} onChange={(e) => setOp(e.target.value as 'above' | 'below')} aria-label="Direction">
-          <option value="above">goes above</option>
-          <option value="below">goes below</option>
+        <select className="field__input" value={op} onChange={(e) => setOp(e.target.value as 'above' | 'below')} aria-label={t('Direction')}>
+          <option value="above">{t('goes above')}</option>
+          <option value="below">{t('goes below')}</option>
         </select>
-        <DecimalInput signed value={threshold} onText={setThreshold} placeholder="value" aria-label="Threshold" />
+        <DecimalInput signed value={threshold} onText={setThreshold} placeholder={t('value')} aria-label={t('Threshold')} />
         <button className="btn mono" type="submit" disabled={!column || threshold.trim() === ''}>
-          ADD
+          {t('ADD')}
         </button>
       </form>
       {alerts.length > 0 && (
@@ -70,9 +71,9 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
             <li key={a.id}>
               {a.column_name} {a.op} {a.threshold}{' '}
               <button className="btn btn--ghost mono" onClick={() => {
-                  if (window.confirm(`Remove the alert "${a.column_name} ${a.op} ${a.threshold}"?`)) void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, 'Could not remove it')));
+                  if (window.confirm(t('Remove the alert "{column_name} {op} {threshold}"?', { column_name: a.column_name, op: a.op, threshold: a.threshold }))) void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, t('Could not remove it'))));
                 }}>
-                REMOVE
+                {t('REMOVE')}
               </button>
             </li>
           ))}

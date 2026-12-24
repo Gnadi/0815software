@@ -438,6 +438,8 @@ export interface BillRow extends Bill {
   lines: BillLine[];
   /** The invoice as the supplier sent it, kept unaltered; empty when nobody added it. */
   documents: BillDocument[];
+  /** The mail its original came in with, when it was taken from the mailbox (server/incoming-documents.ts). */
+  incoming: { id: number; from_address: string | null; subject: string; received_at: string } | null;
   /** Derived: the lines' net, summed — null without lines. Compared with `net_cents`, never replacing it. */
   lines_net_cents: number | null;
 }
@@ -837,6 +839,78 @@ export interface BillProposal {
    * label says something else. A field not named was read exactly or is empty.
    */
   check: Partial<Record<'supplier' | 'iban' | 'reference' | 'amount' | 'net' | 'issue_date' | 'due_date' | 'po_number' | 'remittance', 'model' | 'guess' | 'doubtful'>>;
+}
+
+// ── Supplier invoices from a mailbox (server/bill-mailbox.ts, server/incoming-documents.ts) ──
+
+/** Derived from what was decided about the document and where its bytes are already. */
+export const INCOMING_STATES = ['waiting', 'duplicate', 'billed', 'set_aside'] as const;
+export type IncomingState = (typeof INCOMING_STATES)[number];
+
+/** A mail as far as it is kept: who, what about, when — never its text. */
+export interface IncomingMail {
+  id: number;
+  /** As the mail states it. Nobody checked it, and nothing is decided by it. */
+  from_name: string | null;
+  from_address: string | null;
+  subject: string;
+  /** The mail's own date, when it had one that can be read. */
+  sent_at: string | null;
+  received_at: string;
+  /** What of it was not taken over, and why. */
+  left_out: string | null;
+}
+
+export interface IncomingBillDocument extends IncomingMail {
+  mail_id: number;
+  filename: string;
+  content_type: string;
+  sha256: string;
+  size: number;
+  files_in_mail: number;
+  state: IncomingState;
+  /** The last decision: the bill it became, or why it was set aside. */
+  reason: string | null;
+  decided_by: string | null;
+  decided_at: string | null;
+  bill_id: number | null;
+  bill_reference: string | null;
+  /** The bill that has the same file. */
+  on_bill: number | null;
+  /** The same file, received before this one. */
+  earlier: { id: number; received_at: string; state: IncomingState; reason: string | null; decided_by: string | null; bill_id: number | null; bill_reference: string | null } | null;
+  /** When it is deleted unless it becomes a bill; null once it has. */
+  deleted_on: string | null;
+}
+
+export interface BillMailboxSettings {
+  enabled: boolean;
+  /** The PS-05 connection (provider `imap`) to read. */
+  connection_id: number | null;
+  poll_seconds: number;
+  /** How long a document that became no bill is kept. */
+  retention_days: number;
+}
+
+export interface BillMailboxStatus extends BillMailboxSettings {
+  /** False without INTEGRATION_URL and the service token. */
+  configured: boolean;
+  updated_at: string | null;
+  updated_by: string | null;
+  connections: { id: number; name: string; account: string | null; status: string }[];
+  connections_error: string | null;
+  /** Since the server started. */
+  last_poll: { at: string; ok: boolean; messages: number; error: string | null } | null;
+}
+
+export interface BillMailboxPoll {
+  messages: number;
+  documents: number;
+  /** Messages nothing could be taken from. */
+  without_document: number;
+  /** Messages taken before: the mailbox had not heard of it. */
+  taken_before: number;
+  remaining: number;
 }
 
 /** A payment of an invoice started through PS-08 (server/online-payments.ts). */

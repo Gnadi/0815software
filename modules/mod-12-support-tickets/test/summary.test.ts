@@ -6,7 +6,7 @@ import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { MODULE_ID } from '../server/summary.js';
-import type { AuthConfig } from '../server/auth.js';
+import type { HelpdeskAuthConfig as AuthConfig } from '../server/tokens.js';
 import { isModulePath, SUMMARY_VERSION, validateSummary, type ModuleSummary } from '../shared/summary.js';
 
 /**
@@ -25,6 +25,7 @@ const auth: AuthConfig = {
   secret: 'test-secret',
   ttlHours: 1,
   secureCookie: false,
+  intakeSecret: 'test-intake-secret',
 };
 
 const TOKEN = 'test-machine-token';

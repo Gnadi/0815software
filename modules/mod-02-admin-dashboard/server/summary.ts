@@ -67,7 +67,7 @@ export function moduleSummary(
     value: String(countOf(db, resource.name)),
     unit: 'records',
     tone: 'neutral',
-    href: `/${resource.name}`,
+    href: `/#resource?of=${resource.name}`,
   }));
 
   return {

@@ -7,6 +7,7 @@ import type { View } from '../App';
 import { TimerWidget } from './TimerWidget';
 import { STATUS_LABEL } from './ProjectBoard';
 import { TimerSettingsPanel } from './TimerSettingsPanel';
+import { t } from '../i18n';
 
 /**
  * "My area": the signed-in person's own figures on one screen, with the
@@ -22,7 +23,7 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Request failed');
+      else setError(err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
   );
@@ -53,14 +54,14 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.00 · MY AREA</div>
-          <h1 className="resource__title">{o ? o.employee.name : 'My area'}</h1>
-          <p className="resource__desc">Your week, your balances and what is waiting on you — each figure is the one its own screen shows.</p>
+          <div className="resource__eyebrow mono">{t('§ TT.00 · MY AREA')}</div>
+          <h1 className="resource__title">{o ? o.employee.name : t('My area')}</h1>
+          <p className="resource__desc">{t('Your week, your balances and what is waiting on you — each figure is the one its own screen shows.')}</p>
         </div>
       </div>
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
-      {noRecord && <div className="resource__error mono" role="alert">NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE</div>}
+      {noRecord && <div className="resource__error mono" role="alert">{t('NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE')}</div>}
 
       {o && (
         <>
@@ -85,7 +86,7 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
           </div>
           {o.tasks.next.length > 0 && (
             <>
-              <div className="section-title mono">NEXT DUE</div>
+              <div className="section-title mono">{t('NEXT DUE')}</div>
               <div className="table-wrap">
                 <table className="table">
                   <tbody>
@@ -102,7 +103,7 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
               </div>
             </>
           )}
-          {o.pending_requests > 0 && <p className="resource__desc mono">{o.pending_requests} LEAVE REQUEST(S) WAITING FOR A DECISION</p>}
+          {o.pending_requests > 0 && <p className="resource__desc mono">{t('{pending_requests} LEAVE REQUEST(S) WAITING FOR A DECISION', { pending_requests: o.pending_requests })}</p>}
         </>
       )}
 

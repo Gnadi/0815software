@@ -110,6 +110,10 @@ jobs:
         run: npm ci
       - working-directory: platform/clients
         run: npm run build
+      # The build checks src only; this checks the tests against it too.
+      - name: Type-check
+        working-directory: platform/clients
+        run: npm run typecheck
       - working-directory: platform/clients
         run: npm test
 
@@ -234,9 +238,9 @@ jobs:
       - name: Verify the clients copy carries its build output
         working-directory: modules/${{ matrix.module }}
         run: test -f node_modules/@0815software/platform-clients/dist/index.js
-      # The client and the server have a config each; the tests type-check
-      # neither (see the services job). A client type that drifted from what a
-      # platform service returns failed here silently before this step.
+      # The client, the server and the tests have a config each; running the
+      # tests checks no types (see the services job). A client type that drifted
+      # from what a platform service returns failed here silently before this step.
       - name: Type-check
         working-directory: modules/${{ matrix.module }}
         run: npm run typecheck
@@ -252,7 +256,7 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     env:
-      STACK: mod-15-workspace,mod-04-invoice-billing,mod-13-offers,mod-18-ai-agents
+      STACK: mod-15-workspace,mod-04-invoice-billing,mod-05-employee-directory,mod-11-time-tracking,mod-13-offers,mod-18-ai-agents
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

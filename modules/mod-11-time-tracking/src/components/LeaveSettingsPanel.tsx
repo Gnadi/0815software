@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { LeaveSettings } from '../../shared/types';
 import { api } from '../api';
 import { fmtDate } from '../when';
+import { t } from '../i18n';
 
 /**
  * The holiday calendar absences are counted against: the country's statutory
@@ -52,19 +53,19 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
   if (!settings) return null;
   return (
     <>
-      <div className="section-title mono">HOLIDAY CALENDAR {year}</div>
+      <div className="section-title mono">{t('HOLIDAY CALENDAR {year}', { year })}</div>
       <div className="editbar">
-        <select aria-label="Holidays of"
+        <select aria-label={t('Holidays of')}
           className="field__input field__input--narrow"
           value={settings.country}
           disabled={busy}
           onChange={(e) => void save({ ...settings, country: e.target.value as LeaveSettings['country'] })}
         >
-          <option value="AT">Austria — statutory holidays</option>
-          <option value="DE">Germany — nationwide holidays</option>
+          <option value="AT">{t('Austria — statutory holidays')}</option>
+          <option value="DE">{t('Germany — nationwide holidays')}</option>
         </select>
-        <input aria-label="Date of the day off" className="field__input field__input--narrow" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        <input aria-label="Name of the day off" className="field__input" placeholder="Company or regional day off, e.g. Christmas Eve" value={name} onChange={(e) => setName(e.target.value)} />
+        <input aria-label={t('Date of the day off')} className="field__input field__input--narrow" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        <input aria-label={t('Name of the day off')} className="field__input" placeholder={t('Company or regional day off, e.g. Christmas Eve')} value={name} onChange={(e) => setName(e.target.value)} />
         <button
           className="btn btn--primary"
           disabled={busy || date === '' || name.trim() === ''}
@@ -75,11 +76,11 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
             })
           }
         >
-          ADD DAY OFF
+          {t('ADD DAY OFF')}
         </button>
         {stamp.updated_by && (
           <span className="toolbar__count mono">
-            CHANGED {fmtDate(stamp.updated_at)} · {stamp.updated_by}
+            {t('CHANGED {updated_at} · {updated_by}', { updated_at: fmtDate(stamp.updated_at), updated_by: stamp.updated_by })}
           </span>
         )}
       </div>
@@ -92,7 +93,7 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
                 <tr key={`${h.date}-${h.name}`}>
                   <td className="mono table__id">{h.date}</td>
                   <td>{h.name}</td>
-                  <td className="mono">{extra ? 'COMPANY' : 'STATUTORY'}</td>
+                  <td className="mono">{extra ? t('COMPANY') : t('STATUTORY')}</td>
                   <td>
                     {extra && (
                       <div className="table__rowactions">
@@ -101,7 +102,7 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
                           disabled={busy}
                           onClick={() => void save({ ...settings, extra_holidays: settings.extra_holidays.filter((x) => !(x.date === h.date && x.name === h.name)) })}
                         >
-                          REMOVE
+                          {t('REMOVE')}
                         </button>
                       </div>
                     )}

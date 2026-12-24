@@ -554,7 +554,15 @@ via the shared [`@0815software/platform-clients`](../../platform/clients) packag
 - what one of them does not take is kept in `mirror_jobs` and tried again every
   five minutes, against the rows as they are then; *Re-index* compares
   everything (`server/mirror.ts`, `test/platform.test.ts`);
-- each uploaded version is mirrored to [PS-06 File Storage](../../platform/ps-06-file-storage);
+- each uploaded version is mirrored to [PS-06 File Storage](../../platform/ps-06-file-storage).
+  With a retention class the copy goes with the end of its period, and PS-06
+  lets nobody replace or delete it before. That day **can only move later**:
+  a longer class or period is passed on, but after a correction to a shorter
+  one PS-06 keeps its copy until the first day it was told; a disposal here
+  then shows the copy as `failed` until that day has passed and it is gone. A
+  document date in the future counts as today for the copy, so a mistyped year
+  does not lock it for decades. A legal hold is not passed on. Copies from
+  before this get their day with *Re-index* (`test/retention.test.ts`);
 - uploads, share links (made, revoked), legal holds and disposals are
   recorded on [PS-07 Audit Log](../../platform/ps-07-audit-log);
 - each document's title and text, with its matter as a facet, are indexed
@@ -567,6 +575,10 @@ behind the matter check. (Before, `GET /api/search` passed PS-09's results
 through unfiltered, so a member could read titles from matters they were
 not in; the route now uses the local index.) The module keeps its own copy
 either way; calls are best-effort and opt-in. See `server/platform.ts`.
+
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
 
 ## The shell contract — appearing on a dashboard
 

@@ -2,12 +2,13 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { Priority } from '../../shared/types';
 import { api, ApiError, type WebIntakeResult } from '../api';
 import { FilePicker, toUploads } from './Files';
+import { t, verbatim } from '../i18n';
 
 const PRIORITY_HINTS: { value: Priority; label: string; hint: string }[] = [
-  { value: 'low', label: 'LOW', hint: 'A minor issue or a suggestion.' },
-  { value: 'normal', label: 'NORMAL', hint: 'Something is wrong but I can work around it.' },
-  { value: 'high', label: 'HIGH', hint: 'A serious problem affecting my work.' },
-  { value: 'urgent', label: 'URGENT', hint: 'Everything is blocked / production is down.' },
+  { value: t('low'), label: t('LOW'), hint: t('A minor issue or a suggestion.') },
+  { value: t('normal'), label: t('NORMAL'), hint: t('Something is wrong but I can work around it.') },
+  { value: t('high'), label: t('HIGH'), hint: t('A serious problem affecting my work.') },
+  { value: t('urgent'), label: t('URGENT'), hint: t('Everything is blocked / production is down.') },
 ];
 
 export function PublicSubmit() {
@@ -44,7 +45,7 @@ export function PublicSubmit() {
       });
       setResult(res);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not submit the ticket');
+      setError(err instanceof ApiError ? err.message : t('Could not submit the ticket'));
     } finally {
       setBusy(false);
     }
@@ -56,25 +57,24 @@ export function PublicSubmit() {
       <div className="public">
         <div className="public__card">
           <div className="public__head">
-            <div className="public__eyebrow mono">MOD-12 · SUPPORT DESK</div>
-            <h1 className="public__title">Ticket received</h1>
+            <div className="public__eyebrow mono">{verbatim('MOD-12')} · {t('SUPPORT DESK')}</div>
+            <h1 className="public__title">{t('Ticket received')}</h1>
             <p className="public__lede">
-              Keep the link below — it is the only way to check the status of this ticket and add follow-ups.
-              We did not create an account for you.
+              {t('Keep the link below — it is the only way to check the status of this ticket and add follow-ups. We did not create an account for you.')}
             </p>
           </div>
           <div className="receipt">
-            <div className="receipt__label mono">YOUR TICKET REFERENCE</div>
+            <div className="receipt__label mono">{t('YOUR TICKET REFERENCE')}</div>
             <div className="receipt__ref">{result.ref}</div>
-            <div className="receipt__label mono">PRIVATE STATUS LINK</div>
+            <div className="receipt__label mono">{t('PRIVATE STATUS LINK')}</div>
             <div className="receipt__link">{link}</div>
             <a className="btn btn--primary" href={link}>
-              VIEW TICKET STATUS →
+              {t('VIEW TICKET STATUS →')}
             </a>
           </div>
           <div className="public__foot mono">
-            <a href="/">← SUBMIT ANOTHER TICKET</a>
-            <a href="/agent">AGENT SIGN IN ↗</a>
+            <a href="/">{t('← SUBMIT ANOTHER TICKET')}</a>
+            <a href="/agent">{t('AGENT SIGN IN ↗')}</a>
           </div>
         </div>
       </div>
@@ -85,11 +85,10 @@ export function PublicSubmit() {
     <div className="public">
       <form className="public__card" onSubmit={(e) => void submit(e)}>
         <div className="public__head">
-          <div className="public__eyebrow mono">MOD-12 · SUPPORT DESK</div>
-          <h1 className="public__title">Submit a ticket</h1>
+          <div className="public__eyebrow mono">{verbatim('MOD-12')} · {t('SUPPORT DESK')}</div>
+          <h1 className="public__title">{t('Submit a ticket')}</h1>
           <p className="public__lede">
-            Tell us what is going wrong. You will get a reference and a private link to track progress — no
-            sign-up needed.
+            {t('Tell us what is going wrong. You will get a reference and a private link to track progress — no sign-up needed.')}
           </p>
         </div>
 
@@ -98,14 +97,14 @@ export function PublicSubmit() {
 
           <label className="field">
             <span className="field__label mono">
-              YOUR NAME <span className="field__req">*</span>
+              {t('YOUR NAME')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
           </label>
 
           <label className="field">
             <span className="field__label mono">
-              EMAIL <span className="field__req">*</span>
+              {t('EMAIL')} <span className="field__req">*</span>
             </span>
             <input
               className="field__input"
@@ -118,27 +117,27 @@ export function PublicSubmit() {
 
           <label className="field">
             <span className="field__label mono">
-              SUBJECT <span className="field__req">*</span>
+              {t('SUBJECT')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={subject} onChange={(e) => setSubject(e.target.value)} />
           </label>
 
           <label className="field">
             <span className="field__label mono">
-              WHAT HAPPENED <span className="field__req">*</span>
+              {t('WHAT HAPPENED')} <span className="field__req">*</span>
             </span>
             <textarea className="field__input" value={body} onChange={(e) => setBody(e.target.value)} />
           </label>
 
           {limits && (
             <div className="field">
-              <span className="field__label mono">SCREENSHOTS, LOGS, DOCUMENTS</span>
+              <span className="field__label mono">{t('SCREENSHOTS, LOGS, DOCUMENTS')}</span>
               <FilePicker files={files} onChange={setFiles} maxBytes={limits.max_bytes} perMessage={limits.per_message} disabled={busy} />
             </div>
           )}
 
           <div className="field">
-            <span className="field__label mono">PRIORITY HINT</span>
+            <span className="field__label mono">{t('PRIORITY HINT')}</span>
             <div className="chooser">
               {PRIORITY_HINTS.map((p) => (
                 <button
@@ -158,13 +157,13 @@ export function PublicSubmit() {
           </div>
 
           <button className="btn btn--primary" type="submit" disabled={busy}>
-            {busy ? 'SUBMITTING…' : 'SUBMIT TICKET →'}
+            {busy ? t('SUBMITTING…') : t('SUBMIT TICKET →')}
           </button>
         </div>
 
         <div className="public__foot mono">
-          <span>0815SOFTWARE · MIT</span>
-          <a href="/agent">AGENT SIGN IN ↗</a>
+          <span>{verbatim('0815SOFTWARE · MIT')}</span>
+          <a href="/agent">{t('AGENT SIGN IN ↗')}</a>
         </div>
       </form>
     </div>

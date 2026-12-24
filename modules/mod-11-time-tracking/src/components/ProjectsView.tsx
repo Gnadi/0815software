@@ -7,6 +7,7 @@ import { centsToInput, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { ProjectBoard } from './ProjectBoard';
+import { t } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -43,7 +44,7 @@ export function ProjectsView({ onAuthLost }: Props) {
       setProgress(new Map(figures.map((f) => [f.project_id, f])));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load');
+      else setError(err instanceof Error ? err.message : t('Failed to load'));
     }
   }, [onAuthLost]);
 
@@ -55,12 +56,12 @@ export function ProjectsView({ onAuthLost }: Props) {
     setError('');
     const budget = draft.budget_hours.trim() === '' ? null : parseHours(draft.budget_hours);
     if (draft.budget_hours.trim() !== '' && (budget === null || budget <= 0)) {
-      setError('Budget in hours, e.g. 80 or 37:30 — or empty for none');
+      setError(t('Budget in hours, e.g. 80 or 37:30 — or empty for none'));
       return;
     }
     const rate = draft.rate_eur.trim() === '' ? 0 : parseEurToCents(draft.rate_eur);
     if (rate === null) {
-      setError('The hourly rate is an amount, e.g. 95 or 95,50');
+      setError(t('The hourly rate is an amount, e.g. 95 or 95,50'));
       return;
     }
     try {
@@ -79,18 +80,18 @@ export function ProjectsView({ onAuthLost }: Props) {
       setEditing(null);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save');
+      setError(err instanceof Error ? err.message : t('Failed to save'));
     }
   }
 
   async function remove(p: Project) {
-    if (!confirm(`Delete "${p.name}"? (Only possible with no entries — otherwise archive it.)`)) return;
+    if (!confirm(t('Delete "{name}"? (Only possible with no entries — otherwise archive it.)', { name: p.name }))) return;
     setError('');
     try {
       await api.deleteProject(p.id);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete');
+      setError(err instanceof Error ? err.message : t('Failed to delete'));
     }
   }
 
@@ -105,7 +106,7 @@ export function ProjectsView({ onAuthLost }: Props) {
       });
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed');
+      setError(err instanceof Error ? err.message : t('Failed'));
     }
   }
 
@@ -118,18 +119,18 @@ export function ProjectsView({ onAuthLost }: Props) {
       setTaskName((m) => ({ ...m, [projectId]: '' }));
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add task');
+      setError(err instanceof Error ? err.message : t('Failed to add task'));
     }
   }
 
   async function removeTask(id: number, name: string) {
-    if (!confirm(`Delete the task "${name}"?`)) return;
+    if (!confirm(t('Delete the task "{name}"?', { name }))) return;
     setError('');
     try {
       await api.deleteTask(id);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to delete task');
+      setError(err instanceof Error ? err.message : t('Failed to delete task'));
     }
   }
 
@@ -150,12 +151,10 @@ export function ProjectsView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ TT.04 · ALLOCATION</div>
-          <h1 className="resource__title">Projects &amp; Tasks</h1>
+          <div className="resource__eyebrow mono">{t('§ TT.04 · ALLOCATION')}</div>
+          <h1 className="resource__title">{t('Projects & Tasks')}</h1>
           <p className="resource__desc">
-            What time is booked against, and the work to plan. Each project carries a billable
-            default, an hourly rate and an optional budget in hours; open a project's board to
-            plan its tasks and milestones. A project with entries can't be deleted — archive it.
+            {t('What time is booked against, and the work to plan. Each project carries a billable default, an hourly rate and an optional budget in hours; open a project\'s board to plan its tasks and milestones. A project with entries can\'t be deleted — archive it.')}
           </p>
         </div>
       </div>
@@ -164,15 +163,15 @@ export function ProjectsView({ onAuthLost }: Props) {
 
       <Can level="manage">
         <div className="editbar editbar--wrap">
-          <input aria-label="Project name"
+          <input aria-label={t('Project name')}
             className="field__input"
-            placeholder="Project name"
+            placeholder={t('Project name')}
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
           />
-          <input aria-label="Client (optional)"
+          <input aria-label={t('Client (optional)')}
             className="field__input"
-            placeholder="Client (optional)"
+            placeholder={t('Client (optional)')}
             value={draft.client}
             onChange={(e) => setDraft({ ...draft, client: e.target.value })}
           />
@@ -182,23 +181,23 @@ export function ProjectsView({ onAuthLost }: Props) {
               checked={draft.billable_default}
               onChange={(e) => setDraft({ ...draft, billable_default: e.target.checked })}
             />
-            BILLABLE
+            {t('BILLABLE')}
           </label>
-          <DecimalInput aria-label="Rate in euro per hour" money className="field__input field__input--narrow" placeholder="Rate €/h" value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
+          <DecimalInput aria-label={t('Rate in euro per hour')} money className="field__input field__input--narrow" placeholder={t('Rate €/h')} value={draft.rate_eur} onText={(rate_eur) => setDraft({ ...draft, rate_eur })} />
           {editing && (
-            <label className="inline-check mono" title="Hours before this day keep the rate they had. Empty: from today.">
-              RATE FROM
+            <label className="inline-check mono" title={t('Hours before this day keep the rate they had. Empty: from today.')}>
+              {t('RATE FROM')}
               <input className="field__input" type="date" value={draft.rate_from} onChange={(e) => setDraft({ ...draft, rate_from: e.target.value })} />
             </label>
           )}
-          <input aria-label="Budget in hours (optional)"
+          <input aria-label={t('Budget in hours (optional)')}
             className="field__input field__input--narrow"
-            placeholder="Budget h (optional)"
+            placeholder={t('Budget h (optional)')}
             value={draft.budget_hours}
             onChange={(e) => setDraft({ ...draft, budget_hours: e.target.value })}
           />
           <button className="btn btn--primary" onClick={() => void once(save)} disabled={!draft.name.trim() || busy}>
-            {editing ? 'SAVE' : 'ADD'}
+            {editing ? t('SAVE') : t('ADD')}
           </button>
           {editing && (
             <button
@@ -208,7 +207,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                 setDraft(EMPTY);
               }}
             >
-              CANCEL
+              {t('CANCEL')}
             </button>
           )}
         </div>
@@ -220,22 +219,22 @@ export function ProjectsView({ onAuthLost }: Props) {
             <div className="pcard__head">
               <div>
                 <div className="pcard__name">
-                  {p.name} {!p.active && <span className="badge badge--offboarded">ARCHIVED</span>}
+                  {p.name} {!p.active && <span className="badge badge--offboarded">{t('ARCHIVED')}</span>}
                 </div>
                 <div className="pcard__meta mono">
-                  {p.client ?? 'no client'} · {p.billable_default ? 'BILLABLE' : 'NON-BILLABLE'} ·{' '}
+                  {p.client ?? t('no client')} · {p.billable_default ? 'BILLABLE' : 'NON-BILLABLE'} ·{' '}
                   {fmtEur(p.rate_cents)}/h · {p.entry_count} entries
                 </div>
                 {p.rates.length > 1 && (
                   <div className="pcard__meta mono">
-                    RATES: {p.rates.map((r) => `${fmtEur(r.rate_cents)}${r.valid_from ? ` from ${r.valid_from} (${r.actor})` : ' at first'}`).join(' · ')}
+                    {t('RATES: {value}', { value: p.rates.map((r) => `${fmtEur(r.rate_cents)}${r.valid_from ? ` from ${r.valid_from} (${r.actor})` : ' at first'}`).join(' · ') })}
                   </div>
                 )}
                 <ProgressLine progress={progress.get(p.id)} />
               </div>
               <div className="table__rowactions">
                 <button className="rowbtn" onClick={() => setBoardFor(p.id)}>
-                  BOARD →
+                  {t('BOARD →')}
                 </button>
                 <Can level="manage">
                   <button
@@ -253,12 +252,12 @@ export function ProjectsView({ onAuthLost }: Props) {
                       });
                     }}
                   >
-                    EDIT
+                    {t('EDIT')}
                   </button>
                 </Can>
                 <Can level="manage">
                   <button className="rowbtn" onClick={() => void toggleArchive(p)}>
-                    {p.active ? 'ARCHIVE' : 'RESTORE'}
+                    {p.active ? t('ARCHIVE') : t('RESTORE')}
                   </button>
                 </Can>
                 <Can level="manage">
@@ -266,9 +265,9 @@ export function ProjectsView({ onAuthLost }: Props) {
                     className="rowbtn rowbtn--danger"
                     onClick={() => void remove(p)}
                     disabled={p.entry_count > 0}
-                    title={p.entry_count > 0 ? 'Has entries — archive instead' : ''}
+                    title={p.entry_count > 0 ? t('Has entries — archive instead') : ''}
                   >
-                    DELETE
+                    {t('DELETE')}
                   </button>
                 </Can>
               </div>
@@ -282,7 +281,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                       className="taskchip__x"
                       onClick={() => void removeTask(t.id, t.name)}
                       disabled={t.entry_count > 0}
-                      title={t.entry_count > 0 ? 'Has entries' : 'Remove task'}
+                      title={t.entry_count > 0 ? t('Has entries') : t('Remove task')}
                     >
                       ×
                     </button>
@@ -291,9 +290,9 @@ export function ProjectsView({ onAuthLost }: Props) {
               ))}
               <Can level="manage">
                 <span className="taskchip taskchip--add">
-                  <input aria-label={`New task for ${p.name}`}
+                  <input aria-label={t('New task for {name}', { name: p.name })}
                     className="taskchip__input mono"
-                    placeholder="+ task"
+                    placeholder={t('+ task')}
                     value={taskName[p.id] ?? ''}
                     onChange={(e) => setTaskName((m) => ({ ...m, [p.id]: e.target.value }))}
                     onKeyDown={(e) => {
@@ -305,7 +304,7 @@ export function ProjectsView({ onAuthLost }: Props) {
             </div>
           </div>
         ))}
-        {projects && projects.length === 0 && <div className="table__empty mono">NO PROJECTS YET</div>}
+        {projects && projects.length === 0 && <div className="table__empty mono">{t('NO PROJECTS YET')}</div>}
       </div>
     </div>
   );
@@ -322,7 +321,7 @@ function ProgressLine({ progress }: { progress: ProjectProgress | undefined }) {
         {fmtHm(progress.spent_minutes)} h spent{progress.budget_minutes !== null && ` of ${fmtHm(progress.budget_minutes)} h budget`}
       </span>
       {total > 0 && ` · ${progress.counts.done}/${total} tasks done`}
-      {progress.overdue_tasks > 0 && <span className="qty-neg"> · {progress.overdue_tasks} overdue</span>}
+      {progress.overdue_tasks > 0 && <span className="qty-neg"> {t('· {overdue_tasks} overdue', { overdue_tasks: progress.overdue_tasks })}</span>}
       {progress.next_milestone && ` · ◆ ${progress.next_milestone.name} ${progress.next_milestone.due_date}`}
     </div>
   );

@@ -1,6 +1,7 @@
 import { isCalendarDay } from './request-errors.js';
 import { randomBytes } from 'node:crypto';
 import { documentsOfBills } from './bill-documents.js';
+import { incomingOfBills } from './incoming-documents.js';
 import type Database from 'better-sqlite3';
 import type {
   BankChangeHold,
@@ -159,6 +160,7 @@ function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): 
   }
   const matches = billMatches(db, rows);
   const documents = documentsOfBills(db, rows.map((r) => r.id));
+  const incoming = incomingOfBills(db, rows.map((r) => r.id));
   return rows.map((row) => {
     const status = billStatus(row, row.payment_run_id);
     const lines = linesByBill.get(row.id) ?? [];
@@ -170,6 +172,7 @@ function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): 
       match: matches.get(row.id)!,
       lines,
       documents: documents.get(row.id) ?? [],
+      incoming: incoming.get(row.id) ?? null,
       lines_net_cents: lines.length === 0 ? null : lines.reduce((sum, l) => sum + l.net_cents, 0),
     };
   });

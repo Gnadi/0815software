@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
@@ -28,6 +29,8 @@ assertProductionConfig([
 // Before anything reads today's date, the seed included. BUSINESS_TIMEZONE
 // is the default; the zone chosen in Settings, once saved, wins (timer.ts).
 setBusinessTimeZone(config.businessTimeZone);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 setBusinessTimeZone(readTimerSettings(db).timezone);
 

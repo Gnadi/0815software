@@ -12,8 +12,10 @@ const STATUS: Record<ItemStatus, string> = { open: t('OPEN'), done: t('DONE'), a
  * server enforces access (server/access.ts), and the UI only HIDES what the
  * person cannot do (src/access.tsx: `useCan`, `<Can>`), so nobody is offered a
  * button that answers 403. Every text goes through `t()` (docs/LANGUAGES.md).
+ * `itemId` comes from a link: a shell, a notification or the change log open
+ * that one record.
  */
-export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
+export function ItemsView({ itemId, onShowAll, onAuthLost }: { itemId?: number; onShowAll: () => void; onAuthLost: () => void }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [title, setTitle] = useState('');
   const [notes, setNotes] = useState('');
@@ -27,13 +29,13 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
       setError('');
       try {
         await action();
-        setItems((await api.items()).items);
+        setItems(itemId === undefined ? (await api.items()).items : [(await api.item(itemId)).item]);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
         else setError(err instanceof ApiError ? err.message : t('Something went wrong'));
       }
     },
-    [onAuthLost],
+    [itemId, onAuthLost],
   );
 
   useEffect(() => {
@@ -59,7 +61,12 @@ export function ItemsView({ onAuthLost }: { onAuthLost: () => void }) {
       </header>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
-      {canEdit && (
+      {itemId !== undefined && (
+        <button className="btn" onClick={onShowAll}>
+          {t('SHOW ALL ITEMS')}
+        </button>
+      )}
+      {canEdit && itemId === undefined && (
         <form className="toolbar" onSubmit={create}>
           <input aria-label={t('Title')} className="field__input" placeholder={t('Title')} value={title} onChange={(e) => setTitle(e.target.value)} />
           <input aria-label={t('Notes')} className="field__input" placeholder={t('Notes')} value={notes} onChange={(e) => setNotes(e.target.value)} />

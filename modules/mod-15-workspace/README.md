@@ -274,6 +274,10 @@ GET    /api/inbox                      what waits for me, across every module
 GET    /api/inbox/count                the badge's number
 ```
 
+`GET /api/subject-export`, for the operator's token alone, answers what this module
+holds about one person ([`docs/SUBJECT-EXPORT.md`](../../docs/SUBJECT-EXPORT.md)); the
+rule for each table is in `server/subject-rows.ts`.
+
 ## Out of scope
 
 - **Data of its own.** The Workspace stores layouts and nothing else — no

@@ -3,6 +3,8 @@ import type { CustomerProfile } from '../shared/types';
 import { api } from './api';
 import { Account } from './components/Account';
 import { DocumentsList } from './components/DocumentsList';
+import { LanguagePicker } from './components/LanguagePicker';
+import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { OrderDetail } from './components/OrderDetail';
 import { OrdersList } from './components/OrdersList';
@@ -16,9 +18,9 @@ export type View =
   | { name: 'account' };
 
 const NAV: { view: View; label: string }[] = [
-  { view: { name: 'orders' }, label: 'Orders' },
-  { view: { name: 'documents' }, label: 'Documents' },
-  { view: { name: 'account' }, label: 'Account' },
+  { view: { name: 'orders' }, label: t('Orders') },
+  { view: { name: 'documents' }, label: t('Documents') },
+  { view: { name: 'account' }, label: t('Account') },
 ];
 
 /** Every screen, and what its address carries (src/view.ts). */
@@ -57,8 +59,8 @@ export function App() {
       </SignInAgain>
       <aside className="sidebar">
         <div className="sidebar__brand mono">
-          <span className="sidebar__num">MOD-01</span>
-          <span>CUSTOMER PORTAL</span>
+          <span className="sidebar__num">{verbatim('MOD-01')}</span>
+          <span>{t('CUSTOMER PORTAL')}</span>
         </div>
         <nav className="sidebar__nav">
           {NAV.map(({ view: target, label }) => (
@@ -73,14 +75,15 @@ export function App() {
         </nav>
         <div className="sidebar__foot mono">
           <span className="sidebar__who">{customer.email}</span>
-          <span>0815SOFTWARE · MIT</span>
+          <span>{verbatim('0815SOFTWARE · MIT')}</span>
+          <LanguagePicker />
           <button
             className="sidebar__logout mono"
             onClick={() => {
               void session.signOut(api.logout);
             }}
           >
-            LOG OUT ↗
+            {t('LOG OUT ↗')}
           </button>
         </div>
       </aside>

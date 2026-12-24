@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Ledger } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
+import { t } from '../i18n';
 
 interface Props {
   id: number;
@@ -10,7 +11,7 @@ interface Props {
   onAuthLost: () => void;
 }
 
-const TYPE_LABELS = { invoice: 'INVOICE', cancellation: 'CANCELLATION', credit_note: 'CREDIT NOTE', payment: 'PAYMENT', payment_reversal: 'PAYMENT TAKEN BACK' } as const;
+const TYPE_LABELS = { invoice: t('INVOICE'), cancellation: t('CANCELLATION'), credit_note: t('CREDIT NOTE'), payment: t('PAYMENT'), payment_reversal: t('PAYMENT TAKEN BACK') } as const;
 
 export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props) {
   const [ledger, setLedger] = useState<Ledger | null>(null);
@@ -22,7 +23,7 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load ledger');
+      else setError(err instanceof Error ? err.message : t('Failed to load ledger'));
     }
   }, [id, onAuthLost]);
 
@@ -31,18 +32,18 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
   }, [load]);
 
   if (error) return <div className="resource__error mono" role="alert">{error}</div>;
-  if (!ledger) return <div className="boot mono">LOADING…</div>;
+  if (!ledger) return <div className="boot mono">{t('LOADING…')}</div>;
 
   const { customer } = ledger;
 
   return (
     <div>
       <button className="backlink mono" onClick={onBack}>
-        ← ALL CUSTOMERS
+        {t('← ALL CUSTOMERS')}
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ INV.02 · STATEMENT</div>
+          <div className="resource__eyebrow mono">{t('§ INV.02 · STATEMENT')}</div>
           <h1 className="resource__title">{customer.name}</h1>
           <p className="resource__desc">
             {[customer.vat_id, customer.email, customer.address?.split('\n').join(', ')]
@@ -54,29 +55,29 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
 
       <div className="stat-row">
         <div className="stat">
-          <div className="stat__label mono">INVOICED</div>
+          <div className="stat__label mono">{t('INVOICED')}</div>
           <div className="stat__value">{fmtEur(ledger.invoiced_cents)}</div>
         </div>
         <div className="stat">
-          <div className="stat__label mono">PAID</div>
+          <div className="stat__label mono">{t('PAID')}</div>
           <div className="stat__value">{fmtEur(ledger.paid_cents)}</div>
         </div>
         <div className="stat stat--total">
-          <div className="stat__label mono">OPEN BALANCE</div>
+          <div className="stat__label mono">{t('OPEN BALANCE')}</div>
           <div className="stat__value">{fmtEur(ledger.balance_cents)}</div>
         </div>
       </div>
 
-      <div className="section-title mono">STATEMENT · CHRONOLOGICAL, RUNNING BALANCE</div>
+      <div className="section-title mono">{t('STATEMENT · CHRONOLOGICAL, RUNNING BALANCE')}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">DATE</th>
-              <th className="mono">TYPE</th>
-              <th className="mono">INVOICE</th>
-              <th className="mono" style={{ textAlign: 'right' }}>AMOUNT</th>
-              <th className="mono" style={{ textAlign: 'right' }}>BALANCE</th>
+              <th className="mono">{t('DATE')}</th>
+              <th className="mono">{t('TYPE')}</th>
+              <th className="mono">{t('INVOICE')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('AMOUNT')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('BALANCE')}</th>
             </tr>
           </thead>
           <tbody>
@@ -105,7 +106,7 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
             {ledger.entries.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={5}>
-                  NO FINALIZED INVOICES YET
+                  {t('NO FINALIZED INVOICES YET')}
                 </td>
               </tr>
             )}

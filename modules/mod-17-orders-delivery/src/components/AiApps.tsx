@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Can, useAccess, useCan } from '../access';
+import { said, t, tx, verbatim } from '../i18n';
 
 /**
  * The AI-apps screen (copy-in; server/mcp.ts, docs/MCP-CONTRACT.md).
@@ -59,7 +60,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (res.status === 401) throw new Lost();
   const body = (await res.json().catch(() => ({}))) as { error?: string; details?: { message: string }[] };
-  if (!res.ok) throw new Error([body.error ?? `Request failed (${res.status})`, ...(body.details ?? []).map((d) => d.message)].join(' — '));
+  if (!res.ok) throw new Error([body.error === undefined ? t('Request failed ({status})', { status: res.status }) : said(body.error), ...(body.details ?? []).map((d) => said(d.message))].join(' — '));
   return body as T;
 }
 
@@ -117,9 +118,9 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
 
   const switchOn = () => {
     const ok = window.confirm(
-      'Switch the MCP server on?\n\n' +
-        'AI assistants your people connect (Claude, ChatGPT, Copilot) can then read this module with each person’s own rights. ' +
-        'What a tool returns goes to that assistant’s model provider. Every change is logged.',
+      t('Switch the MCP server on?') +
+        '\n\n' +
+        t('AI assistants your people connect (Claude, ChatGPT, Copilot) can then read this module with each person’s own rights. What a tool returns goes to that assistant’s model provider. Every change is logged.'),
     );
     if (ok) void save({ enabled: true });
   };
@@ -138,7 +139,7 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
       await load();
     });
 
-  if (!overview) return <div className="boot mono">{error ?? 'LOADING…'}</div>;
+  if (!overview) return <div className="boot mono">{error ?? t('LOADING…')}</div>;
   const { settings } = overview;
   const address = `${window.location.origin}${overview.endpoint}`;
   const canCreate = overview.allowed && settings.enabled && settings.keys_allowed;
@@ -147,42 +148,41 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
     <section className="resource">
       <header className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">MCP</p>
-          <h1 className="resource__title">AI apps</h1>
+          <p className="resource__eyebrow mono">{t('MCP')}</p>
+          <h1 className="resource__title">{t('AI apps')}</h1>
           <p className="resource__desc">
-            Connect an AI assistant — Claude, ChatGPT, Microsoft Copilot — to this module. It works with your own rights here and only reads, unless the admin
-            switches a drafting tool on.
+            {t('Connect an AI assistant — Claude, ChatGPT, Microsoft Copilot — to this module. It works with your own rights here and only reads, unless the admin switches a drafting tool on.')}
           </p>
         </div>
       </header>
       {error && <p className="resource__error" role="alert">{error}</p>}
 
-      <h2 className="section-title mono">Status</h2>
+      <h2 className="section-title mono">{t('Status')}</h2>
       <p>
         {!overview.allowed
-          ? 'The operator has switched MCP off for this installation (MCP_ALLOWED=false).'
+          ? t('The operator has switched MCP off for this installation (MCP_ALLOWED=false).')
           : settings.enabled
-            ? `On. Address: ${address}`
-            : 'Off — the admin can switch it on.'}
-        {settings.updated_by && ` Last changed by ${settings.updated_by}, ${when(settings.updated_at)}.`}
+            ? t('On. Address: {address}', { address })
+            : t('Off — the admin can switch it on.')}
+        {settings.updated_by && ` ${t('Last changed by {person}, {time}.', { person: settings.updated_by, time: when(settings.updated_at) })}`}
       </p>
 
       <Can level="manage">
         <div className="toolbar">
           {settings.enabled ? (
             <button className="btn btn--ghost" onClick={() => void save({ enabled: false })}>
-              Switch MCP off
+              {t('Switch MCP off')}
             </button>
           ) : (
             <button className="btn btn--primary" disabled={!overview.allowed} onClick={switchOn}>
-              Switch MCP on…
+              {t('Switch MCP on…')}
             </button>
           )}
           <label className="toolbar__toggle">
-            <input type="checkbox" checked={settings.keys_allowed} onChange={(e) => void save({ keys_allowed: e.target.checked })} /> Allow personal keys
+            <input type="checkbox" checked={settings.keys_allowed} onChange={(e) => void save({ keys_allowed: e.target.checked })} /> {t('Allow personal keys')}
           </label>
           <label className="field">
-            <span className="field__label">Calls per person and minute</span>
+            <span className="field__label">{t('Calls per person and minute')}</span>
             <input
               className="field__input"
               type="number"
@@ -195,15 +195,15 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
         </div>
       </Can>
 
-      <h2 className="section-title mono">Tools</h2>
+      <h2 className="section-title mono">{t('Tools')}</h2>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th>Tool</th>
-              <th>What it does</th>
-              <th>Level</th>
-              <th>Kind</th>
+              <th>{t('Tool')}</th>
+              <th>{t('What it does')}</th>
+              <th>{t('Level')}</th>
+              <th>{t('Kind')}</th>
             </tr>
           </thead>
           <tbody>
@@ -218,7 +218,7 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
                 <td className="mono">{tool.level}</td>
                 <td>
                   {!tool.write ? (
-                    'read'
+                    t('read')
                   ) : manages ? (
                     <label>
                       <input
@@ -226,14 +226,14 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
                         checked={tool.enabled}
                         onChange={(e) =>
                           void save({
-                            write_tools: e.target.checked ? [...settings.write_tools, tool.name] : settings.write_tools.filter((t) => t !== tool.name),
+                            write_tools: e.target.checked ? [...settings.write_tools, tool.name] : settings.write_tools.filter((name) => name !== tool.name),
                           })
                         }
                       />{' '}
-                      draft
+                      {t('draft')}
                     </label>
                   ) : (
-                    `draft${tool.enabled ? '' : ' (off)'}`
+                    tool.enabled ? t('draft') : t('draft (off)')
                   )}
                 </td>
               </tr>
@@ -242,65 +242,67 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
         </table>
       </div>
 
-      <h2 className="section-title mono">My keys</h2>
+      <h2 className="section-title mono">{t('My keys')}</h2>
       {secret && (
         <div className="login__codes">
-          <p>Your new key — copy it now, it is not shown again:</p>
+          <p>{t('Your new key — copy it now, it is not shown again:')}</p>
           <p className="mono login__secret">{secret}</p>
           <p>
-            In the assistant, add a custom connector with the address <span className="mono">{address}</span> and this key as API key (Bearer token).
+            {tx('In the assistant, add a custom connector with the address {address} and this key as API key (Bearer token).', {
+              address: <span className="mono">{address}</span>,
+            })}
           </p>
           <button className="btn btn--ghost" onClick={() => setSecret(null)}>
-            Done
+            {t('Done')}
           </button>
         </div>
       )}
       {canCreate ? (
         <div className="toolbar">
           <label className="field">
-            <span className="field__label">For which app</span>
-            <input className="field__input" value={label} maxLength={80} placeholder="e.g. Claude" onChange={(e) => setLabel(e.target.value)} />
+            <span className="field__label">{t('For which app')}</span>
+            <input className="field__input" value={label} maxLength={80} placeholder={t('e.g. Claude')} onChange={(e) => setLabel(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label">May</span>
+            <span className="field__label">{t('May')}</span>
             <select className="field__input" value={scope} onChange={(e) => setScope(e.target.value as 'view' | 'edit')}>
-              <option value="view">read</option>
-              {access !== 'view' && <option value="edit">read and draft</option>}
+              <option value="view">{t('read')}</option>
+              {access !== 'view' && <option value="edit">{t('read and draft')}</option>}
             </select>
           </label>
           <label className="field">
-            <span className="field__label">Valid for days</span>
+            <span className="field__label">{t('Valid for days')}</span>
             <input className="field__input" type="number" min={1} max={365} value={days} onChange={(e) => setDays(Number(e.target.value))} />
           </label>
           <button className="btn btn--primary" disabled={label.trim() === ''} onClick={() => void createKey()}>
-            Create key
+            {t('Create key')}
           </button>
         </div>
       ) : (
-        <p>Personal keys are not switched on here.</p>
+        <p>{t('Personal keys are not switched on here.')}</p>
       )}
       <KeyTable keys={keys} onRevoke={revoke} showOwner={false} />
 
       <Can level="manage">
-        <h2 className="section-title mono">Everyone’s keys</h2>
+        <h2 className="section-title mono">{t('Everyone’s keys')}</h2>
         <KeyTable keys={allKeys} onRevoke={revoke} showOwner />
-        <h2 className="section-title mono">Recent calls</h2>
+        <h2 className="section-title mono">{t('Recent calls')}</h2>
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>When</th>
-                <th>Who</th>
-                <th>Tool</th>
-                <th>App</th>
-                <th>Result</th>
+                <th>{t('When')}</th>
+                <th>{t('Who')}</th>
+                <th>{t('Tool')}</th>
+                <th>{t('App')}</th>
+                <th>{t('Result')}</th>
               </tr>
             </thead>
             <tbody>
               {calls.length === 0 && (
                 <tr>
                   <td className="table__empty" colSpan={5}>
-                    No calls yet.
+                    {t('No calls yet.')}
                   </td>
                 </tr>
               )}
@@ -311,7 +313,7 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
                   <td className="mono">{c.tool}</td>
                   <td>{c.client ?? '—'}</td>
                   <td className="mono">
-                    {c.ok ? 'ok' : `failed (${c.status})`} · {c.ms} ms
+                    {c.ok ? t('ok') : t('failed ({status})', { status: c.status })} · {verbatim(`${c.ms} ms`)}
                   </td>
                 </tr>
               ))}
@@ -329,13 +331,13 @@ function KeyTable({ keys, onRevoke, showOwner }: { keys: Key[]; onRevoke: (id: s
       <table className="table">
         <thead>
           <tr>
-            {showOwner && <th>Person</th>}
-            <th>App</th>
-            <th>May</th>
-            <th>Created</th>
-            <th>Expires</th>
-            <th>Last used</th>
-            <th>Status</th>
+            {showOwner && <th>{t('Person')}</th>}
+            <th>{t('App')}</th>
+            <th>{t('May')}</th>
+            <th>{t('Created')}</th>
+            <th>{t('Expires')}</th>
+            <th>{t('Last used')}</th>
+            <th>{t('Status')}</th>
             <th />
           </tr>
         </thead>
@@ -343,7 +345,7 @@ function KeyTable({ keys, onRevoke, showOwner }: { keys: Key[]; onRevoke: (id: s
           {keys.length === 0 && (
             <tr>
               <td className="table__empty" colSpan={showOwner ? 8 : 7}>
-                No keys.
+                {t('No keys.')}
               </td>
             </tr>
           )}
@@ -351,7 +353,7 @@ function KeyTable({ keys, onRevoke, showOwner }: { keys: Key[]; onRevoke: (id: s
             <tr key={k.id}>
               {showOwner && <td>{k.actor}</td>}
               <td>{k.label}</td>
-              <td className="mono">{k.scope === 'edit' ? 'read, draft' : 'read'}</td>
+              <td className="mono">{k.scope === 'edit' ? t('read, draft') : t('read')}</td>
               <td className="mono">{day(k.created_at)}</td>
               <td className="mono">{day(k.expires_at)}</td>
               <td className="mono">{when(k.last_used_at)}</td>
@@ -359,7 +361,7 @@ function KeyTable({ keys, onRevoke, showOwner }: { keys: Key[]; onRevoke: (id: s
               <td className="table__rowactions">
                 {k.status === 'active' && (
                   <button className="rowbtn rowbtn--danger" onClick={() => onRevoke(k.id)}>
-                    Revoke
+                    {t('Revoke')}
                   </button>
                 )}
               </td>

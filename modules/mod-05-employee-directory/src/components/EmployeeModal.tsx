@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { DepartmentRow, Employee } from '../../shared/types';
+import type { DepartmentRow, EmployeeRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Modal } from './Modal';
+import { t } from '../i18n';
 
 interface Props {
   /** null = create a new employee. */
-  initial: Employee | null;
+  initial: EmployeeRow | null;
   onClose: () => void;
   onSaved: (id: number) => void;
   onAuthLost: () => void;
@@ -64,7 +65,7 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.details.length > 0) {
         setError(err.details.map((d) => `${d.field}: ${d.message}`).join(' · '));
-      } else setError(err instanceof Error ? err.message : 'Save failed');
+      } else setError(err instanceof Error ? err.message : t('Save failed'));
     } finally {
       setBusy(false);
     }
@@ -73,34 +74,34 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
   return (
     <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
-        <div className="modal__eyebrow mono">{initial ? `EMPLOYEE #${initial.id}` : 'NEW EMPLOYEE'}</div>
-        <h2 className="modal__title">{initial ? 'Edit employee' : 'Add employee'}</h2>
+        <div className="modal__eyebrow mono">{initial ? t('EMPLOYEE #{id}', { id: initial.id }) : t('NEW EMPLOYEE')}</div>
+        <h2 className="modal__title">{initial ? t('Edit employee') : t('Add employee')}</h2>
         {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
           <label className="field">
             <span className="field__label mono">
-              NAME <span className="field__req">*</span>
+              {t('NAME')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={values.name} onChange={set('name')} autoFocus />
           </label>
           <label className="field">
             <span className="field__label mono">
-              EMAIL <span className="field__req">*</span>
+              {t('EMAIL')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={values.email} onChange={set('email')} />
           </label>
           <label className="field">
             <span className="field__label mono">
-              JOB TITLE <span className="field__req">*</span>
+              {t('JOB TITLE')} <span className="field__req">*</span>
             </span>
             <input className="field__input" value={values.job_title} onChange={set('job_title')} />
           </label>
           <label className="field">
             <span className="field__label mono">
-              DEPARTMENT <span className="field__req">*</span>
+              {t('DEPARTMENT')} <span className="field__req">*</span>
             </span>
             <select className="field__input" value={values.department_id} onChange={set('department_id')}>
-              <option value="">— select —</option>
+              <option value="">{t('— select —')}</option>
               {departments.map((d) => (
                 <option key={d.id} value={d.id}>
                   {d.code} · {d.name}
@@ -109,9 +110,12 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
             </select>
           </label>
           <label className="field">
-            <span className="field__label mono">MANAGER</span>
+            <span className="field__label mono">{t('MANAGER')}</span>
             <select className="field__input" value={values.manager_id} onChange={set('manager_id')}>
-              <option value="">— none (org chart root) —</option>
+              <option value="">{t('— none (org chart root) —')}</option>
+              {initial?.manager_status === 'offboarded' && (
+                <option value={initial.manager_id!}>{t('{manager_name} · has left', { manager_name: initial.manager_name })}</option>
+              )}
               {managers.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name} · {m.job_title}
@@ -121,25 +125,25 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
           </label>
           <label className="field">
             <span className="field__label mono">
-              START DATE <span className="field__req">*</span>
+              {t('START DATE')} <span className="field__req">*</span>
             </span>
             <input className="field__input" type="date" value={values.start_date} onChange={set('start_date')} />
           </label>
           <label className="field">
-            <span className="field__label mono">PHONE</span>
+            <span className="field__label mono">{t('PHONE')}</span>
             <input className="field__input" value={values.phone} onChange={set('phone')} />
           </label>
           <label className="field">
-            <span className="field__label mono">LOCATION / OFFICE</span>
+            <span className="field__label mono">{t('LOCATION / OFFICE')}</span>
             <input className="field__input" value={values.location} onChange={set('location')} />
           </label>
         </div>
         <div className="modal__actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>
-            CANCEL
+            {t('CANCEL')}
           </button>
           <button type="submit" className="btn btn--primary" disabled={busy}>
-            {busy ? 'SAVING…' : 'SAVE'}
+            {busy ? t('SAVING…') : t('SAVE')}
           </button>
         </div>
       </form>

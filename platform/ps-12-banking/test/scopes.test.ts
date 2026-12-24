@@ -23,7 +23,7 @@ const app = createApp({
     ],
   },
   keySecret: '55'.repeat(32),
-  transport: new Transport({ post: async () => '' }),
+  transport: new Transport({ post: async () => ({ status: 200, body: '' }) }),
 });
 const as = (token: string) => ({ 'X-Service-Token': token });
 

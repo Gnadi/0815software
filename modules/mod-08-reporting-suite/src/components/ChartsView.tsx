@@ -3,6 +3,7 @@ import type { ChartRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
 import { describeValues } from './ParamForm';
+import { t } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -28,7 +29,7 @@ export function ChartsView({ onAuthLost }: Props) {
       setError('');
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(err instanceof Error ? err.message : 'Failed to load charts');
+      setError(err instanceof Error ? err.message : t('Failed to load charts'));
     }
   }, [onAuthLost, canPublish]);
 
@@ -37,13 +38,13 @@ export function ChartsView({ onAuthLost }: Props) {
   }, [load]);
 
   async function remove(id: number) {
-    if (!confirm('Delete this chart? Its embed URL will stop working.')) return;
+    if (!confirm(t('Delete this chart? Its embed URL will stop working.'))) return;
     try {
       await api.deleteChart(id);
       void load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
-      setError(err instanceof Error ? err.message : 'Delete failed');
+      setError(err instanceof Error ? err.message : t('Delete failed'));
     }
   }
 
@@ -51,13 +52,10 @@ export function ChartsView({ onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">SAVED CHARTS</div>
-          <h1 className="resource__title">Charts</h1>
+          <div className="resource__eyebrow mono">{t('SAVED CHARTS')}</div>
+          <h1 className="resource__title">{t('Charts')}</h1>
           <p className="resource__desc">
-            Hand-rolled SVG charts — bar, line, area and pie, one series or several — rendered
-            server-side from a report. Each has a signed embed URL that renders standalone — no
-            login — for use in an iframe, always with the parameter values it was saved with. Build
-            new charts from a report&rsquo;s Chart tab.
+            {t('Hand-rolled SVG charts — bar, line, area and pie, one series or several — rendered server-side from a report. Each has a signed embed URL that renders standalone — no login — for use in an iframe, always with the parameter values it was saved with. Build new charts from a report&rsquo;s Chart tab.')}
           </p>
         </div>
       </div>
@@ -66,7 +64,7 @@ export function ChartsView({ onAuthLost }: Props) {
 
       {charts.length === 0 ? (
         <div className="table-wrap">
-          <div className="table__empty mono">NO CHARTS YET — OPEN A REPORT AND USE THE CHART TAB</div>
+          <div className="table__empty mono">{t('NO CHARTS YET — OPEN A REPORT AND USE THE CHART TAB')}</div>
         </div>
       ) : (
         <div className="cardlist">
@@ -76,7 +74,7 @@ export function ChartsView({ onAuthLost }: Props) {
                 <div>
                   <div className="reportcard__name">{c.name}</div>
                   <div className="reportcard__desc mono">
-                    {c.kind === 'pie' ? 'PIE' : c.kind.toUpperCase()}
+                    {c.kind === 'pie' ? t('PIE') : c.kind.toUpperCase()}
                     {c.series_column ? ` · BY ${c.series_column}${c.stacked ? ', STACKED' : ''}` : ''} · {c.report_name} · {c.x_column} × {c.y_column}
                   </div>
                   {Object.keys(c.param_values).length > 0 && (
@@ -86,7 +84,7 @@ export function ChartsView({ onAuthLost }: Props) {
                 <div className="reportcard__actions">
                   <Can>
                     <button className="rowbtn rowbtn--danger" onClick={() => void remove(c.id)}>
-                      DELETE
+                      {t('DELETE')}
                     </button>
                   </Can>
                 </div>
@@ -96,14 +94,14 @@ export function ChartsView({ onAuthLost }: Props) {
               </div>
               {embeds[c.id] && (
                 <div className="embed-box">
-                  <span className="embed-box__label mono">EMBED URL</span>
+                  <span className="embed-box__label mono">{t('EMBED URL')}</span>
                   <div className="embed-box__row">
                     <span className="embed-box__url">{embeds[c.id]}</span>
                     <button
                       className="btn btn--ghost btn--sm"
                       onClick={() => void navigator.clipboard?.writeText(embeds[c.id]!)}
                     >
-                      COPY
+                      {t('COPY')}
                     </button>
                   </div>
                 </div>

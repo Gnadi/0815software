@@ -5,28 +5,31 @@ import { fmtDate, fmtEur } from '../format';
 import { PoBadge, TierProgress } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
+import { t } from '../i18n';
 
 const PAGE_SIZE = 50;
 
 interface Props {
+  /** From the address: only orders in this state. */
+  initialStatus?: string;
   onOpen: (id: number) => void;
   onNew: () => void;
   onAuthLost: () => void;
 }
 
 const FILTERS = [
-  { value: '', label: 'ALL' },
-  { value: 'draft', label: 'DRAFT' },
-  { value: 'submitted', label: 'SUBMITTED' },
-  { value: 'approved', label: 'APPROVED' },
-  { value: 'ordered', label: 'ORDERED' },
-  { value: 'closed', label: 'CLOSED' },
+  { value: '', label: t('ALL') },
+  { value: 'draft', label: t('DRAFT') },
+  { value: 'submitted', label: t('SUBMITTED') },
+  { value: 'approved', label: t('APPROVED') },
+  { value: 'ordered', label: t('ORDERED') },
+  { value: 'closed', label: t('CLOSED') },
 ];
 
-export function PosView({ onOpen, onNew, onAuthLost }: Props) {
+export function PosView({ initialStatus = '', onOpen, onNew, onAuthLost }: Props) {
   const [rows, setRows] = useState<PoRow[] | null>(null);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
+  const [filter, setFilter] = useState(initialStatus);
   const [error, setError] = useState('');
 
   const [offset, setOffset] = useState(0);
@@ -45,7 +48,7 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
     } catch (err) {
       if (signal.aborted) return;
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : 'Failed to load purchase orders');
+      else setError(err instanceof Error ? err.message : t('Failed to load purchase orders'));
     }
   }, [search, filter, onAuthLost, offset]);
 
@@ -67,16 +70,16 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
     <div>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">§ PRC.02 · ORDERING</div>
-          <h1 className="resource__title">Purchase Orders</h1>
+          <div className="resource__eyebrow mono">{t('§ PRC.02 · ORDERING')}</div>
+          <h1 className="resource__title">{t('Purchase Orders')}</h1>
           <p className="resource__desc">
-            draft → submitted → approved (tier by tier) → ordered → closed; rejection returns to draft.
+            {t('draft → submitted → approved (tier by tier) → ordered → closed; rejection returns to draft.')}
           </p>
         </div>
         <div className="resource__actions">
           <Can>
             <button className="btn btn--primary" onClick={onNew}>
-              + NEW PO
+              {t('+ NEW PO')}
             </button>
           </Can>
         </div>
@@ -85,33 +88,33 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
 
       <div className="toolbar">
-        <input aria-label="Search number or supplier"
+        <input aria-label={t('Search number or supplier')}
           className="field__input toolbar__search"
-          placeholder="Search number or supplier…"
+          placeholder={t('Search number or supplier…')}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <select aria-label="Show" className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+        <select aria-label={t('Show')} className="field__input toolbar__filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
           {FILTERS.map((f) => (
             <option key={f.value} value={f.value}>
               {f.label}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? `${total} POS` : ''}</span>
+        <span className="toolbar__count mono">{rows ? t('{total} POS', { total }) : ''}</span>
       </div>
 
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">NUMBER</th>
-              <th className="mono">SUPPLIER</th>
-              <th className="mono">STATUS</th>
-              <th className="mono">APPROVALS</th>
-              <th className="mono" style={{ textAlign: 'right' }}>TOTAL</th>
-              <th className="mono">CREATED</th>
-              <th className="mono">ORDERED</th>
+              <th className="mono">{t('NUMBER')}</th>
+              <th className="mono">{t('SUPPLIER')}</th>
+              <th className="mono">{t('STATUS')}</th>
+              <th className="mono">{t('APPROVALS')}</th>
+              <th className="mono" style={{ textAlign: 'right' }}>{t('TOTAL')}</th>
+              <th className="mono">{t('CREATED')}</th>
+              <th className="mono">{t('ORDERED')}</th>
             </tr>
           </thead>
           <tbody>
@@ -139,7 +142,7 @@ export function PosView({ onOpen, onNew, onAuthLost }: Props) {
             {rows && rows.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO PURCHASE ORDERS MATCH
+                  {t('NO PURCHASE ORDERS MATCH')}
                 </td>
               </tr>
             )}

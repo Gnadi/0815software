@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './app.js';
 import { hardeningFromEnv } from './hardening.js';
 import { assertProductionConfig } from './guard.js';
+import { languageFromEnv, speakAtHome } from './language.js';
 import { buildPlatform } from './platform.js';
 import { createPeerClient } from './peers.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
@@ -19,6 +20,8 @@ assertProductionConfig([
   { name: 'PLATFORM_SERVICE_TOKEN', value: config.platform.serviceToken },
   { name: 'PEER_TOKEN', value: config.peerToken },
 ]);
+// Mails, documents and notifications are written in this language (server/language.ts).
+await speakAtHome(languageFromEnv());
 const db = openDb(config.databasePath);
 
 // No seed. This module has nothing to invent: a person's first board is created
@@ -49,6 +52,7 @@ const app = createApp({
   // sign-in cannot drift apart. Half-configured counts as unconfigured — the
   // board would otherwise promise separate identities it is not getting.
   loginMode: loginModeOf(config.sso),
+  serviceToken: config.peerCallers,
   identityUrl: loginModeOf(config.sso).sso ? config.sso.identityUrl! : null,
   notification:
     config.platform.notificationUrl && config.platform.serviceToken

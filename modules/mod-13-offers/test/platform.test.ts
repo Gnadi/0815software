@@ -24,7 +24,7 @@ beforeEach(() => { db = openDb(':memory:'); seed(db); });
 describe('platform integration on offer send', () => {
   it('audits the send and emails the customer the acceptance link', async () => {
     const audits: AuditInfo[] = []; const notes: NotifyInfo[] = [];
-    const app = appWith({ async audit(i) { audits.push(i); }, async notify(i) { notes.push(i); } });
+    const app = appWith({ ...noopPlatform, async audit(i) { audits.push(i); }, async notify(i) { notes.push(i); } });
     const c = await cookie(app);
     const created = await request(app).post('/api/offers').set('Cookie', c).send(offer);
     await request(app).post(`/api/offers/${created.body.id}/send`).set('Cookie', c).send({}).expect(200);
@@ -68,12 +68,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' }).expect(401);
   });
 

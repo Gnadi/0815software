@@ -233,10 +233,10 @@
           ],
           "properties": {
             "scopes": {
-              "description": "What this module may ask its peers for (server/peer-callers.ts). Absent: `transfer`, handing records over. `read` is the summary and the inbox; `session` signs a person in and belongs to shells alone.",
+              "description": "What this module may ask its peers for (server/peer-callers.ts). Absent: `transfer`, handing records over. `read` is the summary and the inbox; `session` signs a person in and belongs to shells alone; `employment` sets somebody's last working day and belongs to the directory.",
               "type": "array",
               "items": {
-                "enum": ["read", "transfer", "session"]
+                "enum": ["read", "transfer", "session", "employment"]
               },
               "uniqueItems": true
             },

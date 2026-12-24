@@ -63,7 +63,7 @@ function toItem(row: InvoiceRow): SummaryItem {
     badge: row.overdue ? 'OVERDUE' : row.status.toUpperCase(),
     tone: tone(row),
     at: row.due_date ?? row.issue_date ?? row.created_at,
-    href: `/invoices/${row.id}`,
+    href: `/#invoice?id=${row.id}`,
   };
 }
 
@@ -121,7 +121,7 @@ export function moduleSummary(
         value: fmtEur(outstanding),
         unit: null,
         tone: outstanding > 0 ? 'warn' : 'good',
-        href: '/invoices?status=sent',
+        href: '/#invoices?status=sent',
       },
       {
         key: 'overdue',
@@ -129,7 +129,7 @@ export function moduleSummary(
         value: String(overdue.length),
         unit: 'invoices',
         tone: overdue.length > 0 ? 'bad' : 'good',
-        href: '/invoices?status=overdue',
+        href: '/#invoices?status=overdue',
       },
       {
         key: 'overdue_value',
@@ -137,7 +137,7 @@ export function moduleSummary(
         value: fmtEur(overdueValue),
         unit: null,
         tone: overdueValue > 0 ? 'bad' : 'neutral',
-        href: '/invoices?status=overdue',
+        href: '/#invoices?status=overdue',
       },
       {
         key: 'paid',
@@ -145,7 +145,7 @@ export function moduleSummary(
         value: String(paid.length),
         unit: 'invoices',
         tone: 'good',
-        href: '/invoices?status=paid',
+        href: '/#invoices?status=paid',
       },
       {
         key: 'drafts',
@@ -153,7 +153,7 @@ export function moduleSummary(
         value: String(drafts.length),
         unit: 'unsent',
         tone: 'neutral',
-        href: '/invoices?status=draft',
+        href: '/#invoices?status=draft',
       },
     ],
     lists: [
@@ -161,13 +161,13 @@ export function moduleSummary(
         key: 'overdue_invoices',
         label: 'Overdue, oldest first',
         items: byDueDate.slice(0, LIST_LIMIT).map(toItem),
-        href: '/invoices?status=overdue',
+        href: '/#invoices?status=overdue',
       },
       {
         key: 'draft_invoices',
         label: 'Drafts awaiting send',
         items: drafts.slice(0, LIST_LIMIT).map(toItem),
-        href: '/invoices?status=draft',
+        href: '/#invoices?status=draft',
       },
     ],
     context: { supported: SUPPORTED, applied },
