@@ -9,6 +9,8 @@ export interface OutboundMessage {
   to: string;
   subject: string | null;
   body: string;
+  /** The body is the text itself, as every message sent without a template is; a mail template's is HTML. */
+  plain?: boolean;
   config: Record<string, unknown>;
 }
 

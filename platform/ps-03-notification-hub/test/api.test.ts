@@ -68,7 +68,7 @@ describe('templates & rendering', () => {
       .post('/api/templates/welcome/preview')
       .set(as(t))
       .send({ variables: { name: 'A&B', org: 'Acme' } });
-    expect(preview.body.rendered.subject).toBe('Hi A&amp;B');
+    expect(preview.body.rendered.subject).toBe('Hi A&B');
     expect(preview.body.rendered.body).toBe('<p>A&amp;B at Acme</p>');
 
     const missing = await request(app).post('/api/templates/welcome/preview').set(as(t)).send({ variables: { name: 'x' } });

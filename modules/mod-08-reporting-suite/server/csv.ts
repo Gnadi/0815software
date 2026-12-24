@@ -20,8 +20,12 @@ const FORMULA_LEAD = /^[=+\-@\t\r]/;
 const PLAIN_NUMBER = /^-?\d+(?:[.,]\d+)?$/;
 
 function neutralizeFormula(value: string): string {
-  if (!FORMULA_LEAD.test(value) || PLAIN_NUMBER.test(value)) return value;
-  return `'${value}`;
+  if (PLAIN_NUMBER.test(value)) return value;
+  // A German Excel splits at the semicolon, not at the comma: "x;=cmd…" opens
+  // as two cells, the second a formula. Quotes inside such a cell mean nothing
+  // to it either, so a line break in the text starts a cell as well.
+  const inner = value.replace(/(?!^[\t\r])([;\t\r\n])(?=[=+\-@])/g, "$1'");
+  return FORMULA_LEAD.test(value) ? `'${inner}` : inner;
 }
 
 /** RFC-4180 cell escaping with a fixed delimiter (comma). */

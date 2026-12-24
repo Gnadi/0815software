@@ -229,6 +229,7 @@ async function drainDue(
       to: m.to_address,
       subject: m.subject,
       body: m.body,
+      plain: m.template_key === null,
       config: JSON.parse(channel.config) as Record<string, unknown>,
     });
 

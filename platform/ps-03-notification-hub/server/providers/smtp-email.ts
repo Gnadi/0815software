@@ -70,21 +70,33 @@ export function encodeHeader(value: string): string {
 }
 
 /**
+ * `Müller GmbH <rechnung@firma.de>` with the name as RFC 2047 words: raw
+ * 8-bit characters are not allowed in a header, and mail servers answer them
+ * with a mangled sender, a spam score or a refusal. The address stays as is.
+ */
+export function encodeSender(from: string): string {
+  const named = /^(.*?)\s*(<[^<>]+>)\s*$/.exec(from);
+  if (!named || /^[\x20-\x7e]*$/.test(named[1]!)) return from;
+  // The quotes belong to the header syntax, not to the name.
+  return `${encodeHeader(named[1]!.replace(/^"(.*)"$/, '$1'))} ${named[2]}`;
+}
+
+/**
  * The message as it goes after DATA. The body is base64: no line is longer
  * than 76 characters and none starts with a dot, so neither the 998-character
  * limit nor dot-stuffing can bend an invoice mail; the stuffing below still
  * guards every other line.
  */
-export function renderMessage(m: { from: string; to: string; subject: string; html: string; date: Date; messageId: string }): string {
-  const body = Buffer.from(m.html, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n');
+export function renderMessage(m: { from: string; to: string; subject: string; body: string; plain?: boolean; date: Date; messageId: string }): string {
+  const body = Buffer.from(m.body, 'utf8').toString('base64').replace(/.{1,76}/g, '$&\r\n');
   const lines = [
-    `From: ${m.from}`,
+    `From: ${encodeSender(m.from)}`,
     `To: ${m.to}`,
     `Subject: ${encodeHeader(m.subject)}`,
     `Date: ${m.date.toUTCString().replace('GMT', '+0000')}`,
     `Message-ID: ${m.messageId}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/html; charset=utf-8',
+    `Content-Type: text/${m.plain ? 'plain' : 'html'}; charset=utf-8`,
     'Content-Transfer-Encoding: base64',
     '',
     body,
@@ -319,7 +331,7 @@ export function smtpProvider(cfg: SmtpConfig, deps: { now?: () => Date } = {}): 
       if (hasLineBreak(subject)) return { ok: false, permanent: true, error: 'SMTP: the subject contains a line break' };
       const domain = bare(from).split('@')[1];
       const messageId = `<${randomBytes(12).toString('hex')}@${domain}>`;
-      const data = renderMessage({ from, to: msg.to, subject, html: msg.body, date: (deps.now ?? (() => new Date()))(), messageId });
+      const data = renderMessage({ from, to: msg.to, subject, body: msg.body, plain: msg.plain, date: (deps.now ?? (() => new Date()))(), messageId });
       try {
         const accepted = await deliver(cfg, bare(from), msg.to, data);
         return { ok: true, providerMessageId: `${messageId} ${accepted}`.slice(0, 200) };

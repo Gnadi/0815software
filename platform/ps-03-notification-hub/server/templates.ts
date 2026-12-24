@@ -41,7 +41,7 @@ const VAR_RE = /\{\{\s*(\w+)\s*\}\}/g;
 /**
  * Replace `{{var}}` placeholders. Every referenced variable must be
  * present, otherwise a 422 lists the missing names. Values are
- * HTML-escaped for channel types that render markup (email).
+ * HTML-escaped where the text is markup: the body of a mail.
  */
 function interpolate(text: string, vars: Record<string, unknown>, escape: boolean): string {
   const missing = new Set<string>();
@@ -69,10 +69,10 @@ export function renderTemplate(
   row: Pick<TemplateRow, 'subject' | 'body' | 'channel_type'>,
   vars: Record<string, unknown>,
 ): RenderedMessage {
-  const escape = row.channel_type === 'email';
   return {
-    subject: row.subject === null ? null : interpolate(row.subject, vars, escape),
-    body: interpolate(row.body, vars, escape),
+    // A subject is no HTML: escaped, "Meier & Söhne" read "Meier &amp; Söhne".
+    subject: row.subject === null ? null : interpolate(row.subject, vars, false),
+    body: interpolate(row.body, vars, row.channel_type === 'email'),
   };
 }
 

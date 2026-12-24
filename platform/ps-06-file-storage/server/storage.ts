@@ -170,7 +170,7 @@ export function downloadHeaders(info: Pick<ObjectInfo, 'content_type' | 'key' | 
   return {
     'Content-Type': info.content_type,
     'Content-Length': String(info.size),
-    'Content-Disposition': `attachment; filename="${attachmentFilename(info.key)}"`,
+    'Content-Disposition': contentDisposition(attachmentFilename(info.key)),
     'Content-Security-Policy': "default-src 'none'; sandbox",
     'X-Content-Type-Options': 'nosniff',
   };
@@ -185,6 +185,20 @@ export function attachmentFilename(key: string): string {
   const base = key.split('/').filter(Boolean).pop() ?? '';
   const safe = base.replace(/[\u0000-\u001f\u007f"\\]/g, '').trim();
   return safe === '' ? 'download' : safe;
+}
+
+/**
+ * The name twice, as RFC 6266 has it: Node refuses a header with a character
+ * outside Latin-1, so "Angebot – Müller.pdf" answered 500 for good. Browsers
+ * take the encoded one, anything older the ASCII stand-in.
+ */
+function contentDisposition(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]/g, '_');
+  if (ascii === name) return `attachment; filename="${name}"`;
+  // encodeURIComponent throws on half a surrogate pair, which a key may hold;
+  // a trip through UTF-8 replaces it.
+  const encoded = encodeURIComponent(Buffer.from(name, 'utf8').toString('utf8')).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encoded}`;
 }
 
 /** Verify a signed download request. Returns true only if fresh and valid. */

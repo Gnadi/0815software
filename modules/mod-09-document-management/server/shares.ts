@@ -221,6 +221,13 @@ const grantMac = (secret: string, linkId: number, expires: number): string =>
   createHmac('sha256', secret).update(`share-grant:${linkId}:${expires}`).digest('base64url');
 
 /**
+ * Passwords being checked right now, per link. A wrong one is written down
+ * only after its hash is computed, so tries sent at once would all be counted
+ * against the same old number — sixty in a burst instead of ten.
+ */
+const checking = new Map<number, number>();
+
+/**
  * Check a password and hand back a short-lived grant for this link — what
  * the download and preview requests carry instead of the password itself.
  */
@@ -228,10 +235,18 @@ export async function unlockShare(db: Database.Database, share: ResolvedShare, p
   if (share.passwordHash !== null) {
     const since = isoAt(now - LOCK_WINDOW_MS);
     const failures = (db.prepare("SELECT COUNT(*) AS n FROM share_events WHERE link_id = ? AND kind = 'password_failed' AND at > ?").get(share.linkId, since) as { n: number }).n;
-    if (failures >= LOCK_AFTER) throw new DomainError(429, 'Too many wrong passwords — try again later');
-    if (typeof password !== 'string' || !(await verifyPassword(password, share.passwordHash))) {
-      recordShareEvent(db, share.linkId, 'password_failed', now);
-      throw new DomainError(401, 'Wrong password');
+    const underway = checking.get(share.linkId) ?? 0;
+    if (failures + underway >= LOCK_AFTER) throw new DomainError(429, 'Too many wrong passwords — try again later');
+    checking.set(share.linkId, underway + 1);
+    try {
+      if (typeof password !== 'string' || !(await verifyPassword(password, share.passwordHash))) {
+        recordShareEvent(db, share.linkId, 'password_failed', now);
+        throw new DomainError(401, 'Wrong password');
+      }
+    } finally {
+      const left = checking.get(share.linkId)! - 1;
+      if (left > 0) checking.set(share.linkId, left);
+      else checking.delete(share.linkId);
     }
   }
   const expires = now + GRANT_TTL_MS;

@@ -21,7 +21,7 @@ export function resendProvider(apiKey: string, fetchImpl: FetchLike, defaultFrom
             authorization: `Bearer ${apiKey}`,
             ...(msg.id !== undefined ? { 'idempotency-key': `ps03-message-${msg.id}-${createHash('sha256').update(`${msg.to}\n${msg.subject}\n${msg.body}`).digest('hex').slice(0, 16)}` } : {}),
           },
-          body: JSON.stringify({ from, to: msg.to, subject: msg.subject ?? '', html: msg.body }),
+          body: JSON.stringify({ from, to: msg.to, subject: msg.subject ?? '', [msg.plain ? 'text' : 'html']: msg.body }),
         });
         return res.ok
           ? { ok: true, providerMessageId: `resend-${res.status}` }

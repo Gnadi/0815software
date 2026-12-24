@@ -113,6 +113,12 @@ describe('stock CSV export neutralizes spreadsheet formulas', () => {
     expectDefused(stockCsv(warehouses, [stockRow({ sku: payload })]), payload);
   });
 
+  it.each(["x;=cmd|'/c calc'!A1;y", 'x\n=1+1', ';=1+1'])('starts no formula where a German Excel splits at the semicolon: %o', (payload) => {
+    // Such an Excel knows no comma and no quote in the middle of a cell.
+    const cells = stockCsv(warehouses, [stockRow({ name: payload })]).split(/[;\r\n]/);
+    for (const cell of cells) expect(cell).not.toMatch(/^[=+\-@\t]/);
+  });
+
   it('leaves ordinary values, including negative stock, alone', () => {
     const cells = cellsOf(stockCsv(warehouses, [stockRow({ name: 'Widget, "large"', total: -3, levels: { 1: -3 } })]));
     expect(cells).toContain('Widget, "large"');
