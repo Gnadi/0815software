@@ -186,18 +186,22 @@ export function receiveEvent(db: Database.Database, body: string, signature: str
       limited += 1;
       continue;
     }
-    const run = queueRun(db, w.id, 'event', `event:${ref}`, 'event');
-    if (!run) continue; // delivered before
-    db.prepare('INSERT INTO run_causes (run_id, event_type, module, action, resource, at, ref) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
-      run.id,
-      type,
-      w.schedule.module,
-      w.schedule.action,
-      resource,
-      at,
-      ref,
-    );
-    queued += 1;
+    // With its cause or not at all: the event is not delivered to it a second time.
+    const fresh = db.transaction(() => {
+      const run = queueRun(db, w.id, 'event', `event:${ref}`, 'event');
+      if (!run) return false; // delivered before
+      db.prepare('INSERT INTO run_causes (run_id, event_type, module, action, resource, at, ref) VALUES (?, ?, ?, ?, ?, ?, ?)').run(
+        run.id,
+        type,
+        w.schedule.module,
+        w.schedule.action,
+        resource,
+        at,
+        ref,
+      );
+      return true;
+    })();
+    if (fresh) queued += 1;
   }
   return { queued, limited };
 }

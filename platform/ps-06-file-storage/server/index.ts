@@ -3,6 +3,7 @@ import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 
 const config = configFromEnv();
@@ -24,9 +25,10 @@ const app = createApp({
   hardening: hardeningFromEnv(), logRequests: true,
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-06] file storage API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-06] WARNING: using default credentials/secret — set real ones in production');
   }
 });
+stopCleanly(server, db);

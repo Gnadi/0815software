@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { seed } from './seed.js';
@@ -20,7 +21,7 @@ if (demoDataFromEnv()) seed(db);
 
 const app = createApp({ db, auth: config.auth, egress: config.egress, retentionDays: config.retentionDays, hardening: hardeningFromEnv(), logRequests: true });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-02] workflow engine API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-02] WARNING: using default credentials/secret — set real ones in production');
@@ -49,3 +50,4 @@ app.listen(config.port, () => {
     console.log('[ps-02] note: schedules only advance while POST /api/tick is called (or a real cron drives it)');
   }
 });
+stopCleanly(server, db);

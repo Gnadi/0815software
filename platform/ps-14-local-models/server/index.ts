@@ -3,6 +3,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { ollamaEngine } from './engine.js';
 import { pruneCalls } from './chat.js';
 import { CATALOG } from './catalog.js';
@@ -51,10 +52,11 @@ const prune = () => {
 prune();
 setInterval(prune, 3_600_000).unref();
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-14] local models API on http://localhost:${config.port} (engine ${config.engineUrl}, ${config.memoryMb} MB)`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-14] WARNING: using default credentials/secret — set real ones in production');
   }
   if (models && config.defaultModel) void prepareDefault(models, config.defaultModel, config.autoInstall);
 });
+stopCleanly(server, db);

@@ -3,6 +3,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { assertKeyStoreReadable, loadKeySecret } from './keystore.js';
 import { Transport } from './transport.js';
@@ -62,7 +63,7 @@ const app = createApp({
 
 const transport = new Transport({ egress: config.egress, record });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-12] banking API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-12] WARNING: using default credentials/secret — set real ones in production');
@@ -125,3 +126,4 @@ app.listen(config.port, () => {
     console.log('[ps-12] note: downloads only arrive while POST /api/tick is called (the stack ticker does this)');
   }
 });
+stopCleanly(server, db);

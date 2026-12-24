@@ -8,6 +8,7 @@ import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -49,10 +50,11 @@ const people = buildPeople({
 });
 startWatch(db, people, watchModule);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[{{ID_SHORT}}] {{TITLE_LOWER}} API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[{{ID_SHORT}}] serving client from ${staticDir}`);
   if (config.auth.password === 'admin') {
     console.warn('[{{ID_SHORT}}] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

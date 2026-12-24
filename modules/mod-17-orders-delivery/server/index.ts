@@ -9,6 +9,7 @@ import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { startReleaseRetry } from './stock.js';
 import { seed } from './seed.js';
 import { PlatformSeller } from './seller.js';
@@ -63,7 +64,7 @@ const people = buildPeople({
 startWatch(db, people, watchOrders);
 startReleaseRetry(db, platform);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-17] orders & delivery notes API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-17] serving client from ${staticDir}`);
   console.log(usingPlatformSeller ? '[mod-17] letterhead from PS-11 Customers (Settings override it)' : '[mod-17] letterhead from SELLER_* env (Settings override it)');
@@ -71,3 +72,4 @@ app.listen(config.port, () => {
     console.warn('[mod-17] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

@@ -124,19 +124,23 @@ export async function createShare(db: Database.Database, user: AuthUser, documen
   const token = randomBytes(32).toString('base64url');
   const expiresAt = isoAt(now + days * 86_400_000);
   const passwordHash = password ? await hashPassword(password) : null;
-  const id = db
-    .prepare(
-      `INSERT INTO share_links (document_id, version_no, token_hash, password_hash, max_downloads, expires_at, note, created_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(documentId, versionNo, tokenHash(token), passwordHash, maxDownloads, expiresAt, note, user.id, isoAt(now)).lastInsertRowid as number;
-  recordEvent(
-    db,
-    documentId,
-    'share_created',
-    `Link #${id}: ${versionNo === null ? 'current version' : `version ${versionNo}`}, until ${expiresAt.slice(0, 10)}${passwordHash ? ', password' : ''}${maxDownloads ? `, ${maxDownloads} downloads` : ''}${note ? ` — ${note}` : ''}`,
-    user,
-  );
+  // A link nobody can see was made would be a document given out without a trace.
+  const id = db.transaction(() => {
+    const made = db
+      .prepare(
+        `INSERT INTO share_links (document_id, version_no, token_hash, password_hash, max_downloads, expires_at, note, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(documentId, versionNo, tokenHash(token), passwordHash, maxDownloads, expiresAt, note, user.id, isoAt(now)).lastInsertRowid as number;
+    recordEvent(
+      db,
+      documentId,
+      'share_created',
+      `Link #${made}: ${versionNo === null ? 'current version' : `version ${versionNo}`}, until ${expiresAt.slice(0, 10)}${passwordHash ? ', password' : ''}${maxDownloads ? `, ${maxDownloads} downloads` : ''}${note ? ` — ${note}` : ''}`,
+      user,
+    );
+    return made;
+  })();
   const link = db.prepare(`SELECT ${LINK_FIELDS} ${LINK_FROM} WHERE l.id = ?`).get(id) as LinkRow;
   return { link: view(link, user, role, now), token };
 }
@@ -155,8 +159,10 @@ export function revokeShare(db: Database.Database, user: AuthUser, linkId: numbe
   }
   if (link.created_by !== user.id && role !== 'owner') throw new DomainError(403, 'Only the person who made the link or an owner of the matter may revoke it');
   if (link.revoked_at) throw new DomainError(409, 'The link is already revoked');
-  db.prepare('UPDATE share_links SET revoked_at = ?, revoked_by = ? WHERE id = ?').run(isoAt(now), user.id, linkId);
-  recordEvent(db, link.document_id, 'share_revoked', `Link #${linkId}`, user);
+  db.transaction(() => {
+    db.prepare('UPDATE share_links SET revoked_at = ?, revoked_by = ? WHERE id = ?').run(isoAt(now), user.id, linkId);
+    recordEvent(db, link.document_id, 'share_revoked', `Link #${linkId}`, user);
+  })();
   return view(db.prepare(`SELECT ${LINK_FIELDS} ${LINK_FROM} WHERE l.id = ?`).get(linkId) as LinkRow, user, role, now);
 }
 

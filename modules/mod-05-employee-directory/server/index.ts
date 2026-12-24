@@ -9,6 +9,7 @@ import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 
 const config = configFromEnv();
@@ -36,10 +37,11 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 
 const app = createApp({ mcpAllowed: config.mcpAllowed, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken), loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-05] employee directory API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-05] serving client from ${staticDir}`);
   if (config.auth.password === 'admin') {
     console.warn('[mod-05] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

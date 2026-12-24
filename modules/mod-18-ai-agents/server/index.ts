@@ -8,6 +8,7 @@ import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -187,10 +188,11 @@ runner
 setInterval(tick, config.tickSeconds * 1000).unref();
 if (!config.aiUrl) console.warn('[mod-18] AI_URL not set — agents run on the demo model only');
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-18] ai agents API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-18] serving client from ${staticDir}`);
   if (config.auth.password === 'admin') {
     console.warn('[mod-18] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

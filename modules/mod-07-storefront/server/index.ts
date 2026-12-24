@@ -8,6 +8,7 @@ import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -66,7 +67,7 @@ const people = buildPeople({
 });
 startWatch(db, people, (database, who) => watchShop(database, who, config.orderNotifyRecipients));
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-07] storefront API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-07] serving client from ${staticDir}`);
   const missing = missingSettings(currentSettings(db).settings);
@@ -75,3 +76,4 @@ app.listen(config.port, () => {
     console.warn('[mod-07] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

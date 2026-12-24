@@ -8,6 +8,7 @@ import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -49,10 +50,11 @@ const people = buildPeople({
 });
 startWatch(db, people, watchInventory);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-03] inventory management API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-03] serving client from ${staticDir}`);
   if (config.auth.password === 'admin') {
     console.warn('[mod-03] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

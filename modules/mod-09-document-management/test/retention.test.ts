@@ -95,6 +95,22 @@ describe('retention through the API', () => {
     expect((await request(m.app).delete(`/api/retention-classes/${created.body.class.id}`).set('Cookie', admin)).status).toBe(200);
   });
 
+  it('changes nothing about a document when the line saying who did it cannot be written', async () => {
+    const m = await testModule();
+    const theo = await m.login('theo');
+    const { id: matter } = await m.matter(theo, 'MAT-2026-021');
+    const id = (await m.upload(theo, matter, Buffer.from('Beleg'), 'Beleg', 'beleg.txt', 'text/plain')).body.document.id as number;
+    const row = () => m.db.prepare('SELECT retention_class_id, document_date, legal_hold_reason FROM documents WHERE id = ?').get(id);
+    const put = (path: string, body: object) => request(m.app).put(`/api/documents/${id}/${path}`).set('Cookie', theo).send(body);
+    const before = row();
+    m.db.exec("CREATE TRIGGER broken BEFORE INSERT ON document_events BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect((await put('retention', { document_date: '2020-01-01' })).status).toBe(500);
+    expect((await request(m.app).post(`/api/documents/${id}/legal-hold`).set('Cookie', theo).send({ reason: 'Prüfung' })).status).toBe(500);
+    expect((await request(m.app).post(`/api/documents/${id}/shares`).set('Cookie', theo).send({ days: 7 })).status).toBe(500);
+    expect(row()).toEqual(before);
+    expect(m.db.prepare('SELECT COUNT(*) FROM share_links WHERE document_id = ?').pluck().get(id)).toBe(0);
+  });
+
   it('a matter\'s class goes to its new documents; an owner sets class and date, a viewer may not', async () => {
     const m = await testModule();
     const [admin, theo, iris] = await Promise.all([m.login('admin'), m.login('theo'), m.login('iris')]);

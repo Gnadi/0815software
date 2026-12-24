@@ -8,6 +8,7 @@ import { createMirror, startMirror } from './mirror.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { disableDemoAccounts, ensureFirstAdmin } from './accounts.js';
 import { seed } from './seed.js';
 import { refreshText } from './search.js';
@@ -83,10 +84,11 @@ const people = buildPeople({
 });
 startWatch(db, people, watchDocuments);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-09] document management API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-09] serving client from ${staticDir}`);
   if (config.session.secret === 'dev-secret-change-me') {
     console.warn('[mod-09] WARNING: using the default SESSION_SECRET — set a real one in production');
   }
 });
+stopCleanly(server, db);

@@ -57,7 +57,7 @@ number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`request-errors.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
+`request-errors.ts`, `shutdown.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `shared/summary.ts`, `src/access.tsx`,
 `src/session.tsx` (opening, signing in again, signing out), `src/view.ts` (the open screen in the address, so Back and reload work),
 `src/unsaved.tsx` (asks before typed input is dropped), `src/when.ts` (moments in the viewer's own time), `src/components/AiApps.tsx`, `src/components/Modal.tsx`, and the tests `access`, `access-levels` (against the module's own `test/access-levels.txt`: every route and the level it asks for), `view`, `handoff`, `sign-out`,
 `transport-hardening`, `request-errors`, `schema-version`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`. The one

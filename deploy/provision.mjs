@@ -1230,6 +1230,8 @@ export function renderCompose(plan, buildContext) {
     services[name] = {
       ...imageOrBuild(plan, service.id, buildContext, 'deploy/Dockerfile', { SERVICE: service.id }),
       restart: 'unless-stopped',
+      // server/shutdown.ts lets running work finish for 25 seconds; Docker's 10 would cut it off.
+      stop_grace_period: '30s',
       environment: env,
       // With the company's mail server, the company's own root (SMTP_CA_FILE=/certs/ca.crt)
       // may be what signed that server's certificate. That folder only: MAIL_CA_DIR.
@@ -1302,6 +1304,8 @@ export function renderCompose(plan, buildContext) {
     services[subdomain] = {
       ...imageOrBuild(plan, mod.id, buildContext, 'deploy/module.Dockerfile', { MODULE: mod.id }),
       restart: 'unless-stopped',
+      // server/shutdown.ts lets running work finish for 25 seconds; Docker's 10 would cut it off.
+      stop_grace_period: '30s',
       environment: env,
       volumes,
       ...FENCE,

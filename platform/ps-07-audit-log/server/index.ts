@@ -4,6 +4,7 @@ import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { startForwarding, workflowEmitter } from './forward.js';
 
@@ -37,9 +38,10 @@ if (config.retentionDays > 0) {
 
 if (config.forward) startForwarding(db, workflowEmitter(config.forward));
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-07] audit log API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-07] WARNING: using default credentials/secret — set real ones in production');
   }
 });
+stopCleanly(server, db);

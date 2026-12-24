@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../server/db.js';
-import { createDraft, finalizeOffer, listOffers, offerDetail, senderOf } from '../server/offers.js';
+import { createDraft, decideOffer, finalizeOffer, listOffers, offerDetail, senderOf, withdrawOffer } from '../server/offers.js';
 import { renderOfferPdf } from '../server/pdf.js';
 
 /** A sent offer is a letter that is out: nothing that changes later changes it. */
@@ -39,6 +39,17 @@ describe('a sent offer', () => {
     // Found under the name it was sent to, and under today's.
     expect(listOffers(db, { search: 'Alt GmbH' }).map((o) => o.id)).toEqual([sent]);
     expect(listOffers(db, { search: 'Neu GmbH' })).toHaveLength(2);
+  });
+
+  it('is not decided or withdrawn when the event naming the person cannot be written', () => {
+    const db = openDb(':memory:');
+    db.exec(CUSTOMER);
+    const id = createDraft(db, OFFER, 'a');
+    finalizeOffer(db, id, { sentDate: '2030-01-01', actor: 'a' });
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON offer_events BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect(() => decideOffer(db, id, 'accepted', { actor: 'customer', today: '2030-01-02' })).toThrow('disk full');
+    expect(() => withdrawOffer(db, id, null, { actor: 'a', today: '2030-01-02' })).toThrow('disk full');
+    expect(db.prepare('SELECT status FROM offers WHERE id = ?').pluck().get(id)).toBe('sent');
   });
 
   it('from before: takes the customer as they stand, and is valid again where its revision was never sent', () => {

@@ -10,6 +10,7 @@ import { createModuleSessions } from './sessions.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { CATALOGUE } from '../shared/catalogue.js';
 
 const config = configFromEnv();
@@ -60,7 +61,7 @@ const app = createApp({
       : null,
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-15] workspace API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-15] serving client from ${staticDir}`);
 
@@ -87,3 +88,4 @@ app.listen(config.port, () => {
     console.warn('[mod-15] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

@@ -7,6 +7,7 @@ import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { buildPlatform } from './platform.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { lockDemoCustomers, seed } from './seed.js';
 
 const config = configFromEnv();
@@ -39,10 +40,11 @@ const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')
 
 const app = createApp({ db, hardening: hardeningFromEnv(), session: config.session, documentsDir: config.documentsDir, staticDir, platform: buildPlatform(config.platform), serviceToken: config.peerCallers, demoAccounts: demoData });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-01] customer portal API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-01] serving client from ${staticDir}`);
   if (config.session.secret === 'dev-secret-change-me') {
     console.warn('[mod-01] WARNING: using the default SESSION_SECRET — set a real one in production');
   }
 });
+stopCleanly(server, db);

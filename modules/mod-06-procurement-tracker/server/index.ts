@@ -10,6 +10,7 @@ import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -61,10 +62,11 @@ if (config.platform.customersUrl) {
   );
 }
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-06] procurement tracker API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-06] serving client from ${staticDir}`);
   if (config.auth.password === 'admin') {
     console.warn('[mod-06] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

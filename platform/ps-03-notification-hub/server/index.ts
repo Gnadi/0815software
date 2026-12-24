@@ -3,6 +3,7 @@ import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { ensureMailChannel, seed } from './seed.js';
 import { tick } from './queue.js';
 import { notifyTick } from './notify.js';
@@ -23,7 +24,7 @@ else ensureMailChannel(db, { from: config.mailFrom ?? undefined });
 
 const app = createApp({ db, auth: config.auth, resendApiKey: config.resendApiKey, smtp: config.smtp, mailFrom: config.mailFrom, twilio: config.twilio, retentionDays: config.retentionDays, egress: config.egress, hardening: hardeningFromEnv(), logRequests: true, vapid: config.vapid, pushAllowedHosts: config.pushAllowedHosts });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-03] notification hub API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-03] WARNING: using default credentials/secret — set real ones in production');
@@ -55,3 +56,4 @@ app.listen(config.port, () => {
     console.log('[ps-03] note: queued messages only send while POST /api/tick is called (or a real cron drives it)');
   }
 });
+stopCleanly(server, db);

@@ -165,6 +165,18 @@ describe('agents started by an event', () => {
     expect(ps02.subs).toEqual([]);
   });
 
+  it('leave no run without its cause, and are started when the event comes again', async () => {
+    await waitingAgent();
+    const ps02 = fakeWorkflow();
+    await syncSubscriptions(db, ps02, CALLBACK);
+    const secret = ps02.subs[0]!.secret;
+    db.exec("CREATE TRIGGER broken BEFORE INSERT ON run_causes BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+    expect((await deliver(secret, 'ps-07:9')).status).toBe(500);
+    expect(db.prepare('SELECT COUNT(*) FROM runs').pluck().get()).toBe(0);
+    db.exec('DROP TRIGGER broken');
+    expect((await deliver(secret, 'ps-07:9')).body).toMatchObject({ queued: 1 });
+  });
+
   it('run once per event, with a pointer to the record, for a signed delivery only', async () => {
     await waitingAgent();
     const ps02 = fakeWorkflow();

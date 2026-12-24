@@ -216,8 +216,11 @@ export function setDocumentRetention(db: Database.Database, user: AuthUser, docu
   const cls = classOrNull(db, raw.retention_class_id);
   const date = raw.document_date === null || raw.document_date === undefined || raw.document_date === '' ? null : String(raw.document_date);
   if (date !== null && !validDate(date)) throw new DomainError(422, 'Validation failed', [{ field: 'document_date', message: 'must be a date (YYYY-MM-DD)' }]);
-  db.prepare('UPDATE documents SET retention_class_id = ?, document_date = ? WHERE id = ?').run(cls?.id ?? null, date, documentId);
-  recordEvent(db, documentId, 'retention_set', cls ? `${cls.name} (${cls.years} years)${date ? `, dated ${date}` : ''}` : `No retention class${date ? `, dated ${date}` : ''}`, user);
+  // What a document may be destroyed by, and who said so: both or neither.
+  db.transaction(() => {
+    db.prepare('UPDATE documents SET retention_class_id = ?, document_date = ? WHERE id = ?').run(cls?.id ?? null, date, documentId);
+    recordEvent(db, documentId, 'retention_set', cls ? `${cls.name} (${cls.years} years)${date ? `, dated ${date}` : ''}` : `No retention class${date ? `, dated ${date}` : ''}`, user);
+  })();
   return retentionInfo(db, documentId, now);
 }
 
@@ -226,17 +229,21 @@ export function setLegalHold(db: Database.Database, user: AuthUser, documentId: 
   const reason = typeof reasonRaw === 'string' ? reasonRaw.trim() : '';
   if (reason === '' || reason.length > 300) throw new DomainError(422, 'Validation failed', [{ field: 'reason', message: 'a reason is required (max 300 characters)' }]);
   if (docRetentionRow(db, document.id)!.legal_hold_reason !== null) throw new DomainError(409, 'The document is already on legal hold');
-  db.prepare('UPDATE documents SET legal_hold_reason = ?, legal_hold_by = ?, legal_hold_at = ? WHERE id = ?').run(reason, user.id, nowIso(), documentId);
-  recordEvent(db, documentId, 'hold_set', reason, user);
+  db.transaction(() => {
+    db.prepare('UPDATE documents SET legal_hold_reason = ?, legal_hold_by = ?, legal_hold_at = ? WHERE id = ?').run(reason, user.id, nowIso(), documentId);
+    recordEvent(db, documentId, 'hold_set', reason, user);
+  })();
   return retentionInfo(db, documentId, now);
 }
 
 export function releaseLegalHold(db: Database.Database, user: AuthUser, documentId: number, now: number): RetentionInfo {
   requireDocumentAccess(db, user, documentId, 'owner');
-  const row = docRetentionRow(db, documentId)!;
-  if (row.legal_hold_reason === null) throw new DomainError(409, 'The document is not on legal hold');
-  db.prepare('UPDATE documents SET legal_hold_reason = NULL, legal_hold_by = NULL, legal_hold_at = NULL WHERE id = ?').run(documentId);
-  recordEvent(db, documentId, 'hold_released', row.legal_hold_reason, user);
+  const reason = docRetentionRow(db, documentId)!.legal_hold_reason;
+  if (reason === null) throw new DomainError(409, 'The document is not on legal hold');
+  db.transaction(() => {
+    db.prepare('UPDATE documents SET legal_hold_reason = NULL, legal_hold_by = NULL, legal_hold_at = NULL WHERE id = ?').run(documentId);
+    recordEvent(db, documentId, 'hold_released', reason, user);
+  })();
   return retentionInfo(db, documentId, now);
 }
 

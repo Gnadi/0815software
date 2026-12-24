@@ -9,6 +9,7 @@ import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -52,7 +53,7 @@ const people = buildPeople({
 });
 startWatch(db, people, watchTickets);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   // Reads the mailbox while the server runs, once it is switched on in the
   // settings — and only with PS-05 wired; there is no external cron.
   (app.locals.mailboxPoller as MailboxPoller).start();
@@ -65,3 +66,4 @@ app.listen(config.port, () => {
     console.warn('[mod-12] WARNING: using the default intake secret — set INTAKE_SECRET before wiring a real mailbox');
   }
 });
+stopCleanly(server, db);

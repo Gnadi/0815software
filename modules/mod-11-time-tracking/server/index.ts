@@ -10,6 +10,7 @@ import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { readTimerSettings } from './timer.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { startReminderScheduler } from './reminders.js';
 import { buildPeople } from './people.js';
@@ -58,7 +59,7 @@ const people = buildPeople({
 });
 startWatch(db, people, watchTime);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-11] time tracking API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-11] serving client from ${staticDir}`);
   // Reminders tick only with PS-03 wired; what is sent is switched on in Settings.
@@ -67,3 +68,4 @@ app.listen(config.port, () => {
     console.warn('[mod-11] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

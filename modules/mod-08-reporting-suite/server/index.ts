@@ -8,6 +8,7 @@ import { buildPlatform } from './platform.js';
 import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { ensureEmptySourceDb, ensureSourceDb, seedMeta } from './seed.js';
 import { startScheduler } from './scheduler.js';
 import { openSourceDb } from './source-db.js';
@@ -71,7 +72,7 @@ const people = buildPeople({
 });
 startWatch(db, people, watchReports);
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-08] reporting suite API on http://localhost:${config.port}`);
   console.log(`[mod-08] source db (read-only): ${config.sourceDbPath}`);
   if (config.sourceViewsOnly) {
@@ -82,3 +83,4 @@ app.listen(config.port, () => {
     console.warn('[mod-08] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

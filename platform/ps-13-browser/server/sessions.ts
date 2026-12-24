@@ -983,6 +983,11 @@ export class Sessions {
     await this.close(id, row.person, 'stopped by its person');
   }
 
+  /** Every browser there is: the service stops, and they would outlive it. */
+  async closeAll(reason: string): Promise<void> {
+    await Promise.all([...this.live.keys()].map((id) => this.close(id, 'service', reason)));
+  }
+
   /** Close what ran past its time. */
   async sweep(): Promise<number> {
     let closed = 0;

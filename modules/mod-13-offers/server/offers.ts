@@ -517,8 +517,10 @@ export function withdrawOffer(
     throw new DomainError(409, `Only a sent offer can be withdrawn (status: ${status})`);
   }
   const at = opts.at ?? nowIso();
-  db.prepare("UPDATE offers SET status = 'withdrawn' WHERE id = ?").run(id);
-  addEvent(db, id, 'withdrawn', opts.actor, reason, at);
+  db.transaction(() => {
+    db.prepare("UPDATE offers SET status = 'withdrawn' WHERE id = ?").run(id);
+    addEvent(db, id, 'withdrawn', opts.actor, reason, at);
+  })();
 }
 
 export interface DecisionOptions {
@@ -555,8 +557,11 @@ export function decideOffer(
     throw new DomainError(409, `Only a sent offer can be ${decision} (status: ${status})`);
   }
   const at = opts.at ?? nowIso();
-  db.prepare('UPDATE offers SET status = ? WHERE id = ?').run(decision, id);
-  addEvent(db, id, decision, opts.actor, opts.note ?? null, at);
+  // Both or neither: an accepted offer without the event has nobody who accepted it.
+  db.transaction(() => {
+    db.prepare('UPDATE offers SET status = ? WHERE id = ?').run(decision, id);
+    addEvent(db, id, decision, opts.actor, opts.note ?? null, at);
+  })();
 }
 
 /**

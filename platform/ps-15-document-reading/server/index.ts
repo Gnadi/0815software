@@ -3,6 +3,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb, pruneReadings } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { aiPlatform } from './ai.js';
 
 const config = configFromEnv();
@@ -32,9 +33,10 @@ const prune = () => {
 prune();
 setInterval(prune, 3_600_000).unref();
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-15] document reading API on http://localhost:${config.port} (${ai ? `models through ${config.aiUrl}` : 'no AI platform: e-invoices and labelled text only'})`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-15] WARNING: using default credentials/secret — set real ones in production');
   }
 });
+stopCleanly(server, db);

@@ -3,6 +3,7 @@ import { assertProductionConfig, demoDataFromEnv } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { settleProcessing, syncOpen } from './payments.js';
 import { defaultFetch } from './providers/index.js';
@@ -30,7 +31,7 @@ const app = createApp({
   hardening: hardeningFromEnv(), logRequests: true,
 });
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-08] payments API on http://localhost:${config.port}`);
   if (config.auth.secret === 'dev-secret-change-me' || config.auth.password === 'change-me') {
     console.warn('[ps-08] WARNING: using default credentials/secret — set real ones in production');
@@ -67,3 +68,4 @@ app.listen(config.port, () => {
     console.log('[ps-08] note: mock intents settle, and Stripe is asked about open ones, only while POST /api/tick is called');
   }
 });
+stopCleanly(server, db);

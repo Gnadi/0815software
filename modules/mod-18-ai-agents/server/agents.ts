@@ -244,8 +244,10 @@ export function setVisibility(db: Database.Database, id: number, visibility: Vis
   // admin's tool is withdrawing, below.
   if (agent.owner !== actor) throw new DomainError(403, 'Only the owner publishes an agent');
   if (agent.withdrawn && visibility === 'published') throw new DomainError(409, 'This agent was withdrawn from the catalogue by an admin');
-  db.prepare('UPDATE agents SET visibility = ?, updated_at = ? WHERE id = ?').run(visibility, nowIso(), id);
-  event(db, id, visibility === 'published' ? 'published' : 'unpublished', actor);
+  db.transaction(() => {
+    db.prepare('UPDATE agents SET visibility = ?, updated_at = ? WHERE id = ?').run(visibility, nowIso(), id);
+    event(db, id, visibility === 'published' ? 'published' : 'unpublished', actor);
+  })();
   return agentRow(db, id);
 }
 
@@ -255,8 +257,10 @@ export function withdrawAgent(db: Database.Database, id: number, actor: string, 
   if (agent.visibility !== 'published') throw new DomainError(409, 'Only a published agent can be withdrawn');
   if (agent.withdrawn) return agent;
   const at = nowIso();
-  db.prepare('UPDATE agents SET withdrawn_at = ?, withdrawn_by = ?, updated_at = ? WHERE id = ?').run(at, actor, at, id);
-  event(db, id, 'withdrawn', actor, { reason });
+  db.transaction(() => {
+    db.prepare('UPDATE agents SET withdrawn_at = ?, withdrawn_by = ?, updated_at = ? WHERE id = ?').run(at, actor, at, id);
+    event(db, id, 'withdrawn', actor, { reason });
+  })();
   return agentRow(db, id);
 }
 

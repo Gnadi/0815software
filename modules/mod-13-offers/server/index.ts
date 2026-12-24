@@ -12,6 +12,7 @@ import { buildLoginVerifier, buildSessionCheck, loginModeOf } from './sso.js';
 import { setBusinessTimeZone } from './business-date.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
@@ -97,7 +98,7 @@ if (config.platform.customersUrl) {
   );
 }
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[mod-13] offers API on http://localhost:${config.port}`);
   if (staticDir) console.log(`[mod-13] serving client from ${staticDir}`);
   console.log(
@@ -109,3 +110,4 @@ app.listen(config.port, () => {
     console.warn('[mod-13] WARNING: using default credentials (admin/admin) — set ADMIN_USERNAME/ADMIN_PASSWORD');
   }
 });
+stopCleanly(server, db);

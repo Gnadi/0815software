@@ -3,6 +3,7 @@ import { assertProductionConfig } from './guard.js';
 import { hardeningFromEnv } from './hardening.js';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { stopCleanly } from './shutdown.js';
 import { pruneAuthEvents } from './retention.js';
 import { initialData } from './seed.js';
 import { buildSecurityNotifier } from './security-notify.js';
@@ -53,7 +54,7 @@ setInterval(prune, 3_600_000).unref();
 // Who left goes to PS-02 from the outbox; an outage there delays it, never the disabling.
 if (config.leavers) startLeaverPump(db, workflowLeaverEmitter(config.leavers));
 
-app.listen(config.port, () => {
+const server = app.listen(config.port, () => {
   console.log(`[ps-01] identity API on http://localhost:${config.port}`);
   if (config.session.secret === 'dev-secret-change-me') {
     console.warn('[ps-01] WARNING: using the default SESSION_SECRET — set a real one in production');
@@ -68,3 +69,4 @@ app.listen(config.port, () => {
     );
   }
 });
+stopCleanly(server, db);
