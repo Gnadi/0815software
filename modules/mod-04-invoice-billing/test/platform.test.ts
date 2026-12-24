@@ -423,12 +423,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, seller, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' }).expect(401);
   });
 
@@ -446,7 +446,7 @@ describe('who issued this invoice', () => {
       db,
       auth,
       seller,
-      verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }),
+      verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }),
       platform: {
         ...noopPlatform,
         async invoiceIssued(info) {
@@ -484,7 +484,7 @@ const germanSeller: SellerConfig = {
 
 /** PS-06 objects and PS-03 messages, as the clients send them. */
 async function standIns() {
-  const puts: { key: string; content_type?: string; content: Buffer }[] = [];
+  const puts: { key: string; content_type?: string; content: Buffer; retain_until?: string }[] = [];
   const sends: { to: string; body: string }[] = [];
   const buckets = new Set<string>();
   const server = createServer((req, res) => {
@@ -501,8 +501,8 @@ async function standIns() {
         // What PS-06 answers: objects live in a bucket somebody made.
         res.writeHead(404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Bucket not found' }));
       } else if (req.method === 'PUT' && object) {
-        puts.push({ key: decodeURIComponent(object[1]!), content_type: body.content_type, content: Buffer.from(body.content_base64!, 'base64') });
-        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ bucket: 'invoices', key: object[1] }));
+        puts.push({ key: decodeURIComponent(object[1]!), content_type: body.content_type, content: Buffer.from(body.content_base64!, 'base64'), retain_until: body.retain_until });
+        res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ bucket: 'invoices', key: object[1], retain_until: body.retain_until }));
       } else if (req.method === 'POST' && req.url === '/api/send') {
         sends.push({ to: body.to!, body: body.body! });
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: { id: '1', channel: body.channel, status: 'queued' } }));
@@ -536,6 +536,9 @@ describe('what goes out at issue', () => {
       const stored = own.prepare('SELECT filename, content FROM issued_documents WHERE invoice_id = ?').get(xr) as { filename: string; content: Buffer };
       expect(stub.puts[0]).toMatchObject({ key: stored.filename, content_type: 'application/xml; charset=utf-8' });
       expect(stub.puts[0]!.content.equals(stored.content)).toBe(true);
+      // A German voucher: eight years from the end of the year on it, and PS-06's answer is what is written down.
+      expect(stub.puts[0]!.retain_until).toBe('2034-12-31');
+      expect(own.prepare('SELECT retain_until FROM archive_deliveries').pluck().all()).toEqual(['2034-12-31']);
       const download = await request(app).get(`/api/invoices/${xr}/xrechnung.xml`).set('Cookie', cookie).expect(200);
       expect(download.text).toBe(stub.puts[0]!.content.toString('utf8'));
 

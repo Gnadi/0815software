@@ -27,9 +27,9 @@ beforeEach(() => {
   app = createApp({ db, auth });
 });
 
-async function resolve(input: Record<string, unknown>): Promise<{ status: number; body: ResolveResult }> {
+async function resolve(input: Record<string, unknown>): Promise<{ status: number; body: ResolveResult & { error?: string } }> {
   const res = await request(app).post('/api/parties/resolve').set(svc()).send(input);
-  return { status: res.status, body: res.body as ResolveResult };
+  return { status: res.status, body: res.body as ResolveResult & { error?: string } };
 }
 
 describe('auth', () => {

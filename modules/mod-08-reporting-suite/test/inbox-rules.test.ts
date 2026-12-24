@@ -7,7 +7,6 @@ let db: Database.Database;
 let sent: PersonEvent[];
 const people: People = { enabled: true, notify: (e) => void sent.push(e), flush: async () => {} };
 const T = '2026-11-09T09:00:00Z';
-const NOW = Date.parse(T);
 import { watchReports } from '../server/inbox-rules.js';
 import { checkAlerts, createAlert, deleteAlert, listAlerts } from '../server/alerts.js';
 

@@ -14,7 +14,7 @@
     "backup": "node scripts/backup.mjs",
     "manage": "tsx server/manage.ts",
     "test": "vitest run",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p test/tsconfig.json --noEmit",
     "preview": "npm run build && npm start"
   },
   "dependencies": {

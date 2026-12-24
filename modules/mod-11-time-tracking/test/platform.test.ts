@@ -21,7 +21,7 @@ beforeEach(() => { db = openDb(':memory:'); seed(db); });
 describe('PS-07 audit integration', () => {
   it('records an audit event when a timesheet is submitted', async () => {
     const events: AuditInfo[] = [];
-    const app = appWith({ async audit(info) { events.push(info); } });
+    const app = appWith({ ...noopPlatform, async audit(info) { events.push(info); } });
     const c = await cookie(app);
     const emp = (await request(app).post('/api/employees').set('Cookie', c).send({ name: 'Ada' })).body.id as number;
     const proj = (await request(app).post('/api/projects').set('Cookie', c).send({ name: 'P', rate_cents: 8000, billable_default: true })).body.id as number;
@@ -66,12 +66,12 @@ describe('SSO login-exchange', () => {
   it('lets PS-01 decide the login, bypassing local credentials', async () => {
     // The injected verifier stands in for a configured PS-01: it approves
     // despite a wrong local password, so the module must still issue a session.
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage' }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: true, actor: 'ada@acme.test', access: 'manage', recoveryCodes: null, identityToken: 'ps01-session', permissions: [] }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'wrong-password' }).expect(200);
   });
 
   it('rejects when PS-01 rejects, even with correct local credentials', async () => {
-    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: false }) });
+    const app = createApp({ db, auth, verifyLogin: async () => ({ ok: false, reason: 'rejected' }) });
     await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' }).expect(401);
   });
 

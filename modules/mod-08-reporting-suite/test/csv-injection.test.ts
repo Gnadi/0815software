@@ -79,15 +79,6 @@ function expectDefused(csv: string, payload: string, delimiter = ','): void {
   for (const cell of cells) expect(cell).not.toMatch(/^[=+@\t\r]/);
 }
 
-/**
- * As `expectDefused`, but for a payload that reached the file THROUGH the API:
- * text fields are trimmed on the way in, so the stored — and exported — value
- * is the trimmed one. The invariant that matters is unchanged.
- */
-function expectDefusedInput(csv: string, payload: string, delimiter = ','): void {
-  expectDefused(csv, payload.trim(), delimiter);
-}
-
 function result(rows: Record<string, unknown>[], columns = ['label', 'amount']): QueryResult {
   return { columns, rows, truncated: false, elapsed_ms: 1 };
 }

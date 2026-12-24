@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../server/app.js';
 import { serviceCaller } from '../server/callers.js';
+import { loadKey } from '../server/crypto.js';
 import { openDb } from '../server/db.js';
 
 /** Subject access (GDPR Art. 15): the operator's token gets the answer, a module's does not. */
@@ -16,6 +17,8 @@ const app = createApp({
     secureCookie: false,
     callers: [serviceCaller('operator', 'operator-token', ['export']), serviceCaller('mod-04-invoice-billing', 'module-token', ['orders'])],
   },
+  encryptionKey: loadKey('33'.repeat(32)),
+  webhookSecret: 'wh',
 });
 const AT = '2026-12-01T00:00:00Z';
 const ask = (subject: string, token = 'operator-token') => request(app).get('/api/export').query({ subject }).set('X-Service-Token', token);

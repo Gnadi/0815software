@@ -17,7 +17,7 @@ const app = createApp({
     callers: [serviceCaller('operator', 'operator-token', ['export']), serviceCaller('mod-04-invoice-billing', 'module-token', ['orders'])],
   },
   keySecret: '55'.repeat(32),
-  transport: new Transport({ post: async () => '' }),
+  transport: new Transport({ post: async () => ({ status: 200, body: '' }) }),
   exchangeRetentionDays: 730,
 });
 const ask = (subject: string, token = 'operator-token') => request(app).get('/api/export').query({ subject }).set('X-Service-Token', token);
