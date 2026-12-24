@@ -362,7 +362,8 @@ POST   /api/employees/:id/flex-entries    {kind: opening|adjustment|payout, minu
 
 GET    /api/day                          ?employee_id=&date= → day grid + totals
 POST   /api/entries                      {employee_id, project_id, task_id?, entry_date,
-                                          minutes, billable?, note?}   422 on bad minutes / over-cap
+                                          minutes, billable?, note?, client_id?}   422 on bad minutes / over-cap;
+                                          → 201, or 200 with the first entry for a known client_id
 GET    /api/entries/:id
 GET    /api/entries/:id/changes           what it was before and after each change, and by whom
 PUT    /api/entries/:id                   409 if the (old or new) week is submitted or approved

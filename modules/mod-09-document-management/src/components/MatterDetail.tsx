@@ -221,7 +221,8 @@ function MembersPanel({
     }
   }
 
-  async function remove(userId: number) {
+  async function remove(userId: number, name: string) {
+    if (!window.confirm(`Take ${name} off this matter? They lose access to its documents at once.`)) return;
     setError('');
     try {
       await api.removeMember(matterId, userId);
@@ -256,7 +257,7 @@ function MembersPanel({
               {canManage && (
                 <td>
                   {m.user_id !== currentUserId && (
-                    <button className="rowbtn" onClick={() => void remove(m.user_id)}>
+                    <button className="rowbtn" onClick={() => void remove(m.user_id, m.name)}>
                       REMOVE
                     </button>
                   )}

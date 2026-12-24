@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Employee, LeaveEntitlement } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { useBusy } from '../busy';
 import { Can } from '../access';
 import { fmtHm } from '../format';
 import { parseDecimal } from '../numbers';
@@ -34,6 +35,8 @@ export function EmployeesView({ onAuthLost }: Props) {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const { busy, once } = useBusy();
 
   async function save() {
     setError('');
@@ -109,7 +112,7 @@ export function EmployeesView({ onAuthLost }: Props) {
               <input className="field__input field__input--narrow" type="date" value={leftOn} onChange={(e) => setLeftOn(e.target.value)} />
             </label>
           )}
-          <button className="btn btn--primary" onClick={() => void save()} disabled={!name.trim()}>
+          <button className="btn btn--primary" onClick={() => void once(save)} disabled={!name.trim() || busy}>
             {editing ? 'SAVE' : 'ADD'}
           </button>
           {editing && (

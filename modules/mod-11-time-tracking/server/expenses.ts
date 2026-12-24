@@ -466,7 +466,8 @@ function text(input: Record<string, unknown>, field: string, errors: FieldError[
   return v;
 }
 
-function clientId(input: Record<string, unknown>, errors: FieldError[]): string | null {
+/** The name the app gave a row before sending it, or null for none. */
+export function clientId(input: Record<string, unknown>, errors: FieldError[]): string | null {
   const raw = input.client_id;
   if (raw === undefined || raw === null || raw === '') return null;
   if (typeof raw !== 'string' || !/^[A-Za-z0-9-]{8,64}$/.test(raw)) {

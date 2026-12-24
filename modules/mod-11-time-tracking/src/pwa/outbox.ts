@@ -62,7 +62,9 @@ async function tx<T>(mode: IDBTransactionMode, run: (store: IDBObjectStore) => I
 }
 
 export function newClientId(): string {
-  return crypto.randomUUID();
+  // Not `crypto.randomUUID`: browsers keep that for HTTPS, and a company
+  // network may run without it (docs/NETWORK.md).
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export async function enqueue(item: Omit<OutboxItem, 'created_at' | 'posted_id' | 'error'>): Promise<void> {

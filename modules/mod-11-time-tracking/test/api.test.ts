@@ -109,6 +109,25 @@ describe('time is stored as integer minutes', () => {
   });
 });
 
+describe('one booking sent twice', () => {
+  it('is one entry when the app names it, and two when it does not', async () => {
+    const employee_id = (await request(app).post('/api/employees').set('Cookie', cookie).send({ name: 'Doris Doppelklick' })).body.id;
+    const project_id = await makeProject('Double click', 10000);
+    const values = { employee_id, project_id, entry_date: '2031-03-03', minutes: 60, client_id: 'a1b2c3d4e5f6' };
+    const first = await addEntry(values);
+    const again = await addEntry(values);
+    expect([first.status, again.status]).toEqual([201, 200]);
+    expect(again.body.id).toBe(first.body.id);
+    const day = async () => (await request(app).get(`/api/day?employee_id=${employee_id}&date=2031-03-03`).set('Cookie', cookie)).body.total_minutes;
+    expect(await day()).toBe(60);
+
+    // The same hour booked again on purpose carries a name of its own.
+    expect((await addEntry({ ...values, client_id: 'f6e5d4c3b2a1' })).status).toBe(201);
+    expect(await day()).toBe(120);
+    expect((await addEntry({ ...values, client_id: 'x' })).status).toBe(422);
+  });
+});
+
 describe('the 24h/day cap is enforced across multiple entries', () => {
   it('a second entry that pushes the (employee, date) total over 1440 min → 422', async () => {
     const emp = await makeEmployee('Cap Tester');

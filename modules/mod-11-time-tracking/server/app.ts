@@ -76,6 +76,7 @@ import {
   validateExpenseSettings,
   withdrawClaim,
   writeExpenseSettings,
+  clientId,
 } from './expenses.js';
 import type { Employee } from '../shared/types.js';
 import { fmtEuro, sendExpenseMail, tellEmployee } from './expense-platform.js';
@@ -110,6 +111,7 @@ import {
   approveTimesheet,
   createEmployee,
   createEntry,
+  entryOfClient,
   createProject,
   createTask,
   daySheet,
@@ -260,8 +262,9 @@ function validateEntry(input: Record<string, unknown>): EntryInput {
   }
   const billable = optBool(input.billable, 'billable', errors);
   const note = optText(input.note, 'note', errors, 500);
+  const cid = clientId(input, errors);
   if (errors.length > 0) fail(errors);
-  return { employeeId, projectId, taskId, entryDate, minutes, billable, note };
+  return { employeeId, projectId, taskId, entryDate, minutes, billable, note, clientId: cid };
 }
 
 export interface AppOptions {
@@ -1008,6 +1011,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.post('/api/entries', (req, res) => {
     const input = validateEntry(body(req));
     assertMayRecordFor(db, actorOf(res, auth), accessOf(res), input.employeeId);
+    const booked = input.clientId ? entryOfClient(db, input.employeeId, input.clientId) : null;
+    if (booked !== null) {
+      res.json(getEntry(db, booked));
+      return;
+    }
     const id = createEntry(db, input, actorOf(res, auth));
     res.status(201).json(getEntry(db, id));
   });

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Project, ProjectProgress } from '../../shared/types';
 import { api, ApiError, planning } from '../api';
+import { useBusy } from '../busy';
 import { fmtEur, fmtHm, parseHours } from '../format';
 import { centsToInput, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
@@ -32,6 +33,8 @@ export function ProjectsView({ onAuthLost }: Props) {
   const [taskName, setTaskName] = useState<Record<number, string>>({});
   const [progress, setProgress] = useState<Map<number, ProjectProgress>>(new Map());
   const [boardFor, setBoardFor] = useState<number | null>(null);
+
+  const { busy, once } = useBusy();
 
   const load = useCallback(async () => {
     try {
@@ -119,7 +122,8 @@ export function ProjectsView({ onAuthLost }: Props) {
     }
   }
 
-  async function removeTask(id: number) {
+  async function removeTask(id: number, name: string) {
+    if (!confirm(`Delete the task "${name}"?`)) return;
     setError('');
     try {
       await api.deleteTask(id);
@@ -193,7 +197,7 @@ export function ProjectsView({ onAuthLost }: Props) {
             value={draft.budget_hours}
             onChange={(e) => setDraft({ ...draft, budget_hours: e.target.value })}
           />
-          <button className="btn btn--primary" onClick={() => void save()} disabled={!draft.name.trim()}>
+          <button className="btn btn--primary" onClick={() => void once(save)} disabled={!draft.name.trim() || busy}>
             {editing ? 'SAVE' : 'ADD'}
           </button>
           {editing && (
@@ -276,7 +280,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                   <Can level="manage">
                     <button
                       className="taskchip__x"
-                      onClick={() => void removeTask(t.id)}
+                      onClick={() => void removeTask(t.id, t.name)}
                       disabled={t.entry_count > 0}
                       title={t.entry_count > 0 ? 'Has entries' : 'Remove task'}
                     >
@@ -293,7 +297,7 @@ export function ProjectsView({ onAuthLost }: Props) {
                     value={taskName[p.id] ?? ''}
                     onChange={(e) => setTaskName((m) => ({ ...m, [p.id]: e.target.value }))}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter') void addTask(p.id);
+                      if (e.key === 'Enter') void once(() => addTask(p.id));
                     }}
                   />
                 </span>

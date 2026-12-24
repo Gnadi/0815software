@@ -132,7 +132,15 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 </button>
               </Can>
               <Can>
-                <button className="btn btn--primary" disabled={busy} onClick={() => void run(() => api.send(offer.id))}>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`Send this offer to ${offer.customer_name} over ${fmtEur(offer.gross_cents)}? It gets its number and can no longer be changed — only revised or withdrawn.`)) {
+                      void run(() => api.send(offer.id));
+                    }
+                  }}
+                >
                   SEND — ASSIGN NUMBER →
                 </button>
               </Can>

@@ -57,7 +57,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
   }
 
   async function remove() {
-    if (!program) return;
+    if (!program || !window.confirm(`Delete the program "${program.name}"?`)) return;
     setBusy(true);
     setError('');
     try {

@@ -160,7 +160,15 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
                 </button>
               </Can>
               <Can>
-                <button className="btn btn--primary" disabled={busy} onClick={() => void run(() => api.finalize(invoice.id))}>
+                <button
+                  className="btn btn--primary"
+                  disabled={busy}
+                  onClick={() => {
+                    if (window.confirm(`Send this invoice to ${invoice.customer_name} over ${fmtEur(invoice.gross_cents)}? It gets its number and can no longer be changed — only cancelled or credited.`)) {
+                      void run(() => api.finalize(invoice.id));
+                    }
+                  }}
+                >
                   SEND — ASSIGN NUMBER →
                 </button>
               </Can>

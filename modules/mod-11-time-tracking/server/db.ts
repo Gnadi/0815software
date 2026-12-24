@@ -335,6 +335,10 @@ function schema(db: Database.Database): void {
   if (!entryColumns.includes('timer_started_at')) db.exec('ALTER TABLE time_entries ADD COLUMN timer_started_at TEXT');
   if (!entryColumns.includes('timer_stopped_at')) db.exec('ALTER TABLE time_entries ADD COLUMN timer_stopped_at TEXT');
   if (!entryColumns.includes('timer_capped')) db.exec('ALTER TABLE time_entries ADD COLUMN timer_capped INTEGER NOT NULL DEFAULT 0');
+  // The app names each entry it books: sent twice — Enter pressed again on a
+  // slow connection, an answer that got lost — it is still one hour, not two.
+  if (!entryColumns.includes('client_id')) db.exec('ALTER TABLE time_entries ADD COLUMN client_id TEXT');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_entries_client ON time_entries (employee_id, client_id)');
 
   // ── Expenses (server/expenses.ts) ────────────────────────────────────
   // Travel and out-of-pocket costs, claimed by the person and decided by the

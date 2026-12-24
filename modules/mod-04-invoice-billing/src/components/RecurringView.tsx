@@ -488,7 +488,9 @@ function TemplateForm({
                 className="btn btn--ghost"
                 type="button"
                 disabled={busy}
-                onClick={() => void run(() => api.deleteRecurring(template.id))}
+                onClick={() => {
+                  if (window.confirm('Delete this template? It has not billed anything yet, and from now on it will not.')) void run(() => api.deleteRecurring(template.id));
+                }}
               >
                 DELETE
               </button>

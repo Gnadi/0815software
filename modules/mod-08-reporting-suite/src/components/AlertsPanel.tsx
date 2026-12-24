@@ -69,7 +69,9 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
           {alerts.map((a) => (
             <li key={a.id}>
               {a.column_name} {a.op} {a.threshold}{' '}
-              <button className="btn btn--ghost mono" onClick={() => void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, 'Could not remove it')))}>
+              <button className="btn btn--ghost mono" onClick={() => {
+                  if (window.confirm(`Remove the alert "${a.column_name} ${a.op} ${a.threshold}"?`)) void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, 'Could not remove it')));
+                }}>
                 REMOVE
               </button>
             </li>

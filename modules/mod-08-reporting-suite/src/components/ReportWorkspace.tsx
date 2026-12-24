@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ExportFormat, ParamValues, PivotConfig, PivotResult, QueryResult, Report } from '../../shared/types';
 import { CHART_KINDS } from '../../shared/types';
 import { api, ApiError, errorText, exportCsvUrl, exportXlsxUrl, missingRequired } from '../api';
+import { useBusy } from '../busy';
 import { pivotCell } from '../format';
 import { ResultTable } from './ReportEditor';
 import { ParamForm, describeValues, given } from './ParamForm';
@@ -64,6 +65,8 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
     void load();
   }, [load]);
 
+  const { busy, once } = useBusy();
+
   async function runNow() {
     setRunMsg('');
     try {
@@ -111,7 +114,7 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
               <option value="xlsx">xlsx</option>
               <option value="csv">csv</option>
             </select>
-            <button className="btn btn--primary" onClick={() => void runNow()} disabled={missing.length > 0}>
+            <button className="btn btn--primary" onClick={() => void once(runNow)} disabled={missing.length > 0 || busy}>
               RUN EXPORT NOW
             </button>
           </Can>
@@ -341,6 +344,8 @@ function ChartBuilder({
     }
   }
 
+  const { busy, once } = useBusy();
+
   async function save() {
     setError('');
     try {
@@ -418,7 +423,7 @@ function ChartBuilder({
           PREVIEW
         </button>
         <Can>
-          <button className="btn btn--primary" onClick={() => void save()} disabled={!svg}>
+          <button className="btn btn--primary" onClick={() => void once(save)} disabled={!svg || busy}>
             SAVE + EMBED
           </button>
         </Can>

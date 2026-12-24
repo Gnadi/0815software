@@ -512,6 +512,8 @@ export interface EntryInput {
   billable: boolean | null;
   note: string | null;
   createdAt?: string;
+  /** The app's own name for this entry (db.ts: idx_entries_client). */
+  clientId?: string | null;
   /** Set by the timer: it was started while the project still ran, and the work was done. */
   projectMayBeArchived?: boolean;
 }
@@ -584,6 +586,12 @@ export function entryChanges(db: Database.Database, entryId: number): TimeEntryC
   return rows.map((r) => ({ ...r, before: read(r.before), after: read(r.after) }));
 }
 
+/** The entry the app has already booked under this name, if it has. */
+export function entryOfClient(db: Database.Database, employeeId: number, clientId: string): number | null {
+  const row = db.prepare('SELECT id FROM time_entries WHERE employee_id = ? AND client_id = ?').get(employeeId, clientId) as { id: number } | undefined;
+  return row?.id ?? null;
+}
+
 export function createEntry(db: Database.Database, input: EntryInput, actor: string): number {
   const { billable } = resolveRefs(db, input);
   return db.transaction(() => {
@@ -591,8 +599,8 @@ export function createEntry(db: Database.Database, input: EntryInput, actor: str
     assertDailyCap(db, input.employeeId, input.entryDate, input.minutes, null);
     const info = db
       .prepare(
-        `INSERT INTO time_entries (employee_id, project_id, task_id, entry_date, minutes, billable, note, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO time_entries (employee_id, project_id, task_id, entry_date, minutes, billable, note, created_at, client_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.employeeId,
@@ -603,6 +611,7 @@ export function createEntry(db: Database.Database, input: EntryInput, actor: str
         billable ? 1 : 0,
         input.note,
         input.createdAt ?? nowIso(),
+        input.clientId ?? null,
       );
     const id = Number(info.lastInsertRowid);
     recordChange(db, { entryId: id, employeeId: input.employeeId, action: 'create', before: null, after: entryNow(db, id), actor });

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { rateOn } from '../../shared/rates';
 import type { DaySheet, Employee, Project } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { newClientId } from '../pwa/outbox';
+import { useBusy } from '../busy';
 import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
@@ -109,11 +111,15 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
   const canAdd =
     employeeId !== null && row.project_id !== '' && parsedMinutes !== null && !sheet?.locked;
 
+  const { busy, once } = useBusy();
+  /** What was sent last, and under which name: the same row sent again is the same entry. */
+  const sent = useRef<{ row: string; clientId: string } | null>(null);
+
   async function addRow() {
     if (!canAdd || employeeId === null) return;
     setError('');
     try {
-      await api.createEntry({
+      const values = {
         employee_id: employeeId,
         project_id: Number(row.project_id),
         task_id: row.task_id ? Number(row.task_id) : null,
@@ -121,7 +127,10 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         minutes: parsedMinutes,
         billable: row.billable, // null ⇒ inherit project default
         note: row.note || null,
-      });
+      };
+      if (sent.current?.row !== JSON.stringify(values)) sent.current = { row: JSON.stringify(values), clientId: newClientId() };
+      await api.createEntry({ ...values, client_id: sent.current.clientId });
+      sent.current = null;
       setRow(EMPTY_ROW);
       localStorage.removeItem(DRAFT_KEY);
       await loadSheet();
@@ -130,7 +139,8 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     }
   }
 
-  async function deleteRow(id: number) {
+  async function deleteRow(id: number, what: string) {
+    if (!window.confirm(`Delete ${what}?`)) return;
     setError('');
     try {
       await api.deleteEntry(id);
@@ -241,8 +251,8 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                   <Can>
                     <button
                       className="rowbtn rowbtn--danger"
-                      onClick={() => void deleteRow(entry.id)}
-                      disabled={entry.locked}
+                      onClick={() => void once(() => deleteRow(entry.id, `${fmtHm(entry.minutes)} on ${entry.project_name}`))}
+                      disabled={entry.locked || busy}
                       title={entry.locked ? 'Submitted or approved week — locked' : ''}
                     >
                       DEL
@@ -299,7 +309,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       value={row.hours}
                       onChange={(e) => setRow({ ...row, hours: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void addRow();
+                        if (e.key === 'Enter') void once(addRow);
                       }}
                     />
                     {row.hours.trim() !== '' && (
@@ -328,12 +338,12 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                       value={row.note}
                       onChange={(e) => setRow({ ...row, note: e.target.value })}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') void addRow();
+                        if (e.key === 'Enter') void once(addRow);
                       }}
                     />
                   </td>
                   <td>
-                    <button className="btn btn--primary btn--sm" onClick={() => void addRow()} disabled={!canAdd}>
+                    <button className="btn btn--primary btn--sm" onClick={() => void once(addRow)} disabled={!canAdd || busy}>
                       ADD
                     </button>
                   </td>

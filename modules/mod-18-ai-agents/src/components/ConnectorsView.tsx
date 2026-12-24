@@ -634,7 +634,9 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
         {c.accounts.map((a) => (
           <li key={a.person}>
             {a.person} · seit {when(a.connected_at)}{' '}
-            <button className="rowbtn rowbtn--danger mono" onClick={() => void guard(() => api.removeAccount(id, a.person))}>
+            <button className="rowbtn rowbtn--danger mono" onClick={() => {
+                if (window.confirm(`Das Konto von ${a.person} trennen? Die Person muss es danach selbst neu verbinden.`)) void guard(() => api.removeAccount(id, a.person));
+              }}>
               ENTFERNEN
             </button>
           </li>
