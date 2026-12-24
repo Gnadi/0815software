@@ -75,7 +75,7 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'obj
 
 export function normalizeEmail(raw: unknown): string | null {
   const email = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && email.length <= 254 ? email : null;
+  return /^[^\s@]+@[^\s@.]+\.[^\s@]+$/.test(email) && email.length <= 254 ? email : null;
 }
 
 /** ISO 8601 with a time zone, or a bare date — kept as UTC, which is what the portal sorts by. */
