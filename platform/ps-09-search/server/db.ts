@@ -31,6 +31,25 @@ export const MIGRATIONS: Migration[] = [
     `);
     },
   },
+  {
+    id: 2,
+    name: 'which-row-holds-a-document',
+    up(db) {
+      // An FTS5 table has no index on its UNINDEXED columns: finding the old
+      // version of a document read every document, and rebuilding an index of
+      // 25,000 took minutes in which nobody else was answered.
+      db.exec(`
+      CREATE TABLE IF NOT EXISTS documents (
+        rowid_ref  INTEGER PRIMARY KEY,      -- search.rowid
+        collection TEXT NOT NULL,
+        doc_id     TEXT NOT NULL,
+        tenant     TEXT NOT NULL,
+        UNIQUE (collection, doc_id, tenant)
+      );
+      INSERT OR REPLACE INTO documents SELECT rowid, collection, doc_id, tenant FROM search ORDER BY rowid;
+    `);
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */
