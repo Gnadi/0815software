@@ -30,6 +30,8 @@ export function openDb(path: string): Database.Database {
   allowPausedRuns(db);
   allowUnknownOutcome(db);
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS agents (

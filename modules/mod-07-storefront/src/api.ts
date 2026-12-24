@@ -1,3 +1,4 @@
+import type { ErasureReport } from './components/EraseCustomer';
 import type {
   Cart,
   Category,
@@ -178,6 +179,8 @@ export const admin = {
   withdrawals: (page: PageRequest, signal?: AbortSignal) =>
     request<Paged<{ withdrawals: Withdrawal[] }>>(`/api/admin/withdrawals?${pageQuery(page)}`, { signal }),
   withdrawalHandled: (id: number) => request<Withdrawal>(`/api/admin/withdrawals/${id}/handled`, post()),
+  erase: (subject: string, dryRun: boolean) =>
+    request<ErasureReport>('/api/admin/erasures', post({ subject, dry_run: dryRun })),
   settings: () => request<SettingsView>('/api/admin/settings'),
   saveSettings: (values: ShopSettings) =>
     request<SettingsView>('/api/admin/settings', { method: 'PUT', body: JSON.stringify(values) }),

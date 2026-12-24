@@ -386,9 +386,17 @@ export function createEmployee(
   })();
 }
 
+/** Where the address of an erased person points: `.invalid` never resolves (RFC 2606). */
+export const ERASED_DOMAIN = 'erased.invalid';
+export const isErased = (email: string): boolean => email.endsWith(`@${ERASED_DOMAIN}`);
+
+function assertNotErased(row: { email: string }): void {
+  if (isErased(row.email)) throw new DomainError(409, 'This person has been erased — somebody who comes back is a new record');
+}
+
 export function updateEmployee(db: Database.Database, id: number, input: EmployeeInput): void {
   db.transaction(() => {
-    getEmployeeRow(db, id);
+    assertNotErased(getEmployeeRow(db, id));
     getDepartment(db, input.departmentId);
     if (input.managerId !== null) assertManagerAssignable(db, id, input.managerId);
     assertEmailFree(db, input.email, id);
@@ -437,6 +445,7 @@ export function reactivateEmployee(db: Database.Database, id: number): void {
   db.transaction(() => {
     const row = getEmployeeRow(db, id);
     if (row.status === 'active') throw new DomainError(409, 'Employee is already active');
+    assertNotErased(row);
     const managerActive =
       row.manager_id !== null &&
       (db.prepare('SELECT status FROM employees WHERE id = ?').get(row.manager_id) as { status: string })

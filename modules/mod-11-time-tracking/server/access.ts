@@ -41,6 +41,7 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'POST', path: '/api/employees', access: 'manage' },
   { method: 'PUT', path: '/api/employees/:id', access: 'manage' },
   { method: 'DELETE', path: '/api/employees/:id', access: 'manage' },
+  { method: 'POST', path: '/api/employees/:id/erase', access: 'manage' },
   { method: 'POST', path: '/api/projects', access: 'manage' },
   { method: 'POST', path: '/api/projects/import-offer', access: 'manage' },
   { method: 'PUT', path: '/api/projects/:id', access: 'manage' },

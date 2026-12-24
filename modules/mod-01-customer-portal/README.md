@@ -83,11 +83,14 @@ docker compose exec mod01 node dist/server/server/manage.js add-customer \
   anna@berger.example --name "Anna Berger" --company "Berger GmbH" --by office@us.example
 docker compose exec mod01 node dist/server/server/manage.js reset-password anna@berger.example --by office@us.example
 docker compose exec mod01 node dist/server/server/manage.js list
+docker compose exec mod01 node dist/server/server/manage.js erase anna@berger.example --by office@us.example
 ```
 
 (from a checkout: `npm run manage -- list`). The first two print a password
 once; hand it to the customer, who changes it under **Account**. `--by` goes on
-the audit trail.
+the audit trail. `erase` removes a customer for good, with orders and documents
+(GDPR Art. 17, `test/erase.test.ts`); take them out of the file below as well, or
+the next import brings them back.
 
 Orders and documents — and customers in bulk — come from a file your ERP writes:
 

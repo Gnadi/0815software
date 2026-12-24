@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import type Database from 'better-sqlite3';
 import { configFromEnv } from './config.js';
 import { openDb } from './db.js';
+import { eraseCustomer } from './erase.js';
 import { importData, ImportError, NO_PASSWORD, normalizeEmail, resetPassword } from './import.js';
 import { buildPlatform, type PlatformHooks } from './platform.js';
 
@@ -17,6 +18,7 @@ export const USAGE = `usage: node dist/server/server/manage.js <command> --by <y
   import <file.json>                               customers, orders and documents (README: "Getting data in")
   add-customer <email> --name <…> --company <…>    one customer; prints the first password
   reset-password <email>                           prints a new password and signs the customer out everywhere
+  erase <email>                                    removes the customer with their orders and documents, for good
   list                                             every customer, and whether they can sign in (no --by)`;
 
 class UsageError extends Error {}
@@ -49,7 +51,7 @@ export async function manage(argv: string[], deps: { db: Database.Database; docu
     const rows = db.prepare('SELECT email, name, company, password_hash FROM customers ORDER BY email').all() as { email: string; name: string; company: string; password_hash: string }[];
     return rows.map((r) => `${r.email}\t${r.company}\t${r.name}\t${r.password_hash.startsWith('scrypt:') ? 'can sign in' : 'no password yet'}`);
   }
-  if (!['import', 'add-customer', 'reset-password'].includes(command)) throw new UsageError(command === '' ? 'no command given' : `unknown command "${command}"`);
+  if (!['import', 'add-customer', 'reset-password', 'erase'].includes(command)) throw new UsageError(command === '' ? 'no command given' : `unknown command "${command}"`);
   if (target === undefined) throw new UsageError(`${command} needs ${command === 'import' ? 'a file' : 'an email address'}`);
   const actor = options.by;
   if (actor === undefined) throw new UsageError('--by names who is doing this');
@@ -79,6 +81,15 @@ export async function manage(argv: string[], deps: { db: Database.Database; docu
 
   const email = normalizeEmail(target);
   if (email === null) throw new UsageError(`${target} is not an email address`);
+  if (command === 'erase') {
+    const gone = eraseCustomer(db, documentsDir, email);
+    // By number: the trail must not keep the address that was just erased.
+    await platform.audit({ actor, action: 'customer.erased', resource: `customer:${gone.customerId}`, metadata: { orders: gone.orders, documents: gone.documents } });
+    return [
+      `${email} is erased, with ${gone.orders} order(s) and ${gone.documents} document(s)`,
+      'take them out of the file your ERP writes too, or the next import brings them back',
+    ];
+  }
   if (command === 'add-customer') {
     if (!options.name || !options.company) throw new UsageError('add-customer needs --name and --company');
     if (db.prepare('SELECT 1 FROM customers WHERE email = ?').get(email)) throw new ImportError([`${email} is already a customer`]);

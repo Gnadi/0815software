@@ -37,6 +37,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   { method: 'PUT', path: '/api/me/profile', access: 'view' },
   { method: 'POST', path: '/api/me/profile/requests', access: 'view' },
   { method: 'POST', path: '/api/me/profile/requests/:id/withdraw', access: 'view' },
+  // Taking a person out of the records cannot be undone.
+  { method: 'POST', path: '/api/employees/:id/erase', access: 'manage' },
   // Private data and the change requests are HR's to see and decide (`edit`,
   // the level that maintains records); nobody decides their own request
   // (server/profile.ts, mayDecide).

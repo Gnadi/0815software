@@ -396,8 +396,5 @@ checkout before building images.
 
 ## Decommissioning a customer
 
-Stop the stack and delete its volumes — all customer data lives there:
-
-```sh
-docker compose down -v
-```
+`docker compose down -v` deletes the volumes, not the backups. The whole list is
+in [`docs/PROVISIONING.md`](../docs/PROVISIONING.md#6-decommission).

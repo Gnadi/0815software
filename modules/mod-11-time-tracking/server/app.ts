@@ -138,6 +138,7 @@ import {
   type EntryInput,
   type ProjectInput,
 } from './tracking.js';
+import { eraseEmployee } from './erase.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 import { MODULE_SLUG as INBOX_MODULE } from './access.js';
@@ -743,6 +744,14 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.delete('/api/employees/:id', (req, res) => {
     deleteEmployee(db, Number(req.params.id));
     res.json({ ok: true });
+  });
+
+  app.post('/api/employees/:id/erase', (req, res) => {
+    const id = Number(req.params.id);
+    const actor = actorOf(res, auth);
+    eraseEmployee(db, id, { today: todayIso(), country: readLeaveSettings(db).country });
+    void platform.audit({ actor, action: 'employee.erased', resource: `employee:${id}` });
+    res.json(getEmployee(db, id));
   });
 
   // ── Absences (server/leave.ts) ───────────────────────────────────────

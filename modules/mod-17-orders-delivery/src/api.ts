@@ -1,3 +1,4 @@
+import type { ErasureReport } from './components/EraseCustomer';
 import type { DeliveryNote, FieldError, Me, OrderDetail, OrderRow, OrderStatus, Settings, SettingsResponse } from '../shared/types';
 
 export class ApiError extends Error {
@@ -76,6 +77,7 @@ export const api = {
   bookStock: (noteId: number) => request<DeliveryNote>(`/api/delivery-notes/${noteId}/book-stock`, send('POST')),
   /** What the seller's country charges, and the rate a new line starts with. */
   vatRates: () => request<{ rates: number[]; standard: number }>('/api/vat-rates'),
+  erase: (subject: string, dryRun: boolean) => request<ErasureReport>('/api/erasures', send('POST', { subject, dry_run: dryRun })),
   settings: () => request<SettingsResponse>('/api/settings'),
   saveSettings: (values: Settings) => request<SettingsResponse>('/api/settings', send('PUT', values as unknown as Record<string, unknown>)),
 };

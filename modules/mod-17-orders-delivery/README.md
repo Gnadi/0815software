@@ -66,6 +66,10 @@ Local dev login: `admin` / `admin`.
   goods left: not in the future, not before the order.
 - **Cancelling stops what is still open** (`manage`): written delivery notes
   stay valid and billable; a fully delivered order has nothing to cancel.
+- **A customer can be erased, an order cannot** (`test/erase.test.ts`): name,
+  contact, address and notes go, number, lines and deliveries stay — not while
+  the order is open, nor before its retention period is over
+  (`server/retention.ts`: DE 8 years, AT 7, else 10, by the seller's VAT ID).
 - **The offer comes over exactly.** Only an `offer` transfer becomes an order;
   its lines and totals must add up (`validateTransfer`), and an offer becomes
   at most one order (idempotent on `<module>:<offer number>`).
@@ -163,6 +167,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/settings` | view | letterhead (with each field's source), stock booking, MOD-03's warehouses |
 | `PUT /api/settings` | manage | `{seller_name, seller_address[], seller_vat_id, stock_booking, stock_warehouse}` |
 | `POST /api/orders/:id/cancel` | manage | `{reason}` — cancel what is still open |
+| `POST /api/erasures` | manage | `{subject, dry_run?}` → `{erased, kept: [{ref, until}]}` — take a customer (email, contact or name) out of the orders |
 | `GET /api/delivery-notes/:number/transfer` | machine token | the delivery as a `delivery` document transfer |
 | `POST /api/delivery-notes/:number/invoiced` | machine token | `{reference, actor}` — MOD-04 took it over (idempotent) |
 | `POST /api/delivery-notes/:number/invoice-withdrawn` | machine token | `{reference, actor}` — that invoice is gone; ignored unless it is the one recorded |

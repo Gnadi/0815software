@@ -594,6 +594,20 @@ describe('restore onto a new host', () => {
     expect(statSync(join(newStack, 'certs', 'caddy-ca', 'root.key')).mode & 0o077).toBe(0);
   });
 
+  it('names who has to be erased again: everybody erased since the archive was made', async () => {
+    makeContainers();
+    const nas = makeFolderTarget();
+    const stack = makeStack('stack', { BACKUP_TARGETS: nas });
+    writeFileSync(join(stack, 'erasures.txt'), '# day, who, where\n2020-01-01 long.gone@example.com, shop\n');
+    await runBackup(stack);
+    const today = new Date().toISOString().slice(0, 10);
+    writeFileSync(join(stack, 'erasures.txt'), `2020-01-01 long.gone@example.com, shop\n${today} ada@example.com, shop and PS-11\n\nno day, still a person\n`);
+    const { eraseAgain, dest } = await restore(stack, { apply: true, yes: true });
+    expect(eraseAgain).toEqual([`${today} ada@example.com, shop and PS-11`, 'no day, still a person']);
+    // It travels in the archive, for the host that is lost whole.
+    expect(readFileSync(join(dest, 'stack', 'erasures.txt'), 'utf8')).toContain('long.gone@example.com');
+  });
+
   it('keeps an existing .env and says where the archived one is', async () => {
     makeContainers();
     const nas = makeFolderTarget();

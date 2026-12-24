@@ -125,6 +125,7 @@ export const api = {
   employees: () => request<{ employees: Employee[] }>('/api/employees'),
   createEmployee: (v: Record<string, unknown>) => request<Employee>('/api/employees', post(v)),
   updateEmployee: (id: number, v: Record<string, unknown>) => request<Employee>(`/api/employees/${id}`, put(v)),
+  eraseEmployee: (id: number) => request<Employee>(`/api/employees/${id}/erase`, post({})),
   deleteEmployee: (id: number) => request<{ ok: true }>(`/api/employees/${id}`, { method: 'DELETE' }),
 
   day: (employeeId: number, date: string) =>

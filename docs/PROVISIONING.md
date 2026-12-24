@@ -348,12 +348,24 @@ is the runbook for bringing a real bank connection up, and that is step 0 in it.
 
 ## 6. Decommission
 
-```sh
-docker compose down -v
-```
+`docker compose down -v` alone is not the erasure of a customer: the backups are
+still there. In this order:
 
-All of that customer's data is on those volumes, so that is the whole erasure —
-which is the point of one stack per customer.
+1. **Hand over or keep what the law keeps.** Invoices, bank statements and
+   payroll records have to be kept for years (§ 147 AO, § 132 BAO) — by the
+   customer, whoever ran the server. Agree in writing who holds them, and give
+   the customer a last archive with its passphrase before anything is deleted.
+2. **The running data:** `docker compose down -v` deletes every volume of this
+   stack.
+3. **The backups:** every target in `backup.env` holds up to twelve monthly
+   archives. Delete this stack's archives there (`backup.mjs list` names them),
+   and look for versions or snapshots the storage keeps on its own.
+4. **The stack folder:** `.env` with its secrets, `backup.env`, `certs/`,
+   `restore-*/`, `.backup-work/` — and the passphrase in the password manager.
+5. **Outside this server:** what was sent to others stays with them — the AI
+   vendor, Stripe, the mail provider, the bank.
+
+Only then can the erasure be confirmed (Art. 28(3)(g) GDPR).
 
 ## Non-goals
 

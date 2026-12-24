@@ -28,6 +28,8 @@ export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
+  // What is erased is overwritten, not only unlinked — in the file and in every backup of it.
+  db.pragma('secure_delete = ON');
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS agents (

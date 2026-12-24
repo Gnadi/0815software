@@ -103,8 +103,35 @@ certificate; a correction of sick leave takes no reason. The audit event says
 `leave.entered` for every kind of leave. Hours, flexitime accounts, leave
 balances and contract hours are readable by the person and `manage` only. Leave rows, working-time models and flexitime
 bookings block deleting the employee, since working-time and leave records have statutory retention (AT: AZG § 26; DE:
-§ 16 ArbZG); erase the person's name and email on the employee row instead
-once that period has passed.
+§ 16 ArbZG) and wages are made from them; the person is erased once that
+period has passed (below).
+
+### Erasing a person in a module
+
+Each of these needs `manage` (the shop: its admin; the portal: whoever may run
+its command), leaves the numbers and takes the person, is refused while the law
+keeps the record, and is on the audit trail by row, never by name. The periods
+are in `server/retention.ts` with their paragraphs: eight years in Germany,
+seven in Austria, ten where the seller's country is not known, from the end of
+the calendar year of the newest entry. **An audit or a lawsuit that is running
+extends them; no program knows of it, the person who presses the button does.**
+
+| Module | How | What it does |
+| --- | --- | --- |
+| **MOD-01** | `manage.js erase <email> --by <you>` | Deletes the account with orders and documents, files included. The portal holds copies, so no period applies; take the customer out of the ERP's export too, or the next import brings them back. |
+| **MOD-05** | *Erase person* on somebody offboarded (`POST /api/employees/:id/erase`) | Name, address, title, contact, private data and every change request; the row stays as "Former employee 7". No period: a directory holds no payroll. |
+| **MOD-07** | Settings → *Erase a customer* (`POST /api/admin/erasures`) | By email address. An order cancelled before it was confirmed or paid goes at once; every other one after its period. |
+| **MOD-11** | *Erase person* on the Employees screen (`POST /api/employees/:id/erase`) | Name, address, every note, receipt pictures, bank account; hours and amounts stay. |
+| **MOD-17** | Settings → *Erase a customer* (`POST /api/erasures`) | By email address, contact person or name. |
+
+The deleted text is overwritten in the database file (`secure_delete`), not
+only unlinked, so a backup made afterwards does not carry it either. Backups
+made **before** do: [`BACKUP-RESTORE.md`](./BACKUP-RESTORE.md), "Erasures".
+What a colleague did to somebody else's record stays under their name for as
+long as that record does, and so does the change log.
+
+Still without a way: a requester in MOD-12, a supplier's contact in MOD-03 and
+MOD-06 beyond overwriting it, and a party on an issued document.
 
 **Private data in MOD-05.** Self-service adds a person's private phone, private
 address and emergency contact (`employee_private`) — seen by the person and HR
@@ -112,8 +139,8 @@ address and emergency contact (`employee_private`) — seen by the person and HR
 (`profile_changes`) and the PS-07 events record field names and people, never
 values; a name or address change request keeps the value asked for, because
 that is what HR decided on. Lever: `DELETE /api/employees/:id/private` (HR)
-erases the private data and blanks the address in requests, once nothing needs
-it — typically after offboarding.
+erases the private data and what every request asked for, former names
+included, once nothing needs it — typically after offboarding.
 
 **Reminders in MOD-11.** A reminder (unsubmitted week, timer left running) is a
 PS-03 message to the employee's email; `reminders_sent` keeps the address, the
@@ -133,8 +160,8 @@ creditor it pays). Receipt pictures are never sent to a model. On a phone,
 captures waiting to be sent sit in the browser's IndexedDB until they are
 sent; **signing out deletes them**, with the cached login. Lever: these are
 accounting records (§ 132 BAO: seven years) and block deleting the employee;
-after that period, delete the person's expense rows and pictures (no route
-yet), and the bank-account history with them.
+after that period, erasing the person takes the pictures and the bank-account
+history with it.
 
 **Sessions in every module.** Each module's `sessions` table holds who is
 signed in (the PS-01 email, or the local admin; MOD-01/09 a customer or user
@@ -174,7 +201,7 @@ before then is a legal judgement and has no route.
 
 **Buyers in MOD-07.** An order keeps name, email, shipping address and, for a
 company, its name and VAT ID (`orders`) — business records with statutory
-retention, so there is no erase route. `withdrawals` keeps what a consumer
+retention, so an erasure waits for its end. `withdrawals` keeps what a consumer
 declared (name, email, order, what for), including one that matched no order.
 With `PAYMENTS_URL` set PS-08 and, through it, Stripe get the order reference
 and the amount, and the address the customer returns to — which carries the

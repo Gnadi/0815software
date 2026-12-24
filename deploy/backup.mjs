@@ -78,8 +78,9 @@ export const ARCHIVE_FORMAT = 1;
  * certs/ holds the company's certificate or Caddy's own authority (a stack
  * in the company network, docs/NETWORK.md): without it a restored stack
  * either does not start or signs with a root no device trusts.
+ * erasures.txt says who asked to be erased and when (erasuresToRepeat).
  */
-const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring|backup\.sh|certs)$/;
+const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring|backup\.sh|certs|erasures\.txt)$/;
 
 class BackupError extends Error {}
 
@@ -756,6 +757,25 @@ export async function verifyBackups(stackDir) {
 // ── restore ──────────────────────────────────────────────────────────────────
 
 /**
+ * Who has to be erased again after an archive from `archiveDate` was put back:
+ * a backup from before an erasure brings the person back, and nobody notices.
+ * `erasures.txt` in the stack folder is the list the operator keeps — outside
+ * the databases, because they are what is being overwritten. One per line:
+ * the day, then who and where. A line that starts with no day counts as well:
+ * one too many is a look, one too few is a person who was promised to be gone.
+ */
+export function erasuresToRepeat(stackDir, archiveDate) {
+  const file = join(stackDir, 'erasures.txt');
+  if (!existsSync(file)) return [];
+  const day = archiveDate.toISOString().slice(0, 10);
+  return readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== '' && !line.startsWith('#'))
+    .filter((line) => !/^\d{4}-\d{2}-\d{2}\b/.test(line) || line.slice(0, 10) >= day);
+}
+
+/**
  * Bring an archive back. Without --apply it only unpacks into
  * <stack>/restore-<stamp>/ and, on an empty stack folder (the new-host case),
  * puts the stack's files (.env, compose file …) in place — nothing running is
@@ -835,7 +855,14 @@ async function restoreFrom(stackDir, { archive, from, apply }) {
   log('starting the stack — pending migrations apply on boot');
   await compose(stackDir, ['up', '-d'], { inherit: true });
   log(`restored ${pick.name}. Check the services' /api/health, then delete ${dest}.`);
-  return { dest, manifest, applied: true };
+  const repeat = erasuresToRepeat(stackDir, pick.date);
+  if (repeat.length > 0) {
+    log(`ERASE AGAIN — this archive is from before these erasures, so the people are back:`);
+    for (const line of repeat) log(`  ${line}`);
+  } else {
+    log('if anybody was erased after this archive was made, erase them again (docs/BACKUP-RESTORE.md, "Erasures")');
+  }
+  return { dest, manifest, applied: true, eraseAgain: repeat };
 }
 
 // ── setup ────────────────────────────────────────────────────────────────────

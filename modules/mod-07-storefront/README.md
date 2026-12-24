@@ -361,6 +361,7 @@ POST   /api/admin/orders/:id/payments/:publicId/refund   money parked with a `pr
 
 GET    /api/admin/withdrawals               ?limit=&offset= — open ones first
 POST   /api/admin/withdrawals/:id/handled   once; again → 409
+POST   /api/admin/erasures                  {subject: email, dry_run?} → {erased, kept: [{ref, until}]}
 GET    /api/admin/settings                  → {settings, missing, mail, updated_at, updated_by}
 PUT    /api/admin/settings                  any of the fields; a new version, never an overwrite
 ```
@@ -372,6 +373,13 @@ page's totals come from its lines loaded in one query
 (`test/pagination.test.ts`). The public catalogue and the category lists
 come whole — they are the shop's assortment, which the shop window shows
 grouped by category, not a record that grows with every sale.
+
+**Erasing a buyer** (GDPR Art. 17; `server/erase.ts`, `test/erase.test.ts`) takes
+name, email, address, company and VAT ID off every order under one email
+address and off the withdrawals belonging to it; number, lines and amounts
+stay. A running order stays whole; one cancelled before it was confirmed or
+paid goes at once; every other one after its retention period
+(`server/retention.ts`: DE 8 years, AT 7, else 10, by the seller's VAT ID).
 
 Validation failures return `422` with `{error, details: [{field,
 message}]}`; stock shortages additionally carry `items: [{product_id,

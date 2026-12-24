@@ -49,6 +49,17 @@ export function EmployeesView({ onAuthLost }: Props) {
     }
   }
 
+  async function erase(emp: Employee) {
+    if (!confirm(`Erase ${emp.name} for good? Name, address, notes, receipts and bank account go; hours and amounts stay under "Former employee ${emp.id}".`)) return;
+    setError('');
+    try {
+      await api.eraseEmployee(emp.id);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to erase');
+    }
+  }
+
   async function remove(emp: Employee) {
     if (!confirm(`Delete ${emp.name}?`)) return;
     setError('');
@@ -158,6 +169,11 @@ export function EmployeesView({ onAuthLost }: Props) {
                       >
                         DELETE
                       </button>
+                      {emp.name !== `Former employee ${emp.id}` && (
+                        <button className="rowbtn rowbtn--danger" onClick={() => void erase(emp)} title="Art. 17 GDPR, once the retention period is over">
+                          ERASE PERSON
+                        </button>
+                      )}
                     </Can>
                   </div>
                 </td>

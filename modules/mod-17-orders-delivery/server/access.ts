@@ -34,6 +34,8 @@ export const ACCESS_RULES: readonly AccessRule[] = [
   // Cancelling the rest of an order is a decision with the customer, not
   // warehouse routine: confirming and delivering are `edit`, this is `manage`.
   { method: 'POST', path: '/api/orders/:id/cancel', access: 'manage' },
+  // Taking a person out of the records cannot be undone.
+  { method: 'POST', path: '/api/erasures', access: 'manage' },
   // The letterhead and where stock is issued from are the admin's settings.
   { method: 'PUT', path: '/api/settings', access: 'manage' },
   // The AI-apps screen (server/mcp.ts): keeping your own keys is anyone's,

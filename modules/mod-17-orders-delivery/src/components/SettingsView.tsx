@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { FieldError, SellerSource, SettingsResponse } from '../../shared/types';
 import { useCan } from '../access';
 import { api, ApiError } from '../api';
+import { EraseCustomer } from './EraseCustomer';
 
 /**
  * SETTINGS — what the admin configures here instead of in the environment:
@@ -154,6 +155,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
           </div>
         )}
       </form>
+      {editable && <EraseCustomer label="EMAIL ADDRESS OR NAME, AS IT STANDS ON THE ORDERS" run={api.erase} />}
     </div>
   );
 }

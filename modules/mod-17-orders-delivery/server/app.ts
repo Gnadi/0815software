@@ -25,6 +25,7 @@ import { readPage } from './paging.js';
 import { moduleSummary } from './summary.js';
 import { noopPlatform, OfferFetchError, type PlatformHooks } from './platform.js';
 import type { PlatformSeller } from './seller.js';
+import { eraseCustomer } from './erase.js';
 import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import { effectiveSeller, readSettings, settingsStamp, validateSettings, writeSettings } from './settings.js';
 import { bookStock, releaseForOrder, reserveForOrder, settleReservation } from './stock.js';
@@ -458,6 +459,20 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       void platform.audit({ actor, action: 'order.confirmed', resource: `order:${order.number}`, metadata: { from: order.source_reference } });
     }
     res.status(result.replayed ? 200 : 201).json({ ...order, imported: !result.replayed });
+  });
+
+  // GDPR Art. 17: one customer, by email address, contact person or name. The
+  // answer is what the office may tell them — what went, what the law keeps.
+  app.post('/api/erasures', (req, res) => {
+    const input = body(req);
+    const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
+    if (subject === '' || subject.length > 200) fail([{ field: 'subject', message: 'subject is an email address or a name as it stands on the orders' }]);
+    const report = eraseCustomer(db, subject, { today: today(), country: sellerCountry(), dryRun: input.dry_run === true });
+    // Which rows, never whom: the trail must not keep what was just erased.
+    if (input.dry_run !== true) {
+      void platform.audit({ actor: actorOf(res, auth), action: 'customer.erased', resource: 'orders:customer', metadata: { erased: report.erased, kept: report.kept.length } });
+    }
+    res.json(report);
   });
 
   app.get('/api/orders/:id', (req, res) => {

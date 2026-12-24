@@ -133,7 +133,7 @@ export interface PrivateData {
 /** Fields that change only with HR's approval. */
 export type RequestField = 'name' | 'address';
 
-export type ProfileField = 'phone' | 'private_phone' | 'emergency_name' | 'emergency_relation' | 'emergency_phone' | RequestField | 'private_data';
+export type ProfileField = 'phone' | 'private_phone' | 'emergency_name' | 'emergency_relation' | 'emergency_phone' | RequestField | 'private_data' | 'person';
 
 export interface ProfileRequest {
   id: number;

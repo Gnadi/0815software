@@ -3,6 +3,7 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { pageOr422 } from './paging.js';
 import type Database from 'better-sqlite3';
+import { eraseBuyer } from './erase.js';
 import { countryOfVatId, standardVatRate, vatRatesFor } from '../shared/vat.js';
 import {
   ORDER_STATUSES,
@@ -818,6 +819,18 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const w = handleWithdrawal(db, Number(req.params.id), actorOf());
     audit('withdrawal.handled', `withdrawal:${w.id}`, { metadata: { order_ref: w.order_ref } });
     res.json(w);
+  });
+
+  // GDPR Art. 17: one buyer, by email address. The answer is what the shop may
+  // tell them — what went, and what the law keeps until when.
+  app.post('/api/admin/erasures', (req, res) => {
+    const input = body(req);
+    const subject = typeof input.subject === 'string' ? input.subject.trim() : '';
+    if (!subject.includes('@') || subject.length > 160) fail([{ field: 'subject', message: 'subject is the email address the person ordered with' }]);
+    const report = eraseBuyer(db, subject, { today: nowIso().slice(0, 10), country: sellerCountry(), dryRun: input.dry_run === true });
+    // Which rows, never whom: the trail must not keep what was just erased.
+    if (input.dry_run !== true) audit('customer.erased', 'shop:customer', { metadata: { erased: report.erased, kept: report.kept.length } });
+    res.json(report);
   });
 
   const settingsView = () => {

@@ -55,6 +55,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
   }
 
   const offboarded = employee.status === 'offboarded';
+  const erased = employee.email.endsWith('@erased.invalid');
 
   return (
     <div>
@@ -72,12 +73,28 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
           </p>
         </div>
         <div className="resource__actions">
-          <Can>
-            <button className="btn btn--ghost" onClick={() => setEditing(true)}>
-              EDIT
-            </button>
-          </Can>
-          {offboarded ? (
+          {!erased && (
+            <Can>
+              <button className="btn btn--ghost" onClick={() => setEditing(true)}>
+                EDIT
+              </button>
+            </Can>
+          )}
+          {offboarded && !erased && (
+            <Can level="manage">
+              <button
+                className="btn btn--ghost"
+                onClick={() => {
+                  if (window.confirm(`Erase ${employee.name} from the directory for good? Name, address, contact and private data go; the record stays as "Former employee ${employee.id}". Time records, expenses and backups are not touched by this.`)) {
+                    void run(() => api.erase(employee.id));
+                  }
+                }}
+              >
+                ERASE PERSON
+              </button>
+            </Can>
+          )}
+          {erased ? null : offboarded ? (
             <Can>
               <button className="btn btn--primary" onClick={() => void run(() => api.reactivate(employee.id))}>
                 REACTIVATE

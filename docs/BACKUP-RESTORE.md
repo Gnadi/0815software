@@ -217,6 +217,24 @@ its volume (removing stale `-wal`/`-shm` files first — a stale WAL next to a
 restored database would be replayed into it), puts the files folders back,
 and starts the stack; pending schema migrations apply on boot.
 
+### Erasures
+
+An archive from before an erasure brings the person back. So keep a file
+`erasures.txt` in the stack folder — outside the databases, which are what a
+restore overwrites — and add a line whenever somebody is erased:
+
+```
+2026-12-24 ada@example.com — PS-01, PS-11, MOD-07 (orders 2026-0012, 2026-0019)
+```
+
+After `--apply`, `restore` prints the lines from the archive's day on: erase
+those people again before the stack is used. The file is in every archive; a
+line written after the last backup is lost with the host, so note an erasure
+where you keep the passphrase, too, if the host itself could go. A line can go
+once the oldest archive is younger than it (twelve months with the default
+retention) — until then it is the one place that still names the person, and
+needed to keep the promise made to them.
+
 ### After a bad update (same host)
 
 1. `restore <stack> --archive <the one from before the update>` and look at

@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { FieldError, OwnProfile, PrivateData, ProfileChange, ProfileField, ProfileRequest, RequestField } from '../shared/types.js';
-import { DomainError, getEmployeeRow, nowIso } from './directory.js';
+import { DomainError, ERASED_DOMAIN, getEmployeeRow, isErased, nowIso } from './directory.js';
 
 /**
  * Self-service: a person keeps their own record current instead of mailing
@@ -288,14 +288,48 @@ export function updatePrivateByHr(db: Database.Database, employeeId: number, inp
   })();
 }
 
-/** Erase the private data — after offboarding, once nothing needs it any more. */
+/** Every value a request ever asked for, and what was said about it. A pending one ends: approved, it would write the blank. */
+function blankRequests(db: Database.Database, employeeId: number): void {
+  db.prepare(
+    `UPDATE profile_requests SET proposed = '(erased)', reason = NULL, decision_note = NULL,
+            status = CASE status WHEN 'pending' THEN 'withdrawn' ELSE status END WHERE employee_id = ?`,
+  ).run(employeeId);
+}
+
+/** Erase the private data — after offboarding, once nothing needs it any more. A former name goes with it. */
 export function erasePrivate(db: Database.Database, employeeId: number, actor: string): void {
   db.transaction(() => {
     getEmployeeRow(db, employeeId);
     db.prepare('DELETE FROM employee_private WHERE employee_id = ?').run(employeeId);
-    // Pending or decided, a request for the address holds an address.
-    db.prepare("UPDATE profile_requests SET proposed = '(erased)' WHERE employee_id = ? AND field = 'address'").run(employeeId);
+    blankRequests(db, employeeId);
     logChange(db, employeeId, 'private_data', 'erased', actor);
+  })();
+}
+
+/**
+ * Take a person who has left out of the directory (GDPR Art. 17). The row
+ * stays, without them: who reported to whom and when somebody started and left
+ * is the company's history. No period is checked — a directory holds no
+ * payroll and no voucher; whether a reference or a claim is still to come is
+ * for HR, which is why it needs `manage`.
+ */
+export function eraseEmployee(db: Database.Database, employeeId: number, actor: string): void {
+  db.transaction(() => {
+    const row = getEmployeeRow(db, employeeId);
+    if (row.status !== 'offboarded') throw new DomainError(409, 'Only somebody who has been offboarded can be erased');
+    if (isErased(row.email)) throw new DomainError(409, 'This person has already been erased');
+    db.prepare('DELETE FROM employee_private WHERE employee_id = ?').run(employeeId);
+    blankRequests(db, employeeId);
+    // Their own steps carry their address as the actor.
+    for (const [table, column] of [['profile_requests', 'requested_by'], ['profile_requests', 'decided_by'], ['profile_changes', 'actor']]) {
+      db.prepare(`UPDATE ${table} SET ${column} = '(erased)' WHERE employee_id = ? AND ${column} = ? COLLATE NOCASE`).run(employeeId, row.email);
+    }
+    db.prepare("UPDATE employees SET name = ?, email = ?, job_title = '(erased)', phone = NULL, location = NULL WHERE id = ?").run(
+      `Former employee ${employeeId}`,
+      `former-${employeeId}@${ERASED_DOMAIN}`,
+      employeeId,
+    );
+    logChange(db, employeeId, 'person', 'erased', actor);
   })();
 }
 

@@ -215,6 +215,7 @@ POST   /api/profile-requests/:id/reject  {note}  (edit; never one's own)
 GET    /api/employees/:id/private        private data + history  (edit)
 PUT    /api/employees/:id/private        {private_phone?, address?, emergency_*?}  (edit)
 DELETE /api/employees/:id/private        erase it — after offboarding  (edit)
+POST   /api/employees/:id/erase          take the person out, keep the row; only offboarded, for good  (manage)
 
 GET    /api/orgchart                     {roots: [...]} — active employees only
 GET    /api/onboarding                   {today, upcoming, recent} — ±30/14-day window

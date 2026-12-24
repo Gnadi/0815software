@@ -19,6 +19,7 @@ export const FIELD_LABEL: Record<ProfileChange['field'], string> = {
   name: 'Name',
   address: 'Private address',
   private_data: 'All private data',
+  person: 'The person',
 };
 export const VIA_LABEL: Record<ProfileChange['via'], string> = { self: 'by themselves', request: 'request approved', hr: 'by HR', erased: 'erased' };
 

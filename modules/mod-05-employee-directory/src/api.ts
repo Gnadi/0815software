@@ -108,6 +108,7 @@ export const api = {
     request<EmployeeDetail>(`/api/employees/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
   offboard: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/offboard`, post()),
   reactivate: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/reactivate`, post()),
+  erase: (id: number) => request<EmployeeDetail>(`/api/employees/${id}/erase`, post()),
   setOnboarding: (id: number, patch: Partial<OnboardingFlags>) =>
     request<OnboardingFlags>(`/api/employees/${id}/onboarding`, {
       method: 'PATCH',

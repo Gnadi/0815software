@@ -12,6 +12,8 @@ const read = (path: string) => readFileSync(join(modules, path), 'utf8');
 
 const COPIES: Record<string, string[]> = {
   'shared/vat.ts': ['mod-04-invoice-billing', 'mod-07-storefront', 'mod-13-offers', 'mod-17-orders-delivery'],
+  'server/retention.ts': ['mod-07-storefront', 'mod-11-time-tracking', 'mod-17-orders-delivery'],
+  'src/components/EraseCustomer.tsx': ['mod-07-storefront', 'mod-17-orders-delivery'],
   'server/party-links.ts': ['mod-04-invoice-billing', 'mod-13-offers'],
   'shared/transfer.ts': ['mod-04-invoice-billing', 'mod-10-crm-lite', 'mod-11-time-tracking', 'mod-13-offers', 'mod-17-orders-delivery'],
 };

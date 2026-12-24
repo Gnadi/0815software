@@ -3,6 +3,7 @@ import type { ShopSettings } from '../../shared/types';
 import type { ShippingRate } from '../../shared/money';
 import { centsToInput, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
+import { EraseCustomer } from './EraseCustomer';
 import { admin, ApiError, type SettingsView } from '../api';
 import { fmtDateTime } from '../format';
 
@@ -165,6 +166,7 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           </div>
         </form>
       )}
+      <EraseCustomer label="EMAIL ADDRESS THE PERSON ORDERED WITH" run={admin.erase} />
     </section>
   );
 }

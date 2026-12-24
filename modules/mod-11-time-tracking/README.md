@@ -349,6 +349,8 @@ POST   /api/employees                    {name, email?, work_days?}   work_days 
 GET    /api/employees/:id
 PUT    /api/employees/:id
 DELETE /api/employees/:id                409 if the employee has entries or leave on record
+POST   /api/employees/:id/erase          take the person out, keep hours and amounts; 409 with the date
+                                         while the retention period runs, or with an open claim  (manage)
 GET    /api/employees/:id/entitlements    ?year= → the ledger
 POST   /api/employees/:id/entitlements    {year, kind: allowance|carryover|adjustment, days, note?}  (manage)
 GET    /api/employees/:id/schedules       the working-time models, oldest first

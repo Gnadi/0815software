@@ -25,7 +25,7 @@ import { moduleSummary } from './summary.js';
 import { directoryCsv } from './csv.js';
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import { pageOr422 } from './paging.js';
-import { decideRequest, employeeOf, erasePrivate, listRequests, ownProfile, privateOf, requestChange, requireOwn, updateOwnProfile, updatePrivateByHr, withdrawRequest, changesOf } from './profile.js';
+import { decideRequest, employeeOf, eraseEmployee, erasePrivate, listRequests, ownProfile, privateOf, requestChange, requireOwn, updateOwnProfile, updatePrivateByHr, withdrawRequest, changesOf } from './profile.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import {
   createDepartment,
@@ -468,6 +468,14 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.post('/api/employees/:id/reactivate', (req, res) => {
     reactivateEmployee(db, Number(req.params.id));
     res.json(employeeDetail(db, Number(req.params.id)));
+  });
+
+  app.post('/api/employees/:id/erase', (req, res) => {
+    const id = Number(req.params.id);
+    const actor = actorOf(res, auth);
+    eraseEmployee(db, id, actor);
+    void platform.audit({ actor, action: 'employee.erased', resource: `employee:${id}` });
+    res.json(employeeDetail(db, id));
   });
 
   app.patch('/api/employees/:id/onboarding', (req, res) => {
