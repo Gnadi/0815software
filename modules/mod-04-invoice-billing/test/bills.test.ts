@@ -320,6 +320,42 @@ describe('the debtor account', () => {
   });
 });
 
+describe('a payment to a bank outside the EEA', () => {
+  // The IBAN examples of the SWIFT IBAN registry.
+  const CREDITOR_CH = 'CH9300762011623852957';
+  const file = async (id: number): Promise<string> => (await request(app).get(`/api/payment-runs/${id}/sepa.xml`).set('Cookie', cookie).expect(200)).text;
+
+  it('carries our address, in fields — and one within it does not', async () => {
+    const swiss = await addCreditor({ name: 'Alpin AG', iban: CREDITOR_CH, bic: null });
+    const run = await runOf([(await addBill(swiss.id)).id]);
+    const xml = await file(run.id);
+    expect(xml.replace(/>\s+</g, '><')).toContain(
+      '<PstlAdr><StrtNm>Beispielgasse 8/15</StrtNm><PstCd>1010</PstCd><TwnNm>Wien</TwnNm><Ctry>AT</Ctry></PstlAdr></Dbtr>',
+    );
+    // Frozen with the run: a move does not rewrite the file the bank has.
+    app = createApp({ db, auth, seller: { ...seller, addressLines: ['Neue Gasse 1', '4020 Linz', 'Austria'] } });
+    expect(await file(run.id)).toBe(xml);
+
+    const british = await addCreditor({ name: 'Harbour Ltd', iban: 'GB82WEST12345698765432', bic: null });
+    expect(await file((await runOf([(await addBill(british.id, { reference: 'HB-1' })).id])).id)).toContain('<TwnNm>Linz</TwnNm>');
+
+    const german = await addCreditor({ name: 'Hosting Nord GmbH', iban: CREDITOR_DE, bic: null });
+    expect(await file((await runOf([(await addBill(german.id, { reference: 'DE-1' })).id])).id)).not.toContain('PstlAdr');
+  });
+
+  it('is not made while our town is unknown', async () => {
+    app = createApp({ db, auth, seller: { ...seller, addressLines: ['Beispielgasse 8/15'] } });
+    const swiss = await addCreditor({ name: 'Alpin AG', iban: CREDITOR_CH, bic: null });
+    const res = await makeRun([(await addBill(swiss.id)).id]);
+    expect(res.status).toBe(422);
+    expect(res.body.details).toEqual([expect.objectContaining({ field: 'debtor_address', message: expect.stringContaining('town') })]);
+    expect(db.prepare('SELECT COUNT(*) AS n FROM payment_runs').get()).toEqual({ n: 0 });
+    // Money within the EEA does not wait for it.
+    const german = await addCreditor({ name: 'Hosting Nord GmbH', iban: CREDITOR_DE, bic: null });
+    await runOf([(await addBill(german.id, { reference: 'DE-1' })).id]);
+  });
+});
+
 describe('payment runs', () => {
   it('turns bills into one file and hands back what is in it', async () => {
     const energy = await addCreditor();

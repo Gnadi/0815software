@@ -1151,8 +1151,11 @@ The file is a valid pain.001.001.09, checked against the ISO 20022 schema
 credit transfers from **11/2026** (BTF mapping table, `ebics.de`, 27 February
 2026). Runs made before this module wrote .09 keep downloading as the .03 file
 the bank already has; one that was never uploaded is discarded and made again.
-No postal address is written: SEPA does not ask for one within the EEA, and
-from .09 on an unstructured one is no longer welcome. Banks still differ in
+The payer's postal address is written, town and country in fields of their
+own, as soon as one of the two banks is outside the EEA (Switzerland, United
+Kingdom …): there the scheme makes it mandatory (EPC131-17 v3.1; EPC132-08
+2025, element 2.23). A run that needs it is refused while the company's town or
+country is unknown. Within the EEA it is optional and left out. Banks still differ in
 what they accept — some insist on a BIC, some cap the number of transfers,
 some want a lead time on the execution date. **Run one file through your
 bank's file check before the first live upload**, the same way MOD-06's ERP

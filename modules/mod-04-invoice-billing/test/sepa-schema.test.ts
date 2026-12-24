@@ -84,6 +84,8 @@ const base: SepaInstruction = {
   ],
 };
 
+const ADDRESS = { street: 'Beispielgasse 8/15', postcode: '1010', town: 'Wien', country: 'AT' };
+
 /** Every shape this module can put on the wire. */
 const FILES: [string, SepaInstruction][] = [
   ['an ordinary payment run', base],
@@ -96,6 +98,8 @@ const FILES: [string, SepaInstruction][] = [
       payments: [{ ...base.payments[0]!, purpose: 'TAXS', remittance: '0126-4711EG' }],
     },
   ],
+  ['a run to Switzerland, which carries the payer\'s address', { ...base, debtor_address: ADDRESS }],
+  ['the same with town and country alone', { ...base, debtor_address: { ...ADDRESS, street: null, postcode: null } }],
 ];
 
 const describeIf = HAVE_XMLLINT && existsSync(join(SCHEMA_DIR, SEPA_SCHEMA)) ? describe : describe.skip;

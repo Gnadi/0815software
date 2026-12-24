@@ -124,7 +124,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   const handle = useCallback(
     (err: unknown, fallback: string) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else setError(err instanceof Error ? err.message : fallback);
+      // With the details: "cannot be turned into a bank file" alone does not say what to fix.
+      else setError(err instanceof ApiError ? [err.message, ...err.details.map((d) => d.message)].join(' — ') : err instanceof Error ? err.message : fallback);
     },
     [onAuthLost],
   );

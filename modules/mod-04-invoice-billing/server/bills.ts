@@ -18,6 +18,8 @@ import type {
 } from '../shared/types.js';
 import {
   buildPain001,
+  needsDebtorAddress,
+  type DebtorAddress,
   formatIban,
   ibanProblem,
   isValidBic,
@@ -35,6 +37,7 @@ import {
   type AustrianPurpose,
   type SepaInstruction,
 } from '../shared/sepa.js';
+import { COUNTRY_RE, countryOfVatId, resolveAddress } from '../shared/address.js';
 import { buildEactRemittance } from '../shared/eact.js';
 import { finanzamtFor } from '../shared/finanzamt.js';
 import { addDays, DomainError, likeTerm, nowIso, todayIso } from './invoices.js';
@@ -668,6 +671,13 @@ export function paymentConfig(
   };
 }
 
+/** The company's own address for the bank file, or 'missing' where it has no town or country. */
+function payerAddress(seller: SellerConfig): DebtorAddress | 'missing' {
+  const own = resolveAddress(seller, seller.addressLines, countryOfVatId(seller.vatId));
+  if (sepaText(own.city ?? '', 35) === '' || !COUNTRY_RE.test(own.country ?? '')) return 'missing';
+  return { street: own.street, postcode: own.postcode, town: own.city!, country: own.country! };
+}
+
 /**
  * `GrpHdr/MsgId` — 24 characters of "which file is this".
  *
@@ -731,6 +741,7 @@ interface RunStoredRow {
   debtor_name: string;
   debtor_iban: string;
   debtor_bic: string | null;
+  debtor_address: string | null;
   created_by: string | null;
   executed_at: string | null;
   discarded_at: string | null;
@@ -909,6 +920,13 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
     },
     input.remittancePattern ?? null,
   );
+  const debtorAddress = needsDebtorAddress(seller.iban, items.map((item) => item.creditor_iban)) ? payerAddress(seller) : null;
+  if (debtorAddress === 'missing') {
+    problems.push({
+      field: 'debtor_address',
+      message: "your own town and country are needed for a payment to or from a bank outside the EEA (Switzerland, United Kingdom …) — set the company's address in the settings",
+    });
+  }
   if (problems.length > 0) {
     // Name the bill, not the array index: "payments[2]" means nothing on a
     // screen that lists bills by their supplier's reference.
@@ -926,9 +944,9 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
     const info = db
       .prepare(
         `INSERT INTO payment_runs
-           (message_id, execution_date, batch_booking, debtor_name, debtor_iban, debtor_bic, created_by,
+           (message_id, execution_date, batch_booking, debtor_name, debtor_iban, debtor_bic, debtor_address, created_by,
             category_purpose, remittance_checked, pain_version, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         newMessageId(today),
@@ -937,6 +955,7 @@ export function createPaymentRun(db: Database.Database, seller: SellerConfig, in
         config.debtor_name,
         normalizeIban(seller.iban),
         config.debtor_bic,
+        debtorAddress === null ? null : JSON.stringify(debtorAddress),
         input.createdBy ?? null,
         input.categoryPurpose ?? null,
         // 1 whenever there is a purpose: the PSA formats are published and
@@ -1069,6 +1088,7 @@ export function paymentRunXml(db: Database.Database, id: number): string {
     debtor_name: row.debtor_name,
     debtor_iban: row.debtor_iban,
     debtor_bic: row.debtor_bic,
+    debtor_address: row.debtor_address === null ? null : (JSON.parse(row.debtor_address) as DebtorAddress),
     // Read back from the run, never recomputed: the file must be identical
     // every time it is rebuilt, and a purpose taken from today's config would
     // change a run made under a different one.

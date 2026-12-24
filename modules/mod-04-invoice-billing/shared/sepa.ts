@@ -76,6 +76,18 @@ export const SEPA_IBAN_LENGTHS: Readonly<Record<string, number>> = {
   VA: 22,
 };
 
+/** The scheme countries inside the EEA. Outside it are, say, CH, GB, MC and SM. */
+const EEA = new Set('AT BE BG CY CZ DE DK EE ES FI FR GR HR HU IE IS IT LI LT LU LV MT NL NO PL PT RO SE SI SK'.split(' '));
+
+/**
+ * Whether the payer's postal address has to be in the file: as soon as one of
+ * the two banks is outside the EEA (EPC131-17 v3.1 on AT-P005, "The Address of
+ * the Originator"). The bank's country is read from the IBAN.
+ */
+export function needsDebtorAddress(debtorIban: string, creditorIbans: string[]): boolean {
+  return [debtorIban, ...creditorIbans].some((iban) => !EEA.has(normalizeIban(iban).slice(0, 2)));
+}
+
 /**
  * The payment details server/config.ts falls back to while SELLER_IBAN and
  * SELLER_BIC are unset: a demo runs without a bank account. Neither an invoice
@@ -353,7 +365,17 @@ export interface SepaInstruction {
   debtor_name: string;
   debtor_iban: string;
   debtor_bic: string | null;
+  /** Only where `needsDebtorAddress`; written from `.09` on. */
+  debtor_address?: DebtorAddress | null;
   payments: SepaCreditTransfer[];
+}
+
+/** `Dbtr/PstlAdr`, structured: town and country are what the scheme insists on. */
+export interface DebtorAddress {
+  street: string | null;
+  postcode: string | null;
+  town: string;
+  country: string;
 }
 
 export interface SepaProblem {
@@ -521,6 +543,27 @@ function remittance(indent: number, text: string, forceUnstructured = false): st
 }
 
 /**
+ * The payer's address in fields, never as free lines: `AdrLine` alone is what
+ * the scheme no longer takes (EPC132-08 2025, element 2.23). The order is the
+ * schema's.
+ */
+function postalAddress(indent: number, address: DebtorAddress): string[] {
+  const pad = ' '.repeat(indent);
+  const part = (name: string, value: string | null, max: number): string[] => {
+    const text = sepaText(value ?? '', max);
+    return text === '' ? [] : [tag(indent + 2, name, text)];
+  };
+  return [
+    `${pad}<PstlAdr>`,
+    ...part('StrtNm', address.street, 70),
+    ...part('PstCd', address.postcode, 16),
+    ...part('TwnNm', address.town, 35),
+    ...part('Ctry', address.country, 2),
+    `${pad}</PstlAdr>`,
+  ];
+}
+
+/**
  * Render the instruction as pain.001, in the version the run was made with.
  *
  * Between `.03` and `.09` two elements of a SEPA credit transfer changed: the
@@ -574,6 +617,7 @@ export function buildPain001(instruction: SepaInstruction, version: PainVersion 
       : ['      <ReqdExctnDt>', tag(8, 'Dt', instruction.execution_date), '      </ReqdExctnDt>']),
     '      <Dbtr>',
     tag(8, 'Nm', sepaText(instruction.debtor_name, MAX_NAME)),
+    ...(instruction.debtor_address && version !== 'pain.001.001.03' ? postalAddress(8, instruction.debtor_address) : []),
     '      </Dbtr>',
     '      <DbtrAcct>',
     '        <Id>',

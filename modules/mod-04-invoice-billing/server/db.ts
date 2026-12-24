@@ -376,6 +376,11 @@ export function openDb(path: string): Database.Database {
   if (!columns('payment_runs').includes('pain_version')) {
     db.exec("ALTER TABLE payment_runs ADD COLUMN pain_version TEXT NOT NULL DEFAULT 'pain.001.001.03'");
   }
+  // The payer's address as the file has it (JSON), frozen with the run; null
+  // where the file needs none — shared/sepa.ts, needsDebtorAddress.
+  if (!columns('payment_runs').includes('debtor_address')) {
+    db.exec('ALTER TABLE payment_runs ADD COLUMN debtor_address TEXT');
+  }
   // The bank's word on one transfer of a partly executed run.
   if (!columns('payment_run_items').includes('bank_status')) {
     db.exec('ALTER TABLE payment_run_items ADD COLUMN bank_status TEXT');
