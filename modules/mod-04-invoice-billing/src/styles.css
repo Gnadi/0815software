@@ -935,6 +935,16 @@ textarea.field__input {
 .readbox__warn {
   color: var(--danger);
 }
+.checkmark {
+  margin-left: 6px;
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  font-size: 9px;
+  white-space: nowrap;
+}
+.checkmark--bad {
+  color: var(--danger);
+}
 
 /* The supplier's lines on a bill — a copy of the document, with their sum. */
 .billlines {

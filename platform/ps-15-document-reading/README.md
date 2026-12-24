@@ -36,7 +36,7 @@ The first route that applies wins, in order of trust:
 | --- | --- | --- |
 | E-invoice XML — CII (XRechnung, Factur-X), UBL 2.1 (XRechnung, PEPPOL), ebInterface | the EN 16931 elements (BT-1, BT-2, BT-9, BT-13, BT-27, BT-31, BT-84, BT-109…BT-115) | `exact` |
 | ZUGFeRD / Factur-X PDF | the embedded XML, as above | `exact` |
-| A generated PDF (text layer), or pasted text | labelled patterns — "Rechnungsnummer", "Fällig am", "Gesamtbetrag", "IBAN" … — offline and deterministic; or, when the caller names a class (`tier`) or a vendor (`provider`), a model through PS-04 | `found` / `derived` / `guess`, or `model` |
+| A generated PDF (text layer), or pasted text | labelled patterns — "Rechnungsnummer", "Fällig am", "Gesamtbetrag", "IBAN" … — offline and deterministic; or, when the caller names a class (`tier`) or a vendor (`provider`), a model through PS-04 | `found` / `derived` / `guess`, or `model` / `doubtful` |
 | A scan or a photo (PNG, JPEG, WebP, GIF, a PDF without text) | a vision model through PS-04 only: `provider: "anthropic"` with its key configured there | `model` |
 
 **Lines** come with the fields: description, the supplier's article number
@@ -79,6 +79,11 @@ table.
    PS-04 reaches the module as it is; PS-04 unreachable, failing or
    refusing this service's own token is a 502 that names it. *Pinned by*
    "the call to PS-04".
+8. **A model that read a text is held to that text.** An amount, IBAN or
+   invoice number that is nowhere on the document is left empty; one the
+   label next to it contradicts is kept, marked `doubtful` and warned about.
+   A scan has no text to compare with: there every field is `model`.
+   *Pinned by* "a model that read a text is held to it" (`test/reading.test.ts`).
 
 ## API
 

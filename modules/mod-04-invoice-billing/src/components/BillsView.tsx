@@ -229,6 +229,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     }
   }
 
+  // Which fields of a read bill to compare with the document; none on a bill typed by hand.
+  const marks: BillProposal['check'] = form?.id === null && proposal ? proposal.check : {};
   const selectable = (rows ?? []).filter((b) => b.status === 'open');
   const selectedCents = [...selected.values()].reduce((sum, cents) => sum + cents, 0);
 
@@ -642,7 +644,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 )}
                 {proposal.new_creditor && (
                   <div>
-                    Not a creditor yet: {proposal.new_creditor.name} · {proposal.new_creditor.iban}{' '}
+                    Not a creditor yet: {proposal.new_creditor.name} <CheckMark how={proposal.check.supplier} /> · {proposal.new_creditor.iban}{' '}
+                    <CheckMark how={proposal.check.iban} />{' '}
                     <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void createProposedCreditor()}>
                       CREATE CREDITOR
                     </button>
@@ -675,7 +678,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               </label>
               <label className="field">
                 <span className="field__label mono">
-                  THEIR INVOICE NO. <span className="field__req">*</span>
+                  THEIR INVOICE NO. <span className="field__req">*</span> <CheckMark how={marks.reference} />
                 </span>
                 <input
                   className="field__input"
@@ -686,7 +689,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               </label>
               <label className="field">
                 <span className="field__label mono">
-                  AMOUNT (GROSS) <span className="field__req">*</span>
+                  AMOUNT (GROSS) <span className="field__req">*</span> <CheckMark how={marks.amount} />
                 </span>
                 <DecimalInput
                   money
@@ -696,7 +699,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">BILL DATE</span>
+                <span className="field__label mono">BILL DATE <CheckMark how={marks.issue_date} /></span>
                 <input
                   className="field__input"
                   type="date"
@@ -706,7 +709,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               </label>
               <label className="field">
                 <span className="field__label mono">
-                  DUE <span className="field__req">*</span>
+                  DUE <span className="field__req">*</span> <CheckMark how={marks.due_date} />
                 </span>
                 <input
                   className="field__input"
@@ -716,7 +719,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">PURCHASE ORDER (MOD-06)</span>
+                <span className="field__label mono">PURCHASE ORDER (MOD-06) <CheckMark how={marks.po_number} /></span>
                 <input
                   className="field__input"
                   placeholder="PO-2026-0007 — matched before payment"
@@ -725,7 +728,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 />
               </label>
               <label className="field">
-                <span className="field__label mono">NET AMOUNT {form.po_number.trim() !== '' && <span className="field__req">*</span>}</span>
+                <span className="field__label mono">NET AMOUNT {form.po_number.trim() !== '' && <span className="field__req">*</span>} <CheckMark how={marks.net} /></span>
                 <DecimalInput
                   money
                   placeholder="POs are priced net"
@@ -734,7 +737,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 />
               </label>
               <label className="field" style={{ gridColumn: '1 / -1' }}>
-                <span className="field__label mono">PAYMENT REFERENCE</span>
+                <span className="field__label mono">PAYMENT REFERENCE <CheckMark how={marks.remittance} /></span>
                 <input
                   className="field__input"
                   placeholder="Leave blank to use their invoice number"
@@ -766,6 +769,12 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
       )}
     </div>
   );
+}
+
+/** Beside a field's label: nobody read this off a label for certain — compare it. */
+function CheckMark({ how }: { how?: 'model' | 'guess' | 'doubtful' }) {
+  if (!how) return null;
+  return <span className={how === 'doubtful' ? 'checkmark checkmark--bad' : 'checkmark'}>{how === 'doubtful' ? 'DIFFERS FROM LABEL' : how === 'model' ? 'READ BY AI — CHECK' : 'GUESSED — CHECK'}</span>;
 }
 
 /**

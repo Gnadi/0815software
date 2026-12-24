@@ -93,6 +93,23 @@ export function proposeBill(db: Database.Database, x: InvoiceExtraction): BillPr
   const duplicate = bySha?.id ?? byRef?.id ?? null;
   if (duplicate !== null) warnings.unshift(`Already entered as bill #${duplicate}`);
 
+  // How sure the reading is goes through to the form: "read from the document"
+  // over every field alike hid which of them a model had made out.
+  const check: BillProposal['check'] = {};
+  const mark = (field: keyof BillProposal['check'], key: keyof InvoiceExtraction['fields']) => {
+    const how = f[key] === null ? undefined : x.confidence[key];
+    if (how === 'model' || how === 'guess' || how === 'doubtful') check[field] = how;
+  };
+  mark('supplier', 'supplier_name');
+  mark('iban', 'iban');
+  mark('reference', 'invoice_number');
+  mark('amount', f.payable_cents !== null ? 'payable_cents' : 'gross_cents');
+  mark('net', 'net_cents');
+  mark('issue_date', 'issue_date');
+  mark('due_date', 'due_date');
+  mark('po_number', 'po_number');
+  mark('remittance', 'payment_reference');
+
   return {
     creditor,
     new_creditor: !creditor && f.supplier_name && f.iban ? { name: f.supplier_name, iban: f.iban, bic: f.bic } : null,
@@ -122,5 +139,6 @@ export function proposeBill(db: Database.Database, x: InvoiceExtraction): BillPr
     read_from: readFromLabel(x),
     document_sha256: x.document_sha256,
     warnings,
+    check,
   };
 }

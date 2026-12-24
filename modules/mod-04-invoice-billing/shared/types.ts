@@ -801,6 +801,12 @@ export interface BillProposal {
   read_from: string;
   document_sha256: string;
   warnings: string[];
+  /**
+   * The fields a person must compare with the document: `model` — read by an
+   * AI model; `guess` — taken without a label; `doubtful` — the document's own
+   * label says something else. A field not named was read exactly or is empty.
+   */
+  check: Partial<Record<'supplier' | 'iban' | 'reference' | 'amount' | 'net' | 'issue_date' | 'due_date' | 'po_number' | 'remittance', 'model' | 'guess' | 'doubtful'>>;
 }
 
 /** A payment of an invoice started through PS-08 (server/online-payments.ts). */

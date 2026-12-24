@@ -57,6 +57,29 @@ function amountsIn(line: string): number[] {
   return [...line.matchAll(AMOUNT)].map((m) => parseAmount(m[0])).filter((v): v is number => v !== null);
 }
 
+/**
+ * Is this amount printed anywhere in the text? "Menge 1 234,56" is read both
+ * ways — as 1 234,56 and as 234,56 — and a sum printed without cents counts.
+ */
+export function amountPrinted(text: string, cents: number): boolean {
+  const wanted = Math.abs(cents);
+  const whole = wanted % 100 === 0 ? String(wanted / 100) : null;
+  for (const raw of text.slice(0, MAX_TEXT).split(/\r?\n/)) {
+    const line = raw.slice(0, MAX_LINE).replace(/\u00a0/g, ' ');
+    if (amountsIn(line).includes(wanted)) return true;
+    for (const word of line.split(/\s+/)) {
+      if (amountsIn(word).includes(wanted)) return true;
+      if (whole !== null && word.replace(/[^\d]/g, '') === whole && !/[.,]\d{2}(?!\d)/.test(word)) return true;
+    }
+  }
+  return false;
+}
+
+/** Is this printed in the text, however it is spaced? */
+export function textPrinted(text: string, value: string): boolean {
+  return compact(text.slice(0, MAX_TEXT)).includes(compact(value));
+}
+
 const MONTHS: Record<string, number> = {
   jan: 1, januar: 1, january: 1, jänner: 1, feb: 2, februar: 2, february: 2, mär: 3, märz: 3, mar: 3, march: 3, apr: 4, april: 4,
   mai: 5, may: 5, jun: 6, juni: 6, june: 6, jul: 7, juli: 7, july: 7, aug: 8, august: 8, sep: 9, sept: 9, september: 9,

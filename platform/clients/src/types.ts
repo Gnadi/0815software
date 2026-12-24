@@ -252,7 +252,7 @@ export interface ExtractOutput {
 // ── PS-15 Document Reading ─────────────────────────────────────────────
 
 /** How sure a read field is — see PS-15 `shared/types.ts`. */
-export type ExtractionConfidence = 'exact' | 'found' | 'derived' | 'guess' | 'model';
+export type ExtractionConfidence = 'exact' | 'found' | 'derived' | 'guess' | 'model' | 'doubtful';
 export interface ExtractedInvoiceFields {
   document_type: 'invoice' | 'credit_note';
   supplier_name: string | null;

@@ -5,7 +5,7 @@ import { nowIso } from './auth.js';
 import type { AiPlatform } from './ai.js';
 import { decimalCents, readEInvoice, syntaxOf } from './einvoice-read.js';
 import { DomainError } from './errors.js';
-import { emptyFields, firstDate, ibanValid, readInvoiceText, type OwnIdentity } from './invoice-text.js';
+import { amountPrinted, emptyFields, firstDate, ibanValid, readInvoiceText, textPrinted, type OwnIdentity } from './invoice-text.js';
 import { embeddedInvoiceXml, isPdf, pdfStreams, pdfText } from './pdf-read.js';
 import { TimeLimitError, withTimeLimit } from './time-limit.js';
 import { parseXml, XmlError } from './xml.js';
@@ -198,6 +198,54 @@ export function fieldsFromModel(data: Record<string, unknown> | null): { fields:
   return { fields, confidence, lines };
 }
 
+const NAMES: Partial<Record<keyof ExtractedFields, string>> = {
+  iban: 'IBAN',
+  invoice_number: 'invoice number',
+  net_cents: 'net amount',
+  tax_cents: 'tax',
+  gross_cents: 'gross amount',
+  payable_cents: 'amount to pay',
+  issue_date: 'invoice date',
+  due_date: 'due date',
+};
+
+/**
+ * A model that read a text is held to that text. A small model slips a digit,
+ * and hidden text in a PDF can tell any model what to answer; both came
+ * through as long as the numbers added up. Now what is nowhere on the
+ * document stays empty, and what the label reader sees differently is marked
+ * — the person decides, but never without being told.
+ */
+export function heldToText(read: Read, text: string, own: OwnIdentity): Read {
+  const fields: ExtractedFields = { ...read.fields };
+  const confidence = { ...read.confidence };
+  const warnings = [...read.warnings];
+  const show = (key: keyof ExtractedFields, value: string | number) => (key.endsWith('_cents') ? eur(value as number) : String(value));
+
+  const ours = new Set((own.ibans ?? []).map((i) => i.replace(/\s+/g, '').toUpperCase()));
+  for (const key of ['iban', 'invoice_number', 'net_cents', 'tax_cents', 'gross_cents', 'payable_cents'] as const) {
+    const value = fields[key];
+    // Zero is what "no tax" is written as, and rarely printed.
+    if (value === null || value === 0) continue;
+    const printed = typeof value === 'number' ? amountPrinted(text, value) : textPrinted(text, value);
+    const reason = !printed ? 'is not on the document' : key === 'iban' && ours.has(value as string) ? 'is your own' : null;
+    if (!reason) continue;
+    warnings.push(`The model read ${show(key, value)} as ${NAMES[key]}, which ${reason} — left empty, type it from the invoice`);
+    (fields as unknown as Record<string, unknown>)[key] = null;
+    delete confidence[key];
+  }
+
+  const labels = readInvoiceText(text, own);
+  for (const key of ['iban', 'invoice_number', 'net_cents', 'tax_cents', 'gross_cents', 'issue_date', 'due_date'] as const) {
+    const value = fields[key];
+    const label = labels.fields[key];
+    if (value === null || label === null || value === label || labels.confidence[key] !== 'found') continue;
+    confidence[key] = 'doubtful';
+    warnings.push(`The model read ${show(key, value)} as ${NAMES[key]}, the label on the invoice says ${show(key, label)} — compare before paying`);
+  }
+  return { ...read, fields, confidence, warnings };
+}
+
 // ── Checks every route gets ─────────────────────────────────────────────
 
 function check(read: Read): string[] {
@@ -281,7 +329,10 @@ export async function readInvoice(db: Database.Database, ai: AiPlatform | null, 
   }
 
   if (!read && text.trim() !== '') {
-    if (wantsModel) read = await byModel({ text: text.slice(0, 40_000) });
+    if (wantsModel) {
+      const answered = await byModel({ text: text.slice(0, 40_000) });
+      read = within(() => heldToText(answered, text, own));
+    }
     else {
       const found = within(() => readInvoiceText(text, own));
       read = { source: 'text', syntax: null, embedded: false, provider: 'none', model: null, ...found, lines: [] };
