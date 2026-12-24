@@ -106,9 +106,9 @@ check.
 ## From this demo to a customer pilot
 
 The apps here run behind plain HTTP for local clicking. To host a pilot with
-TLS, bring the platform up via the reference deployment
-([`../deploy/README.md`](../deploy/README.md)) and run each app against it with
-the same environment variables pointed at the deployed service URLs.
+TLS, generate a stack with the modules you want
+([`../deploy/README.md`](../deploy/README.md)): platform, apps, secrets and
+certificates in one step.
 
 ## Note on realism
 

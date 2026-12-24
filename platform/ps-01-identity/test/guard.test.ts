@@ -31,6 +31,8 @@ describe('in production it refuses a secret that is not one', () => {
     for (const value of [
       'dev-secret-change-me',
       'change-me',
+      'CHANGE-ME',
+      'FILL-ME-IN',
       'admin',
       'agent',
       'dev-service-token',

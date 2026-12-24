@@ -323,8 +323,8 @@ tracing, and alert *rules* live in the customer's Prometheus, not in-repo.
 
 ### B2. Tick-driven work needs a reliable driver — ✅ CLOSED
 All four tick-driven services (PS-02/03/05/08) now support the optional
-in-process `TICK_INTERVAL_MS` timer, and the reference deployment
-(`deploy/docker-compose.yml`) additionally runs a ticker sidecar POSTing
+in-process `TICK_INTERVAL_MS` timer, and a generated stack
+(`deploy/provision.mjs`) additionally runs a ticker sidecar POSTing
 `/api/tick` each minute — belt and suspenders. Queue-depth gauges on
 `/api/metrics` (B1) make a stopped ticker visible.
 

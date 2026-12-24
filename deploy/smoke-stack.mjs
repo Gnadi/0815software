@@ -49,6 +49,7 @@ const SEEDED_OWNER = { email: 'owner@smoke.test', password: randomBytes(24).toSt
 const KNOWN_DEFAULTS = new Set([
   'dev-secret-change-me',
   'change-me',
+  'CHANGE-ME',
   'admin',
   'agent',
   'dev-service-token',
