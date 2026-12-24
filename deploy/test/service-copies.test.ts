@@ -21,6 +21,15 @@ describe('files the services carry as copies', () => {
     for (const copy of rest) expect(copy.text === first!.text, `${copy.path} differs from ${first!.path}`).toBe(true);
   });
 
+  it('long-fetch.ts and retry-fetch.ts are the same everywhere, in the clients too', () => {
+    for (const [file, atLeast] of [['server/long-fetch.ts', 3], ['server/retry-fetch.ts', 4], ['test/retry-fetch.test.ts', 4]] as const) {
+      const [first, ...rest] = copiesOf(file);
+      expect(rest.length).toBeGreaterThanOrEqual(atLeast - 1);
+      for (const copy of rest) expect(copy.text === first!.text, `${copy.path} differs from ${first!.path}`).toBe(true);
+    }
+    expect(readFileSync(join(ROOT, 'platform/clients/src/long-fetch.ts'), 'utf8')).toBe(copiesOf('server/long-fetch.ts')[0]!.text);
+  });
+
   it('server/hardening.ts is the modules’ copy-in (scripts/new-module.mjs --sync writes theirs only)', () => {
     const module = readFileSync(join(ROOT, 'modules/mod-03-inventory-management/server/hardening.ts'), 'utf8');
     const copies = copiesOf('server/hardening.ts');

@@ -71,6 +71,7 @@ describe('withRetry', () => {
     expect(await calls({ method: 'POST', headers: { 'Idempotency-Key': 'k' } }, 504)).toBe(2);
     expect(await calls({ method: 'GET' }, 504)).toBe(2);
     expect(await calls({ method: 'POST' }, 429)).toBe(2);
-    expect(await calls({ method: 'POST' }, 504, { repeatable: true })).toBe(2);
+    expect(await calls({ method: 'POST' }, 503, { repeatable: true })).toBe(2);
+    expect(await calls({ method: 'POST' }, 504, { repeatable: true })).toBe(1);
   });
 });

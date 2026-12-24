@@ -121,6 +121,19 @@ export class Models {
   }
 
   /**
+   * Whether the last download of an entry brought other weights than the ones
+   * pinned now. That is no passing fault — the tag was republished — so it is
+   * read from the record, which a restart does not forget.
+   */
+  gotOtherWeights(id: string): boolean {
+    const entry = catalogEntry(id);
+    const last = this.opts.db.prepare("SELECT action, detail FROM model_events WHERE model = ? AND action IN ('install.done', 'install.failed') ORDER BY id DESC LIMIT 1").get(id) as
+      | { action: string; detail: string }
+      | undefined;
+    return last?.action === 'install.failed' && (JSON.parse(last.detail) as { wrong_digest_for?: string }).wrong_digest_for === entry?.digest;
+  }
+
+  /**
    * Download an entry. Answers at once; the download runs on. The digest is
    * checked when it ends, and weights that are not the pinned ones are
    * deleted again: nobody measured them, so nobody runs them.
@@ -140,18 +153,20 @@ export class Models {
   }
 
   private async download(entry: CatalogEntry, actor: string): Promise<void> {
+    let other: string | null = null;
     try {
       await this.opts.engine.pull(entry.engine_model, (f) => this.downloading.set(entry.id, f));
       const found = (await this.opts.engine.installed()).find((m) => m.name === entry.engine_model);
       if (!found || found.digest !== entry.digest) {
         await this.opts.engine.remove(entry.engine_model).catch(() => undefined);
+        if (found) other = entry.digest;
         throw new Error(`The download is not the pinned version (got ${found?.digest ?? 'nothing'}, expected ${entry.digest}); it was deleted again`);
       }
       this.record(actor, 'install.done', entry.id, { digest: found.digest });
     } catch (err) {
       const reason = (err as Error).message;
       this.failures.set(entry.id, reason);
-      this.record(actor, 'install.failed', entry.id, { reason });
+      this.record(actor, 'install.failed', entry.id, { reason, ...(other ? { wrong_digest_for: other } : {}) });
       console.error(`[ps-14] installing ${entry.id} failed: ${reason}`);
     } finally {
       this.downloading.delete(entry.id);
