@@ -44,6 +44,10 @@ let tools: Tool[];
 let challenge: string | null;
 let sent: { url: string; method: string; headers: Record<string, string>; body?: string }[];
 let validTokens: Set<string>;
+/** What the token endpoint answers a refresh with instead of a token. */
+let refreshAnswer: (() => ReturnType<typeof reply>) | null;
+/** Refresh tokens are good once: the second use revokes everything. */
+let spent: Set<string>;
 
 const reply = (status: number, body: unknown, headers: Record<string, string> = {}) => {
   const all: Record<string, string> = { 'content-type': 'application/json', ...headers };
@@ -101,7 +105,9 @@ const fakeFetch: FetchLike = async (url, init) => {
       validTokens.add('good-token');
       return reply(200, { access_token: 'good-token', refresh_token: 'r1', expires_in: 3600, token_type: 'Bearer' });
     }
-    if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'r1') {
+    if (form.get('grant_type') === 'refresh_token' && refreshAnswer) return refreshAnswer();
+    if (form.get('grant_type') === 'refresh_token' && form.get('refresh_token') === 'r1' && !spent.has('r1')) {
+      spent.add('r1');
       validTokens.add('fresh-token');
       return reply(200, { access_token: 'fresh-token', refresh_token: 'r2', expires_in: 3600 });
     }
@@ -126,6 +132,8 @@ const fakeFetch: FetchLike = async (url, init) => {
 };
 
 beforeEach(() => {
+  refreshAnswer = null;
+  spent = new Set();
   db = openDb(':memory:');
   clock = Date.parse('2026-12-07T08:00:00Z');
   challenge = null;
@@ -292,6 +300,34 @@ describe('connector gateway — a remote MCP server', () => {
     const gone = await request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'list_orders', arguments: {}, person: 'admin@firma.example' });
     expect(gone.status).toBe(409);
     expect(gone.body.error).toMatch(/withdrawn/);
+  });
+
+  it('renews a sign-in once for calls that come together, and only a refusal costs it', async () => {
+    const person = 'admin@firma.example';
+    const id = await setUpReference();
+    await connectPerson(id, person);
+    await request(app).post(`/api/gateway/connectors/${id}/discover`).set(machine).send({ actor: person });
+    await request(app).post(`/api/gateway/connectors/${id}/approve`).set(machine).send({ actor: person, actions: [{ name: 'list_orders' }] });
+    const call = () => request(app).post('/api/gateway/call').set(machine).send({ connector_id: id, action: 'list_orders', arguments: {}, person });
+    clock += 2 * 3600 * 1000;
+    validTokens.delete('good-token');
+
+    // The sign-in server is down, or limits us: nothing is wrong with the sign-in.
+    for (const answer of [reply(503, 'down'), reply(429, { error: 'slow_down' })]) {
+      refreshAnswer = () => answer;
+      const res = await call();
+      expect(res.status).toBe(503);
+      expect(res.body.error).toMatch(/try again later/);
+    }
+    refreshAnswer = null;
+    sent.length = 0;
+    expect((await Promise.all([call(), call(), call()])).map((r) => r.status)).toEqual([200, 200, 200]);
+    expect(sent.filter((s) => s.body?.includes('grant_type=refresh_token'))).toHaveLength(1);
+
+    clock += 2 * 3600 * 1000;
+    const revoked = await call(); // r2 is not known to the server
+    expect(revoked.status).toBe(409);
+    expect(revoked.body.error).toMatch(/connect your account again/);
   });
 
   it('checks the company sign-in list on every call', async () => {

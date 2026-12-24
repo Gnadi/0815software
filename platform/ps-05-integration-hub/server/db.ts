@@ -161,6 +161,15 @@ export const MIGRATIONS: Migration[] = [
       db.exec(signInSchema);
     },
   },
+  {
+    id: 8,
+    name: 'revoked-without-credentials',
+    // Revoking used to keep the credentials (server/app.ts, DELETE /api/connections/:id).
+    up(db) {
+      if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'connections'").get()) return;
+      db.exec("UPDATE connections SET credentials_encrypted = '' WHERE status = 'disconnected'");
+    },
+  },
 ];
 
 /** Open (or create) the database, apply pragmas, and run pending migrations. */

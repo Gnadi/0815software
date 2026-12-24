@@ -134,6 +134,20 @@ describe('proxy', () => {
     // Unknown connection → 404.
     expect((await request(app).post('/api/connections/424242/proxy').set(as(t)).send({ method: 'GET', path: '/x' })).status).toBe(404);
   });
+
+  it('a revoked connection opens nothing any more, and keeps no credentials', async () => {
+    const t = await token();
+    const conn = await request(app).post('/api/connections').set(as(t)).send({ provider: 'github', name: 'gh', credentials: { access_token: 'mock-access-1' } });
+    const id = conn.body.connection.id;
+    await request(app).delete(`/api/connections/${id}`).set(as(t)).expect(200);
+    lastCall = null;
+    for (const [route, send] of [['proxy', { path: '/user' }], ['graphql', { query: '{ viewer { login } }' }], ['refresh', {}], ['sync', { kind: 'repos' }]] as const) {
+      const res = await request(app).post(`/api/connections/${id}/${route}`).set(as(t)).send(send);
+      expect([route, res.status, res.body.error]).toEqual([route, 409, 'Connection is disconnected']);
+    }
+    expect(lastCall).toBeNull();
+    expect(db.prepare('SELECT credentials_encrypted FROM connections WHERE id = ?').get(id)).toEqual({ credentials_encrypted: '' });
+  });
 });
 
 function locationQuery(location: string): URLSearchParams {

@@ -250,7 +250,7 @@ receiver is public but signature-verified. Errors are `{ error, details? }`.
 | ------------- | ------- |
 | `GET /api/providers` | The provider registry. |
 | `GET/POST /api/connections`, `GET /api/connections/:id` | List / create / fetch (credentials redacted). |
-| `DELETE /api/connections/:id` · `POST /api/connections/:id/refresh` | Revoke / refresh the connection's token. |
+| `DELETE /api/connections/:id` · `POST /api/connections/:id/refresh` | Revoke (the credentials are deleted; proxy, GraphQL, refresh and sync answer 409 from then on) / refresh the connection's token. |
 | `GET /api/connections/:provider/authorize` · `/callback` | OAuth connect flow (real when configured, mock otherwise). |
 | `POST /api/connections/:id/proxy` · `/graphql` | Generic REST / GraphQL proxy with injected auth. |
 | `GET /api/webhook-events`, `GET /api/webhook-events/:id` | Inbound webhook log, newest first. The list is paged — `?limit=` (default 50, max 200), `?offset=` — and answers `{ webhook_events, total, limit, offset }`. |

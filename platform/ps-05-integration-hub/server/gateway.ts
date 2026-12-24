@@ -678,7 +678,7 @@ export function disconnect(db: Database.Database, id: number, person: string, ac
 
 /** The token to call with for this person, refreshed when it is about to run out. */
 async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): Promise<string | null> {
-  const { db, key, fetch, now } = deps;
+  const { db, key, now } = deps;
   const settings = settingsOf(row);
   const mode = settings.auth_mode ?? defaultAuthMode(row);
   if (mode === 'none') return null;
@@ -693,6 +693,31 @@ async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): P
   const creds = JSON.parse(decrypt(key, account!.credentials_encrypted)) as Credentials;
   if (creds.expires_at === null || creds.expires_at > now() + 60_000) return creds.access_token;
   if (!creds.refresh_token) fail(409, 'The sign-in ran out — connect your account again');
+  return refreshOnce(deps, row, person, account!.credentials_encrypted, creds);
+}
+
+/**
+ * Refreshes under way, per database: connector and person. Two runs of one
+ * person whose sign-in ran out must not both spend the refresh token — a
+ * provider that rotates it takes the second use for theft and revokes them all.
+ */
+const refreshing = new WeakMap<Database.Database, Map<string, Promise<string>>>();
+
+function refreshOnce(deps: GatewayDeps, row: ConnectorRow, person: string, stored: string, creds: Credentials): Promise<string> {
+  const open = refreshing.get(deps.db) ?? new Map<string, Promise<string>>();
+  refreshing.set(deps.db, open);
+  const key = `${row.id} ${person}`;
+  const running = open.get(key) ?? refreshAccount(deps, row, person, stored, creds).finally(() => open.delete(key));
+  open.set(key, running);
+  return running;
+}
+
+/** What the sign-in server says when the person has to sign in again (RFC 6749 § 5.2; the rest is Microsoft's). */
+const SIGN_IN_AGAIN = new Set(['invalid_grant', 'interaction_required', 'login_required', 'consent_required']);
+
+async function refreshAccount(deps: GatewayDeps, row: ConnectorRow, person: string, stored: string, creds: Credentials): Promise<string> {
+  const { db, key, fetch, now } = deps;
+  const settings = settingsOf(row);
   const params: Record<string, string> = { grant_type: 'refresh_token', refresh_token: creds.refresh_token!, client_id: creds.client_id };
   if (creds.resource) params.resource = creds.resource;
   if (settings.client_id === creds.client_id && row.secret_encrypted) params.client_secret = decrypt(key, row.secret_encrypted);
@@ -701,12 +726,15 @@ async function tokenFor(deps: GatewayDeps, row: ConnectorRow, person: string): P
   try {
     fresh = await tokenRequest(fetch, creds.token_endpoint, params, now());
   } catch (err) {
-    // Revoked, or the account was locked: the run fails with the reason, and the next one too until the person connects again.
     event(db, row.id, 'refresh_failed', person, { reason: (err as Error).message.slice(0, 200) }, now());
-    return fail(409, 'The sign-in was revoked or expired — connect your account again');
+    // Revoked, or the account was locked: the next run fails too until the person connects again.
+    if (err instanceof McpError && err.code !== null && SIGN_IN_AGAIN.has(err.code)) return fail(409, 'The sign-in was revoked or expired — connect your account again');
+    // Anything else says nothing about the person's sign-in: it stays, and the next run tries it again.
+    return fail(503, `The sign-in could not be renewed just now — try again later. ${(err as Error).message}`.slice(0, 300));
   }
   const next: Credentials = { ...creds, access_token: fresh.access_token, refresh_token: fresh.refresh_token ?? creds.refresh_token, expires_at: fresh.expires_at };
-  db.prepare('UPDATE gateway_accounts SET credentials_encrypted = ? WHERE connector_id = ? AND person = ?').run(encrypt(key, JSON.stringify(next)), row.id, person);
+  // Only over the sign-in it came from: the person may have connected anew meanwhile.
+  db.prepare('UPDATE gateway_accounts SET credentials_encrypted = ? WHERE connector_id = ? AND person = ? AND credentials_encrypted = ?').run(encrypt(key, JSON.stringify(next)), row.id, person, stored);
   return next.access_token;
 }
 

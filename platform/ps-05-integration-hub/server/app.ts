@@ -151,6 +151,12 @@ export function createApp(opts: AppOptions): express.Express {
     if (!row) fail(404, 'Connection not found');
     return row;
   };
+  /** For everything that reaches the other system: a revoked connection opens nothing any more. */
+  const liveConnection = (id: number | null): ConnectionRow => {
+    const row = loadConnection(id);
+    if (row.status !== 'connected') fail(409, `Connection is ${row.status}`);
+    return row;
+  };
 
   const mapWebhookEvent = (row: {
     id: number;
@@ -349,14 +355,15 @@ export function createApp(opts: AppOptions): express.Express {
 
   app.delete('/api/connections/:id', (req, res) => {
     const row = loadConnection(idParam(req));
-    db.prepare(`UPDATE connections SET status = 'disconnected', updated_at = ? WHERE id = ?`).run(nowIso(now()), row.id);
+    // The credentials go with it: what is no longer to be used need not be kept.
+    db.prepare(`UPDATE connections SET status = 'disconnected', credentials_encrypted = '', updated_at = ? WHERE id = ?`).run(nowIso(now()), row.id);
     connectionEvent(db, row.id, 'revoked', {}, now());
     res.json({ ok: true });
   });
 
   app.post('/api/connections/:id/refresh', (req, res, next) => {
     void (async () => {
-      const row = loadConnection(idParam(req));
+      const row = liveConnection(idParam(req));
       const creds = credentialsOf(encryptionKey, row);
       const tokens = await refreshToken(creds, oauth[row.provider], fetchImpl, now());
       if (tokens) {
@@ -365,7 +372,7 @@ export function createApp(opts: AppOptions): express.Express {
           encryptionKey,
           JSON.stringify({ access_token: tokens.access_token, refresh_token: tokens.refresh_token }),
         );
-        db.prepare('UPDATE connections SET credentials_encrypted = ?, expires_at = ?, updated_at = ? WHERE id = ?').run(
+        db.prepare('UPDATE connections SET credentials_encrypted = ?, expires_at = ?, updated_at = ? WHERE id = ? AND status = \'connected\'').run(
           blob,
           tokens.expires_at ?? null,
           nowIso(now()),
@@ -424,7 +431,7 @@ export function createApp(opts: AppOptions): express.Express {
   };
 
   app.post('/api/connections/:id/proxy', async (req, res) => {
-    const row = loadConnection(idParam(req));
+    const row = liveConnection(idParam(req));
     const entry = httpEntry(row);
     const b = body(req);
     const result = await proxyRest(
@@ -442,7 +449,7 @@ export function createApp(opts: AppOptions): express.Express {
   });
 
   app.post('/api/connections/:id/graphql', async (req, res) => {
-    const row = loadConnection(idParam(req));
+    const row = liveConnection(idParam(req));
     const entry = httpEntry(row);
     const b = body(req);
     const query = reqText(b, 'query', 20000);
@@ -513,7 +520,7 @@ export function createApp(opts: AppOptions): express.Express {
 
   // ── Sync jobs ──────────────────────────────────────────────────────
   app.post('/api/connections/:id/sync', (req, res) => {
-    const row = loadConnection(idParam(req));
+    const row = liveConnection(idParam(req));
     const kind = reqText(body(req), 'kind', 120);
     res.status(201).json({ sync_job: mapSyncJob(createSyncJob(db, row.id, kind, now())) });
   });
