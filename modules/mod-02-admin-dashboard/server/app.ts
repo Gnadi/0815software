@@ -17,8 +17,9 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
 import { mountChangeLog } from './change-log.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { moduleSummary } from './summary.js';
 import { toCsv } from './csv.js';
@@ -149,12 +150,12 @@ export interface AppOptions {
    */
   checkSession?: SessionCheck | null;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens the shell summary and the handoff routes — the
    * caller is another service in the same stack, not a human. Unset means all
    * of them are closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -268,9 +269,8 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // This module answers with `res.status(...)` rather than throwing: it has no
   // DomainError and no error-mapping middleware, and adding one here just for
   // these routes would leave two error idioms in one file.
-  function refuseWithoutServiceToken(req: Request, res: Response): boolean {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function refuseWithoutServiceToken(req: Request, res: Response, scope: PeerScope): boolean {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       res.status(401).json({ error: 'Service token required' });
       return true;
     }
@@ -296,7 +296,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        if (refuseWithoutServiceToken(req, res)) return;
+        if (refuseWithoutServiceToken(req, res, 'read')) return;
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>)));
   });
 
@@ -306,7 +306,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      if (refuseWithoutServiceToken(req, res)) return;
+      if (refuseWithoutServiceToken(req, res, 'session')) return;
       const { actor, path, access } = payload(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') {
@@ -326,7 +326,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     });
 
     app.post('/api/session/issue', (req, res) => {
-      if (refuseWithoutServiceToken(req, res)) return;
+      if (refuseWithoutServiceToken(req, res, 'session')) return;
       const { actor, access } = payload(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') {

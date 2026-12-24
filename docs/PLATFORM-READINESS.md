@@ -215,7 +215,8 @@ module holds no credential at all for a service it does not list (the shop,
 MOD-07, gets `intents`, `intents:confirm` and `refunds` on PS-08 and nothing
 on PS-12). The ticker, alerting
 and the operator's subject export are callers of their own; module-to-module
-calls use a separate `PEER_TOKEN`. Production refuses the dev token, a token
+calls use a separate `PEER_TOKEN` per caller, which the called module knows by
+its hash (`PEER_CALLERS`). Production refuses the dev token, a token
 under 32 characters and the `*` scope. Rotation is "replace one value in
 `.env`, restart"; PS-01-issued keys through the identity seam remain the
 revocable alternative.

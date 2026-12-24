@@ -5,6 +5,7 @@
  * secret is ever a default or reused, the mod-08 source-database rules, and
  * the refusal to clobber — is tested directly.
  */
+import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
@@ -361,14 +362,32 @@ describe('service callers', () => {
     expect(callersOf(plan, 'ps-12-banking')).toContain('mod-04-invoice-billing:${MOD04_PLATFORM_SERVICE_TOKEN}:orders,statements');
   });
 
-  it('hands each module its own token and the peer token only when it has a peer here', () => {
+  it('hands each module its own token, and a peer token only when it calls a peer here', () => {
     const plan = planStack(args('--modules', 'mod-01-customer-portal,mod-04-invoice-billing,mod-13-offers'));
     const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
     expect(env('mod-04-invoice-billing').PLATFORM_SERVICE_TOKEN).toBe('${MOD04_PLATFORM_SERVICE_TOKEN}');
     expect(env('mod-13-offers').PLATFORM_SERVICE_TOKEN).toBe('${MOD13_PLATFORM_SERVICE_TOKEN}');
-    expect(env('mod-04-invoice-billing').PEER_TOKEN).toBe('${PEER_TOKEN}');
-    expect(env('mod-13-offers').PEER_TOKEN).toBe('${PEER_TOKEN}');
+    expect(env('mod-04-invoice-billing')).toMatchObject({ PEER_TOKEN: '${MOD04_PEER_TOKEN}', PEER_CALLERS: '' });
+    // Asked, but asking nobody: the hash of its caller's token, and none of its own.
+    expect(env('mod-13-offers').PEER_TOKEN).toBeUndefined();
+    expect(env('mod-13-offers').PEER_CALLERS).toBe('mod-04-invoice-billing:${MOD04_PEER_TOKEN_SHA256}:transfer');
     expect(env('mod-01-customer-portal').PEER_TOKEN).toBeUndefined();
+    expect(env('mod-01-customer-portal').PEER_CALLERS).toBeUndefined();
+  });
+
+  it('leaves a module that is broken into with nothing that opens another', () => {
+    const plan = planStack(args('--modules', 'mod-07-storefront,mod-04-invoice-billing,mod-13-offers,mod-15-workspace,mod-18-ai-agents'));
+    const env = (id: string) => plan.modules.find((m: any) => m.mod.id === id).env;
+    // The public shop is asked by the shell and asks nobody.
+    expect(env('mod-07-storefront').PEER_TOKEN).toBeUndefined();
+    expect(env('mod-07-storefront').PEER_CALLERS).toBe('mod-15-workspace:${MOD15_PEER_TOKEN_SHA256}:read');
+    expect(env('mod-04-invoice-billing').PEER_CALLERS).toBe('mod-15-workspace:${MOD15_PEER_TOKEN_SHA256}:read,session mod-18-ai-agents:${MOD18_PEER_TOKEN_SHA256}:read');
+    for (const m of plan.modules) {
+      if (m.mod.id !== 'mod-15-workspace') expect(JSON.stringify(m.env)).not.toMatch(/MOD15_PEER_TOKEN\}/);
+    }
+    const dotEnv = renderEnv(plan);
+    const value = (name: string) => dotEnv.match(new RegExp(`^${name}=(.*)$`, 'm'))![1]!;
+    expect(value('MOD15_PEER_TOKEN_SHA256')).toBe(createHash('sha256').update(value('MOD15_PEER_TOKEN')).digest('hex'));
   });
 
   it('drives the ticker and alerting on tokens of their own', () => {

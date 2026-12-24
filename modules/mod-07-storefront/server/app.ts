@@ -1,5 +1,4 @@
 import { fmtEur } from '../shared/money.js';
-import { timingSafeEqual } from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { pageOr422 } from './paging.js';
@@ -24,6 +23,7 @@ import {
   type AuthConfig,
   usesDefaultCredentials,
 } from './auth.js';
+import { peerMay, type PeerTokens } from './peer-callers.js';
 import { mountChangeLog } from './change-log.js';
 import {
   cartCookie,
@@ -168,13 +168,13 @@ export interface AppOptions {
   /** Where customers reach the shop; the payment page sends them back here. */
   publicBaseUrl?: string;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
    * staff, so it is not embeddable.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /** Who is told of a new shop order, and sees open ones waiting (ORDER_NOTIFY_RECIPIENTS). */
   orderNotifyRecipients?: string[];
 }
@@ -439,15 +439,6 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
-  //
-  // The constant-time compare is local rather than imported from `handoff.ts`:
-  // that file does not exist here, because this module cannot do a handoff at
-  // all — its sessions carry a shape a shell has no principal for.
-  const tokenMatches = (provided: string): boolean => {
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken ?? '');
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
 
   // What waits for one person here — for a shell's badge and "Waiting for
   // you" page (server/inbox.ts, shared/summary.ts). The stack token only.
@@ -466,8 +457,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
       next();
       return;
     }
-        const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !tokenMatches(provided)) {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], 'read')) {
       res.status(401).json({ error: 'Service token required' });
       return;
     }

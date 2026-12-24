@@ -61,7 +61,7 @@ const app = createApp({
   platform,
   verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession: buildSessionCheck(config.sso, config.platform.serviceToken),
   loginMode: loginModeOf(config.sso),
-  serviceToken: config.peerToken,
+  serviceToken: config.peerCallers,
   shellOrigins: config.shellOrigins,
 });
 

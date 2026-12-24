@@ -1,6 +1,6 @@
-import { timingSafeEqual } from 'node:crypto';
 import type { Request, Response } from 'express';
 import { ACCESS_LEVELS, type AccessLevel } from '@0815software/platform-clients';
+import { peerMay, type PeerTokens } from './peer-callers.js';
 import { INBOX_VERSION, MAX_INBOX_ITEMS, type InboxItem, type ModuleInbox } from '../shared/summary.js';
 
 /**
@@ -8,7 +8,7 @@ import { INBOX_VERSION, MAX_INBOX_ITEMS, type InboxItem, type ModuleInbox } from
  * waits for one person here, for a shell's badge and "Waiting for you" page
  * (shared/summary.ts, ModuleInbox).
  *
- * The stack's service token only: the shell asks on the person's behalf, at
+ * A module with the `read` scope only (server/peer-callers.ts): the shell asks on the person's behalf, at
  * the level PS-01 grants them here. What counts is the module's own rule
  * (`server/inbox-rules.ts`), counted from the rows on every request — so the
  * badge falls the moment the thing is done.
@@ -16,16 +16,9 @@ import { INBOX_VERSION, MAX_INBOX_ITEMS, type InboxItem, type ModuleInbox } from
 
 export type InboxCollector = (person: string, level: AccessLevel) => { count: number; items: InboxItem[] };
 
-function tokenMatches(provided: unknown, expected: string | undefined): boolean {
-  if (!expected || typeof provided !== 'string') return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(expected);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
-
-export function inboxHandler(serviceToken: string | undefined, module: string, collect: InboxCollector) {
+export function inboxHandler(peers: PeerTokens, module: string, collect: InboxCollector) {
   return (req: Request, res: Response): void => {
-    if (!tokenMatches(req.headers['x-service-token'], serviceToken)) {
+    if (!peerMay(peers, req.headers['x-service-token'], 'read')) {
       res.status(401).json({ error: 'Service token required' });
       return;
     }

@@ -122,9 +122,14 @@ What it decides for you:
   on PS-08 — its own, not MOD-04's — but not read the ledger. The ticker (`STACK_TICKER_TOKEN`, `tick`),
   alerting and the backup's ops events (`STACK_OPS_TOKEN`, `ops` on PS-03) and
   the subject export (`STACK_OPERATOR_TOKEN`, `export` on PS-11) are callers of
-  their own; PS-01 has its own towards PS-03. Modules that bridge to each other
-  share `PEER_TOKEN` for summaries, transfers and the shell handoff, and only
-  they get it. Rotate a token by replacing it in `.env` and restarting.
+  their own; PS-01 has its own towards PS-03. Modules that call each other work the
+  same way: the caller has a `MODxx_PEER_TOKEN` of its own, the module it calls
+  gets `PEER_CALLERS` with only that token's SHA-256 and what the caller may ask
+  for — `transfer`, `read` (summary, inbox) or `session`, which signs somebody
+  in and is given to the shells (MOD-15, MOD-16) alone. The public shop calls
+  nobody and holds no such token: whoever breaks into it finds nothing that
+  opens another module. Rotate a token by replacing it in `.env` (a peer token
+  with its `_SHA256` line) and restarting.
 - **Narrow egress.** Services refuse outbound calls into private address space.
   Only a `callsModules` service (PS-02, PS-03) is given `EGRESS_ALLOW_HOSTS`,
   and it lists the stack's module hosts — never a service, so a webhook cannot

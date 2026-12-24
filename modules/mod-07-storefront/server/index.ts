@@ -38,7 +38,7 @@ const candidates = [resolve(here, '../../client'), resolve(here, '../../dist/cli
 const staticDir = candidates.find((dir) => existsSync(resolve(dir, 'index.html')));
 
 const platform = buildPlatform(config.platform);
-const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, publicBaseUrl: config.publicBaseUrl, serviceToken: config.peerToken });
+const app = createApp({ orderNotifyRecipients: config.orderNotifyRecipients, db, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform, publicBaseUrl: config.publicBaseUrl, serviceToken: config.peerCallers });
 
 // PS-08 payments that settle after checkout are followed up here — only with
 // PAYMENTS_URL set; otherwise nothing runs.

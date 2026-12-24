@@ -156,7 +156,7 @@ const workflow =
   config.workflowUrl && config.workflowCallbackUrl ? new WorkflowClient({ baseUrl: config.workflowUrl, serviceToken: config.platform.serviceToken, timeoutMs: 10_000 }) : null;
 if (config.workflowUrl && !config.workflowCallbackUrl) console.warn('[mod-18] WORKFLOW_URL set but no WORKFLOW_CALLBACK_URL — agents are not started by events');
 
-const app = createApp({ events: workflow !== null, db, gateway, runner, connectors, external, connectorApi: integration, screens, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerToken, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
+const app = createApp({ events: workflow !== null, db, gateway, runner, connectors, external, connectorApi: integration, screens, stack, hardening: hardeningFromEnv(), auth: config.auth, staticDir, platform: buildPlatform(config.platform), verifyLogin: buildLoginVerifier(config.sso, config.platform.serviceToken), checkSession, loginMode: loginModeOf(config.sso), serviceToken: config.peerCallers, shellOrigins: config.shellOrigins, mcpAllowed: config.mcpAllowed });
 
 
 

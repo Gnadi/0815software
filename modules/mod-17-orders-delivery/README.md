@@ -135,7 +135,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `IDENTITY_URL` / `IDENTITY_ORG` | — | sign in through PS-01 Identity |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
-| `PEER_TOKEN` | — | the stack's module-to-module token: guards the transfer routes and the shell summary |
+| `PEER_TOKEN` | — | what this module presents to other modules; who may ask it is `PEER_CALLERS` (server/peer-callers.ts) |
 | `OFFERS_URL` | — | MOD-13 Offers, to confirm an accepted offer as an order |
 | `CUSTOMERS_URL` | — | PS-11 Customers: its `self` party is the letterhead (below Settings) |
 | `SELLER_REFRESH_MS` | `300000` | how often that party is re-read |

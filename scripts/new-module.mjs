@@ -75,9 +75,11 @@ export const COPY_IN = [
   // and its suite; the tools are the module's own server/mcp-tools.ts.
   'server/mcp.ts',
   'server/change-log.ts',
+  'server/peer-callers.ts',
   'src/components/AiApps.tsx',
   'test/mcp.test.ts',
   'test/change-log.test.ts',
+  'test/peer-callers.test.ts',
   'shared/summary.ts',
   'src/styles.css',
   'src/mobile.css',
@@ -119,6 +121,7 @@ export const GUARDED = [
   'server/guard.ts',
   'server/mcp.ts',
   'server/change-log.ts',
+  'server/peer-callers.ts',
   'shared/summary.ts',
   'src/access.tsx',
   'src/components/AiApps.tsx',
@@ -131,6 +134,7 @@ export const GUARDED = [
   'test/upgrade.test.ts',
   'test/mcp.test.ts',
   'test/change-log.test.ts',
+  'test/peer-callers.test.ts',
 ];
 
 /**

@@ -9,7 +9,7 @@ Decided August 2026 alongside MOD-15 Workspace, extended for MOD-16 Mosaic.*
 capability from doing so, and loses none by not.**
 
 Everything below is gated on configuration that is unset by default. With
-`PEER_TOKEN` and `SHELL_ORIGIN` unset — which is every standalone
+`PEER_CALLERS` (or a hand-set `PEER_TOKEN`) and `SHELL_ORIGIN` unset — which is every standalone
 install, and every stack that runs no shell — a module's bytes on the wire
 are exactly what they were before this contract existed: the same
 `X-Frame-Options: DENY`, the same closed endpoints, the same local login. That
@@ -22,8 +22,10 @@ container, no network hop and no per-customer runtime, in the same way
 
 ## 1. The summary — what a module shows
 
-**`GET /api/summary`**, authenticated with `PEER_TOKEN` in
-`X-Service-Token` — the stack's module-to-module token, never a module's own
+**`GET /api/summary`**, authenticated with the shell's
+`PEER_TOKEN` in `X-Service-Token`. The module lists the shell in `PEER_CALLERS`
+by that token's SHA-256, with the scopes `read` (this, the inbox) and `session`
+(signing somebody in); no other module gets the latter. It is never a module's own
 `PLATFORM_SERVICE_TOKEN`, which is its scoped credential towards the services. The shape is `shared/summary.ts`, byte-identical in every
 module, the same copy-in convention `shared/transfer.ts` uses.
 

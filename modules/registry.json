@@ -1113,6 +1113,7 @@
         ]
       },
       "peers": {
+        "scopes": ["read", "session"],
         "optional": [
           {
             "id": "mod-01-customer-portal",
@@ -1246,6 +1247,7 @@
         ]
       },
       "peers": {
+        "scopes": ["read", "session"],
         "optional": [
           {
             "id": "mod-01-customer-portal",
@@ -1448,6 +1450,7 @@
         ]
       },
       "peers": {
+        "scopes": ["read"],
         "optional": [
           {
             "id": "mod-03-inventory-management",

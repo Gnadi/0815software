@@ -115,8 +115,8 @@ There are two consumers, and a stack can run both:
   in a frame, already signed in, on a grid you arrange. Nothing is summarised
   and nothing is reimplemented.
 
-**None of it changes a standalone install.** With `PEER_TOKEN` and
-`SHELL_ORIGIN` unset, the summary endpoint is closed, the handoff routes are
+**None of it changes a standalone install.** With `PEER_CALLERS`,
+`PEER_TOKEN` and `SHELL_ORIGIN` unset, the summary endpoint is closed, the handoff routes are
 not mounted and framing is denied outright — and each module's suite asserts
 that default rather than only the opt-in. See
 [`docs/SHELL-CONTRACT.md`](../docs/SHELL-CONTRACT.md).

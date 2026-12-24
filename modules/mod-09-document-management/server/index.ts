@@ -62,7 +62,7 @@ const app = createApp({
   maxUploadBytes: config.maxUploadBytes,
   staticDir,
   platform: buildPlatform(config.platform),
-  serviceToken: config.peerToken,
+  serviceToken: config.peerCallers,
   demoAccounts: demoData,
 });
 

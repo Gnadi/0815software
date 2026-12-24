@@ -25,10 +25,11 @@ import {
   type SessionCheck,
   usesDefaultCredentials,
 } from './auth.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
 import { mountChangeLog } from './change-log.js';
 import type { SellerConfig } from './config.js';
 import { offersCsv } from './csv.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { DealFetchError, noopPlatform, type PlatformHooks } from './platform.js';
 import { parseSummaryContext } from '../shared/summary.js';
 import { readPage } from './paging.js';
@@ -198,13 +199,13 @@ export interface AppOptions {
    */
   loginMode?: LoginMode;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/offers/:number/transfer — the
    * machine-to-machine hand-off to whatever bills an accepted offer, the
    * shell summary, and the two handoff routes. Unset means all of them are
    * closed, which is the standalone default.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed this module and to sign users into it
    * (SHELL_ORIGIN). Empty — the default — leaves the handoff routes unmounted
@@ -394,9 +395,8 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // Authenticated with the platform machine token, NOT a staff session: the
   // caller is another service in the same stack. With no token configured
   // every route below is closed, which is the standalone default.
-  function requireServiceToken(req: Request): void {
-    const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+  function requireServiceToken(req: Request, scope: PeerScope): void {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
       throw new DomainError(401, 'Service token required');
     }
   }
@@ -405,7 +405,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // shape in shared/transfer.ts — no MOD-13 ids, statuses or internals — so the
   // transport can be re-pointed without changing what crosses the wire.
   app.get('/api/offers/:number/transfer', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     res.json(offerTransfer(db, req.params.number, { today: today(), partyId: partyIdForOffer(req.params.number) }));
   });
 
@@ -413,7 +413,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // that invoice is gone again. For the offer's history and the "ready to
   // bill" list; nothing here decides on it. Idempotent.
   app.post('/api/offers/:number/followups', (req, res) => {
-    requireServiceToken(req);
+    requireServiceToken(req, 'transfer');
     const { kind, reference, actor } = body(req);
     const errors: FieldError[] = [];
     if (!FOLLOWUP_KINDS.some((k) => k === kind)) errors.push({ field: 'kind', message: `must be one of: ${FOLLOWUP_KINDS.join(', ')}` });
@@ -447,7 +447,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
       next();
       return;
     }
-        requireServiceToken(req);
+        requireServiceToken(req, 'read');
     res.json(moduleSummary(db, parseSummaryContext(req.query as Record<string, unknown>), { today: today() }));
   });
 
@@ -457,7 +457,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -468,7 +468,7 @@ export function createApp({ db, hardening, auth, seller, publicBaseUrl, clock, s
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');

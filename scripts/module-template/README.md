@@ -74,7 +74,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
-| `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
+| `PEER_TOKEN` | — | what this module presents to other modules; who may ask it is `PEER_CALLERS` (server/peer-callers.ts) |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 
 ## API

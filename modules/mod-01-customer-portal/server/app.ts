@@ -1,8 +1,8 @@
-import { timingSafeEqual } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import express, { type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
+import { peerMay, type PeerTokens } from './peer-callers.js';
 import type Database from 'better-sqlite3';
 import { isOrderStatus, type CustomerProfile } from '../shared/types.js';
 import {
@@ -76,13 +76,13 @@ export interface AppOptions {
   /** Optional PS-07 Audit integration; defaults to a no-op (standalone). */
   platform?: PlatformHooks;
   /**
-   * The stack's peer token (PEER_TOKEN, not this module's own platform token). When set, it is the
+   * The modules that may ask this one for something (PEER_CALLERS, server/peer-callers.ts). When set, it is the
    * only credential that opens GET /api/summary — the shell's read of this
    * module. Unset means the endpoint is closed, which is the standalone
    * default. There is no handoff route here: this module's users are not
    * staff, so it is not embeddable.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /** The example accounts are loaded: the sign-in screen may print them. */
   demoAccounts?: boolean;
 }
@@ -178,15 +178,6 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
   // There is no handoff here. This module's users are not staff, so a staff
   // shell has no principal to sign in as, and it is not embeddable
   // (docs/PLATFORM-READINESS.md, item C1).
-  //
-  // The constant-time compare is local rather than imported from `handoff.ts`:
-  // that file does not exist here, because this module cannot do a handoff at
-  // all — its sessions carry a shape a shell has no principal for.
-  const tokenMatches = (provided: string): boolean => {
-    const a = Buffer.from(provided);
-    const b = Buffer.from(serviceToken ?? '');
-    return a.length === b.length && timingSafeEqual(a, b);
-  };
 
   app.get('/api/summary', (req, res, next) => {
   // Only ours when a machine token is actually presented.
@@ -201,8 +192,7 @@ export function createApp({ db, hardening, session, documentsDir, staticDir, pla
       next();
       return;
     }
-        const provided = req.headers['x-service-token'];
-    if (!serviceToken || typeof provided !== 'string' || !tokenMatches(provided)) {
+    if (!peerMay(serviceToken, req.headers['x-service-token'], 'read')) {
       res.status(401).json({ error: 'Service token required' });
       return;
     }

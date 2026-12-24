@@ -304,7 +304,7 @@ All via environment variables (see [`.env.example`](.env.example)):
 | `COOKIE_SECURE`     | `false`                | Set `true` behind HTTPS             |
 | `NOTIFICATION_URL`  | —                      | PS-03 Notification Hub: the reminders switched on in Settings, and the expense mails (decisions, payout account changes, new claims) |
 | `PLATFORM_SERVICE_TOKEN` | This module's own token towards the Platform Services; each service grants it only the scopes this module calls (its `SERVICE_CALLERS`). — |
-| `PEER_TOKEN` | The stack-wide token modules present to each other (summary, inbox, transfers, shell handoff); never sent to a service. Unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
+| `PEER_TOKEN` | What this module presents to other modules; never sent to a service. `PEER_CALLERS` is the other direction: who may ask this one (summary, inbox, transfers, shell sign-in), by the hash of their token. Both unset: those routes are closed. | The machine token: MOD-04 uses it to take approved expense claims over (unset: those routes are closed) |
 | `REMINDER_TICK_SECONDS` | `300`              | How often the reminder tick looks for what is due (30–86400) |
 | `BUSINESS_TIMEZONE` | `Europe/Berlin`        | Zone "today" is read in until a time zone is saved in Settings; an unknown zone stops the start |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
@@ -803,7 +803,7 @@ the part-time case in `test/leave.test.ts`.
 
 ## The shell contract — appearing on a dashboard
 
-`GET /api/summary`, guarded by `PEER_TOKEN`, is how this module
+`GET /api/summary`, for the modules `PEER_CALLERS` lists, is how this module
 puts figures and short lists on a [MOD-15 Workspace](../mod-15-workspace)
 board. The shape is `shared/summary.ts`, byte-identical in every module; the
 values are computed by the same functions this module's own screens read, so a

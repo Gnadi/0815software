@@ -33,7 +33,8 @@ import {
 import { noopPlatform, type PlatformHooks } from './platform.js';
 import type { PeerClient } from './peers.js';
 import type { ModuleSessions } from './sessions.js';
-import { createHandoff, isRedeemPath, requestedAccess, safeServiceTokenEqual, signOutResponse } from './handoff.js';
+import { peerMay, type PeerScope, type PeerTokens } from './peer-callers.js';
+import { createHandoff, isRedeemPath, requestedAccess, signOutResponse } from './handoff.js';
 import { createGrants, type Grants } from './grants.js';
 import { accountRouter, collectShellInbox } from './account.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
@@ -108,7 +109,7 @@ export interface AppOptions {
    * below. This shell CONSUMES the token to call its peers; these two routes are
    * the other direction — another shell calling this one.
    */
-  serviceToken?: string;
+  serviceToken?: PeerTokens;
   /**
    * The shell origins allowed to embed THIS module and to sign users into it.
    *
@@ -194,15 +195,14 @@ export function createApp({
   // eleven other modules that accept a handoff; see handoff.ts for why the
   // destination is signed into the ticket rather than passed alongside it.
   if (handoff) {
-    const requireServiceToken = (req: Request): void => {
-      const provided = req.headers['x-service-token'];
-      if (!serviceToken || typeof provided !== 'string' || !safeServiceTokenEqual(provided, serviceToken)) {
+    const requireServiceToken = (req: Request, scope: PeerScope): void => {
+      if (!peerMay(serviceToken, req.headers['x-service-token'], scope)) {
         throw new DomainError(401, 'Service token required');
       }
     };
 
     app.post('/api/session/handoff', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, path, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');
@@ -213,7 +213,7 @@ export function createApp({
     });
 
     app.post('/api/session/issue', (req, res) => {
-      requireServiceToken(req);
+      requireServiceToken(req, 'session');
       const { actor, access } = body(req);
       const level = requestedAccess(access);
       if (typeof actor !== 'string' || actor.trim() === '') throw new DomainError(422, 'actor is required');

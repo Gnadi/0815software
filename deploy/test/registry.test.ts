@@ -34,6 +34,7 @@ const COMMON_MODULE_ENV = new Set([
   'IDENTITY_PERMISSION',
   'PLATFORM_SERVICE_TOKEN',
   'PEER_TOKEN',
+  'PEER_CALLERS',
 ]);
 
 /**
@@ -570,5 +571,16 @@ describe('platform clients cover the catalogue', () => {
 
   it('exports exactly as many service clients as the registry has services', () => {
     expect(exported.size).toBe(services.length);
+  });
+});
+
+describe('what one module may ask another', () => {
+  it('lets only the shells sign people in, and says so in the registry', () => {
+    // A shell is a module that shows others in its own page: it knows their public address.
+    const all = modules as { id: string; peers?: { scopes?: string[]; optional: { publicUrlEnv?: string }[] } }[];
+    const signsIn = all.filter((m) => m.peers?.scopes?.includes('session')).map((m) => m.id);
+    const shells = all.filter((m) => m.peers?.optional.some((p) => p.publicUrlEnv)).map((m) => m.id);
+    expect(signsIn).toEqual(shells);
+    expect(signsIn).toEqual(['mod-15-workspace', 'mod-16-mosaic']);
   });
 });

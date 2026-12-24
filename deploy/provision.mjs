@@ -19,7 +19,7 @@
  * test/provision.test.ts can exercise resolution, secret generation and the
  * rendered artifacts offline, with no Docker.
  */
-import { createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
+import { createHash, createPrivateKey, randomBytes, X509Certificate } from 'node:crypto';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -564,8 +564,8 @@ export function renderServiceCallers(entries) {
 
 /**
  * Modules that talk to each other in this stack — a declared peer, in either
- * direction. Only they get the stack's PEER_TOKEN; a module nothing calls and
- * that calls nothing holds no module-to-module credential at all.
+ * direction. Only they are told of each other; a module nothing calls and that
+ * calls nothing knows of no module-to-module credential at all.
  */
 export function peerParticipants(modules) {
   const ids = new Set(modules.map((m) => m.id));
@@ -578,6 +578,36 @@ export function peerParticipants(modules) {
     }
   }
   return out;
+}
+
+/** The .env variable holding the token one module presents to its peers. */
+const peerTokenVar = (id) => `${envPrefix(id)}PEER_TOKEN`;
+
+/**
+ * Which module of THIS stack may ask which other for what — receiving module
+ * id -> entries, the same shape as planCallers().
+ *
+ * A token opens no more than its holder needs: the shells (registry
+ * `peers.scopes`) read summaries and sign people in, every other caller hands
+ * records over. The shop calls nobody, so it holds no token at all.
+ */
+export function planPeers(modules) {
+  const byModule = new Map(modules.map((m) => [m.id, []]));
+  for (const mod of modules) {
+    for (const peer of peersOf(mod)) {
+      const target = modules.find((m) => m.id === peer.id);
+      if (!target) continue;
+      // Nobody signs in from a shell where the module keeps users of its own (MOD-01, 07, 09).
+      const scopes = (mod.peers.scopes ?? ['transfer']).filter((s) => s !== 'session' || target.constraints.embeddable);
+      byModule.get(peer.id).push({ caller: mod.id, tokenVar: peerTokenVar(mod.id), scopes });
+    }
+  }
+  return byModule;
+}
+
+/** PEER_CALLERS for one module: hashes only, so what it holds opens nothing elsewhere. */
+export function renderPeerCallers(entries) {
+  return entries.map(({ caller, tokenVar, scopes }) => `${caller}:\${${tokenVar}_SHA256}:${scopes.join(',')}`).join(' ');
 }
 
 /**
@@ -597,7 +627,9 @@ export function generateSecrets(stack, secret = newSecret) {
   for (const entries of planCallers(stack).values()) {
     for (const { tokenVar } of entries) env[tokenVar] ??= secret();
   }
-  if (peerParticipants(stack.modules).size > 0) env.PEER_TOKEN = secret();
+  for (const entries of planPeers(stack.modules).values()) {
+    for (const { tokenVar } of entries) env[tokenVar] ??= secret();
+  }
   return env;
 }
 
@@ -685,6 +717,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
   const secrets = generateSecrets(stack, secret);
   const callers = planCallers(stack);
   const peering = peerParticipants(stack.modules);
+  const peers = planPeers(stack.modules);
 
   const placeholders = [];
   const settings = {};
@@ -734,7 +767,9 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     // This module's OWN token — only when some service of the stack accepts it.
     const ownToken = `${prefix}PLATFORM_SERVICE_TOKEN`;
     if (secrets[ownToken] !== undefined) env.PLATFORM_SERVICE_TOKEN = `\${${ownToken}}`;
-    if (peering.has(mod.id)) env.PEER_TOKEN = '${PEER_TOKEN}';
+    if (secrets[peerTokenVar(mod.id)] !== undefined) env.PEER_TOKEN = `\${${peerTokenVar(mod.id)}}`;
+    // Set even when empty: nobody may ask, rather than whoever holds PEER_TOKEN.
+    if (peering.has(mod.id)) env.PEER_CALLERS = renderPeerCallers(peers.get(mod.id));
     for (const name of mod.env.secrets) env[name] = `\${${prefix}${name}}`;
 
     for (const service of servicesOf(mod)) {
@@ -1681,12 +1716,18 @@ export function renderEnv(plan) {
     '# stack; nothing else holds it.',
     ...machine.map((name) => `${name}=${plan.secrets[name]}`),
   );
-  if (plan.secrets.PEER_TOKEN !== undefined) {
+  const peerTokens = Object.keys(plan.secrets).filter((name) => name.endsWith('_PEER_TOKEN'));
+  if (peerTokens.length > 0) {
     lines.push(
       '',
-      '# ── Module-to-module token (summaries, transfers, shell handoff) ─────',
-      '# Held only by modules that call or are called by another module here.',
-      `PEER_TOKEN=${plan.secrets.PEER_TOKEN}`,
+      '# ── Module-to-module tokens (summaries, transfers, shell sign-in) ────',
+      '# One per calling module. Whom it calls holds only the SHA-256 and what the',
+      '# caller may ask for (PEER_CALLERS in docker-compose.yml). To rotate one,',
+      '# replace both lines and restart: printf %s "$TOKEN" | sha256sum',
+      ...peerTokens.flatMap((name) => [
+        `${name}=${plan.secrets[name]}`,
+        `${name}_SHA256=${createHash('sha256').update(plan.secrets[name]).digest('hex')}`,
+      ]),
     );
   }
 

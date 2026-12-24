@@ -280,7 +280,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on |
 | `IDENTITY_PERMISSION` | — | legacy: one permission that admits as `manage` |
 | `AUDIT_URL` / `PLATFORM_SERVICE_TOKEN` | — | record changes on PS-07 Audit Log, with this module's own token |
-| `PEER_TOKEN` | — | the stack's module-to-module token: guards the shell summary, inbox and handoff |
+| `PEER_TOKEN` | — | what this module presents to other modules; who may ask it is `PEER_CALLERS` (server/peer-callers.ts) |
 | `SHELL_ORIGIN` | — | MOD-15/16 shells allowed to embed this module |
 | `AI_URL` | — | PS-04: the models the admin approved. Unset → demo model only |
 | `AI_TIMEOUT_SECONDS` | `180` | how long one model call through PS-04 may take (10–7200); above PS-04's `PROVIDER_TIMEOUT_SECONDS` — a local model on CPU cores needs minutes (provision sets 660 with `--local-model`) |

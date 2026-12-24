@@ -25,14 +25,15 @@
  * non-zero on any failure, naming what failed and why.
  */
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { moduleById, peersOf, resolveSelection, serviceById, servicesOf } from '../modules/registry.mjs';
-import { peerParticipants, planCallers } from './provision.mjs';
+import { peerParticipants, planCallers, planPeers } from './provision.mjs';
 
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 
 /**
@@ -302,7 +303,14 @@ function checkGeneratedEnv(stack) {
   for (const entries of planCallers(stack).values()) {
     for (const { tokenVar } of entries) if (!values.get(tokenVar) && !missing.includes(tokenVar)) missing.push(tokenVar);
   }
-  if (peerParticipants(stack.modules).size > 0 && !values.get('PEER_TOKEN')) missing.push('PEER_TOKEN');
+  // …with the hash its peers know it by beside each module's own.
+  for (const entries of planPeers(stack.modules).values()) {
+    for (const { tokenVar } of entries) {
+      const token = values.get(tokenVar);
+      if (!token && !missing.includes(tokenVar)) missing.push(tokenVar);
+      if (token && values.get(`${tokenVar}_SHA256`) !== sha256(token)) missing.push(`${tokenVar}_SHA256 (not the hash of ${tokenVar})`);
+    }
+  }
   check(
     '.env defines every secret the registry declares for this stack',
     missing.length === 0,
@@ -368,7 +376,7 @@ async function bootStack(stack) {
     callers.get(SMOKE_CALLER.serviceId).push({ caller: SMOKE_CALLER.caller, tokenVar: 'SMOKE_TOKEN', scopes: SMOKE_CALLER.scopes });
   }
   const peering = peerParticipants(stack.modules);
-  const peerToken = freshSecret();
+  const peerCallers = planPeers(stack.modules);
   const urls = new Map();
   const secrets = new Map();
 
@@ -415,7 +423,13 @@ async function bootStack(stack) {
       LOGIN_RATE_LIMIT_RPM: SMOKE_LOGIN_RATE_LIMIT_RPM,
       ...SMOKE_VALUES,
     };
-    if (peering.has(mod.id)) env.PEER_TOKEN = peerToken;
+    if (peersOf(mod).some((peer) => peerCallers.has(peer.id))) env.PEER_TOKEN = tokenOf(`${prefixOf(mod.id)}PEER_TOKEN`);
+    if (peering.has(mod.id)) {
+      env.PEER_CALLERS = peerCallers
+        .get(mod.id)
+        .map(({ caller, tokenVar, scopes }) => `${caller}:${sha256(tokenOf(tokenVar))}:${scopes.join(',')}`)
+        .join(' ');
+    }
     for (const name of mod.env.secrets) env[name] = freshSecret();
     const wired = [];
     for (const service of servicesOf(mod)) {
