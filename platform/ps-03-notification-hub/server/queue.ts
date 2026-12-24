@@ -224,6 +224,7 @@ async function drainDue(
 
     const provider = resolve({ provider: channel.provider, config: JSON.parse(channel.config) });
     const outcome = await provider.send({
+      id: m.id,
       channelType: channel.type as ChannelType,
       to: m.to_address,
       subject: m.subject,

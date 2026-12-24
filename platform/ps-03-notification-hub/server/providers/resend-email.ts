@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FetchLike, OutboundMessage, Provider, SendOutcome } from './index.js';
 import { senderOf } from './sender.js';
 
@@ -18,6 +19,7 @@ export function resendProvider(apiKey: string, fetchImpl: FetchLike, defaultFrom
           headers: {
             'content-type': 'application/json',
             authorization: `Bearer ${apiKey}`,
+            ...(msg.id !== undefined ? { 'idempotency-key': `ps03-message-${msg.id}-${createHash('sha256').update(`${msg.to}\n${msg.subject}\n${msg.body}`).digest('hex').slice(0, 16)}` } : {}),
           },
           body: JSON.stringify({ from, to: msg.to, subject: msg.subject ?? '', html: msg.body }),
         });

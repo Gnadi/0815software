@@ -3,6 +3,8 @@ import type { ChannelType } from '../../shared/types.js';
 
 /** What a provider is handed to actually deliver. */
 export interface OutboundMessage {
+  /** The message's own id: a provider that takes an idempotency key delivers it once, however often it is asked. */
+  id?: number;
   channelType: ChannelType;
   to: string;
   subject: string | null;
