@@ -8,7 +8,8 @@ import { DomainError } from './errors.js';
  * The figure is the named column of the report's FIRST row: a report that
  * answers one number per row is a list, not a figure, and taking the first
  * row says plainly which one is meant. Checked on every run of the report,
- * scheduled or by hand; a crossing is APPENDED to `report_alert_hits`, and
+ * scheduled or by hand; a crossing — this run beyond the line, the last one
+ * not — is APPENDED to `report_alert_hits`, and
  * the notification watcher reads it from there (server/inbox-rules.ts). An
  * alert is its owner's: nobody sees or removes someone else's.
  */
@@ -21,6 +22,8 @@ export interface ReportAlert {
   threshold: number;
   owner: string;
   created_at: string;
+  /** The figure at the last run, to tell a crossing from staying across; null before the first. */
+  last_value: number | null;
 }
 
 export function listAlerts(db: Database.Database, reportId: number, owner: string): ReportAlert[] {
@@ -50,7 +53,7 @@ export function deleteAlert(db: Database.Database, id: number, owner: string): v
   if (removed === 0) throw new DomainError(404, 'Alert not found');
 }
 
-/** After a run: record every alert of the report whose figure is across its line. */
+/** After a run: record every alert of the report whose figure went across its line. */
 export function checkAlerts(db: Database.Database, reportId: number, runId: number, firstRow: Record<string, unknown> | undefined, at: string): void {
   if (!firstRow) return;
   const alerts = db.prepare('SELECT * FROM report_alerts WHERE report_id = ?').all(reportId) as ReportAlert[];
@@ -58,7 +61,9 @@ export function checkAlerts(db: Database.Database, reportId: number, runId: numb
     const raw = firstRow[alert.column_name];
     const value = typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
     if (!Number.isFinite(value)) continue;
-    const crossed = alert.op === 'above' ? value > alert.threshold : value < alert.threshold;
-    if (crossed) db.prepare('INSERT INTO report_alert_hits (alert_id, run_id, value, created_at) VALUES (?, ?, ?, ?)').run(alert.id, runId, value, at);
+    const beyond = (v: number) => (alert.op === 'above' ? v > alert.threshold : v < alert.threshold);
+    db.prepare('UPDATE report_alerts SET last_value = ? WHERE id = ?').run(value, alert.id);
+    // An hourly report that stays above the line for a week is one message, not 168.
+    if (beyond(value) && (alert.last_value === null || !beyond(alert.last_value))) db.prepare('INSERT INTO report_alert_hits (alert_id, run_id, value, created_at) VALUES (?, ?, ?, ?)').run(alert.id, runId, value, at);
   }
 }

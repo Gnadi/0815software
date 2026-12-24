@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { ExportFormat, ParamValues, Report, RunTrigger } from '../shared/types.js';
 import { resultToCsv } from './csv.js';
-import { nowIso } from './errors.js';
+import { DomainError, nowIso } from './errors.js';
 import { resolveParams } from './params.js';
 import { readSettings } from './settings.js';
 import { runCompleteQuery } from './source-db.js';
@@ -22,6 +22,8 @@ export interface RunContext {
    * before the flag was turned on starts failing, visibly, in its run history.
    */
   sourceViewsOnly?: boolean;
+  /** EXPORT_RETENTION_DAYS: how long a written file is kept (server/exports.ts). */
+  exportRetentionDays?: number;
   /** The clock relative dates are resolved against (tests inject one). */
   now?: () => number;
 }
@@ -61,18 +63,21 @@ function slug(name: string): string {
  * (whether it succeeded or failed) — with the values it bound, relative dates
  * resolved, so the history says which month a file covers. Returns the run id.
  *
+ * The file is removed with its report, and after EXPORT_RETENTION_DAYS
+ * (server/exports.ts); the row stays, and says so by having no `file_path`.
+ *
  * A result too long to be written whole is a failed run, never a shorter file.
  *
  * The row count written to history is exactly the number of data rows in
  * the file, so a run's history row and its file can never disagree.
  */
-export function executeRun(
+export async function executeRun(
   ctx: RunContext,
   report: Report,
   trigger: RunTrigger,
   scheduleId: number | null,
   options: RunOptions = {},
-): number {
+): Promise<number> {
   const startedAt = nowIso();
   const format = options.format ?? 'csv';
   const insert = ctx.db.prepare(
@@ -80,13 +85,18 @@ export function executeRun(
      VALUES (@report_id, @schedule_id, @trigger, @status, @started_at, @finished_at, @row_count, @file_path, @error, @params)`,
   );
 
+  const stillThere = () => ctx.db.prepare('SELECT 1 FROM reports WHERE id = ?').get(report.id) !== undefined;
+
   let bound: Record<string, string | number | null> | null = null;
   try {
     bound = resolveParams(report.params, currentValues(report, options.params), (ctx.now ?? Date.now)(), readSettings(ctx.db).timezone);
     // No published set passed: the query reads it from this very
     // connection's catalog, so a scheduled run always sees the source's
     // current contract rather than one snapshotted when the app booted.
-    const result = runCompleteQuery(ctx.sourceDb, report.sql, { viewsOnly: ctx.sourceViewsOnly }, bound);
+    const result = await runCompleteQuery(ctx.sourceDb, report.sql, { viewsOnly: ctx.sourceViewsOnly }, bound);
+
+    // Deleted while the query ran: a file nobody finds any more must not be written.
+    if (!stillThere()) throw new DomainError(404, 'Report not found');
 
     mkdirSync(ctx.exportsDir, { recursive: true });
     const stamp = startedAt.replace(/[:.]/g, '-');
@@ -111,6 +121,7 @@ export function executeRun(
     checkAlerts(ctx.db, report.id, runId, result.rows[0], nowIso());
     return runId;
   } catch (err) {
+    if (!stillThere()) throw new DomainError(404, 'Report not found');
     const info = insert.run({
       report_id: report.id,
       schedule_id: scheduleId,

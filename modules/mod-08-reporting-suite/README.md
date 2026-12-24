@@ -209,8 +209,16 @@ cut at **10,000 rows** and says so (`truncated: true`). Whatever adds rows up
 or hands them on — pivot, chart, CSV, Excel, run now, a schedule — takes the
 whole result or refuses: `422`, or a run with status `error`, beyond **100,000
 rows** (a chart: 10,000). A total over the first rows only would look like any
-other. A single query has a **5,000 ms** wall-clock budget. Change the constants
-in that file; a startup self-check keeps them sane.
+other. A single query has a **5,000 ms** wall-clock budget: queries run in a
+process of their own (`server/query-process.ts`, at most three at a time), and
+one that is over it is killed — SQLite cannot be interrupted from within, and in
+the server's own process an accidental cross join would stop the module for
+everybody. `test/query-limits.test.ts` holds it to that. Change the constants in
+`query-policy.ts`; a startup self-check keeps them sane.
+
+Two result columns may not share a name (`c.name, s.name`): rows are read by
+column name, and one value would silently stand in the other's place. Saving and
+running answer `422` and point at `AS`.
 
 Run a report at `POST /api/reports/:id/run` → `{ columns, rows,
 truncated, elapsed_ms }`. Download the same result as CSV at
@@ -403,7 +411,8 @@ up. Each run:
 - resolves the parameter values (relative dates in the module's time zone),
 - executes the report against the read-only source db,
 - writes a CSV or Excel file into the exports directory (`EXPORTS_DIR`,
-  gitignored),
+  gitignored) — kept for `EXPORT_RETENTION_DAYS` and removed with the
+  report (`server/exports.ts`); the history row stays, without its path,
 - appends **one immutable row** to the append-only `runs` history
   (report, trigger, status, started/finished, row count, file path or
   error, and the values it bound).
@@ -472,6 +481,7 @@ All runtime settings via environment variables (see
 | `SOURCE_DB_PATH`         | `./source.db` (demo)   | Database to report on — opened **read-only**; must exist if set |
 | `SOURCE_VIEWS_ONLY`      | `false`                | `true` restricts every report to the source's published `report_*` views |
 | `EXPORTS_DIR`            | `./exports`            | Where scheduled/manual export files (CSV, XLSX) are written (gitignored) |
+| `EXPORT_RETENTION_DAYS`  | `90`                   | How long such a file is kept; deleting a report removes its files at once |
 | `SCHEDULER_TICK_SECONDS` | `60`                   | How often the in-process scheduler checks for due schedules |
 | `ADMIN_USERNAME`         | `admin`                | Login user                                                 |
 | `ADMIN_PASSWORD`         | `admin`                | Login password — **change in prod**                        |
@@ -611,7 +621,7 @@ This is an *internal* tool — put it behind your VPN or reverse proxy.
 What waits for one person here (`GET /api/inbox`, the shells' badge and
 "Waiting for you") and who is told what through PS-03 — the module's rules in
 [`server/inbox-rules.ts`](./server/inbox-rules.ts), pinned by
-`test/inbox-rules.test.ts`: the person who scheduled a report hears it is ready (digest) or failed (now); a person sets thresholds on a report's figure ("tell me when …", `server/alerts.ts`) and is told when a run crosses one. Nothing waits in the inbox. Counted from the rows on every request,
+`test/inbox-rules.test.ts`: the person who scheduled a report hears it is ready (digest) or failed (now); a person sets thresholds on a report's figure ("tell me when …", `server/alerts.ts`) and is told when a run crosses one — not again while it stays across. Nothing waits in the inbox. Counted from the rows on every request,
 told once per occasion (docs/NOTIFICATIONS-PLAN.md). Without `NOTIFICATION_URL`
 nothing is sent.
 

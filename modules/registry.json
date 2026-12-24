@@ -699,6 +699,7 @@
         "required": [],
         "optional": [
           "EXPORTS_DIR",
+          "EXPORT_RETENTION_DAYS",
           "SCHEDULER_TICK_SECONDS",
           "SHELL_ORIGIN",
           "SOURCE_VIEWS_ONLY",

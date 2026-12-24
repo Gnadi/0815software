@@ -41,8 +41,8 @@ export const QUERY_POLICY = {
    * it, so beyond this the query is refused (`runCompleteQuery`).
    */
   maxCompleteRows: 100_000,
-  /** Wall-clock budget for a single query (ms), enforced via a progress
-   *  handler on the read-only connection. */
+  /** Wall-clock budget for a single query (ms): it runs in a process of its
+   *  own, which is killed when the time is up (server/query-process.ts). */
   timeoutMs: 5_000,
 } as const;
 
@@ -107,6 +107,11 @@ export interface PolicyOptions {
    * that forgot to supply it must not silently get an unrestricted check.
    */
   publishedObjects?: ReadonlySet<string>;
+  /**
+   * The name of an object in the query that does not exist among the published
+   * views, as SQLite itself resolves it — null when all do (server/source-db.ts).
+   */
+  resolves?: (sql: string) => string | null;
 }
 
 const NOTHING_PUBLISHED: ReadonlySet<string> = new Set<string>();
@@ -340,6 +345,8 @@ const SUBQUERY_OPENERS = new Set(['SELECT', 'WITH', 'VALUES']);
 export interface SurfaceScan {
   /** Lower-cased names of every table/view the statement reads. */
   refs: string[];
+  /** Those of them written as `schema.name`: never a CTE, whatever one is called. */
+  qualified: Set<string>;
   /** True when something in a FROM clause could not be classified. */
   unparsed: boolean;
   /** Lower-cased names bound by a leading WITH clause. */
@@ -435,6 +442,7 @@ export function cteNames(sql: string): Set<string> {
 export function scanSourceSurface(sql: string): SurfaceScan {
   const tokens = tokenize(sql);
   const refs: string[] = [];
+  const schemaQualified = new Set<string>();
   let unparsed = false;
 
   /**
@@ -471,7 +479,9 @@ export function scanSourceSurface(sql: string): SurfaceScan {
     }
     // schema-qualified: `main.report_invoices` → the object is the last part.
     const qualified = tokens[start + 1]?.value === '.' && tokens[start + 2]?.kind === 'id';
-    refs.push((qualified ? tokens[start + 2]!.value : tok.value).toLowerCase());
+    const name = (qualified ? tokens[start + 2]!.value : tok.value).toLowerCase();
+    if (qualified) schemaQualified.add(name);
+    refs.push(name);
   };
 
   // inFrom[depth] — are we inside a FROM clause at this paren depth? Indexed
@@ -500,12 +510,15 @@ export function scanSourceSurface(sql: string): SurfaceScan {
     if (upper === 'FROM' || upper === 'JOIN') {
       inFrom[depth] = true;
       readOperand(i + 1);
+    } else if (upper === 'IN' && tokens[i + 1]?.kind === 'id') {
+      // `x IN customers` reads the table as surely as a FROM does.
+      readOperand(i + 1);
     } else if (inFrom[depth] && ENDS_FROM_CLAUSE.has(upper)) {
       inFrom[depth] = false;
     }
   }
 
-  return { refs: [...new Set(refs)], unparsed, ctes: cteNamesFromTokens(tokens) };
+  return { refs: [...new Set(refs)], qualified: schemaQualified, unparsed, ctes: cteNamesFromTokens(tokens) };
 }
 
 /**
@@ -542,7 +555,7 @@ export function checkReportSql(sql: unknown, options: PolicyOptions = {}): Query
 
   // Optional layer 5: the published reporting surface only.
   if (options.viewsOnly) {
-    const { refs, unparsed, ctes } = scanSourceSurface(trimmed);
+    const { refs, qualified, unparsed, ctes } = scanSourceSurface(trimmed);
     if (unparsed) {
       return {
         ok: false,
@@ -556,7 +569,11 @@ export function checkReportSql(sql: unknown, options: PolicyOptions = {}): Query
     // a private table called `report_secrets` is not in it. Absent → empty →
     // everything that reads anything is refused (fail closed).
     const published = options.publishedObjects ?? NOTHING_PUBLISHED;
-    const offenders = refs.filter((ref) => !published.has(ref) && !ctes.has(ref));
+    const offenders = refs.filter((ref) => !published.has(ref) && (!ctes.has(ref) || qualified.has(ref)));
+    if (offenders.length === 0) {
+      const unknown = options.resolves?.(trimmed) ?? null;
+      if (unknown !== null) offenders.push(unknown);
+    }
     if (offenders.length > 0) {
       return {
         ok: false,

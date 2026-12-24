@@ -46,7 +46,8 @@ import { computePivot } from './pivot.js';
 import { checkReportSql, QUERY_POLICY, type PolicyOptions } from './query-policy.js';
 import { currentValues, executeRun, type RunContext } from './runs.js';
 import { nextDueAt } from './scheduler.js';
-import { describeSource, runCompleteQuery, runReportQuery, sourcePolicy } from './source-db.js';
+import { filePathOf, removeExportsOf } from './exports.js';
+import { describeSource, duplicateColumnIn, runCompleteQuery, runReportQuery, sourcePolicy } from './source-db.js';
 import { parseParamDefs, parseParamValues, resolveParams, validateParamDefs, validateParamValues } from './params.js';
 import { readSettings, writeSettings } from './settings.js';
 import { buildXlsx, pivotSheet, resultSheet } from './xlsx.js';
@@ -120,7 +121,7 @@ interface ReportInput {
   params: ReportParam[];
 }
 
-function validateReport(input: Record<string, unknown>, policy: PolicyOptions): ReportInput {
+function validateReport(input: Record<string, unknown>, policy: PolicyOptions, sourceDb: Database.Database): ReportInput {
   const errors: FieldError[] = [];
   const name = reqText(input.name, 'name', errors, 160);
   const description = optText(input.description, 'description', errors, 500);
@@ -130,6 +131,8 @@ function validateReport(input: Record<string, unknown>, policy: PolicyOptions): 
   } else {
     const check = checkReportSql(sql, policy);
     if (!check.ok) errors.push({ field: 'sql', message: check.reason ?? 'Query rejected by policy' });
+    const twice = check.ok ? duplicateColumnIn(sourceDb, sql) : null;
+    if (twice !== null) errors.push({ field: 'sql', message: twice });
   }
   if (errors.length > 0) fail(errors);
   return { name, description, sql, params: validateParamDefs(input.params, sql) };
@@ -222,6 +225,8 @@ export interface AppOptions {
   sourceViewsOnly?: boolean;
   auth: AuthConfig;
   exportsDir: string;
+  /** EXPORT_RETENTION_DAYS (server/exports.ts). */
+  exportRetentionDays?: number;
   /** Absolute path to the built client (dist/client). Omit to serve API only. */
   staticDir?: string;
   /** Optional PS-07 Audit integration; defaults to a no-op (standalone). */
@@ -264,7 +269,7 @@ import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
 import { accessPolicy as mcpPolicy } from './access.js';
 import { COOKIE_NAME as MCP_COOKIE } from './auth.js';
 
-export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now, mcpAllowed = true }: AppOptions): express.Express {
+export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, auth, exportsDir, exportRetentionDays, staticDir, platform = noopPlatform, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], now = Date.now, mcpAllowed = true }: AppOptions): express.Express {
   const app = express();
   // Sessions are rows in this module's database, so they can be ended (auth.ts).
   const sessions = openSessions(db, auth, checkSession);
@@ -286,7 +291,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     app.use(hardeningMiddleware(hardening));
   }
   app.use(express.json({ limit: '1mb' }));
-  const runCtx: RunContext = { db, sourceDb, exportsDir, sourceViewsOnly, now };
+  const runCtx: RunContext = { db, sourceDb, exportsDir, exportRetentionDays, sourceViewsOnly, now };
 
   const bindOf = (report: Report, values: unknown) => resolveParams(report.params, values, now(), readSettings(db).timezone, 'params');
   /** A report's result as a person looks at it: cut at the display cap, and saying so. */
@@ -297,8 +302,8 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   const chartResultOf = (report: Report, values: unknown) =>
     runCompleteQuery(sourceDb, report.sql, policy(), bindOf(report, values), QUERY_POLICY.maxRows);
 
-  const withParams = <T extends { params: string | null }>(run: T) => ({ ...run, params: run.params ? (JSON.parse(run.params) as Record<string, unknown>) : null });
-  const runOf = (id: number) => withParams(db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as { params: string | null });
+  const withParams = <T extends { params: string | null; file_path: string | null }>(run: T) => ({ ...run, file_path: filePathOf(run.file_path), params: run.params ? (JSON.parse(run.params) as Record<string, unknown>) : null });
+  const runOf = (id: number) => withParams(db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as { params: string | null; file_path: string | null });
   const exportFormat = (raw: unknown): ExportFormat => {
     if (raw === undefined || raw === null || raw === '') return 'csv';
     if (typeof raw !== 'string' || !(EXPORT_FORMATS as readonly string[]).includes(raw)) fail([{ field: 'format', message: `format must be one of: ${EXPORT_FORMATS.join(', ')}` }]);
@@ -387,7 +392,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   // ── Public chart embed: HMAC-signed per chart id, NO session ─────────
   // An invalid, missing or cross-chart token is a 404 (not a 401): an
   // embed URL either resolves to exactly its chart or it does not exist.
-  app.get('/embed/chart/:id', (req, res) => {
+  app.get('/embed/chart/:id', async (req, res) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0 || !verifyEmbedToken(auth.secret, id, req.query.token)) {
       res.status(404).type('text/plain').send('Not found');
@@ -410,7 +415,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     try {
       // The chart's own saved values — the query string of an embed URL
       // changes nothing; the token vouches for one chart as it was saved.
-      const result = chartResultOf(report, currentValues(report, chart.param_values));
+      const result = await chartResultOf(report, currentValues(report, chart.param_values));
       const svg = renderChartSvg(result, chartConfigOf(chart));
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
@@ -554,7 +559,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   app.post('/api/reports', (req, res) => {
-    const input = validateReport(body(req), policy());
+    const input = validateReport(body(req), policy(), sourceDb);
     const info = db
       .prepare(
         `INSERT INTO reports (name, description, sql, params, created_at, updated_at)
@@ -570,7 +575,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   app.put('/api/reports/:id', (req, res) => {
     const report = getReport(db, Number(req.params.id));
-    const input = validateReport(body(req), policy());
+    const input = validateReport(body(req), policy(), sourceDb);
     db.prepare('UPDATE reports SET name = ?, description = ?, sql = ?, params = ?, updated_at = ? WHERE id = ?').run(
       input.name,
       input.description,
@@ -585,14 +590,15 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   app.delete('/api/reports/:id', (req, res) => {
     const report = getReport(db, Number(req.params.id));
     db.prepare('DELETE FROM reports WHERE id = ?').run(report.id);
+    removeExportsOf(exportsDir, report.id);
     res.json({ ok: true });
   });
 
   // ── Run a report (live preview) ──────────────────────────────────────
-  app.post('/api/reports/:id/run', (req, res) => {
+  app.post('/api/reports/:id/run', async (req, res) => {
     const report = getReport(db, Number(req.params.id));
     try {
-      res.json(resultOf(report, body(req).params));
+      res.json(await resultOf(report, body(req).params));
     } catch (err) {
       queryFailure(res, err);
     }
@@ -600,7 +606,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // ── Ad-hoc SQL preview (edit-time, not yet saved) ────────────────────
   // The editor sends the parameters it is declaring and the values to try.
-  app.post('/api/preview', (req, res) => {
+  app.post('/api/preview', async (req, res) => {
     const sql = typeof body(req).sql === 'string' ? (body(req).sql as string) : '';
     const check = checkReportSql(sql, policy());
     if (!check.ok) {
@@ -609,17 +615,17 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
     }
     const params = validateParamDefs(body(req).params, sql);
     try {
-      res.json(runReportQuery(sourceDb, sql, policy(), resolveParams(params, body(req).values, now(), readSettings(db).timezone, 'values')));
+      res.json(await runReportQuery(sourceDb, sql, policy(), resolveParams(params, body(req).values, now(), readSettings(db).timezone, 'values')));
     } catch (err) {
       queryFailure(res, err);
     }
   });
 
   // ── Download a report's result as CSV ────────────────────────────────
-  app.get('/api/reports/:id/export.csv', (req, res) => {
+  app.get('/api/reports/:id/export.csv', async (req, res) => {
     const report = getReport(db, Number(req.params.id));
     try {
-      const result = completeResultOf(report, queryParams(req.query as Record<string, unknown>));
+      const result = await completeResultOf(report, queryParams(req.query as Record<string, unknown>));
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader(
         'Content-Disposition',
@@ -633,7 +639,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
 
   // The same result as an Excel workbook; with ?pivot_row=… (and pivot_col,
   // pivot_measure, pivot_aggregation) the pivot comes as a second sheet.
-  app.get('/api/reports/:id/export.xlsx', (req, res) => {
+  app.get('/api/reports/:id/export.xlsx', async (req, res) => {
     const report = getReport(db, Number(req.params.id));
     const q = req.query as Record<string, unknown>;
     const pivotConfig =
@@ -642,7 +648,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
         : null;
     let result;
     try {
-      result = completeResultOf(report, queryParams(q));
+      result = await completeResultOf(report, queryParams(q));
     } catch (err) {
       queryFailure(res, err);
       return;
@@ -662,12 +668,12 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   // ── Pivot a report result ────────────────────────────────────────────
-  app.post('/api/reports/:id/pivot', (req, res) => {
+  app.post('/api/reports/:id/pivot', async (req, res) => {
     const report = getReport(db, Number(req.params.id));
     const config = validatePivotConfig(body(req));
     let result;
     try {
-      result = completeResultOf(report, body(req).params);
+      result = await completeResultOf(report, body(req).params);
     } catch (err) {
       queryFailure(res, err);
       return;
@@ -681,28 +687,28 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   // ── Manual "run now" export of a report ──────────────────────────────
-  app.post('/api/reports/:id/run-now', (req, res) => {
+  app.post('/api/reports/:id/run-now', async (req, res) => {
     const report = getReport(db, Number(req.params.id));
     const format = exportFormat(body(req).format);
     const values = validateParamValues(report.params, body(req).params);
     // A required value left out is the caller's 422, not a failed run in the
     // history — the history is for what ran.
     resolveParams(report.params, values, now(), readSettings(db).timezone);
-    const runId = executeRun(runCtx, report, 'manual', null, { format, params: values });
+    const runId = await executeRun(runCtx, report, 'manual', null, { format, params: values });
     const run = runOf(runId);
     void platform.audit({ actor: actorOf(res, auth), action: 'report.run', resource: `report:${req.params.id}`, metadata: { run_id: runId } });
     res.status(201).json(run);
   });
 
   // Live SVG preview of an unsaved chart config against a report.
-  app.post('/api/reports/:id/chart-preview', (req, res) => {
+  app.post('/api/reports/:id/chart-preview', async (req, res) => {
     const report = getReport(db, Number(req.params.id));
     const input = body(req);
     const errors: FieldError[] = [];
     const config = validateChartConfig(input, errors);
     if (errors.length > 0) fail(errors);
     try {
-      const result = chartResultOf(report, input.params);
+      const result = await chartResultOf(report, input.params);
       const svg = renderChartSvg(result, config);
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.send(svg);
@@ -751,11 +757,11 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   // Authed SVG preview of a saved chart.
-  app.get('/api/charts/:id/svg', (req, res) => {
+  app.get('/api/charts/:id/svg', async (req, res) => {
     const chart = getChart(db, Number(req.params.id));
     const report = getReport(db, chart.report_id);
     try {
-      const result = chartResultOf(report, currentValues(report, chart.param_values));
+      const result = await chartResultOf(report, currentValues(report, chart.param_values));
       const svg = renderChartSvg(result, chartConfigOf(chart));
       res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
       res.send(svg);
@@ -848,13 +854,13 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
   });
 
   // Manual "run now" of a schedule (stamps last_run_at, like a tick).
-  app.post('/api/schedules/:id/run-now', (req, res) => {
+  app.post('/api/schedules/:id/run-now', async (req, res) => {
     const schedule = db.prepare('SELECT * FROM schedules WHERE id = ?').get(Number(req.params.id)) as
       | ScheduleRow
       | undefined;
     if (!schedule) throw new DomainError(404, 'Schedule not found');
     const report = getReport(db, schedule.report_id);
-    const runId = executeRun(runCtx, report, 'manual', schedule.id, { format: schedule.format, params: parseParamValues(schedule.param_values) });
+    const runId = await executeRun(runCtx, report, 'manual', schedule.id, { format: schedule.format, params: parseParamValues(schedule.param_values) });
     db.prepare('UPDATE schedules SET last_run_at = ? WHERE id = ?').run(nowIso(), schedule.id);
     res.status(201).json(runOf(runId));
   });
@@ -880,7 +886,7 @@ export function createApp({ db, hardening, sourceDb, sourceViewsOnly = false, au
          ORDER BY run.id DESC
          LIMIT @limit OFFSET @offset`,
       )
-      .all({ ...filter, ...page }) as { params: string | null }[];
+      .all({ ...filter, ...page }) as { params: string | null; file_path: string | null }[];
     res.json({ runs: runs.map(withParams), total, ...page });
   });
 

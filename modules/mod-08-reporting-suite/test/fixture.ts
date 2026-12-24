@@ -1,6 +1,9 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
 import type { Express } from 'express';
+import { afterAll } from 'vitest';
 import { createApp } from '../server/app.js';
 import type { AuthConfig, SessionCheck } from '../server/auth.js';
 import { seedMeta, seedSourceDb } from '../server/seed.js';
@@ -24,10 +27,18 @@ export async function seedForUpgrade(db: Database.Database, workDir: string): Pr
  * beside it, as the reports read one.
  */
 export function buildApp(options: { db: Database.Database; auth: AuthConfig; mcpAllowed?: boolean; checkSession?: SessionCheck | null }): Express {
-  const sourceDb = new Database(':memory:');
+  // A file: report queries open it in a process of their own (server/query-process.ts).
+  const dir = mkdtempSync(join(tmpdir(), 'mod08-fixture-'));
+  dirs.push(dir);
+  const sourceDb = new Database(join(dir, 'source.db'));
   seedSourceDb(sourceDb);
   return createApp({ ...options, sourceDb, exportsDir: '/nonexistent' });
 }
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
 
 /** Whose key test/mcp.test.ts calls each tool's example with. */
 export const mcpActor = 'boss@example';

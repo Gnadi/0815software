@@ -459,7 +459,7 @@ describe('scheduled + manual export runs', () => {
 
     // Never run → due now. One tick should create exactly one run for it.
     const before = (db.prepare('SELECT COUNT(*) AS n FROM runs WHERE schedule_id = ?').get(scheduleId) as { n: number }).n;
-    const created = tick({ db, sourceDb, exportsDir });
+    const created = await tick({ db, sourceDb, exportsDir });
     expect(created.length).toBeGreaterThanOrEqual(1);
     const after = (db.prepare('SELECT COUNT(*) AS n FROM runs WHERE schedule_id = ?').get(scheduleId) as { n: number }).n;
     expect(after).toBe(before + 1);
@@ -468,7 +468,7 @@ describe('scheduled + manual export runs', () => {
     expect(sched.last_run_at).not.toBeNull();
 
     // A second immediate tick must NOT run it again (not due until +1h).
-    const again = tick({ db, sourceDb, exportsDir });
+    const again = await tick({ db, sourceDb, exportsDir });
     expect(again).not.toContain(scheduleId);
   });
 

@@ -24,6 +24,8 @@ export interface ServerConfig {
    */
   sourceViewsOnly: boolean;
   exportsDir: string;
+  /** EXPORT_RETENTION_DAYS: how long a written export file is kept (default 90). */
+  exportRetentionDays: number;
   schedulerTickSeconds: number;
   /**
    * The MOD-15 Workspace origin allowed to embed this module and to sign users
@@ -110,6 +112,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
     sourceDbExplicit,
     sourceViewsOnly: env.SOURCE_VIEWS_ONLY === 'true',
     exportsDir: env.EXPORTS_DIR ?? './exports',
+    exportRetentionDays: numberFromEnv('EXPORT_RETENTION_DAYS', env.EXPORT_RETENTION_DAYS, 90, 1, 3650),
     schedulerTickSeconds: numberFromEnv('SCHEDULER_TICK_SECONDS', env.SCHEDULER_TICK_SECONDS, 60, 1, 86400),
     shellOrigins: shellOriginsFromEnv(env.SHELL_ORIGIN),
     auth: {

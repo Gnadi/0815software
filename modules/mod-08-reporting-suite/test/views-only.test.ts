@@ -313,6 +313,13 @@ describe('the restriction cannot be aliased or CTE’d away', () => {
     ['a parenthesised operand of a JOIN', 'SELECT * FROM report_invoices JOIN (customers) ON 1 = 1'],
     ['a parenthesised table in a UNION arm', 'SELECT * FROM report_invoices UNION SELECT * FROM (customers)'],
     ['a parenthesised table inside a subquery', 'SELECT * FROM (SELECT * FROM (customers))'],
+
+    // The name of a CTE does not excuse the table of the same name in `main`.
+    ['a CTE of the same name beside main.', 'WITH customers AS (SELECT 1 AS n) SELECT * FROM main.customers'],
+    ['a CTE named like the catalogue', 'WITH sqlite_master AS (SELECT 1 AS n) SELECT * FROM main.sqlite_master'],
+    // IN reads a table without FROM; row counts and values leak one question at a time.
+    ['an IN over a table', "SELECT 'Acme GmbH' IN customers"],
+    ['a NOT IN over a qualified table', "SELECT (1, 'x', 'y') NOT IN main.customers FROM report_invoices"],
   ];
 
   for (const [label, sql] of evasions) {
@@ -385,10 +392,22 @@ describe('the restriction cannot be aliased or CTE’d away', () => {
     });
   }
 
-  it('actually executes the allowed shapes against the read-only source', () => {
+  it('actually executes the allowed shapes against the read-only source', async () => {
     for (const [, sql] of allowed) {
-      expect(() => runReportQuery(sourceDb, sql, strictPolicy()), sql).not.toThrow();
+      const outcome = await runReportQuery(sourceDb, sql, strictPolicy()).then((r) => r.columns.length > 0, (e: Error) => e.message);
+      // `*` over two views that both have a customer_name runs, and is told to name them apart.
+      const twice = /^SELECT \* FROM \(?report_invoices.*(JOIN|,) report_customers/.test(sql);
+      if (twice) expect(outcome, sql).toMatch(/^Two columns are called "customer_name"/);
+      else expect(outcome, sql).toBe(true);
     }
+  });
+
+  it('asks SQLite which objects a query names, for what the scanner overlooks', () => {
+    const { resolves } = strictPolicy();
+    for (const sql of ['SELECT * FROM main.customers', "SELECT 1 IN customers", 'SELECT * FROM report_secrets']) expect(resolves!(sql), sql).toMatch(/customers|report_secrets/);
+    for (const [, sql] of allowed) expect(resolves!(sql), sql).toBeNull();
+    // Not its business: a wrong column is said by the source itself, when the query runs.
+    expect(resolves!('SELECT nope FROM report_invoices')).toBeNull();
   });
 
   it('refuses rather than guesses when a FROM operand is unreadable', () => {
@@ -523,15 +542,10 @@ describe('the older layers still do their job in views-only mode', () => {
     );
   });
 
-  it('surfaces the refusal as a 422 QueryError, not a 500', () => {
-    expect(() => runReportQuery(sourceDb, 'SELECT * FROM customers', strictPolicy())).toThrow(
-      QueryError,
-    );
-    try {
-      runReportQuery(sourceDb, 'SELECT * FROM customers', strictPolicy());
-    } catch (err) {
-      expect((err as QueryError).status).toBe(422);
-    }
+  it('surfaces the refusal as a 422 QueryError, not a 500', async () => {
+    const err = await runReportQuery(sourceDb, 'SELECT * FROM customers', strictPolicy()).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(QueryError);
+    expect((err as QueryError).status).toBe(422);
   });
 });
 
@@ -609,18 +623,14 @@ describe('the catalog decides, not the report_ prefix', () => {
     }
   });
 
-  it('fails CLOSED when viewsOnly arrives without a published set', () => {
+  it('fails CLOSED when viewsOnly arrives without a published set', async () => {
     // A caller that forgot to supply the allowlist must not silently get an
     // unrestricted check. Empty set → everything that reads anything refused.
     expect(checkReportSql('SELECT * FROM report_invoices', { viewsOnly: true }).ok).toBe(false);
     // …but runReportQuery repairs it from the connection it is handed, which
     // is what the scheduled-run path relies on.
-    expect(() =>
-      runReportQuery(sourceDb, 'SELECT * FROM report_invoices', { viewsOnly: true }),
-    ).not.toThrow();
-    expect(() =>
-      runReportQuery(sourceDb, 'SELECT * FROM customers', { viewsOnly: true }),
-    ).toThrow(QueryError);
+    expect((await runReportQuery(sourceDb, 'SELECT * FROM report_invoices', { viewsOnly: true })).rows).toHaveLength(2);
+    await expect(runReportQuery(sourceDb, 'SELECT * FROM customers', { viewsOnly: true })).rejects.toThrow(QueryError);
   });
 });
 

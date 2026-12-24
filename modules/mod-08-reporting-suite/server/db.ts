@@ -95,6 +95,7 @@ export function openDb(path: string): Database.Database {
       created_at TEXT    NOT NULL
     );
   `);
+  if (!columns('report_alerts').includes('last_value')) db.exec('ALTER TABLE report_alerts ADD COLUMN last_value REAL');
 
   return db;
 }
