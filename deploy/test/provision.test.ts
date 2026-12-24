@@ -6,14 +6,16 @@
  * the refusal to clobber — is tested directly.
  */
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   buildContextFor,
   envPrefix,
+  flagsOf,
   generateSecrets,
   newSecret,
   parseArgs,
@@ -216,6 +218,28 @@ describe('ticker inclusion', () => {
     expect(plan.needsTicker).toBe(false);
     expect(plan.tickTargets).toEqual([]);
     expect(renderCompose(plan, '..')).not.toContain('ticker:');
+  });
+
+  it('one service that never answers does not stop the others’ clocks', async () => {
+    const compose = renderCompose(planStack(twoModules()), '..');
+    const ticker = compose.slice(compose.indexOf('\n  ticker:'));
+    const script = (JSON.parse(/command:\n\s+- (".*")\n/.exec(ticker)![1]!) as string).replaceAll('$$', '$');
+    const dir = mkdtempSync(join(tmpdir(), 'ticker-'));
+    try {
+      // PS-03 takes the connection and never answers.
+      writeFileSync(join(dir, 'curl'), `#!/bin/sh\necho "$*" >> ${dir}/calls\ncase "$*" in *ps03*) exec sleep 20;; esac\n`, { mode: 0o755 });
+      const child = spawn('sh', ['-c', script.replace('sleep 60', 'sleep 0.1')], { env: { PATH: `${dir}:${process.env.PATH}`, SERVICE_TOKEN: 't' }, stdio: 'ignore', detached: true });
+      const ended = new Promise((done) => child.on('exit', done));
+      const calls = () => (existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').split('\n') : []);
+      await vi.waitFor(() => expect(calls().filter((c) => c.includes('ps08')).length).toBeGreaterThan(2), 8_000);
+      expect(calls().filter((c) => c.includes('ps03'))).toHaveLength(1);
+      expect(calls()[0]).toMatch(/ -m \d+ /);
+      child.kill('SIGTERM');
+      expect(await ended).toBe(0);
+      process.kill(-child.pid!, 'SIGKILL');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('ticks every tick-driven service and nothing else', () => {
@@ -626,6 +650,31 @@ describe('rendered artifacts', () => {
     // A service that is not in the stack gets no route.
     expect(caddy).not.toContain('/workflow/*');
     expect(caddy).toContain('email {$ACME_EMAIL}');
+  });
+
+  it('keeps metrics and ticks inside, and compresses what the modules answer', () => {
+    const caddy = files.Caddyfile;
+    const services = caddy.slice(caddy.indexOf('\n{$PLATFORM_DOMAIN} {'));
+    expect(services.match(/respond @inside 404/g)).toHaveLength(plan.services.length);
+    expect(caddy.match(/@inside path \/api\/metrics \/api\/metrics\/\* \/api\/tick \/api\/tick\/\*/g)).toHaveLength(plan.services.length);
+    expect(caddy.match(/\tencode zstd gzip/g)).toHaveLength(plan.modules.length);
+    // Not the sign-in pages (BREACH), and nothing is closed to anybody unasked.
+    expect(services).not.toContain('encode');
+    expect(caddy).not.toContain('remote_ip');
+  });
+
+  it('--admin-from closes the services’ own addresses, and leaves sign-in and callbacks open', () => {
+    const closed = planStack(args('--modules', 'mod-13-offers', '--all-services', '--admin-from', '10.1.0.0/16,2001:db8::/32'));
+    const block = (prefix: string) => new RegExp(`handle_path ${prefix}/\\* \\{[\\s\\S]*?\\n\\t\\}`).exec(renderCaddyfile(closed))![0];
+    expect(block('/audit')).toContain('not remote_ip 10.1.0.0/16 2001:db8::/32');
+    expect(block('/audit')).not.toContain('not path');
+    expect(block('/identity')).not.toContain('remote_ip');
+    expect(block('/payments')).toContain('not path /api/webhooks/*');
+    expect(block('/integrations')).toContain('not path /oauth/* /api/webhooks/*');
+    // A re-provision that does not repeat it must not open them again.
+    const manifest = JSON.parse(renderManifest(closed));
+    expect(flagsOf(manifest)).toContainEqual(['--admin-from', '10.1.0.0/16,2001:db8::/32']);
+    for (const bad of ['10.1.0.0/33', '10.1.0', '0.0.0.0/0', 'private_ranges', '10.0.0.1 }', '']) expect(() => args('--modules', 'mod-13-offers', '--admin-from', bad), bad).toThrow(/--admin-from/);
   });
 
   it('lists the values only the customer can supply, once each', () => {

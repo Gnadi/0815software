@@ -129,7 +129,8 @@ package, weekly too), `codeql.yml`; Dependabot (`.github/dependabot.yml`)
 opens the updates. The release images carry no npm: they start, and are
 backed up, with `node` alone (`deploy/test/backup.test.ts` holds every
 package's `start` and `backup` script to it). Workflows name every action by
-commit and the scanner by digest, and only the `push` job may write to the
+commit and the scanner by digest, Dockerfiles their base by digest, a stack other
+publishers' images as `deploy/third-party.Dockerfile` does (scanned weekly), and only the `push` job may write to the
 registry (`deploy/test/workflows.test.ts`). Image findings that do not
 apply go into `.trivyignore`, with the reason. The other
 job that downloads is `.github/workflows/einvoice-validation.yml`: a Mustang

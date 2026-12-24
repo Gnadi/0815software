@@ -221,7 +221,7 @@ With `--image-version` the stack pulls the release images CI built
 `docker login ghcr.io` once while they are private, then `docker compose pull &&
 docker compose up -d` — no repository on the host. Add `--image-digests
 images-<v>.json` (the release's CI artifact) to pin every image to the digest
-CI tested ([how](../deploy/README.md#release-images-instead-of-a-build-on-the-host)).
+that release published ([how](../deploy/README.md#release-images-instead-of-a-build-on-the-host)).
 Without `--image-version`, the images are built from the checkout:
 
 ```sh

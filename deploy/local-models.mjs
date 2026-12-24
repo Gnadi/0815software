@@ -19,6 +19,7 @@ export const LOCAL_MODELS = [
  * Raised together with a fresh evaluation (docs/LOCAL-AI.md), never alone.
  */
 export const ENGINE_IMAGE = 'ollama/ollama:0.40.21';
+export const ENGINE_DIGEST = 'sha256:8079c3b9ed3c128e1eb2f5f59157f5ad895b7050eb8a9fcd4c06f496b282c3fd';
 
 /**
  * The engine container's memory ceiling for a model: what the model held

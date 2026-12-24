@@ -28,8 +28,8 @@ import { createHash } from 'node:crypto';
 import { chmodSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { imageRef, SETUP_IMAGE } from './images.mjs';
-import { ENGINE_IMAGE, LOCAL_MODELS } from './local-models.mjs';
+import { imageRef, SETUP_IMAGE, THIRD_PARTY } from './images.mjs';
+import { ENGINE_DIGEST, ENGINE_IMAGE, LOCAL_MODELS } from './local-models.mjs';
 import { ENGINE_NAME } from './provision.mjs';
 
 export const BUNDLE_FORMAT = 1;
@@ -70,13 +70,15 @@ export function imagesOfStack(stackDir) {
 }
 
 /**
- * Which release image a reference is, and the digest it is pinned to — by
- * name, from the manifest's release: `<registry>-<id>:<version>`.
+ * The digest each reference is pinned to: other publishers' images always
+ * (third-party.Dockerfile), ours from the manifest's release, by name:
+ * `<registry>-<id>:<version>`.
  */
 function pinsOf(manifest) {
   const images = manifest.images;
   /** @type {Map<string, string>} */
-  const pins = new Map();
+  const pins = new Map([...THIRD_PARTY.values()].map(({ ref, digest }) => [ref, digest]));
+  pins.set(ENGINE_IMAGE, ENGINE_DIGEST);
   for (const [id, digest] of Object.entries(images?.digests ?? {})) pins.set(imageRef(id, { registry: images.registry, version: images.version }), digest);
   return pins;
 }
@@ -190,7 +192,7 @@ export async function createBundle({ stack, out, force = false, pull = true, doc
     format: BUNDLE_FORMAT,
     created: now().toISOString(),
     customer: manifest.customer,
-    release: { version: manifest.images.version, registry: manifest.images.registry, pinned: pins.size > 0 },
+    release: { version: manifest.images.version, registry: manifest.images.registry, pinned: Boolean(manifest.images.digests) },
     images,
     model,
   };

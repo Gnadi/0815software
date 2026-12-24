@@ -23,6 +23,7 @@ import { createHash, createPrivateKey, randomBytes, X509Certificate } from 'node
 import { PROCEDURE_DOC, renderProcedureDoc } from './lib/procedure-doc.mjs';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import {
   composeNameOf,
@@ -36,9 +37,9 @@ import {
   subdomainFor,
 } from '../modules/registry.mjs';
 import { toYaml } from './lib/yaml.mjs';
-import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, VERSION as IMAGE_VERSION } from './images.mjs';
+import { DEFAULT_IMAGE_REGISTRY, imageRef, REGISTRY as IMAGE_REGISTRY, releaseDigests, SETUP_IMAGE, thirdPartyRef, VERSION as IMAGE_VERSION } from './images.mjs';
 import { CONFIG_FILE as BACKUP_CONFIG, renderConfig as renderBackupConfig } from './lib/backup-config.mjs';
-import { ENGINE_IMAGE, engineMemoryMb, LOCAL_MODELS } from './local-models.mjs';
+import { ENGINE_DIGEST, ENGINE_IMAGE, engineMemoryMb, LOCAL_MODELS } from './local-models.mjs';
 
 export const REPO_ROOT = fileURLToPath(new URL('..', import.meta.url));
 
@@ -300,8 +301,8 @@ Optional:
                         ${DEFAULT_IMAGE_REGISTRY}).
   --image-digests <f>   Pin every image to its digest from the release's
                         images-<v>.json (a CI artifact): compose then runs
-                        exactly the bytes CI tested, even if the tag is pushed
-                        again. Kept on --force while the version stays.
+                        exactly the bytes that release published, even if the
+                        tag is pushed again. Kept on --force while the version stays.
   --all-services        Include every Platform Service, not just the ones the
                         selection references — PS-14 excepted, which only
                         --local-model brings.
@@ -318,6 +319,11 @@ Optional:
                         and compose never pulls (pull_policy: never). Needs
                         --image-version, and a certificate that needs no
                         internet (--tls files or internal).
+  --admin-from <list>   Open the Platform Services' own addresses only to these
+                        networks (203.0.113.7,10.0.0.0/24). People, modules,
+                        payment and connector callbacks are not affected; whoever
+                        administers a service by its API is. Without it every
+                        service asks for its own sign-in, from anywhere.
   --force               Overwrite a non-empty --out.
   --keep-secrets        With --force: carry every secret and every filled-in
                         value of the .env already in --out into the new one,
@@ -335,7 +341,7 @@ Module ids:
 ${allModules.map((m) => `  ${m.id}`).join('\n')}`;
 
 const FLAGS = new Set(['--all-services', '--force', '--keep-secrets', '--reset-options', '--local-model-gpu', '--offline', '--help']);
-const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail']);
+const OPTIONS = new Set(['--customer', '--modules', '--domain', '--out', '--org', '--acme-email', '--source-db', '--browsers', '--image-version', '--image-registry', '--owner-email', '--image-digests', '--local-model', '--network', '--tls', '--bind', '--mail', '--admin-from']);
 
 /** The opt-in service that runs models on this server, its engine container and that one's volume. */
 const LOCAL_AI = 'ps-14-local-models';
@@ -373,6 +379,7 @@ export function flagsOf(manifest) {
   add('--tls', manifest.tls);
   add('--bind', manifest.bind);
   add('--mail', manifest.mail);
+  add('--admin-from', manifest.adminFrom?.join(','));
   add('--browsers', manifest.browsers);
   add('--source-db', manifest.modules?.find((m) => m.sourceDb)?.sourceDb);
   add('--local-model', manifest.localModel?.id);
@@ -520,6 +527,15 @@ export function parseArgs(argv) {
     if (octets.length !== 4 || !octets.every((o) => /^\d{1,3}$/.test(o) && Number(o) <= 255)) fail(`--bind "${bind}" is not an IPv4 address of this host`);
   }
 
+  const adminFrom = raw['--admin-from']?.split(',').map((s) => s.trim()) ?? null;
+  for (const range of adminFrom ?? []) {
+    const [address, prefix, more] = range.split('/');
+    const bits = isIP(address) === 4 ? 32 : isIP(address) === 6 ? 128 : 0;
+    if (!bits || more !== undefined || (prefix !== undefined && !(/^\d{1,3}$/.test(prefix) && Number(prefix) >= 1 && Number(prefix) <= bits))) {
+      fail(`--admin-from "${range}" is not an address or range like 203.0.113.7 or 10.0.0.0/24`);
+    }
+  }
+
   return {
     help: false,
     customer,
@@ -544,6 +560,7 @@ export function parseArgs(argv) {
     tls,
     bind,
     mail,
+    adminFrom,
     offline,
   };
 }
@@ -1030,6 +1047,7 @@ export function planStack(options, { secret = newSecret, now = () => new Date() 
     network,
     tls,
     bind: options.bind ?? null,
+    adminFrom: options.adminFrom ?? null,
     mail,
     // Pull the release CI built, or build from this checkout (null).
     images: options.imageVersion ? imagesOf(options.imageVersion, options.imageRegistry ?? DEFAULT_IMAGE_REGISTRY, options.imageDigests, stack) : null,
@@ -1262,7 +1280,7 @@ export function renderCompose(plan, buildContext) {
     // has no authentication at all. Not internal — PS-14 has it download the
     // model from the engine's registry — and no port is published.
     services[ENGINE_NAME] = {
-      image: ENGINE_IMAGE,
+      image: plan.offline ? ENGINE_IMAGE : `${ENGINE_IMAGE}@${ENGINE_DIGEST}`,
       restart: 'unless-stopped',
       environment: {
         // One model in memory and one answer at a time: PS-14's queue orders
@@ -1324,7 +1342,7 @@ export function renderCompose(plan, buildContext) {
   if (tls === 'internal') caddyVolumes.push(`./${CADDY_CA_DIR}:/data/caddy/pki/authorities/local`);
   const publish = (port) => (plan.bind ? `${plan.bind}:${port}:${port}` : `${port}:${port}`);
   services.caddy = {
-    image: 'caddy:2-alpine',
+    image: thirdPartyRef('caddy', { byTag: plan.offline }),
     restart: 'unless-stopped',
     ports: [publish(80), publish(443)],
     environment: {
@@ -1347,9 +1365,7 @@ export function renderCompose(plan, buildContext) {
   if (plan.needsTicker) {
     const urls = plan.tickTargets.map((s) => `${internalUrlOf(s)}/api/tick`).join(' ');
     services.ticker = {
-      // A version, not :latest: an offline bundle and the release's image scan
-      // must mean the same bytes on every host.
-      image: 'curlimages/curl:8.24.0',
+      image: thirdPartyRef('curlimages/curl', { byTag: plan.offline }),
       restart: 'unless-stopped',
       environment: { SERVICE_TOKEN: '${STACK_TICKER_TOKEN}' },
       networks: ['platform'],
@@ -1357,13 +1373,18 @@ export function renderCompose(plan, buildContext) {
       mem_limit: '64m',
       cap_drop: ['ALL'],
       entrypoint: ['/bin/sh', '-c'],
+      // One loop per service, and an end to each call: in one loop, a service
+      // that took the connection and never answered stopped everybody's clock,
+      // and mail lay still because a workflow hung. The trap, because a shell
+      // that is a container's first process ignores SIGTERM otherwise.
       command: [
-        `while true; do\n` +
-          `  for url in ${urls}; do\n` +
-          `    curl -fsS -X POST "$$url" -H "X-Service-Token: $$SERVICE_TOKEN" >/dev/null || echo "tick failed: $$url"\n` +
-          `  done\n` +
+        `trap 'exit 0' TERM INT\n` +
+          `beat() { while true; do\n` +
+          `  curl -fsS -m 300 -X POST "$$1" -H "X-Service-Token: $$SERVICE_TOKEN" >/dev/null || echo "tick failed: $$1"\n` +
           `  sleep 60\n` +
-          `done\n`,
+          `done; }\n` +
+          `for url in ${urls}; do beat "$$url" & done\n` +
+          `wait\n`,
       ],
     };
   }
@@ -1376,7 +1397,7 @@ export function renderCompose(plan, buildContext) {
   // their liveness is probed through blackbox-exporter against /api/ready —
   // the same endpoint the healthchecks use.
   services.prometheus = {
-    image: 'prom/prometheus:v2.53.0',
+    image: thirdPartyRef('prom/prometheus', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['./monitoring:/etc/prometheus:ro', 'prometheus-data:/prometheus'],
@@ -1385,13 +1406,16 @@ export function renderCompose(plan, buildContext) {
       '--storage.tsdb.path=/prometheus',
       '--storage.tsdb.retention.time=30d',
     ],
+    // For the SSH tunnel of the README, on this host alone. Not 9090: Cockpit has it on many servers.
+    ports: ['127.0.0.1:19090:9090'],
     networks: ['platform'],
   };
   services.alertmanager = {
-    image: 'prom/alertmanager:v0.27.0',
+    image: thirdPartyRef('prom/alertmanager', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro', 'alertmanager-data:/alertmanager'],
+    ports: ['127.0.0.1:19093:9093'],
     networks: ['platform'],
     // The `ops` token PS-03 accepts alerts with, written to a file at start —
     // never into alertmanager.yml, which is meant to be edited and shared.
@@ -1403,7 +1427,7 @@ export function renderCompose(plan, buildContext) {
     ],
   };
   services.blackbox = {
-    image: 'prom/blackbox-exporter:v0.25.0',
+    image: thirdPartyRef('prom/blackbox-exporter', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['./monitoring/blackbox.yml:/etc/blackbox_exporter/config.yml:ro'],
@@ -1414,7 +1438,7 @@ export function renderCompose(plan, buildContext) {
   // monitoring/textfile). Nothing else of the host: no processes, no network,
   // and the file system read-only as the image's unprivileged user.
   services['node-exporter'] = {
-    image: 'prom/node-exporter:v1.8.2',
+    image: thirdPartyRef('prom/node-exporter', { byTag: plan.offline }),
     profiles: ['monitoring'],
     restart: 'unless-stopped',
     volumes: ['/:/host:ro,rslave', `./${TEXTFILE_DIR}:/textfile:ro`],
@@ -1925,9 +1949,11 @@ export function renderEnv(plan) {
     `# GENERATED by deploy/provision.mjs on ${plan.generatedAt}.`,
     `# Secrets for the "${plan.customer}" stack — freshly generated, unique to it.`,
     '#',
-    "# This file is the stack's key material. Keep it out of version control and",
-    '# back it up separately from the volumes: losing it costs you the sessions',
-    '# and the machine tokens, not the data.',
+    "# This file is the stack's key material. Keep it out of version control. The",
+    '# archives of backup.mjs hold a copy; without one, losing it ends every session',
+    '# and machine token — and for good what was encrypted with the keys in here:',
+    '# the bank keys of PS-12 (a new subscriber with the bank), the credentials of',
+    '# the connectors in PS-05 and of the model providers in PS-04.',
     '',
     '# ── Customer settings ────────────────────────────────────────────────',
   ];
@@ -1997,6 +2023,18 @@ export function renderEnv(plan) {
   return `${lines.join('\n')}\n`;
 }
 
+/**
+ * What of a service the outside has to reach, whoever may administer it
+ * (--admin-from): people sign in at PS-01; PS-05 and PS-08 are called back by
+ * other companies' servers and by a browser returning from them. Nobody out
+ * there needs the rest — modules talk to services inside.
+ */
+export const PUBLIC_PATHS = {
+  'ps-01-identity': '*',
+  'ps-05-integration-hub': '/oauth/* /api/webhooks/*',
+  'ps-08-payments': '/api/webhooks/*',
+};
+
 export function renderCaddyfile(plan) {
   const tls = plan.tls ?? 'acme';
   const about = {
@@ -2036,6 +2074,11 @@ export function renderCaddyfile(plan) {
       `# ${mod.n} ${mod.title}`,
       `${subdomain}.{$PLATFORM_DOMAIN} {`,
       ...siteTls,
+      // A list of a few hundred projects is half a megabyte of JSON, and 25 KB
+      // of it in transit. Modules only: there a page of another site cannot ask
+      // with the person's cookie (SameSite=Lax), so the length of an answer
+      // tells it nothing (BREACH); the sign-in pages below go out as they are.
+      '\tencode zstd gzip',
       `\treverse_proxy ${subdomain}:${mod.defaultPort}`,
       '}',
       '',
@@ -2044,7 +2087,24 @@ export function renderCaddyfile(plan) {
 
   lines.push('# Platform Services, on subpaths of the bare domain.', '{$PLATFORM_DOMAIN} {', ...siteTls);
   for (const { service, name } of plan.services) {
-    lines.push(`\thandle_path ${service.routePrefix}/* {`, `\t\treverse_proxy ${name}:${service.defaultPort}`, '\t}');
+    lines.push(
+      `\thandle_path ${service.routePrefix}/* {`,
+      // Prometheus and the ticker ask inside; from outside, how many payments
+      // failed is nobody's business. With /*, as the service reads a trailing slash too.
+      '\t\t@inside path /api/metrics /api/metrics/* /api/tick /api/tick/*',
+      '\t\trespond @inside 404',
+      ...(plan.adminFrom?.length && PUBLIC_PATHS[service.id] !== '*'
+        ? [
+            '\t\t@elsewhere {',
+            ...(PUBLIC_PATHS[service.id] ? [`\t\t\tnot path ${PUBLIC_PATHS[service.id]}`] : []),
+            `\t\t\tnot remote_ip ${plan.adminFrom.join(' ')}`,
+            '\t\t}',
+            '\t\trespond @elsewhere "This address is open to the company\u2019s administration only." 403',
+          ]
+        : []),
+      `\t\treverse_proxy ${name}:${service.defaultPort}`,
+      '\t}',
+    );
   }
   lines.push(`\trespond "0815software platform — ${plan.customer}" 200`, '}', '');
   return lines.join('\n');
@@ -2065,6 +2125,7 @@ export function renderManifest(plan) {
       offline: plan.offline === true,
       tls: plan.tls ?? 'acme',
       bind: plan.bind ?? null,
+      adminFrom: plan.adminFrom ?? null,
       mail: plan.mail ?? 'none',
       browsers: Number(plan.services.find(({ service }) => service.id === 'ps-13-browser')?.env.BROWSER_MAX_SESSIONS ?? 0) || null,
       images: plan.images,
@@ -2544,9 +2605,10 @@ you actually carry a pager on — deliberately **not** at PS-03 in this stack,
 because an alerting path that runs through the system it watches goes quiet
 exactly when you need it.
 
-Neither Prometheus nor Alertmanager is exposed through Caddy. Reach them over
-an SSH tunnel (\`ssh -L 9090:localhost:9090\`) — they have no authentication of
-their own.
+Neither Prometheus nor Alertmanager is exposed through Caddy: they have no
+authentication of their own, and listen on this host alone. Reach them through
+an SSH tunnel — \`ssh -L 19090:localhost:19090 -L 19093:localhost:19093 <host>\`,
+then http://localhost:19090 (Prometheus) and http://localhost:19093 (Alertmanager).
 
 ## Backups
 

@@ -95,6 +95,13 @@ instead of failing as an unknown value.
 typically its address in the company network. A host with a second interface
 (a management network, a public address) then does not serve the stack there.
 
+## Who reaches the services' own addresses
+
+Every Platform Service has an address under the bare domain (`/audit`, `/banking`, …)
+and asks for its own sign-in there. `--admin-from <networks>` closes them to
+everybody else; what stays open, and why, is in
+[deploy/README.md](../deploy/README.md#what-is-open-to-the-outside).
+
 ## Names in the company network
 
 Every name of the stack must resolve to the host in the company's DNS:

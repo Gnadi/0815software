@@ -30,10 +30,10 @@ describe('the workflows', () => {
 
   it('scans with a pinned scanner that sees the image as a file, not the Docker socket', () => {
     const scanning = workflows.filter((f) => read(f).includes('aquasec/trivy'));
-    expect(scanning.sort()).toEqual(['images.yml', 'stack.yml']);
+    expect(scanning.sort()).toEqual(['images.yml', 'security.yml', 'stack.yml']);
     const digests = scanning.map((f) => /aquasec\/trivy:[\d.]+@sha256:[0-9a-f]{64}$/m.exec(read(f))?.[0]);
     expect(digests[0]).toBeDefined();
-    expect(digests[1]).toBe(digests[0]);
+    expect(new Set(digests).size).toBe(1);
     for (const file of workflows) expect(read(file), file).not.toContain('docker.sock');
   });
 

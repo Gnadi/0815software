@@ -12,6 +12,7 @@ on:
     paths:
       - '**/package.json'
       - '**/package-lock.json'
+      - 'deploy/third-party.Dockerfile'
       - '.github/workflows/security.yml'
   schedule:
     - cron: '17 5 * * 1'
@@ -39,6 +40,28 @@ jobs:
             echo "::group::$dir"
             (cd "$dir" && npm audit --omit=dev --audit-level=high) || { echo "::error::$dir: high or critical advisory in a runtime dependency"; failed=1; }
             (cd "$dir" && npm audit --audit-level=critical) || { echo "::error::$dir: critical advisory in a build or test dependency"; failed=1; }
+            echo "::endgroup::"
+          done
+          exit "$failed"
+
+  # What a stack runs of other publishers (deploy/third-party.Dockerfile),
+  # Caddy above all: critical and with a fix available, so with a newer version
+  # to take. High ones are listed; Dependabot's pull requests bring them.
+  third-party-images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Scan every image by its digest
+        env:
+          TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          mkdir -p "$RUNNER_TEMP/trivy"
+          trivy() { docker run --rm -v "$RUNNER_TEMP/trivy:/root/.cache" "$TRIVY" "$@"; }
+          failed=0
+          for ref in $(sed -n 's/^FROM //p' deploy/third-party.Dockerfile); do
+            echo "::group::$ref"
+            trivy image --quiet --scanners vuln --ignore-unfixed --severity HIGH "$ref"
+            trivy image --quiet --scanners vuln --ignore-unfixed --severity CRITICAL --exit-code 1 "$ref" || { echo "::error::$ref: critical vulnerability with a fix available"; failed=1; }
             echo "::endgroup::"
           done
           exit "$failed"

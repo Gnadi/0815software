@@ -43,14 +43,21 @@ describe.each(FILES)('%s', (file) => {
   });
 
   it('builds on Alpine, where that prebuild is linuxmusl', () => {
-    expect(text).toMatch(/^FROM node:26-alpine$/m);
+    expect(text).toMatch(/^FROM node:26-alpine@sha256:[0-9a-f]{64}$/m);
   });
 });
 
 // Every image starts from a base that lags Alpine's own fixes; one that skips
 // the upgrade ships CVEs already patched, and the image scan refuses it.
 it.each([...FILES, 'deploy/setup.Dockerfile', 'deploy/demo/hub/Dockerfile'])('%s takes the Alpine fixes the base image lacks', (file) => {
-  expect(readFileSync(`${ROOT}${file}`, 'utf8')).toMatch(/^FROM node:26-alpine\n(?:\s*(?:#.*)?\n)*RUN apk upgrade --no-cache$/m);
+  expect(readFileSync(`${ROOT}${file}`, 'utf8')).toMatch(/^FROM node:26-alpine@sha256:[0-9a-f]{64}\n(?:\s*(?:#.*)?\n)*RUN apk upgrade --no-cache$/m);
+});
+
+// The test build and the release build are two builds: only a base named by its
+// digest makes them start from the same bytes. Dependabot raises them together.
+it('all images start from one and the same Node base', () => {
+  const bases = [...FILES, 'deploy/setup.Dockerfile', 'deploy/demo/hub/Dockerfile'].map((f) => /^FROM (.+)$/m.exec(readFileSync(`${ROOT}${f}`, 'utf8'))![1]);
+  expect(new Set(bases).size).toBe(1);
 });
 
 describe('no service runs as root', () => {

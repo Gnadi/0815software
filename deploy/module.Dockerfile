@@ -11,7 +11,7 @@
 # than tmpfs (so it survives a restart), no demo data is staged, and
 # NODE_ENV=production is set — which arms every module's boot guard, so the
 # container refuses to start on a default secret.
-FROM node:26-alpine
+FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33
 
 # The base image is rebuilt less often than Alpine publishes fixes: without
 # this, a patched CVE in busybox or openssl stays in every image, and the scan

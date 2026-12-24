@@ -170,7 +170,9 @@ re-provisioning with the new version (`--force --keep-secrets`) and
 going back is the older version **plus** the backup taken before the upgrade.
 
 **Pinning by digest.** A tag can be pushed again; a digest names exactly the
-bytes CI tested. The release run leaves `images-<version>.json` among its
+bytes that release built, scanned and published. (The stack test builds its own
+few images from the same commit and the same Node base, itself named by digest —
+the same recipe, not the same file.) The release run leaves `images-<version>.json` among its
 artifacts (Actions → the run → *Artifacts*; GitHub keeps them 90 days, so
 store the file with the release notes). Pass it once:
 
@@ -277,9 +279,28 @@ Routing, on `https://<platform domain>`: `/identity` → PS-01, `/workflow` →
 PS-02, `/notify` → PS-03, … (`routePrefix` in `modules/registry.json`), and one
 subdomain per module.
 
+### What is open to the outside
+
+From outside, `/api/metrics` and `/api/tick` of every service answer 404: Prometheus
+and the ticker ask inside. Modules' answers are compressed (`encode zstd gzip`).
+`--admin-from 203.0.113.7,10.0.0.0/24` opens the services' own addresses to those
+networks only; PS-01, the payment webhooks and the connectors' callbacks stay
+reachable, because people and other companies' servers need them
+(`PUBLIC_PATHS` in `provision.mjs`). It is for whoever knows where they
+administer from: `export-subject.mjs` and every API call of an administrator then
+have to come from there. Docker may show a visitor over IPv6 as its own bridge
+address (172.16.0.0/12), so do not put that range on the list.
+
+**Other publishers' images** — Caddy, curl, the monitoring — are named with version
+and digest in [`third-party.Dockerfile`](./third-party.Dockerfile). Dependabot
+raises them, `security.yml` scans them weekly, and a bundle carries exactly them.
+The model engine is pinned in `local-models.mjs` and raised only with a new
+evaluation (docs/LOCAL-AI.md).
+
 ## Tickers
 
-The `ticker` sidecar POSTs `/api/tick` to PS-02/03/05/08 once a minute with
+The `ticker` sidecar POSTs `/api/tick` to PS-02/03/05/08/12, each on a clock of its
+own, once a minute with
 the service token (advancing schedulers, delivery queues, sync jobs, and mock
 settlements). Alternatively set `TICK_INTERVAL_MS` on those services to use
 their in-process timers.
@@ -320,6 +341,9 @@ or none at all (`backup.mjs` leaves the time of the last good one in
 `monitoring/textfile/`, where node-exporter reads it), a queue that stops draining (the ticker
 died, and mail is quietly not going out), dead letters, payments stuck in
 processing, and an audit chain that no longer verifies.
+
+Both listen on the host alone: `ssh -L 19090:localhost:19090 -L 19093:localhost:19093 <host>`,
+then http://localhost:19090 and http://localhost:19093.
 
 Alertmanager is deliberately not routed through PS-03 — an alerting path
 through the system it watches goes quiet exactly when it matters.

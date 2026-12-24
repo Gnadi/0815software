@@ -11,6 +11,7 @@
  * The naming lives here and only here, so the workflow that pushes an image
  * and provision.mjs that writes `image:` cannot disagree about its name.
  */
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { modules, services } from '../modules/registry.mjs';
@@ -27,7 +28,7 @@ export const REGISTRY = /^[a-z0-9][a-z0-9.-]*(?::\d+)?(?:\/[a-z0-9][a-z0-9._-]*)
 /**
  * "ghcr.io/gnadi/0815software" + "ps-01-identity" + "1.2.0" -> "ghcr.io/gnadi/0815software-ps-01-identity:1.2.0",
  * and "…:1.2.0@sha256:…" when the release's digests are given: a tag can be
- * pushed again, a digest names exactly the bytes CI tested.
+ * pushed again, a digest names exactly the bytes that release published.
  */
 /** @param {string} id @param {{ registry?: string, version: string, digests?: Record<string, string> | null }} release */
 export function imageRef(id, { registry = DEFAULT_IMAGE_REGISTRY, version, digests = null }) {
@@ -41,6 +42,26 @@ export function imageRef(id, { registry = DEFAULT_IMAGE_REGISTRY, version, diges
 }
 
 export const DIGEST = /^sha256:[0-9a-f]{64}$/;
+
+/**
+ * What a stack runs of other publishers: repository → { ref: "name:version",
+ * digest }, read from third-party.Dockerfile, where Dependabot keeps them.
+ * @type {Map<string, { ref: string, digest: string }>}
+ */
+export const THIRD_PARTY = new Map(
+  [...readFileSync(new URL('third-party.Dockerfile', import.meta.url), 'utf8').matchAll(/^FROM (\S+)/gm)].map(([, from]) => {
+    const m = /^((\S+):[\w.-]+)@(sha256:[0-9a-f]{64})$/.exec(from);
+    if (!m) throw new Error(`third-party.Dockerfile: "${from}" is not name:version@sha256:…`);
+    return [m[2], { ref: m[1], digest: m[3] }];
+  }),
+);
+
+/** "caddy:2.11.9-alpine@sha256:…" — or by version alone, for a stack that loads its images from a bundle (provision.mjs, offlineRelease). */
+export function thirdPartyRef(repo, { byTag = false } = {}) {
+  const image = THIRD_PARTY.get(repo);
+  if (!image) throw new Error(`third-party.Dockerfile names no ${repo}`);
+  return byTag ? image.ref : `${image.ref}@${image.digest}`;
+}
 
 /**
  * The digests of one release from the `images-<version>.json` CI writes
