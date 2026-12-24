@@ -139,6 +139,7 @@ export async function importExpenseClaim(
 export async function reportExpensePayments(db: Database.Database, platform: PlatformHooks, actor: string): Promise<{ reported: string[]; failed: string[] }> {
   const out = { reported: [] as string[], failed: [] as string[] };
   if (!platform.expenseClaimsConfigured || !platform.expenseClaimPaid) return out;
+  out.failed.push(...(await reportReturnedPayments(db, platform, actor)));
   const rows = db
     .prepare(
       `SELECT b.id, b.expense_claim, r.message_id FROM bills b
@@ -164,6 +165,42 @@ export async function reportExpensePayments(db: Database.Database, platform: Pla
     }
   }
   return out;
+}
+
+/**
+ * And about every claim reported as paid whose transfer the bank sent back
+ * after all (server/bills.ts, withdrawPayment): the employee must not go on
+ * reading "paid". Kept and sent again like the report above.
+ */
+async function reportReturnedPayments(db: Database.Database, platform: PlatformHooks, actor: string): Promise<string[]> {
+  const failed: string[] = [];
+  if (!platform.expenseClaimsConfigured || !platform.expenseClaimReturned) return failed;
+  const rows = db
+    .prepare(
+      `SELECT b.id, b.expense_claim, r.message_id, i.bank_message FROM bills b
+         LEFT JOIN payment_run_items i ON i.id = (SELECT MAX(x.id) FROM payment_run_items x WHERE x.bill_id = b.id AND x.active = 0)
+         LEFT JOIN payment_runs r ON r.id = i.run_id
+       WHERE b.expense_claim IS NOT NULL AND b.paid_at IS NULL AND b.expense_reported_at IS NOT NULL
+       ORDER BY b.id`,
+    )
+    .all() as { id: number; expense_claim: string; message_id: string | null; bank_message: string | null }[];
+  for (const row of rows) {
+    try {
+      await platform.expenseClaimReturned({
+        number: row.expense_claim,
+        bill: handoverReference(row.expense_claim),
+        reference: row.message_id ? `payment run ${row.message_id}` : `bill ${row.id}`,
+        reason: row.bank_message,
+        actor,
+      });
+      // Nothing is reported any more, so the next payment is again.
+      db.prepare('UPDATE bills SET expense_reported_at = NULL WHERE id = ?').run(row.id);
+    } catch (err) {
+      console.warn(`[mod-04] telling MOD-11 that the payment of ${row.expense_claim} came back failed:`, err);
+      failed.push(row.expense_claim);
+    }
+  }
+  return failed;
 }
 
 /** The panel: what MOD-11 has waiting, and the expense bills here. */

@@ -802,3 +802,20 @@ export interface BillProposal {
   document_sha256: string;
   warnings: string[];
 }
+
+/** A payment of an invoice started through PS-08 (server/online-payments.ts). */
+export interface OnlinePaymentRow {
+  id: number;
+  invoice_id: number;
+  intent_id: number;
+  public_id: string;
+  amount_cents: number;
+  started_by: string;
+  started_at: string;
+  /** PS-08's word, as last heard. */
+  status: string;
+  checked_at: string;
+  /** Why captured money could not be booked — for a person to resolve. */
+  problem: string | null;
+  booked: boolean;
+}

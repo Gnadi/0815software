@@ -1678,6 +1678,28 @@ export function claimPaidByInvoicing(db: Database.Database, number: string, inpu
   })();
 }
 
+/**
+ * The bank sent back a transfer that was already reported as paid: the claim is
+ * owed again, still held as the same bill, which goes into the next payment run.
+ * What was said before stays in the history. Idempotent.
+ */
+export function claimPaymentReturned(db: Database.Database, number: string, input: Record<string, unknown>): { number: string; status: ClaimStatus; returned: boolean } {
+  const actor = machineActor(input);
+  const reference = machineReference(input);
+  const bill = typeof input.bill === 'string' ? input.bill.trim() : '';
+  const reason = typeof input.reason === 'string' && input.reason.trim() !== '' ? input.reason.trim().slice(0, 200) : null;
+  return db.transaction(() => {
+    const row = claimByNumber(db, number);
+    if (!row) throw new DomainError(404, 'Claim not found');
+    if (!row.handed_over_ref || row.handed_over_ref !== bill) throw new DomainError(409, `Claim ${number} was not handed over as ${bill || 'that bill'}`);
+    if (row.status === 'approved') return { number, status: row.status, returned: false };
+    if (row.status !== 'paid') throw new DomainError(409, `Claim ${number} is ${row.status}`);
+    db.prepare("UPDATE expense_claims SET status = 'approved', paid_at = NULL, paid_ref = NULL WHERE id = ?").run(row.id);
+    event(db, row.id, 'payment_returned', actor, reason ? `${reference}: ${reason}` : reference, totalsOf(itemsOf(db, row)).total_cents);
+    return { number, status: 'approved' as const, returned: true };
+  })();
+}
+
 // ── Payout with the salary: the export ──────────────────────────────────
 
 const euro = (cents: number): string => {

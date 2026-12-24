@@ -203,6 +203,9 @@ describe('pay-an-invoice via PS-08', () => {
     expect(detail.body.open_cents).toBe(0);
     const listed = await request(app).get(`/api/invoices/${id}/online-payments`).set('Cookie', cookie).expect(200);
     expect(listed.body.online_payments).toMatchObject([{ public_id: 'pi_1', status: 'succeeded', booked: true, started_by: 'admin' }]);
+    // The screen offers the link only where PS-08 is wired.
+    expect(listed.body.configured).toBe(false);
+    expect(buildPlatform({ paymentsUrl: 'http://ps-08.test' }).paymentsConfigured).toBe(true);
   });
 
   it.each(['failed', 'canceled'])('books nothing for a %s intent, and a retry is a new attempt', async (status) => {

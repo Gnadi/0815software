@@ -624,6 +624,9 @@ and nothing below runs ([`server/online-payments.ts`](./server/online-payments.t
   answer carries `payment.checkout_url`, the page to send the customer to. It
   is good for a day; "pay" hands out the same one while it is open, a new one
   after that or — with the old one closed — when the open amount has changed.
+- **The button is on the invoice.** "Get payment link" shows the page's address to
+  copy into a mail, and below it what became of every payment started. It is
+  there only with `PAYMENTS_URL` set and something left to pay.
 - **Checked before charging.** The intent is created, the open amount read
   again, and only then confirmed — a change in between (a payment typed in, a
   credit note) is a `409` with nothing charged. The idempotency key names the
@@ -1331,12 +1334,15 @@ pain.001 file. It keeps the claim's amount, reference and payee, and it is
 paid — not cancelled or deleted, which would leave the claim handed over and
 never paid. When it is paid (the run executed, or "mark paid"), MOD-11
 hears it, with the run's message id as the reference; a report that does
-not get through is kept and sent again the next time the claims are opened.
+not get through is kept and sent again the next time the claims are opened. When
+the bank sends such a transfer back, the bill is owed again and MOD-11 hears
+that too, with the bank's reason: the claim there goes back to approved.
 
 Pinned by `test/import-expense-claim.test.ts` (standalone, one bill per
 claim and creditor by IBAN, the order of handover and bill, refusals before
 anything is told, MOD-11's own refusals passed on, the locked amount and
-payee, the paid report through a run and its retry, and the wire itself).
+payee, the paid report through a run and its retry, a transfer that comes back,
+and the wire itself).
 
 ### Money, and what a bill is not
 

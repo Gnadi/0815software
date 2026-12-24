@@ -36,6 +36,7 @@ import {
   claimDetail,
   claimHandedOver,
   claimPaidByInvoicing,
+  claimPaymentReturned,
   claimsToHandOver,
   claimTransfer,
   createMileage,
@@ -440,6 +441,16 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     const result = claimPaidByInvoicing(db, req.params.number, body(req));
     const claim = db.prepare('SELECT id FROM expense_claims WHERE number = ?').get(req.params.number) as { id: number };
     await tellEmployee(db, platform, claim.id, 'paid');
+    res.json(result);
+  });
+
+  app.post('/api/transfer/expense-claims/:number/payment-returned', async (req, res) => {
+    requireServiceToken(req);
+    const result = claimPaymentReturned(db, req.params.number, body(req));
+    if (result.returned) {
+      const claim = db.prepare('SELECT id FROM expense_claims WHERE number = ?').get(req.params.number) as { id: number };
+      await tellEmployee(db, platform, claim.id, 'returned');
+    }
     res.json(result);
   });
 

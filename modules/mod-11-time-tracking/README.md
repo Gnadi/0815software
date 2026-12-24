@@ -446,6 +446,8 @@ GET    /api/transfer/expense-claims                     approved, to be paid by 
 GET    /api/transfer/expense-claims/:number             the claim as an expense transfer (shared/expense-transfer.ts)
 POST   /api/transfer/expense-claims/:number/handed-over {reference, actor}  idempotent; then no "paid" by hand
 POST   /api/transfer/expense-claims/:number/paid        {bill, reference, actor}  idempotent
+POST   /api/transfer/expense-claims/:number/payment-returned {bill, reference, actor, reason?}  the bank sent it back:
+                                          approved again, still held as that bill; idempotent
 ```
 
 Leave requests, trips, drives, receipts and claims page with

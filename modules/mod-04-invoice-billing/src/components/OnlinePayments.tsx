@@ -1,0 +1,155 @@
+import { useCallback, useEffect, useState } from 'react';
+import { ApiError, api } from '../api';
+import { Can } from '../access';
+import { fmtEur } from '../format';
+import type { OnlinePaymentRow } from '../../shared/types';
+
+/** What PS-08's words mean to the person who sent the link. */
+function outcome(p: OnlinePaymentRow): string {
+  if (p.problem) return `Paid, but not booked — ${p.problem}`;
+  if (p.status === 'refunded') return 'Paid and refunded';
+  if (p.status === 'partially_refunded') return 'Paid, refunded in part';
+  if (p.booked) return 'Paid and booked';
+  if (p.status === 'failed') return 'Failed — nothing was charged';
+  if (p.status === 'canceled') return 'Closed unpaid';
+  if (p.status === 'requires_payment') return 'Not started, or the page has expired';
+  return 'Waiting for the customer or the bank';
+}
+
+/**
+ * Collecting the open amount online: a page at the payment provider to send to
+ * the customer (server/online-payments.ts). Shown only where PS-08 is wired.
+ * The page's address is not kept here; the button hands out the same page again
+ * while it is open.
+ */
+export function OnlinePayments({
+  invoiceId,
+  openCents,
+  payable,
+  onChanged,
+  onAuthLost,
+}: {
+  invoiceId: number;
+  openCents: number;
+  payable: boolean;
+  /** Something may have been booked: the invoice has to be read again. */
+  onChanged: () => Promise<void>;
+  onAuthLost: () => void;
+}) {
+  const [configured, setConfigured] = useState(false);
+  const [rows, setRows] = useState<OnlinePaymentRow[]>([]);
+  const [link, setLink] = useState('');
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const answer = await api.onlinePayments(invoiceId);
+      setConfigured(answer.configured);
+      setRows(answer.online_payments);
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) onAuthLost();
+      else setError(err instanceof Error ? err.message : 'Could not load the online payments');
+    }
+  }, [invoiceId, onAuthLost]);
+
+  // Another open amount means another page: the one shown is no longer good.
+  useEffect(() => {
+    setLink('');
+    void load();
+  }, [load, openCents]);
+
+  async function start() {
+    setBusy(true);
+    setError('');
+    setNote('');
+    try {
+      const { payment } = await api.payOnline(invoiceId);
+      setLink(payment.checkout_url ?? '');
+      if (!payment.checkout_url) setNote('NO PAGE TO SEND: THE PROVIDER COLLECTS THIS PAYMENT ITSELF');
+      await load();
+      await onChanged();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onAuthLost();
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'The payment could not be started');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(link);
+      setNote('COPIED');
+    } catch {
+      // Without HTTPS the browser gives a page no clipboard.
+      setNote('COULD NOT COPY — SELECT THE LINK AND COPY IT BY HAND');
+    }
+  }
+
+  if (!configured && rows.length === 0 && !error) return null;
+
+  return (
+    <>
+      <div className="section-title mono">ONLINE PAYMENT</div>
+      {error && (
+        <div className="resource__error mono" role="alert">
+          {error}
+        </div>
+      )}
+      {rows.length > 0 && (
+        <div className="table-wrap">
+          <table className="table">
+            <thead>
+              <tr>
+                <th className="mono">STARTED</th>
+                <th className="mono" style={{ textAlign: 'right' }}>AMOUNT</th>
+                <th className="mono">OUTCOME</th>
+                <th className="mono">BY</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((p) => (
+                <tr key={p.id}>
+                  <td className="mono table__id">{p.started_at.slice(0, 16).replace('T', ' ')}</td>
+                  <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(p.amount_cents)}</td>
+                  <td className="note-cell">{outcome(p)}</td>
+                  <td className="note-cell">{p.started_by}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {configured && payable && (
+        <Can>
+          <div className="receive-bar">
+            <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void start()}>
+              GET PAYMENT LINK FOR {fmtEur(openCents)}
+            </button>
+            {link && (
+              <>
+                <label className="field" style={{ minWidth: 320, flex: 1 }}>
+                  <span className="field__label mono">SEND THIS TO THE CUSTOMER — GOOD FOR 24 HOURS</span>
+                  <input className="field__input mono" readOnly value={link} onFocus={(e) => e.target.select()} />
+                </label>
+                <button className="btn btn--ghost" type="button" onClick={() => void copy()}>
+                  COPY
+                </button>
+              </>
+            )}
+            {note && (
+              <span className="receive-bar__hint mono" role="status">
+                {note}
+              </span>
+            )}
+          </div>
+        </Can>
+      )}
+    </>
+  );
+}

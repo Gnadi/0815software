@@ -470,6 +470,27 @@ describe('paid by bank transfer, through the invoicing module', () => {
     expect(t.lines[3].vat_lines).toEqual([{ rate_bp: 2000, gross_cents: 1200 }]);
   });
 
+  it('a transfer the bank sends back is owed again, and the next one pays it', async () => {
+    const claim = await approvedForTransfer();
+    const actor = 'buchhaltung@0815software.example';
+    const say = (what: string, more: Record<string, unknown> = {}) => machine('post', `/api/transfer/expense-claims/${claim.number}/${what}`, { bill: 'B-1', reference: 'PR-7', actor, ...more });
+    await machine('post', `/api/transfer/expense-claims/${claim.number}/handed-over`, { reference: 'B-1', actor }).expect(200);
+    // Nothing paid yet: nothing to take back.
+    expect((await say('payment-returned').expect(200)).body).toEqual({ number: claim.number, status: 'approved', returned: false });
+    await say('paid').expect(200);
+    await say('payment-returned', { bill: 'B-2' }).expect(409);
+    await request(app).post(`/api/transfer/expense-claims/${claim.number}/payment-returned`).send({ bill: 'B-1', reference: 'PR-7', actor }).expect(401);
+    expect((await say('payment-returned', { reason: 'account closed' }).expect(200)).body.status).toBe('approved');
+    await say('payment-returned').expect(200);
+    const owed = (await get(ANNA, `/api/expenses/claims/${claim.id}`)).body;
+    expect(owed.claim).toMatchObject({ status: 'approved', paid_at: null, paid_ref: null, handed_over_ref: 'B-1' });
+    // Still that bill's: no second way to pay it.
+    expect((await get(BOSS, '/api/expenses/handover')).body.claims).toEqual([]);
+    await say('paid', { reference: 'PR-8' }).expect(200);
+    const events = (await get(ANNA, `/api/expenses/claims/${claim.id}`)).body.events as { type: string; note: string | null }[];
+    expect(events.slice(-3).map((e) => [e.type, e.note])).toEqual([['paid', 'PR-7'], ['payment_returned', 'PR-7: account closed'], ['paid', 'PR-8']]);
+  });
+
   it('handed over once, paid once — and never also by hand', async () => {
     const claim = await approvedForTransfer();
     await machine('post', `/api/transfer/expense-claims/${claim.number}/handed-over`, { reference: 'ER-2026-0042' }).expect(422);

@@ -1353,7 +1353,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     const id = Number(req.params.id);
     invoiceDetail(db, id); // 404 for an unknown invoice
     await reconcileInvoice(db, platform, id);
-    res.json({ online_payments: onlinePaymentsOf(db, id) });
+    res.json({ configured: platform.paymentsConfigured === true, online_payments: onlinePaymentsOf(db, id) });
   });
 
   app.get('/api/invoices/:id/pdf', (req, res) => {
@@ -2027,6 +2027,8 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (result === null) throw noBankConnection();
     if (result === undefined) cancelSubmission(db, runId);
     else recordBankSubmission(db, runId, result);
+    // The bank may have paid an employee's claim, or sent its payment back.
+    await reportExpensePayments(db, platform, actorOf(res, auth));
 
     const updated = paymentRunDetail(db, runId);
     if (updated.bank_status !== before.bank_status && ['partial', 'rejected'].includes(updated.bank_status ?? '')) {

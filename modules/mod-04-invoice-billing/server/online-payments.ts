@@ -1,7 +1,7 @@
 import type Database from 'better-sqlite3';
 import { DomainError, invoiceDetail, nowIso, recordPayment, reversePayment, todayIso } from './invoices.js';
 import type { PaymentResult, PlatformHooks } from './platform.js';
-import type { InvoiceDetail } from '../shared/types.js';
+import type { InvoiceDetail, OnlinePaymentRow } from '../shared/types.js';
 import { fmtEur } from '../shared/money.js';
 
 /**
@@ -28,22 +28,11 @@ export const PAYMENT_POLL_MS = 60_000;
 /** PS-08's statuses for money that was captured — a refund is a later, separate fact. */
 const CAPTURED = new Set(['succeeded', 'partially_refunded', 'refunded']);
 
-export interface OnlinePayment {
-  id: number;
-  invoice_id: number;
-  intent_id: number;
-  public_id: string;
-  amount_cents: number;
-  started_by: string;
-  started_at: string;
-  status: string;
-  checked_at: string;
-  problem: string | null;
-}
+type OnlinePayment = Omit<OnlinePaymentRow, 'booked'>;
 
 const refOf = (publicId: string): string => `ps08:${publicId}`;
 
-export function onlinePaymentsOf(db: Database.Database, invoiceId: number): (OnlinePayment & { booked: boolean })[] {
+export function onlinePaymentsOf(db: Database.Database, invoiceId: number): OnlinePaymentRow[] {
   const rows = db
     .prepare('SELECT * FROM online_payments WHERE invoice_id = ? ORDER BY id')
     .all(invoiceId) as OnlinePayment[];

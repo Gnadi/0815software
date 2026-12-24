@@ -8,6 +8,7 @@ import { DecimalInput } from './DecimalInput';
 import { UNITS, withUnit, type UnitCode } from '../../shared/units';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
+import { OnlinePayments } from './OnlinePayments';
 import { fmtRate } from '../../shared/vat';
 import { Modal } from './Modal';
 
@@ -403,6 +404,8 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
               </form>
             </Can>
           )}
+
+          <OnlinePayments invoiceId={invoice.id} openCents={invoice.open_cents} payable={canPay && invoice.open_cents > 0} onChanged={load} onAuthLost={onAuthLost} />
         </>
       )}
 

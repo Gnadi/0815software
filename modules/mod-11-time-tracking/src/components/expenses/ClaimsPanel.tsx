@@ -23,6 +23,7 @@ const EVENT_LABEL: Record<string, string> = {
   withdrawn: 'Withdrawn',
   handed_over: 'Handed to invoicing',
   paid: 'Paid',
+  payment_returned: 'Payment sent back by the bank',
 };
 
 export function ClaimsPanel({ scope, onAuthLost }: Props) {

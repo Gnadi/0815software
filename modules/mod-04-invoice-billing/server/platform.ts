@@ -335,6 +335,8 @@ export interface PlatformHooks {
    * records that and keeps the last verdict it had.
    */
   matchInvoice?(poNumber: string, invoicedNetCents: number, lines?: InvoicedLine[]): Promise<MatchVerdict>;
+  /** Whether PS-08 is wired — decides if the invoice offers a payment link. */
+  paymentsConfigured?: boolean;
   /** Whether MOD-11 is wired — decided by configuration, not by asking it. */
   expenseClaimsConfigured?: boolean;
   /** MOD-11's approved claims waiting to be paid by transfer. THROWS an OfferFetchError when it fails. */
@@ -349,6 +351,8 @@ export interface PlatformHooks {
   expenseClaimHandedOver?(info: { number: string; reference: string; actor: string }): Promise<void>;
   /** Tell MOD-11 the claim's bill is paid. THROWS; the caller keeps it to retry. */
   expenseClaimPaid?(info: { number: string; bill: string; reference: string; actor: string }): Promise<void>;
+  /** Tell it that the bank sent a reported payment back. */
+  expenseClaimReturned?(info: { number: string; bill: string; reference: string; reason: string | null; actor: string }): Promise<void>;
   /** Whether PS-15 is wired — decided by configuration, not by asking it. */
   readingConfigured?: boolean;
   /**
@@ -721,6 +725,7 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
 
     procurementConfigured: Boolean(procurementUrl),
 
+    paymentsConfigured: payments !== null,
     expenseClaimsConfigured: Boolean(timeTrackingUrl),
 
     async listExpenseClaims(): Promise<unknown> {
@@ -741,6 +746,11 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
     async expenseClaimPaid(info: { number: string; bill: string; reference: string; actor: string }): Promise<void> {
       if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
       await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/paid`, { bill: info.bill, reference: info.reference, actor: info.actor }, 'time tracking module', cfg.peerToken);
+    },
+
+    async expenseClaimReturned(info: { number: string; bill: string; reference: string; reason: string | null; actor: string }): Promise<void> {
+      if (!timeTrackingUrl) throw new OfferFetchError(501, 'No time tracking is configured — set TIME_TRACKING_URL to pay expense claims');
+      await postToPeer(`${timeTrackingUrl}/api/transfer/expense-claims/${encodeURIComponent(info.number)}/payment-returned`, { bill: info.bill, reference: info.reference, reason: info.reason, actor: info.actor }, 'time tracking module', cfg.peerToken);
     },
 
     async matchInvoice(poNumber: string, invoicedNetCents: number, lines?: InvoicedLine[]): Promise<MatchVerdict> {

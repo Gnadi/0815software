@@ -21,7 +21,7 @@ import type {
 import type { EInvoiceProblem, SellerParty } from '../shared/einvoice';
 import type { EInvoiceFormat } from '../shared/ebinterface';
 import type { UnitCode } from '../shared/units';
-import type { DunningNotice, DunningRow, DunningSettings } from '../shared/types';
+import type { DunningNotice, DunningRow, DunningSettings, OnlinePaymentRow } from '../shared/types';
 import type { CreditNote, EInvoiceFormatChoice, RecurringInterval, RecurringTemplate, TaxExemptionCategory } from '../shared/types';
 
 /** What the recurring-template form sends: the schedule plus a draft's fields. */
@@ -167,6 +167,10 @@ export const api = {
     request<InvoiceDetail>(`/api/invoices/${id}/payments/${paymentId}/reversals`, post(values)),
   recordPayment: (id: number, values: Record<string, unknown>) =>
     request<InvoiceDetail>(`/api/invoices/${id}/payments`, post(values)),
+
+  onlinePayments: (id: number) => request<{ configured: boolean; online_payments: OnlinePaymentRow[] }>(`/api/invoices/${id}/online-payments`),
+  /** Start collecting the open amount, or be handed the page that is still open. */
+  payOnline: (id: number) => request<{ payment: { status: string; checkout_url?: string | null } }>(`/api/invoices/${id}/pay`, post({})),
 
   // ── E-invoices and bookkeeping exports ───────────────────────────────
   /** The seller as e-invoices see it, and what each profile still misses. */
