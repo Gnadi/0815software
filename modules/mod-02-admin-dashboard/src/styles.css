@@ -683,3 +683,15 @@ a {
   padding-left: 1.5em;
   user-select: all;
 }
+
+/* What a typed number was understood as (DecimalInput). */
+.field__read {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.75;
+}
+.field__read--bad {
+  color: var(--danger);
+  opacity: 1;
+}

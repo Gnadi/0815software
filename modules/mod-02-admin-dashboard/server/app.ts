@@ -67,6 +67,7 @@ function buildListQuery(resource: ResourceDef, query: Request['query']): ListQue
         params.push(likeTerm(value));
         break;
       case 'number':
+      case 'money':
         clauses.push(`"${field.name}" = ?`);
         params.push(Number(value));
         break;

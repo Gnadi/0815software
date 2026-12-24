@@ -108,7 +108,7 @@ describe('CSV export neutralizes spreadsheet formulas', () => {
     ]);
     const cells = cellsOf(csv);
     // A negative number stays a number — a lone minus cannot start a formula.
-    expect(cells).toContain('-1250');
+    expect(cells).toContain('-12.50');
     // Ordinary text, including text needing RFC-4180 quoting, is untouched.
     expect(cells).toContain('Widget, "large"');
   });

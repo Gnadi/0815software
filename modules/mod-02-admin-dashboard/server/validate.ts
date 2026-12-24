@@ -40,10 +40,14 @@ function validateField(field: FieldDef, raw: unknown): { error?: string; value: 
       }
       return { value: raw };
     }
-    case 'number': {
+    case 'number':
+    case 'money': {
       const num = typeof raw === 'number' ? raw : Number(raw);
-      if (typeof raw === 'boolean' || Number.isNaN(num)) {
+      if (typeof raw === 'boolean' || !Number.isFinite(num)) {
         return { error: 'must be a number', value: null };
+      }
+      if (field.type === 'money' && !Number.isSafeInteger(num)) {
+        return { error: 'must be an amount in whole cents', value: null };
       }
       if (field.min !== undefined && num < field.min) {
         return { error: `must be at least ${field.min}`, value: null };

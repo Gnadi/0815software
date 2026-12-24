@@ -39,8 +39,9 @@ function escapeCell(value: unknown): string {
 export function toCsv(resource: ResourceDef, rows: Record<string, unknown>[]): string {
   const columns = ['id', ...resource.fields.map((f) => f.name)];
   const lines = [columns.join(',')];
+  const money = new Set(resource.fields.filter((f) => f.type === 'money').map((f) => f.name));
   for (const row of rows) {
-    lines.push(columns.map((col) => escapeCell(row[col])).join(','));
+    lines.push(columns.map((col) => escapeCell(money.has(col) && typeof row[col] === 'number' ? (row[col] / 100).toFixed(2) : row[col])).join(','));
   }
   return lines.join('\r\n') + '\r\n';
 }

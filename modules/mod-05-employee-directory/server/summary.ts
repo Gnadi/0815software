@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { businessDate } from './business-date.js';
 import {
   appliedFilters,
   SUMMARY_VERSION,
@@ -72,7 +73,9 @@ export function moduleSummary(
 
   const employees = listEmployees(db, {});
   const departments = listDepartments(db);
-  const active = employees.filter((e) => e.status === 'active');
+  // Somebody entered for the first of next month is not here yet.
+  const today = businessDate(now());
+  const active = employees.filter((e) => e.status === 'active' && (e.start_date ?? '') <= today);
   const unmanaged = active.filter((e) => e.manager_id === null);
 
   // Newest first: a directory's useful board widget is who has just joined,

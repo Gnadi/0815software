@@ -85,6 +85,9 @@ import { moduleSummary } from './summary.js';
 import { inboxHandler } from './inbox.js';
 import { collectInbox } from './inbox-rules.js';
 
+/** The two routes that take a file's bytes as the request body. */
+const UPLOAD_PATH = /^\/api\/(?:matters\/[^/]+\/documents|documents\/[^/]+\/versions)\/?$/i;
+
 interface UserRow {
   id: number;
   username: string;
@@ -174,7 +177,10 @@ export function createApp({
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  app.use(express.json({ limit: '256kb' }));
+  // Not for an uploaded file: one that is JSON would be read here, and the
+  // upload route found its body empty.
+  const json = express.json({ limit: '256kb' });
+  app.use((req, res, next) => (req.method === 'POST' && UPLOAD_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // Raw body parser used only by upload routes. Bytes come in as the
   // request body; metadata (title, filename, tags) rides on the query
@@ -569,7 +575,7 @@ export function createApp({
     const { rows, total } = listDocuments(
       db,
       actor(res),
-      { matterId, tag: str(req.query.tag), search: str(req.query.search) },
+      { matterId, tag: str(req.query.tag) && tagText(String(req.query.tag)), search: str(req.query.search) },
       page,
     );
     res.json({ documents: rows, total, ...page });
@@ -612,7 +618,7 @@ export function createApp({
   app.get('/api/search', (req, res) => {
     const matterId = str(req.query.matter) ? idParam(String(req.query.matter)) ?? undefined : undefined;
     const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : '';
-    res.json({ hits: searchDocuments(db, actor(res), q, { matterId, tag: str(req.query.tag) }) });
+    res.json({ hits: searchDocuments(db, actor(res), q, { matterId, tag: str(req.query.tag) && tagText(String(req.query.tag)) }) });
   });
 
   // ── Preview ─────────────────────────────────────────────────────────────
@@ -790,7 +796,7 @@ export function createApp({
   app.delete('/api/documents/:id/tags/:tag', (req, res) => {
     const id = idParam(req.params.id);
     if (id === null) throw new DomainError(404, 'Document not found');
-    const tag = req.params.tag.trim().toLowerCase();
+    const tag = tagText(req.params.tag);
     const document = removeTag(db, actor(res), id, tag);
     reindexDocument(db, id);
     res.json({ document });
@@ -856,9 +862,12 @@ export function createApp({
 
 // ── Upload / download helpers ────────────────────────────────────────────
 
+/** One spelling per tag: a Mac sends "ä" as two characters, everything else as one. */
+const tagText = (raw: string): string => raw.normalize('NFC').trim().toLowerCase();
+
 function normalizeTag(body: Record<string, unknown>): string {
-  const tag = typeof body.tag === 'string' ? body.tag.trim().toLowerCase() : '';
-  if (tag === '' || tag.length > 40 || !/^[a-z0-9][a-z0-9 _-]*$/.test(tag)) {
+  const tag = typeof body.tag === 'string' ? tagText(body.tag) : '';
+  if (tag === '' || tag.length > 40 || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} _-]*$/u.test(tag)) {
     throw new DomainError(422, 'tag must be 1–40 chars: letters, digits, spaces, dashes, underscores');
   }
   return tag;

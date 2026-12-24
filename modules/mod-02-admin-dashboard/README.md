@@ -70,7 +70,7 @@ is a name, a label and a list of fields:
   description: 'Outgoing invoices with payment status.',
   fields: [
     { name: 'number',   label: 'Invoice no.', type: 'text',   required: true, pattern: '^INV-\\d+$' },
-    { name: 'amount',   label: 'Amount',      type: 'number', required: true, min: 0 },
+    { name: 'amount',   label: 'Amount',      type: 'money',  required: true, min: 0 },
     { name: 'paid',     label: 'Paid',        type: 'boolean' },
     { name: 'due_date', label: 'Due date',    type: 'date' },
     { name: 'state',    label: 'State',       type: 'select', options: ['draft', 'sent', 'overdue'] },
@@ -78,8 +78,10 @@ is a name, a label and a list of fields:
 }
 ```
 
-Field types: `text`, `number`, `boolean`, `date`, `select`. Validation
-options per field: `required`, `min`/`max` (number), `maxLength`, `pattern`
+Field types: `text`, `number`, `money`, `boolean`, `date`, `select`. A `money`
+field is an amount in euros: typed and shown as `1.250,00`, stored, sent and
+filtered (`f_price=125000`) as integer cents, exported as `1250.00`. Validation
+options per field: `required`, `min`/`max` (number; cents for money), `maxLength`, `pattern`
 + `patternHint` (text), `options` (select). `hideInTable: true` keeps a
 field out of the list view but in the form.
 
