@@ -246,6 +246,9 @@ export function configFromEnv(env: NodeJS.ProcessEnv = process.env): ServerConfi
       // PS-15 Document Reading — when set, a supplier invoice (e-invoice,
       // PDF, scan) can be read into the bill form instead of typed.
       readingUrl: env.READING_URL || undefined,
+      // PS-05 Integration Hub — when set, and switched on in Settings, the
+      // mailbox suppliers write to is read for invoices to enter.
+      integrationUrl: env.INTEGRATION_URL || undefined,
       // How long one reading may take. A scan read by a vision model, or a
       // text by a model on the company's own server loading from disk, takes
       // minutes; provision.mjs sets 720 there, above PS-15's own wait on PS-04.

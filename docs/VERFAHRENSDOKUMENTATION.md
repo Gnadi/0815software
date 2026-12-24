@@ -43,6 +43,9 @@ Fassung vom ____________ · gültig ab ____________ · verantwortlich: _________
 ### 3. Eingangsrechnungen
 
 - Auf welchen Wegen kommen sie an (E-Mail, Post, Portal), wer nimmt sie an:
+- Liest die Software ein Postfach (MOD-04, *From a mailbox*): welches, wer
+  sieht täglich nach, wer legt mit welcher Begründung beiseite. Was kein Beleg
+  wird, löscht sie nach der eingestellten Frist (Standard 180 Tage):
 - Papier: Wer scannt, in welcher Qualität, was geschieht mit dem Original:
 - Die **Originaldatei** wird beim Erfassen des Belegs hochgeladen; bei einer
   E-Rechnung ist das die XML-Datei oder das hybride PDF, nicht ein Ausdruck davon.

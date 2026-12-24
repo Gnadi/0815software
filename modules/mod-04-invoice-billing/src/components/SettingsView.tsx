@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { BillMailboxSettings } from './BillMailboxSettings';
 import { BillReadingSettings } from './BillReadingSettings';
 import type { FieldError } from '../../shared/types';
 import {
@@ -249,6 +250,7 @@ export function SettingsView({ onAuthLost }: Props) {
       </Can>
 
       <BillReadingSettings onError={handle} />
+      <BillMailboxSettings onError={handle} />
 
       {/* ── DATEV ── */}
       <div className="section-title mono">DATEV</div>

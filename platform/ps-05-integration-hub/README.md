@@ -259,8 +259,8 @@ receiver is public but signature-verified. Errors are `{ error, details? }`.
 
 ## Consumed by
 
-Business Modules, over this API — MOD-12 reads its support mailbox through
-the mail routes. The Integration Hub depends on no Business Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
+Business Modules, over this API — MOD-12 reads its support mailbox and MOD-04
+the one suppliers send invoices to through the mail routes. The Integration Hub depends on no Business Module. Set `IDENTITY_URL` (see [`.env.example`](./.env.example)) to verify
 end-user callers against PS-01's `POST /api/tokens/verify`; unset, the
 service runs standalone on its own admin/service-token.
 Only administrators of the organization named in `IDENTITY_ORG` are admitted, and the service refuses to start with `IDENTITY_URL` alone: every organization's owner holds `platform:admin` — of their own.

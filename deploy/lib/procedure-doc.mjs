@@ -20,7 +20,8 @@ const RECORDS = {
     [
       'Eine Rechnung bekommt ihre Nummer beim Ausstellen und ist ab dann nicht mehr änderbar; berichtigt wird nur durch Storno oder Gutschrift mit eigener Nummer.',
       'Verkäufer und Käufer werden beim Ausstellen in die Rechnung kopiert. Jede ausgelieferte Datei (PDF, XRechnung, ZUGFeRD, ebInterface) wird bei der ersten Auslieferung mit SHA-256 gespeichert und danach unverändert ausgegeben (`issued_documents`); die Datenbank lehnt Ändern und Löschen ab.',
-      'Eine Eingangsrechnung wird als Originaldatei zum Beleg gespeichert, sofern sie beim Erfassen hochgeladen wird (`bill_documents`); auch hier lehnt die Datenbank Ändern und Löschen ab. Ein Beleg mit Original lässt sich nur stornieren, nicht löschen.',
+      'Eine Eingangsrechnung wird als Originaldatei zum Beleg gespeichert, sofern sie beim Erfassen hochgeladen wird oder aus dem Postfach kam (`bill_documents`); auch hier lehnt die Datenbank Ändern und Löschen ab. Ein Beleg mit Original lässt sich nur stornieren, nicht löschen.',
+      'Dokumente aus dem Postfach werden erst durch die Erfassung einer Person zum Beleg. Was beiseitegelegt oder nicht erfasst wurde, ist kein Beleg und wird nach der eingestellten Frist gelöscht; wer beiseitegelegt hat und warum, steht dabei.',
       'Zahlungen werden nicht überschrieben, sondern durch eine Gegenbuchung mit Grund und Person zurückgenommen. Ein Zahlungslauf friert Konto, Empfänger und Beträge ein.',
       'Entwürfe sind keine Belege, haben keine Nummer und können gelöscht werden.',
     ],

@@ -23,6 +23,7 @@ import { MODULE_SLUG } from './access.js';
 import { startOnlinePaymentPolling } from './online-payments.js';
 import { startSourceReports } from './source-reports.js';
 import { startArchive } from './document-archive.js';
+import { startIncomingRetention, type BillMailboxPoller } from './bill-mailbox.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -102,6 +103,11 @@ if (config.platform.offersUrl !== undefined || config.platform.ordersUrl !== und
 
 // Every issued document has its second copy in PS-06 — what it missed, too.
 if (config.platform.filesUrl !== undefined) startArchive(db, platform, config.seller);
+
+// The mailbox suppliers write to, once it is switched on in Settings — and only
+// with PS-05 wired. What came in earlier is deleted in time either way.
+(app.locals.billMailbox as BillMailboxPoller).start();
+startIncomingRetention(db);
 
 // Links an older version made to the wrong company (server/party-links.ts).
 void repairPartyLinks(

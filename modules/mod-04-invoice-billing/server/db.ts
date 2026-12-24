@@ -760,6 +760,67 @@ function schema(db: Database.Database): void {
     BEGIN SELECT RAISE(ABORT, 'incoming documents are immutable'); END;
   `);
 
+  // The day PS-06 confirmed to keep its copy until. NULL on what it took before
+  // it knew retention: those are sent once more (server/document-archive.ts).
+  if (!columns('archive_deliveries').includes('retain_until')) {
+    db.exec('ALTER TABLE archive_deliveries ADD COLUMN retain_until TEXT');
+  }
+
+  // Supplier invoices from a mailbox, waiting for a person to make bills of
+  // them (server/bill-mailbox.ts, server/incoming-documents.ts). The bytes are
+  // emptied when the bill has taken them over; what became no bill is deleted
+  // after the retention period, its decisions with it.
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_bill_documents_sha256 ON bill_documents (sha256);
+    CREATE TABLE IF NOT EXISTS bill_mailbox_settings (
+      id         INTEGER PRIMARY KEY CHECK (id = 1),
+      settings   TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      updated_by TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS incoming_mails (
+      id            INTEGER PRIMARY KEY AUTOINCREMENT,
+      dedupe_key    TEXT    NOT NULL UNIQUE,
+      message_id    TEXT,
+      connection_id INTEGER NOT NULL,
+      uidvalidity   INTEGER NOT NULL,
+      uid           INTEGER NOT NULL,
+      from_name     TEXT,
+      from_address  TEXT,
+      subject       TEXT    NOT NULL,
+      sent_at       TEXT,
+      received_at   TEXT    NOT NULL,
+      left_out      TEXT
+    );
+    CREATE TABLE IF NOT EXISTS incoming_documents (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      mail_id      INTEGER NOT NULL REFERENCES incoming_mails(id),
+      filename     TEXT    NOT NULL,
+      content_type TEXT    NOT NULL,
+      content      BLOB,
+      sha256       TEXT    NOT NULL,
+      size         INTEGER NOT NULL,
+      received_at  TEXT    NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_incoming_documents_mail ON incoming_documents (mail_id);
+    CREATE INDEX IF NOT EXISTS idx_incoming_documents_sha256 ON incoming_documents (sha256);
+    CREATE TABLE IF NOT EXISTS incoming_decisions (
+      id          INTEGER PRIMARY KEY AUTOINCREMENT,
+      document_id INTEGER NOT NULL REFERENCES incoming_documents(id) ON DELETE CASCADE,
+      decision    TEXT    NOT NULL CHECK (decision IN ('set_aside', 'reopened', 'billed')),
+      bill_id     INTEGER REFERENCES bills(id),
+      reason      TEXT,
+      actor       TEXT    NOT NULL,
+      at          TEXT    NOT NULL,
+      CHECK ((decision = 'billed') = (bill_id IS NOT NULL)),
+      CHECK ((decision = 'set_aside') = (reason IS NOT NULL))
+    );
+    CREATE INDEX IF NOT EXISTS idx_incoming_decisions_document ON incoming_decisions (document_id);
+    -- One document, at most one bill; and a bill has one mail it came by.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_incoming_decisions_billed ON incoming_decisions (document_id) WHERE decision = 'billed';
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_incoming_decisions_bill ON incoming_decisions (bill_id) WHERE bill_id IS NOT NULL;
+  `);
+
   // Which rounding an invoice's line nets are computed with (shared/money.ts,
   // `LineRounding`). Every invoice issued before this column existed was
   // computed in floating point and keeps that: its amounts were sent, paid and
@@ -818,6 +879,8 @@ function schema(db: Database.Database): void {
     credit_note_vat_rounding: {},
     dunning_notices: {},
     bill_match_releases: {},
+    incoming_documents: { erasable: ['content'], deletable: true },
+    incoming_decisions: { goesWith: ['incoming_documents', 'document_id'] },
   });
 }
 

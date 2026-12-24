@@ -421,7 +421,9 @@ if a customer needs it.
   included (MOD-04 README, *Read from the document*). The bill keeps the
   file itself, byte for byte (`bill_documents`), as § 14b UStG and the GoBD
   require of whoever receives it. A bill typed by hand has its original only
-  when somebody adds it. Nothing fetches invoices from a mailbox.
+  when somebody adds it. With PS-05 wired, MOD-04 also collects invoices from a
+  mailbox: they wait on the Bills screen until a person enters them (MOD-04
+  README, *From a mailbox*). Nothing is received over PEPPOL.
 - **UBL.** The PEPPOL UBL syntax is not written; it would be a new renderer
   over the same `EInvoiceModel`, as ebInterface is.
 - **Allowances, charges, discounts.** Lines carry no allowances or charges.

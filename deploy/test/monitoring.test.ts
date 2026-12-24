@@ -159,11 +159,11 @@ describe('alert rules mean something', () => {
   });
 
   it('leaves out rules for services this stack does not run', () => {
-    // PS-02 and PS-05 are not in this selection, so their rules must be absent:
-    // a rule nobody can ever satisfy reads as permanent good news.
+    // PS-02 is not in this selection, nor PS-05 in one without a mailbox to read, so
+    // their rules must be absent: a rule nobody can ever satisfy reads as permanent good news.
     expect(plan.services.map((s) => s.service.id)).not.toContain('ps-02-workflow-engine');
     expect(alertNames(alerts)).not.toContain('WebhookDeliveriesNotDraining');
-    expect(alertNames(alerts)).not.toContain('IntegrationSyncFailing');
+    expect(alertNames(renderAlerts(planStack(options({ moduleIds: ['mod-13-offers'] }))))).not.toContain('IntegrationSyncFailing');
     // …and the ones it does run are there.
     expect(alertNames(alerts)).toContain('AuditChainBroken');
 
