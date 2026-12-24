@@ -1,7 +1,7 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
 import { computeTotals } from '../../shared/money';
 import type { CreditNote, InvoiceDetail as Detail, Payment, PaymentReversalKind } from '../../shared/types';
-import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
+import { api, ApiError, creditNotePdfUrl, ebInterfaceUrl, invoiceAccountPdfUrl, invoicePdfUrl, xrechnungUrl, zugferdUrl, type EInvoiceStatus } from '../api';
 import { centsToInput, fmtDate, fmtEur, fmtQty, parseEurToCents } from '../format';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
@@ -123,6 +123,22 @@ export function InvoiceDetail({ id, onBack, onEdit, onOpenLedger, onAuthLost }: 
           <a className="btn btn--ghost" href={invoicePdfUrl(invoice.id)} target="_blank" rel="noreferrer">
             PDF ↓
           </a>
+          {invoice.status === 'cancelled' && (
+            <a className="btn btn--ghost" href={invoicePdfUrl(invoice.id, 'cancellation')} target="_blank" rel="noreferrer">
+              CANCELLATION PDF ↓
+            </a>
+          )}
+          {!isDraft && (invoice.status === 'cancelled' || invoice.paid_cents > 0) && (
+            <a
+              className="btn btn--ghost"
+              href={invoiceAccountPdfUrl(invoice.id)}
+              target="_blank"
+              rel="noreferrer"
+              title="With what was paid, or the cancellation — for information; the PDF beside it is the invoice as it went out"
+            >
+              WITH ACCOUNT STATUS ↓
+            </a>
+          )}
           {isDraft && (
             <>
               <Can>

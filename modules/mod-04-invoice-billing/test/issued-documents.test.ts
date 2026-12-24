@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { createHash } from 'node:crypto';
-import { readdirSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type Database from 'better-sqlite3';
 import type { Express } from 'express';
@@ -209,5 +210,74 @@ describe('the renderer version', () => {
       digest.digest('hex'),
       'The golden files changed, so the renderer output did: bump RENDERER_VERSION in server/issued-documents.ts and record the new fingerprint here',
     ).toBe(FINGERPRINTS[RENDERER_VERSION]);
+  });
+});
+
+describe('the plain PDF is a document too', () => {
+  const text = async (url: string): Promise<string> => ((await get(url).expect(200)).body as Buffer).toString('latin1');
+
+  it('is stored at its first delivery and stays as issued through payment, cancellation and an upgrade', async () => {
+    const id = await issued();
+    const before = await text(`/api/invoices/${id}/pdf`);
+    expect(before).toContain('INV-2026-0001');
+    expect(stored(id)).toMatchObject([{ document: 'invoice', format: 'pdf', number: 'INV-2026-0001', created_by: 'admin' }]);
+
+    await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', cookie).send({ amount_cents: 500 }).expect(201);
+    expect(await text(`/api/invoices/${id}/pdf`)).toBe(before);
+    const account = await text(`/api/invoices/${id}/pdf?view=account`);
+    expect(account).toContain('BALANCE DUE');
+    expect(before).not.toContain('BALANCE DUE');
+
+    // A renderer from another year: the row is the file.
+    const bytes = Buffer.from('%PDF-1.4 as it was');
+    db.exec('DROP TRIGGER issued_documents_no_update');
+    db.prepare('UPDATE issued_documents SET content = ? WHERE invoice_id = ?').run(bytes, id);
+    expect(await text(`/api/invoices/${id}/pdf`)).toBe(bytes.toString('latin1'));
+  });
+
+  it('is as issued even when it is first fetched after a payment, and the statement is never stored', async () => {
+    const id = await issued();
+    await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', cookie).send({ amount_cents: 500 }).expect(201);
+    await get(`/api/invoices/${id}/pdf?view=account`).expect(200);
+    expect(stored(id)).toEqual([]);
+    expect(await text(`/api/invoices/${id}/pdf`)).not.toContain('BALANCE DUE');
+  });
+
+  it('stores credit notes and refuses one of another invoice', async () => {
+    const id = await issued();
+    const other = await issued();
+    const note = await request(app).post(`/api/invoices/${id}/credit-notes`).set('Cookie', cookie)
+      .send({ reason: 'Rabatt', lines: [{ description: 'Nachlass', quantity: 1, unit_price_cents: 10, vat_rate: 19 }] }).expect(201);
+    const url = `/api/invoices/${id}/credit-notes/${note.body.id}/pdf`;
+    expect(await text(url)).toBe(await text(url));
+    expect(stored(id).map((d) => [d.document, d.format])).toEqual([[`credit_note:${note.body.id}`, 'pdf']]);
+    await get(`/api/invoices/${other}/credit-notes/${note.body.id}/pdf`).expect(404);
+  });
+});
+
+describe('an archive from before it held PDFs', () => {
+  it('keeps its files and its triggers, and takes PDFs from then on', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mod-04-archive-'));
+    try {
+      const path = join(dir, 'app.db');
+      const old = openDb(path);
+      const row = old.prepare("SELECT sql FROM sqlite_master WHERE name = 'issued_documents'").pluck().get() as string;
+      old.exec(`DROP TABLE archive_deliveries; DROP TABLE issued_documents; ${row.replace(", 'pdf'", '')};
+        INSERT INTO customers (id, name, created_at) VALUES (1, 'K', 'x');
+        INSERT INTO invoices (id, number, customer_id, status, issue_date, created_at) VALUES (1, 'R-1', 1, 'sent', '2026-01-02', 'x');
+        INSERT INTO issued_documents (id, invoice_id, document, format, number, filename, content_type, content, sha256, renderer, created_at, created_by)
+          VALUES (7, 1, 'invoice', 'xrechnung', 'R-1', 'f', 't', x'01', 'h', 'r', 'x', 'ada')`);
+      old.close();
+
+      const migrated = openDb(path);
+      expect(migrated.prepare('SELECT id, format, created_by FROM issued_documents').all()).toEqual([{ id: 7, format: 'xrechnung', created_by: 'ada' }]);
+      migrated.exec(`INSERT INTO issued_documents (invoice_id, document, format, number, filename, content_type, content, sha256, renderer, created_at, created_by)
+        VALUES (1, 'invoice', 'pdf', 'R-1', 'f', 't', x'02', 'h', 'r', 'x', 'ada')`);
+      expect(() => migrated.exec('DELETE FROM issued_documents')).toThrow(/immutable/);
+      expect(() => migrated.exec("UPDATE issued_documents SET number = 'x'")).toThrow(/immutable/);
+      migrated.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

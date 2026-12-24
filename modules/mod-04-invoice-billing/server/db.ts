@@ -50,6 +50,29 @@ export const PAYMENT_MOVEMENTS_SQL = `
   UNION ALL
   SELECT p.invoice_id, -r.amount_cents FROM payment_reversals r JOIN payments p ON p.id = r.payment_id`;
 
+/**
+ * Let the archive of issued documents take the plain PDF as well. Rebuilt from
+ * its own definition like the tables above — with the archive's triggers off
+ * for the length of the transaction, because dropping a table deletes its rows.
+ */
+function allowStoredPdf(db: Database.Database): void {
+  const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'issued_documents'").get() as { sql: string } | undefined;
+  if (!row || row.sql.includes("'pdf'")) return;
+  const wider = row.sql
+    .replace(/format IN \('xrechnung', 'zugferd', 'ebinterface'\)/, "format IN ('xrechnung', 'zugferd', 'ebinterface', 'pdf')")
+    .replace(/^CREATE TABLE\s+"?\w+"?/, 'CREATE TABLE issued_documents_widened');
+  if (!wider.includes("'pdf'")) throw new Error('issued_documents cannot be widened — its definition is not one this module wrote');
+  db.transaction(() => {
+    dropReportViews(db);
+    db.exec(`DROP TRIGGER IF EXISTS issued_documents_no_update;
+             DROP TRIGGER IF EXISTS issued_documents_no_delete;
+             ${wider};
+             INSERT INTO issued_documents_widened SELECT * FROM issued_documents;
+             DROP TABLE issued_documents;
+             ALTER TABLE issued_documents_widened RENAME TO issued_documents;`);
+  })();
+}
+
 export function openDb(path: string): Database.Database {
   const db = new Database(path);
   db.pragma('journal_mode = WAL');
@@ -525,6 +548,12 @@ export function openDb(path: string): Database.Database {
     );
     CREATE INDEX IF NOT EXISTS idx_dunning_notices_invoice ON dunning_notices(invoice_id);
   `);
+  // Who wrote to whom, as of the day the notice went out (server/dunning.ts):
+  // the customer may have moved since the invoice, and may move again.
+  if (!columns('dunning_notices').includes('seller_snapshot')) {
+    db.exec('ALTER TABLE dunning_notices ADD COLUMN seller_snapshot TEXT');
+    db.exec('ALTER TABLE dunning_notices ADD COLUMN buyer_snapshot TEXT');
+  }
 
   // Recurring invoices: the template (its draft as JSON — the same shape a
   // draft is validated into) and one row per period that produced a draft.
@@ -652,19 +681,20 @@ export function openDb(path: string): Database.Database {
     db.exec('ALTER TABLE customers ADD COLUMN einvoice_format TEXT');
   }
 
-  // The e-invoice files as they left this module (server/issued-documents.ts).
+  // The documents as they left this module (server/issued-documents.ts).
   // Rendering on every download kept them identical only while the renderer
   // stayed the same; § 14b UStG wants the issued document itself kept for eight
   // years, so the first delivery of a format freezes its bytes here and later
   // downloads serve that row. The triggers make the archive refuse an edit or
   // a deletion instead of relying on no code path trying one.
+  allowStoredPdf(db);
   db.exec(`
     CREATE TABLE IF NOT EXISTS issued_documents (
       id           INTEGER PRIMARY KEY AUTOINCREMENT,
       invoice_id   INTEGER NOT NULL REFERENCES invoices(id),
       document     TEXT    NOT NULL
                      CHECK (document IN ('invoice', 'cancellation') OR document GLOB 'credit_note:[1-9]*'),
-      format       TEXT    NOT NULL CHECK (format IN ('xrechnung', 'zugferd', 'ebinterface')),
+      format       TEXT    NOT NULL CHECK (format IN ('xrechnung', 'zugferd', 'ebinterface', 'pdf')),
       number       TEXT    NOT NULL,
       filename     TEXT    NOT NULL,
       content_type TEXT    NOT NULL,
@@ -679,6 +709,33 @@ export function openDb(path: string): Database.Database {
     BEGIN SELECT RAISE(ABORT, 'issued documents are immutable'); END;
     CREATE TRIGGER IF NOT EXISTS issued_documents_no_delete BEFORE DELETE ON issued_documents
     BEGIN SELECT RAISE(ABORT, 'issued documents are immutable'); END;
+
+    -- Which of them PS-06 has taken (server/document-archive.ts).
+    CREATE TABLE IF NOT EXISTS archive_deliveries (
+      issued_document_id INTEGER PRIMARY KEY REFERENCES issued_documents(id),
+      archived_at        TEXT,
+      attempts           INTEGER NOT NULL,
+      last_attempt_at    TEXT    NOT NULL,
+      last_error         TEXT
+    );
+
+    -- The suppliers' invoices as they arrived (server/bill-documents.ts).
+    CREATE TABLE IF NOT EXISTS bill_documents (
+      id           INTEGER PRIMARY KEY AUTOINCREMENT,
+      bill_id      INTEGER NOT NULL REFERENCES bills(id),
+      filename     TEXT    NOT NULL,
+      content_type TEXT    NOT NULL,
+      content      BLOB    NOT NULL,
+      sha256       TEXT    NOT NULL,
+      size         INTEGER NOT NULL,
+      created_at   TEXT    NOT NULL,
+      created_by   TEXT    NOT NULL,
+      UNIQUE (bill_id, sha256)
+    );
+    CREATE TRIGGER IF NOT EXISTS bill_documents_no_update BEFORE UPDATE ON bill_documents
+    BEGIN SELECT RAISE(ABORT, 'incoming documents are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS bill_documents_no_delete BEFORE DELETE ON bill_documents
+    BEGIN SELECT RAISE(ABORT, 'incoming documents are immutable'); END;
   `);
 
   // Which rounding an invoice's line nets are computed with (shared/money.ts,

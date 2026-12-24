@@ -451,12 +451,15 @@ PS-10 delivers gapless numbering (a real DACH requirement — good).
 (PDF/A-3, EN 16931) from parties frozen at issue, plus DATEV / BMD booking
 exports ([`E-RECHNUNG.md`](./E-RECHNUNG.md)). MOD-04 also keeps every
 e-invoice it delivered as the bytes that went out, with their SHA-256,
-append-only (`issued_documents`). **Still open:** revision-proof long-term
-archival beyond the module's database (signatures or trusted timestamps, an
-archive of its own; PS-07 covers events, not documents; PS-06, when wired,
-archives the document each customer receives, but its objects can be
-overwritten and deleted), and keeping incoming e-invoices: with PS-04 the
-bills side reads them, but keeps only their SHA-256, not the file.
+append-only (`issued_documents`), the plain PDF included, and every supplier
+invoice added to a bill as the file that arrived (`bill_documents`). Each stack
+gets the technical half of its procedure documentation (GoBD) written from its
+own selection; the company's half has a template
+([`VERFAHRENSDOKUMENTATION.md`](./VERFAHRENSDOKUMENTATION.md)). **Still open:**
+revision-proof long-term archival beyond the module's database (signatures or
+trusted timestamps, an archive of its own; PS-07 covers events, not documents;
+PS-06, when wired, holds a checked second copy of each issued document, but its
+objects can be overwritten and deleted).
 
 ---
 

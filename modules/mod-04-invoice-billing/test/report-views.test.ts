@@ -298,6 +298,8 @@ describe('the views exist and the migration is idempotent', () => {
     ).map((t) => t.name);
     expect(tables).toEqual([
       'accounting_settings',
+      'archive_deliveries',
+      'bill_documents',
       'bill_lines',
       'bill_match_checks',
       'bill_match_releases',

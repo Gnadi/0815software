@@ -130,7 +130,7 @@ invoice_counters   year → last_seq                           (the number sourc
 accounting_settings  one row: DATEV / BMD export settings (JSON), who saved it
 seller_settings      one row: the seller fields the admin set (JSON), who saved it
 dunning_settings     one row: the dunning levels (JSON), who saved it
-dunning_notices      invoice, level, what was claimed and the letter text
+dunning_notices      invoice, level, what was claimed, the letter text, both parties that day
                      UNIQUE (invoice, level)   ← append-only
 credit_notes         invoice, seq, number (<invoice>-GS<seq>), issue_date,
                      reason, actor   UNIQUE (invoice, seq) ← never updated
@@ -144,6 +144,10 @@ issued_documents     invoice, document (invoice | cancellation |
                      credit_note:<id>), format, number, the file's bytes,
                      sha256, renderer, who fetched it first, when
                      UNIQUE (invoice, document, format)
+                     ← append-only; triggers refuse UPDATE and DELETE
+archive_deliveries   issued document, when PS-06 took it, attempts, last error
+bill_documents       bill, filename, type, the file's bytes, sha256, who, when
+                     UNIQUE (bill, sha256)
                      ← append-only; triggers refuse UPDATE and DELETE
 
 creditors          name, iban (validated), bic, note         (who we pay)
@@ -433,7 +437,10 @@ POST   /api/invoices/:id/pay           collect the open balance via PS-08 — 50
                                        PAYMENTS_URL; 409 while one is processing, or when
                                        the open amount changed before the charge
 GET    /api/invoices/:id/online-payments  the PS-08 payments started for it: status, booked, problem
-GET    /api/invoices/:id/pdf           the invoice as a generated PDF
+GET    /api/invoices/:id/pdf           the PDF as issued (stored like the formats below); a draft's preview
+                                       ?document=cancellation — its cancellation
+                                       ?view=account — with payments / cancelled, drawn now, never stored
+GET    /api/archive                    copies in PS-06: {configured, archived, waiting, failing, last_error}
 GET    /api/invoices/:id/einvoice      what XRechnung / ZUGFeRD / ebInterface would still refuse —
                                        for a draft as if sent now; the customer's format;
                                        the files already delivered (issued: sha256, who, when)
@@ -483,9 +490,13 @@ POST   /api/bills                      {creditor_id, reference, amount_cents,
                                         lines: [{description, net_cents, item_id?,
                                         quantity?, unit_code?, unit_price_cents?, vat_rate?}]
                                         — on PUT: omitted keeps them, [] removes them
+                                        document?: {content_base64, filename} — the original,
+                                        kept with the bill; must be the file of document_sha256
+POST   /api/bills/:id/documents        {content_base64, filename} — add the original later
+GET    /api/bills/:id/documents/:documentId   the file as it arrived
 GET    /api/bills/:id
 PUT    /api/bills/:id                  open bills only — scheduled/paid → 409
-DELETE /api/bills/:id                  never-run open bills only → 409
+DELETE /api/bills/:id                  never-run open bills without an original → else 409
 POST   /api/bills/:id/cancel           open only — kept, never deleted
 POST   /api/bills/:id/mark-paid        settled outside a run; scheduled → 409
 POST   /api/bills/:id/check-match      ask MOD-06 again (501 without PROCUREMENT_URL)
@@ -579,7 +590,9 @@ start-date lock and the access levels.
 independent BigInt computation for 160,000 quantities and prices; at most four
 decimals, refused at the API and at finalize; and an upgrade leaving every
 invoice issued before it at the amounts it was issued with, its credit notes
-included. `test/einvoice-pdf.test.ts` pins that the PDF says what the XML
+included. `test/document-archive.test.ts` pins that every issued document
+reaches PS-06 once, byte for byte, after an outage or a late start as well.
+`test/einvoice-pdf.test.ts` pins that the PDF says what the XML
 says: texts in full, the quantity's four decimals, the seller's identifiers,
 and names in letters the PDF font lacks shown without their accents.
 
@@ -605,7 +618,10 @@ matching `*_URL` env vars are set, **issuing an invoice** also:
   issued (PS-03 carries no attachments, so the email carries no file),
 - archives what the customer receives in **PS-06 File Storage** — its
   e-invoice in the format set on the customer, as every download serves it,
-  else the PDF — and
+  else the PDF. Cancellations and credit notes go there too. What PS-06 did not
+  take is kept in `archive_deliveries`, said on the Invoices screen and sent
+  again every five minutes, with invoices issued before the archive was wired
+  ([`server/document-archive.ts`](./server/document-archive.ts)) — and
 - records an `invoice.issued` event on **PS-07 Audit Log**.
 
 With `PAYMENTS_URL` set, `POST /api/invoices/:id/pay` collects an invoice's
@@ -817,6 +833,13 @@ recipient recomputing quantity × price arrives at them too (see Money).
   those bytes — whatever changes in the renderer later
   (`test/issued-documents.test.ts`). Invoices issued before freezing existed
   read today's master data until their first download (`parties_frozen: false`).
+- **The PDF is a document too.** The plain PDF of an invoice, a credit note or
+  a cancellation is stored at its first delivery like the formats above, and
+  shows the invoice as issued. PAID, BALANCE DUE and CANCELLED are printed only
+  on `?view=account`, a statement of today that is never stored.
+- **A dunning letter keeps its parties.** Seller and customer are frozen into
+  the notice the day it goes out (`test/dunning.test.ts`); one from before that
+  prints the parties of its invoice.
 - **0 % needs a reason.** A draft with 0 % lines names its VAT category —
   `E` exempt (with the legal ground), `AE` reverse charge, `K` intra-EU supply,
   `G` export, `Z` zero-rated, `O` not subject — and the reason is printed on
@@ -1288,7 +1311,13 @@ PS-04 only when a model must read;
 - **Our own identity goes along** (`SELLER_*` / Settings): our name, VAT ID
   and IBAN are on every invoice we receive, as the buyer's, and are never
   taken for the supplier's.
-- **Nothing is saved.** The person checks, corrects and saves; the bill then
+- **The original stays.** The file read is stored with the bill, byte for
+  byte; a bill typed by hand takes its original in the form or later (*Add
+  original*). The database refuses to change or delete it, a download is
+  checked against its SHA-256, and a bill that has one can be cancelled but not
+  deleted ([`server/bill-documents.ts`](./server/bill-documents.ts),
+  `test/bill-documents.test.ts`).
+- **Reading saves nothing.** The person checks, corrects and saves; the bill then
   records how it was read (`read_from`: `e-invoice:cii:pdf`, `text`,
   `model:anthropic` …) and from which document (`document_sha256`). Warnings
   from PS-15 (totals that do not add up, a failing IBAN check, a credit
@@ -1455,8 +1484,8 @@ these, that's commissioned work — exactly the kind 0815software does:
 - **UBL and PEPPOL transport** — the e-invoices are downloaded; nothing is
   sent over PEPPOL, and the UBL syntax is not written. Incoming e-invoices are
   read into a bill only with PS-15 wired (see
-  [Read from the document](#read-from-the-document-ps-15)), and the received
-  file is not kept. See [`docs/E-RECHNUNG.md`](../../docs/E-RECHNUNG.md).
+  [Read from the document](#read-from-the-document-ps-15)); the received file
+  is kept with the bill either way. See [`docs/E-RECHNUNG.md`](../../docs/E-RECHNUNG.md).
 - **Bank transport other than EBICS** — standalone the module produces the
   file and stops there; PS-12 Banking sends it over EBICS. See
   [Bills and the SEPA payment file](#bills-and-the-sepa-payment-file).

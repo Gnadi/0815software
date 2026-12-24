@@ -610,9 +610,9 @@ describe('PDF export', () => {
     res.on('end', () => cb(null, Buffer.concat(chunks)));
   };
 
-  async function fetchPdf(id: number): Promise<{ status: number; type: string; body: Buffer }> {
+  async function fetchPdf(id: number, query = ''): Promise<{ status: number; type: string; body: Buffer }> {
     const res = await request(app)
-      .get(`/api/invoices/${id}/pdf`)
+      .get(`/api/invoices/${id}/pdf${query}`)
       .set('Cookie', cookie)
       .buffer(true)
       .parse(binary);
@@ -631,16 +631,22 @@ describe('PDF export', () => {
     expect(body.toString('latin1')).toContain(rows[0]!.number!);
   });
 
-  it('renders drafts with a DRAFT watermark line and cancelled invoices with their kept number', async () => {
+  it('renders drafts with a DRAFT watermark line, and says CANCELLED only beside the invoice as issued', async () => {
     const drafts = await listInvoices('?status=draft');
     const draftPdf = await fetchPdf(drafts[0]!.id);
     expect(draftPdf.status).toBe(200);
     expect(draftPdf.body.toString('latin1')).toContain('NOT A VALID INVOICE');
 
     const cancelled = await listInvoices('?status=cancelled');
-    const cancelledPdf = await fetchPdf(cancelled[0]!.id);
-    expect(cancelledPdf.body.toString('latin1')).toContain('CANCELLED');
-    expect(cancelledPdf.body.toString('latin1')).toContain(cancelled[0]!.number!);
+    const account = (await fetchPdf(cancelled[0]!.id, '?view=account')).body.toString('latin1');
+    expect(account).toContain('CANCELLED');
+    expect(account).toContain(cancelled[0]!.number!);
+    const asIssued = (await fetchPdf(cancelled[0]!.id)).body.toString('latin1');
+    expect(asIssued).not.toContain('CANCELLED');
+    expect(asIssued).toContain(cancelled[0]!.number!);
+    const cancellation = (await fetchPdf(cancelled[0]!.id, '?document=cancellation')).body.toString('latin1');
+    expect(cancellation).toContain(`${cancelled[0]!.number!}-ST`);
+    expect((await fetchPdf(cancelled[0]!.id, '?view=today')).status).toBe(422);
   });
 
   it('is 404 for a missing invoice and 401 without a session', async () => {

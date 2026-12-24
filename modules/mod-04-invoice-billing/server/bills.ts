@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { documentsOfBills } from './bill-documents.js';
 import type Database from 'better-sqlite3';
 import type {
   BankChangeHold,
@@ -139,7 +140,7 @@ export function paymentReference(bill: { remittance: string | null; reference: s
   return text.trim();
 }
 
-/** Rows with their lines and match state, bulk-loaded for all of them at once. */
+/** Rows with their lines, documents and match state, bulk-loaded for all of them at once. */
 function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): BillRow[] {
   const linesByBill = new Map<number, BillLine[]>();
   if (rows.length > 0) {
@@ -156,6 +157,7 @@ function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): 
     }
   }
   const matches = billMatches(db, rows);
+  const documents = documentsOfBills(db, rows.map((r) => r.id));
   return rows.map((row) => {
     const status = billStatus(row, row.payment_run_id);
     const lines = linesByBill.get(row.id) ?? [];
@@ -166,6 +168,7 @@ function toBillRows(db: Database.Database, rows: BillJoinRow[], today: string): 
       payment_reference: paymentReference(row),
       match: matches.get(row.id)!,
       lines,
+      documents: documents.get(row.id) ?? [],
       lines_net_cents: lines.length === 0 ? null : lines.reduce((sum, l) => sum + l.net_cents, 0),
     };
   });
@@ -616,6 +619,9 @@ export function deleteBill(db: Database.Database, id: number): void {
   };
   if (count > 0) {
     throw new DomainError(409, 'This bill has been in a payment run — cancel it instead of deleting it');
+  }
+  if (bill.documents.length > 0) {
+    throw new DomainError(409, 'This bill keeps the invoice as it arrived, which has to stay — cancel it instead of deleting it');
   }
   db.transaction(() => {
     db.prepare('DELETE FROM bill_lines WHERE bill_id = ?').run(id);

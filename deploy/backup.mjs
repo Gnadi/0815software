@@ -80,7 +80,7 @@ export const ARCHIVE_FORMAT = 1;
  * either does not start or signs with a root no device trusts.
  * erasures.txt says who asked to be erased and when (erasuresToRepeat).
  */
-const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|manifest\.json|monitoring|backup\.sh|certs|erasures\.txt)$/;
+const STACK_FILE = /^(\.env|(docker-)?compose(\.[\w-]+)?\.ya?ml|Caddyfile|README\.md|VERFAHRENSDOKUMENTATION\.md|manifest\.json|monitoring|backup\.sh|certs|erasures\.txt)$/;
 
 class BackupError extends Error {}
 

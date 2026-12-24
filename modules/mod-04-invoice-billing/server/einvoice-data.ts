@@ -14,7 +14,7 @@ import {
 } from '../shared/einvoice.js';
 import { ebInterfaceProblems, renderEbInterface, type EInvoiceFormat } from '../shared/ebinterface.js';
 import { LINE_ROUNDING } from '../shared/money.js';
-import type { Customer, TaxExemptionCategory } from '../shared/types.js';
+import type { Customer, InvoiceDetail, TaxExemptionCategory } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
 import {
   addDays,
@@ -27,8 +27,8 @@ import {
   roundingOf,
   todayIso,
 } from './invoices.js';
-import { issuedDocument, type IssuedDocument, type RenderedFile } from './issued-documents.js';
-import { creditNoteView, layoutInvoice, type PdfCustomer } from './pdf.js';
+import { issuedDocument, type IssuedDocument, type RenderedFile, type StoredFormat } from './issued-documents.js';
+import { buildPdf, creditNoteView, layoutInvoice, renderCreditNotePdf, renderInvoicePdf, type PdfCustomer } from './pdf.js';
 import { buildPdfA } from './pdfa.js';
 
 /**
@@ -523,7 +523,7 @@ function zugferdFile(
       : document === 'cancellation'
       ? layoutInvoice(detail, parties.customer, parties.seller, { number: model.number, date: model.issue_date })
       : layoutInvoice(
-          { ...detail, status: 'sent', paid_cents: 0, open_cents: detail.gross_cents, cancellation_reason: null },
+          asIssued(detail),
           parties.customer,
           parties.seller,
         );
@@ -536,14 +536,52 @@ function zugferdFile(
   return { number: model.number, filename: `${model.number}_zugferd.pdf`, pdf };
 }
 
-/** Render one format of one document — what `eInvoiceFile` stores on first delivery. */
+/**
+ * The plain PDF of a document AS ISSUED — like the ZUGFeRD picture, without a
+ * payment or a cancellation, which happened to the invoice afterwards. Neither
+ * needs an e-invoice's fields, so nothing is refused for lacking them.
+ */
+function plainPdf(
+  db: Database.Database,
+  invoiceId: number,
+  liveSeller: SellerConfig,
+  document: EInvoiceDocument,
+): { number: string; pdf: Buffer } {
+  const detail = invoiceDetail(db, invoiceId);
+  if (detail.status === 'draft' || detail.number === null) {
+    throw new DomainError(409, 'A draft is not an invoice yet — send it first');
+  }
+  const { customer, seller } = pdfParties(invoiceParties(db, invoiceId, liveSeller));
+  if (typeof document === 'object') {
+    const note = getCreditNote(db, document.creditNoteId);
+    if (note.invoice_id !== invoiceId) throw new DomainError(404, 'Credit note not found');
+    return { number: note.number, pdf: renderCreditNotePdf(detail, note, customer, seller) };
+  }
+  if (document === 'cancellation') {
+    if (detail.status !== 'cancelled') throw new DomainError(409, `${detail.number} is not cancelled, so it has no cancellation document`);
+    const number = cancellationNumber(detail.number);
+    return { number, pdf: buildPdf(layoutInvoice(detail, customer, seller, { number, date: detail.cancelled_on! })) };
+  }
+  return { number: detail.number, pdf: renderInvoicePdf(asIssued(detail), customer, seller) };
+}
+
+/** The invoice as it went out: nothing paid, not cancelled. */
+function asIssued(detail: InvoiceDetail): InvoiceDetail {
+  return { ...detail, status: 'sent', paid_cents: 0, open_cents: detail.gross_cents, cancellation_reason: null };
+}
+
+/** Render one format of one document — what `storeDocument` stores on first delivery. */
 function renderFile(
   db: Database.Database,
   invoiceId: number,
   liveSeller: SellerConfig,
-  format: EInvoiceFormat,
+  format: StoredFormat,
   document: EInvoiceDocument,
 ): RenderedFile {
+  if (format === 'pdf') {
+    const file = plainPdf(db, invoiceId, liveSeller, document);
+    return { number: file.number, filename: `${file.number}.pdf`, contentType: 'application/pdf', content: file.pdf };
+  }
   if (format === 'zugferd') {
     const file = zugferdFile(db, invoiceId, liveSeller, document);
     return { number: file.number, filename: file.filename, contentType: 'application/pdf', content: file.pdf };
@@ -561,15 +599,15 @@ function renderFile(
 }
 
 /**
- * An e-invoice file as delivered: the stored bytes when this format of this
+ * A file as delivered: the stored bytes when this format of this
  * document went out before, otherwise rendered now (with every refusal the
  * renderers make) and stored on the way out — see server/issued-documents.ts.
  */
-export function eInvoiceFile(
+export function storeDocument(
   db: Database.Database,
   invoiceId: number,
   liveSeller: SellerConfig,
-  format: EInvoiceFormat,
+  format: StoredFormat,
   document: EInvoiceDocument,
   actor: string,
 ): IssuedDocument {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { BillLine, BillMatchState, BillProposal, BillRow, BillStatus, CreditorRow, FieldError, PaymentConfig } from '../../shared/types';
-import { api, ApiError, type BillReadingState, type PayablesTotals } from '../api';
+import { api, ApiError, billDocumentUrl, type BillReadingState, type PayablesTotals } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
 import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
@@ -75,6 +75,8 @@ export function readFromText(readFrom: string): string {
 
 const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
 
+const DOCUMENT_TYPES = '.pdf,.xml,.txt,image/png,image/jpeg,application/pdf,application/xml,text/xml,text/plain';
+
 async function fileToBase64(file: File): Promise<string> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let binary = '';
@@ -120,6 +122,8 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
   const [reading, setReading] = useState<BillReadingState | null>(null);
   /** What PS-15 read for the bill in the form — null when it is typed. */
   const [proposal, setProposal] = useState<BillProposal | null>(null);
+  /** The file of a new bill, kept with it as it arrived. */
+  const [original, setOriginal] = useState<{ content_base64: string; filename: string } | null>(null);
 
   const handle = useCallback(
     (err: unknown, fallback: string) => {
@@ -189,8 +193,10 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     setBusy(true);
     setError('');
     try {
-      const { proposal: p } = await api.readBill({ content_base64: await fileToBase64(file), content_type: file.type || 'application/octet-stream', filename: file.name });
+      const content_base64 = await fileToBase64(file);
+      const { proposal: p } = await api.readBill({ content_base64, content_type: file.type || 'application/octet-stream', filename: file.name });
       setProposal(p);
+      setOriginal({ content_base64, filename: file.name });
       setFormError('');
       setFieldErrors([]);
       setForm({
@@ -210,6 +216,20 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  /** The original for the bill being entered, or — with an id — for one already there. */
+  async function takeOriginal(file: File, billId: number | null): Promise<void> {
+    const say = billId === null ? setFormError : setError;
+    if (file.size > MAX_DOCUMENT_BYTES) {
+      say('The document is larger than 10 MB');
+      return;
+    }
+    const document = { content_base64: await fileToBase64(file), filename: file.name };
+    if (billId === null) {
+      setOriginal(document);
+      setFormError('');
+    } else await act(() => api.addBillDocument(billId, document), 'Could not keep the document');
   }
 
   async function createProposedCreditor(): Promise<void> {
@@ -272,12 +292,14 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
         note: form.note.trim() || null,
         // A bill read from its document says so, and which document it was.
         ...(form.id === null && proposal ? { read_from: proposal.read_from, document_sha256: proposal.document_sha256 } : {}),
+        ...(form.id === null && original ? { document: original } : {}),
         lines: form.lines.map(({ position: _position, ...line }) => line),
       };
       if (form.id === null) await api.createBill(values);
       else await api.updateBill(form.id, values);
       setForm(null);
       setProposal(null);
+      setOriginal(null);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -336,7 +358,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 READ FROM DOCUMENT
                 <input
                   type="file"
-                  accept=".pdf,.xml,.txt,image/png,image/jpeg,application/pdf,application/xml,text/xml,text/plain"
+                  accept={DOCUMENT_TYPES}
                   hidden
                   disabled={busy}
                   onChange={(e) => {
@@ -355,6 +377,7 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
               title={creditors.length === 0 ? 'Add a creditor first' : undefined}
               onClick={() => {
                 setProposal(null);
+                setOriginal(null);
                 setForm({ ...EMPTY_BILL, creditor_id: String(creditors[0]?.id ?? '') });
               }}
             >
@@ -476,6 +499,13 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                   {b.payment_reference !== b.reference && (
                     <div className="mono table__id">→ {b.payment_reference}</div>
                   )}
+                  {b.documents.map((d) => (
+                    <div key={d.id}>
+                      <a className="linklike mono" href={billDocumentUrl(b.id, d.id)} title={`As it arrived · added by ${d.created_by} · SHA-256 ${d.sha256}`}>
+                        {d.filename} ↓
+                      </a>
+                    </div>
+                  ))}
                 </td>
                 <td className="mono table__id">{b.due_date}</td>
                 <td>
@@ -497,6 +527,24 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 <td className="table__num">{fmtEur(b.amount_cents)}</td>
                 <td>
                   <div className="table__rowactions">
+                    {b.documents.length === 0 && !b.expense_claim && (
+                      <Can>
+                        <label className="rowbtn mono" title="Keep the supplier's invoice as it arrived — it has to stay unaltered for years">
+                          ADD ORIGINAL
+                          <input
+                            type="file"
+                            accept={DOCUMENT_TYPES}
+                            hidden
+                            disabled={busy}
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (file) void takeOriginal(file, b.id);
+                            }}
+                          />
+                        </label>
+                      </Can>
+                    )}
                     {b.status === 'scheduled' && b.payment_run_id !== null && (
                       <button className="rowbtn mono" onClick={() => onOpenRun(b.payment_run_id!)}>
                         RUN →
@@ -755,6 +803,31 @@ export function BillsView({ onOpenRun, onAuthLost }: Props) {
                 />
               </label>
             </div>
+            {form.id === null && (
+              <label className="field">
+                <span className="field__label mono">ORIGINAL INVOICE — KEPT AS IT ARRIVED</span>
+                {original ? (
+                  <span className="mono">
+                    {original.filename}
+                    {!proposal && (
+                      <button type="button" className="rowbtn mono" onClick={() => setOriginal(null)}>
+                        REMOVE
+                      </button>
+                    )}
+                  </span>
+                ) : (
+                  <input
+                    className="field__input"
+                    type="file"
+                    accept={DOCUMENT_TYPES}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void takeOriginal(file, null);
+                    }}
+                  />
+                )}
+              </label>
+            )}
             {form.lines.length > 0 && <BillLines form={form} onChange={(lines) => setForm({ ...form, lines })} />}
             <div className="modal__actions">
               <button className="btn btn--ghost" type="button" onClick={() => setForm(null)}>

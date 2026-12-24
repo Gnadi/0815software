@@ -20,6 +20,7 @@ import {
   PLACEHOLDER,
   planStack,
   renderAll,
+  RETENTION_SETTINGS,
   renderCaddyfile,
   renderCompose,
   renderEnv,
@@ -689,6 +690,7 @@ describe('writeStack', () => {
       '.env',
       'Caddyfile',
       'README.md',
+      'VERFAHRENSDOKUMENTATION.md',
       'backup.env',
       'docker-compose.yml',
       'manifest.json',
@@ -700,6 +702,25 @@ describe('writeStack', () => {
     expect(readFileSync(join(dir, 'manifest.json'), 'utf8')).toContain('mod-13-offers');
     // The nested directory has to be created, not assumed.
     expect(readFileSync(join(dir, 'monitoring', 'prometheus.yml'), 'utf8')).toContain('job_name: platform-services');
+  });
+
+  it('names every retention setting in German for the tax audit', () => {
+    const all = Object.fromEntries(Object.entries(renderAll(planStack({ ...twoModules(), allServices: true }), '../..')));
+    for (const r of RETENTION_SETTINGS) expect(all['VERFAHRENSDOKUMENTATION.md'], r.name).toContain(`\`${r.name}\``);
+    expect(all['VERFAHRENSDOKUMENTATION.md']).not.toContain('undefined');
+  });
+
+  it('describes this stack, not the catalogue, for a tax audit', () => {
+    const doc = renderAll(planStack(twoModules()), '../..')['VERFAHRENSDOKUMENTATION.md'];
+    expect(doc).toContain('MOD-04');
+    expect(doc).toContain('MOD-13');
+    expect(doc).not.toContain('MOD-11');
+    expect(doc).toContain('`MESSAGE_RETENTION_DAYS`');
+    expect(doc).not.toMatch(/undefined|\[object/);
+    // No secret of the stack belongs into a file handed to the tax office.
+    const secrets = Object.values(planStack(twoModules()).secrets) as string[];
+    expect(secrets.length).toBeGreaterThan(0);
+    for (const secret of secrets) expect(doc).not.toContain(secret);
   });
 
   it('creates the output directory private to the operator', () => {

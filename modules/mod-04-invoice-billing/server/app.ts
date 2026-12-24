@@ -18,7 +18,7 @@ import { isCountryCode } from '../shared/countries.js';
 import { DEFAULT_UNIT, isUnitCode, UNIT_CODES, UNITS, type UnitCode } from '../shared/units.js';
 import {
   assertIssuable,
-  eInvoiceFile,
+  storeDocument,
   eInvoiceReadiness,
   freezeParties,
   invoiceParties,
@@ -124,7 +124,7 @@ import {
 } from './bills.js';
 import { MAX_AMOUNT_CENTS, MAX_REMITTANCE, sepaAmount } from '../shared/sepa.js';
 import { BILL_STATUSES, type BillStatus, type PaymentRunDetail } from '../shared/types.js';
-import { renderCreditNotePdf, renderInvoicePdf } from './pdf.js';
+import { renderInvoicePdf } from './pdf.js';
 import { issueCreditNote } from './credit-notes.js';
 import { fmtEur } from '../shared/money.js';
 import { checkBill, releaseMatch } from './bill-match.js';
@@ -134,6 +134,8 @@ import { proposeBill, readingRequest, readReadingSettings, validateReadingSettin
 import { apply as applyReceivables, suggest } from './receivables.js';
 import { importTransfer, MODULE_ID, type ImportResult } from './transfer-import.js';
 import { sendSourceReports } from './source-reports.js';
+import { archiveInvoice, archiveStatus } from './document-archive.js';
+import { addBillDocument, billDocument, readIncomingDocument } from './bill-documents.js';
 import type { DocumentTransfer } from '../shared/transfer.js';
 import { LOCAL_LOGIN, nullVerifier, type LoginMode, type LoginVerifier, deviceOf, secondFactorAnswer } from './sso.js';
 import { likeTerm } from './invoices.js';
@@ -623,7 +625,8 @@ export interface AppOptions {
 }
 
 /** The route that takes a 14 MB body — matched as Express routes match (any case, optional trailing slash). */
-const BILL_READ_PATH = /^\/api\/bills\/read\/?$/i;
+/** The routes a supplier's document comes in on: read one, record a bill with it, add it later. */
+const BILL_DOCUMENT_PATH = /^\/api\/bills(\/read|\/\d+\/documents)?\/?$/i;
 
 export function createApp({ db, hardening, auth, seller, sellerSource, staticDir, platform = noopPlatform, bankingConfigured = false, verifyLogin = nullVerifier, checkSession = null, loginMode = LOCAL_LOGIN, serviceToken, shellOrigins = [], austrianRemittance = { TAXS: null }, mcpAllowed = true, readingTimeoutSeconds = 90 }: AppOptions): express.Express {
   const app = express();
@@ -644,10 +647,10 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (hardening.trustProxy > 0) app.set('trust proxy', hardening.trustProxy);
     app.use(hardeningMiddleware(hardening));
   }
-  // A supplier's PDF or scan, base64: only the route that reads one takes that
+  // A supplier's PDF or scan, base64: only the routes that take one take that
   // much, and only once the session gate has passed — mounted here, it let
   // anyone without a session make the server parse 14 MB. So the 1 MB parser
-  // leaves that path alone and the route brings its own (`readsDocument`).
+  // leaves those paths alone and the routes bring their own (`readsDocument`).
   const json = express.json({ limit: '1mb' });
   const readsDocument = express.json({ limit: '14mb' });
   /**
@@ -662,7 +665,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (limit > 0) req.socket.setTimeout?.(Math.max(limit, readingTimeoutSeconds * 1000 + 30_000));
     next();
   };
-  app.use((req, res, next) => (BILL_READ_PATH.test(req.path) ? next() : json(req, res, next)));
+  app.use((req, res, next) => (BILL_DOCUMENT_PATH.test(req.path) ? next() : json(req, res, next)));
 
   // ── Public routes ────────────────────────────────────────────────────
   app.get('/api/health', (_req, res) => {
@@ -1111,30 +1114,21 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     // Was `res.locals.username`, which nothing ever set — so every issued
     // invoice reached PS-07 as the literal "admin".
     const actor = actorOf(res, auth);
-    const format = customer.einvoice_format;
     try {
       await platform.invoiceIssued({
         number,
         customerEmail: customer.email,
         customerName: detail.customer_name,
         totalFormatted: fmtEur(detail.gross_cents),
-        // The archive used to get the plain PDF even for a customer that
-        // receives an e-invoice, whose XML is the invoice to keep (§ 14b UStG,
-        // GoBD). Now it gets that file, the bytes every download serves.
-        document: () => {
-          if (format === 'xrechnung' || format === 'zugferd' || format === 'ebinterface') {
-            const file = eInvoiceFile(db, detail.id, seller, format, 'invoice', actor);
-            return { filename: file.filename, contentType: file.content_type, content: file.content };
-          }
-          const issued = pdfParties(invoiceParties(db, detail.id, seller));
-          return { filename: `${number}.pdf`, contentType: 'application/pdf', content: renderInvoicePdf(detail, issued.customer, issued.seller) };
-        },
         actor,
       });
     } catch (err) {
       // A platform side-effect must never fail the invoice itself.
       console.warn('[mod-04] platform.invoiceIssued failed:', err);
     }
+    // What the customer receives, stored and sent to the archive (PS-06); what
+    // it does not take now is sent again (server/document-archive.ts).
+    await archiveInvoice(db, platform, seller, detail.id, actor);
 
     res.json(detail);
   });
@@ -1154,6 +1148,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       // A platform side-effect must never fail the cancellation itself.
       console.warn('[mod-04] platform.invoiceCancelled failed:', err);
     }
+    await archiveInvoice(db, platform, seller, detail.id, actor);
     res.json(detail);
   });
 
@@ -1181,17 +1176,14 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       // A platform side-effect must never fail the credit note itself.
       console.warn('[mod-04] platform.creditNoteIssued failed:', err);
     }
+    await archiveInvoice(db, platform, seller, Number(req.params.id), actor);
     res.status(201).json(note);
   });
 
   app.get('/api/invoices/:id/credit-notes/:noteId/pdf', (req, res) => {
-    const invoice = invoiceDetail(db, Number(req.params.id));
-    const note = invoice.credit_notes.find((n) => n.id === Number(req.params.noteId));
-    if (!note) throw new DomainError(404, 'Credit note not found');
-    const parties = pdfParties(invoiceParties(db, invoice.id, seller));
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${note.number}.pdf"`);
-    res.send(renderCreditNotePdf(invoice, note, parties.customer, parties.seller));
+    const noteId = Number(req.params.noteId);
+    if (!Number.isInteger(noteId) || noteId <= 0) throw new DomainError(404, 'Credit note not found');
+    sendIssued(res, storeDocument(db, Number(req.params.id), seller, 'pdf', { creditNoteId: noteId }, actorOf(res, auth)), 'inline');
   });
 
   app.post('/api/invoices/:id/payments', async (req, res) => {
@@ -1359,12 +1351,22 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ configured: platform.paymentsConfigured === true, online_payments: onlinePaymentsOf(db, id) });
   });
 
+  // An issued invoice is the file as it went out, stored at its first delivery
+  // like every e-invoice format. What was paid since, or that it was cancelled,
+  // is another statement and has another address: `?view=account`, drawn anew
+  // every time and never stored. A draft has nothing to keep yet.
   app.get('/api/invoices/:id/pdf', (req, res) => {
     const invoice = invoiceDetail(db, Number(req.params.id));
+    const view = req.query.view;
+    if (view !== undefined && view !== 'account') fail([{ field: 'view', message: 'view must be account' }]);
+    if (invoice.status !== 'draft' && view === undefined) {
+      sendIssued(res, storeDocument(db, invoice.id, seller, 'pdf', documentOf(req.query), actorOf(res, auth)), 'inline');
+      return;
+    }
     // An issued invoice prints the parties as they were frozen at issue.
     const parties = pdfParties(invoiceParties(db, invoice.id, seller));
     const pdf = renderInvoicePdf(invoice, parties.customer, parties.seller);
-    const filename = `${invoice.number ?? `draft-${invoice.id}`}.pdf`;
+    const filename = invoice.number === null ? `draft-${invoice.id}.pdf` : `${invoice.number}_account.pdf`;
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
     res.send(pdf);
@@ -1391,6 +1393,11 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     if (raw === 'cancellation') return 'cancellation';
     fail([{ field: 'document', message: 'document must be invoice or cancellation' }]);
   };
+
+  // Whether every issued document has its copy in PS-06.
+  app.get('/api/archive', (_req, res) => {
+    res.json(archiveStatus(db, platform));
+  });
 
   // What the seller side is missing for e-invoicing, independent of any
   // invoice — the settings banner reads this.
@@ -1424,19 +1431,19 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     });
   });
 
-  // Each download goes through eInvoiceFile: the first one renders and stores
+  // Each download goes through storeDocument: the first one renders and stores
   // the file, every later one serves exactly those bytes
   // (server/issued-documents.ts). The ETag is the stored SHA-256. Storing
   // records a delivery rather than changing anything — the bytes are what any
   // download at that moment would get — so a download stays a read (`view`).
-  const sendIssued = (res: Response, file: IssuedDocument): void => {
+  const sendIssued = (res: Response, file: IssuedDocument, disposition: 'inline' | 'attachment' = 'attachment'): void => {
     res.setHeader('Content-Type', file.content_type);
-    res.setHeader('Content-Disposition', `attachment; filename="${file.filename}"`);
+    res.setHeader('Content-Disposition', `${disposition}; filename="${file.filename}"`);
     res.setHeader('ETag', `"${file.sha256}"`);
     res.send(file.content);
   };
   const download = (format: EInvoiceFormat) => (req: Request, res: Response) => {
-    sendIssued(res, eInvoiceFile(db, Number(req.params.id), seller, format, documentOf(req.query), actorOf(res, auth)));
+    sendIssued(res, storeDocument(db, Number(req.params.id), seller, format, documentOf(req.query), actorOf(res, auth)));
   };
 
   app.get('/api/invoices/:id/xrechnung.xml', download('xrechnung'));
@@ -1490,7 +1497,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
 
   app.post('/api/invoices/:id/dunning-notices', async (req, res) => {
     const actor = actorOf(res, auth);
-    const notice = issueDunningNotice(db, Number(req.params.id), actor);
+    const notice = issueDunningNotice(db, Number(req.params.id), actor, seller);
     await announce(notice, actor);
     res.status(201).json(notice);
   });
@@ -1501,7 +1508,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     const actor = actorOf(res, auth);
     const issued: DunningNotice[] = [];
     for (const row of dunningOverview(db).filter((r) => r.due_now)) {
-      const notice = issueDunningNotice(db, row.invoice_id, actor);
+      const notice = issueDunningNotice(db, row.invoice_id, actor, seller);
       issued.push(notice);
       await announce(notice, actor);
     }
@@ -1736,10 +1743,38 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
     res.json({ bills: rows, total, ...page, totals: payablesSummary(db, today), today });
   });
 
-  app.post('/api/bills', async (req, res) => {
-    const billId = createBill(db, validateBill(body(req)));
-    await checkBill(db, platform, billId, actorOf(res, auth));
+  // `document` is the invoice as it arrived; it is kept with the bill
+  // (server/bill-documents.ts), or neither is saved.
+  app.post('/api/bills', readsDocument, async (req, res) => {
+    const input = validateBill(body(req));
+    const raw = body(req).document;
+    const document = raw === undefined || raw === null ? null : readIncomingDocument(raw, input.documentSha256 ?? null);
+    const actor = actorOf(res, auth);
+    const billId = db.transaction(() => {
+      const id = createBill(db, { ...input, documentSha256: document?.sha256 ?? input.documentSha256 });
+      if (document) addBillDocument(db, id, document, actor);
+      return id;
+    })();
+    await checkBill(db, platform, billId, actor);
     res.status(201).json(getBill(db, billId));
+  });
+
+  // The original of a bill typed by hand, or one from before originals were kept.
+  app.post('/api/bills/:id/documents', readsDocument, (req, res) => {
+    const bill = getBill(db, Number(req.params.id));
+    addBillDocument(db, bill.id, readIncomingDocument(body(req)), actorOf(res, auth));
+    res.status(201).json(getBill(db, bill.id));
+  });
+
+  // Never inline: a supplier's XML or text opened in this origin is not ours to trust.
+  app.get('/api/bills/:id/documents/:documentId', (req, res) => {
+    const file = billDocument(db, Number(req.params.id), Number(req.params.documentId));
+    const ascii = file.filename.replace(/[^\x20-\x7e]|["\\]/g, '_');
+    res.setHeader('Content-Type', file.content_type);
+    res.setHeader('Content-Disposition', `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(file.filename)}`);
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+    res.setHeader('ETag', `"${file.sha256}"`);
+    res.send(file.content);
   });
 
   // Read a supplier invoice into a proposal for the bill form (PS-15 reads,

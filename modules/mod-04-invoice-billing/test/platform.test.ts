@@ -51,7 +51,7 @@ beforeEach(() => {
 });
 
 describe('platform integration on invoice finalize', () => {
-  it('invokes the platform hook with the issued invoice and the PDF its customer receives', async () => {
+  it('invokes the platform hook with the issued invoice', async () => {
     const calls: InvoiceIssuedInfo[] = [];
     const app = createApp({
       db,
@@ -69,10 +69,6 @@ describe('platform integration on invoice finalize', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]!.number).toMatch(/^INV-\d{4}-\d+$/); // issued number, not a draft
     expect(calls[0]!.totalFormatted).toContain('€');
-    // The seeded customer takes no e-invoice: the archive gets the PDF.
-    const document = calls[0]!.document();
-    expect(document).toMatchObject({ filename: `${calls[0]!.number}.pdf`, contentType: 'application/pdf' });
-    expect(document.content.subarray(0, 5).toString('latin1')).toBe('%PDF-');
   });
 
   it('is a no-op when no platform services are configured (standalone)', async () => {
@@ -490,13 +486,21 @@ const germanSeller: SellerConfig = {
 async function standIns() {
   const puts: { key: string; content_type?: string; content: Buffer }[] = [];
   const sends: { to: string; body: string }[] = [];
+  const buckets = new Set<string>();
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => (raw += chunk));
     req.on('end', () => {
       const body = raw ? (JSON.parse(raw) as Record<string, string>) : {};
       const object = /^\/api\/objects\/invoices\/([^/]+)$/.exec(req.url ?? '');
-      if (req.method === 'PUT' && object) {
+      if (req.method === 'POST' && req.url === '/api/buckets') {
+        const known = buckets.has(body.name!);
+        buckets.add(body.name!);
+        res.writeHead(known ? 409 : 201, { 'Content-Type': 'application/json' }).end(JSON.stringify(known ? { error: 'exists' } : { name: body.name, created_at: 'now' }));
+      } else if (object && !buckets.has('invoices')) {
+        // What PS-06 answers: objects live in a bucket somebody made.
+        res.writeHead(404, { 'Content-Type': 'application/json' }).end(JSON.stringify({ error: 'Bucket not found' }));
+      } else if (req.method === 'PUT' && object) {
         puts.push({ key: decodeURIComponent(object[1]!), content_type: body.content_type, content: Buffer.from(body.content_base64!, 'base64') });
         res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ bucket: 'invoices', key: object[1] }));
       } else if (req.method === 'POST' && req.url === '/api/send') {
@@ -509,7 +513,7 @@ async function standIns() {
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  return { url, puts, sends, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+  return { url, puts, sends, buckets, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
 describe('what goes out at issue', () => {
@@ -538,7 +542,7 @@ describe('what goes out at issue', () => {
       const plain = await issue({ ...kunde, name: 'Privatkundin', einvoice_format: 'none' });
       const number = (own.prepare('SELECT number FROM invoices WHERE id = ?').get(plain) as { number: string }).number;
       expect(stub.puts[1]).toMatchObject({ key: `${number}.pdf`, content_type: 'application/pdf' });
-      expect(own.prepare('SELECT COUNT(*) AS n FROM issued_documents WHERE invoice_id = ?').get(plain)).toEqual({ n: 0 });
+      expect(own.prepare('SELECT format, content FROM issued_documents WHERE invoice_id = ?').all(plain)).toEqual([{ format: 'pdf', content: stub.puts[1]!.content }]);
 
       expect(stub.sends).toHaveLength(2);
       for (const sent of stub.sends) {

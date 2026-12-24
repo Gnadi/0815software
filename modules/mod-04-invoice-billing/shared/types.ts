@@ -404,6 +404,17 @@ export interface BillLine {
 }
 
 /** One row of the bills list — status, creditor and overdue are all derived. */
+/** A supplier's document as it arrived, without its bytes (server/bill-documents.ts). */
+export interface BillDocument {
+  id: number;
+  filename: string;
+  content_type: string;
+  sha256: string;
+  size: number;
+  created_at: string;
+  created_by: string;
+}
+
 export interface BillRow extends Bill {
   creditor_name: string;
   creditor_iban: string;
@@ -419,6 +430,8 @@ export interface BillRow extends Bill {
   match: BillMatch;
   /** The supplier's lines, in order; empty when the bill was typed without them. */
   lines: BillLine[];
+  /** The invoice as the supplier sent it, kept unaltered; empty when nobody added it. */
+  documents: BillDocument[];
   /** Derived: the lines' net, summed — null without lines. Compared with `net_cents`, never replacing it. */
   lines_net_cents: number | null;
 }

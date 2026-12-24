@@ -106,6 +106,9 @@ export interface PlatformConfig {
   numberScope?: string;
 }
 
+/** The PS-06 bucket of the issued documents; the registry grants this module exactly it. */
+const ARCHIVE_BUCKET = 'invoices';
+
 /** A file as the archive (PS-06) takes it. */
 export interface ArchivedDocument {
   filename: string;
@@ -118,12 +121,6 @@ export interface InvoiceIssuedInfo {
   customerEmail: string | null;
   customerName: string;
   totalFormatted: string;
-  /**
-   * What the customer receives, to archive: its e-invoice when it takes one —
-   * stored as every later download serves it — else the PDF. Built only when
-   * an archive is wired, because building an e-invoice records its delivery.
-   */
-  document: () => ArchivedDocument;
   actor: string;
 }
 
@@ -280,6 +277,12 @@ export interface PlatformHooks {
   /** Every customer PS-11 holds, to check this module's links against; null without PS-11 or while it is down. */
   masterCustomers?(): Promise<MasterParty[] | null>;
   invoiceIssued(info: InvoiceIssuedInfo): Promise<void>;
+  /**
+   * Put a file into the archive (PS-06) and say which bytes it holds. Absent
+   * without FILES_URL. Throws when it was not taken: the caller writes that
+   * down and tries again (server/document-archive.ts).
+   */
+  archiveDocument?(document: ArchivedDocument): Promise<string>;
   /**
    * Create a PS-08 intent for an invoice WITHOUT charging it, so the route can
    * re-check the open amount before anything moves. Null when PAYMENTS_URL is
@@ -588,7 +591,28 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   const channel = cfg.invoiceChannel ?? 'transactional-email';
   const numberScope = cfg.numberScope ?? 'invoice';
 
+  let bucketReady = false;
+
   return {
+    ...(files && {
+      async archiveDocument(document: ArchivedDocument): Promise<string> {
+        if (!bucketReady) {
+          // PS-06 answers 404 to an object in a bucket nobody made.
+          await files.createBucket(ARCHIVE_BUCKET).catch((err) => {
+            if (!(err instanceof ServiceError) || err.status !== 409) throw err;
+          });
+          bucketReady = true;
+        }
+        try {
+          return (await files.put(ARCHIVE_BUCKET, document.filename, document.content, { content_type: document.contentType })).sha256;
+        } catch (err) {
+          // Restored or replaced underneath: make the bucket again next time.
+          if (err instanceof ServiceError && err.status === 404) bucketReady = false;
+          throw err;
+        }
+      },
+    }),
+
     async invoiceIssued(info: InvoiceIssuedInfo): Promise<void> {
       const tasks: Promise<unknown>[] = [];
 
@@ -602,16 +626,6 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
             // looking for a file that was never there.
             body: `Dear ${info.customerName},\n\nyour invoice ${info.number} for ${info.totalFormatted} has been issued.`,
           }),
-        );
-      }
-      if (files) {
-        // Built inside the task: a file that cannot be built must not stop the
-        // email or the audit event.
-        tasks.push(
-          (async () => {
-            const document = info.document();
-            return files.put('invoices', document.filename, document.content, { content_type: document.contentType });
-          })(),
         );
       }
       if (audit) {

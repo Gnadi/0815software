@@ -20,6 +20,7 @@ import { watchInvoicing } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { startOnlinePaymentPolling } from './online-payments.js';
 import { startSourceReports } from './source-reports.js';
+import { startArchive } from './document-archive.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -96,6 +97,9 @@ if (config.platform.paymentsUrl !== undefined) startOnlinePaymentPolling(db, pla
 
 // Tell MOD-13 and MOD-17 what was billed, again until they have taken it.
 if (config.platform.offersUrl !== undefined || config.platform.ordersUrl !== undefined) startSourceReports(db, platform);
+
+// Every issued document has its second copy in PS-06 — what it missed, too.
+if (config.platform.filesUrl !== undefined) startArchive(db, platform, config.seller);
 
 // Links an older version made to the wrong company (server/party-links.ts).
 void repairPartyLinks(

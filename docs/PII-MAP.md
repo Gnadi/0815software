@@ -38,7 +38,7 @@ the reasons and the special cases.
 | **MOD-01 Customer Portal** | Portal accounts (name, email, password hash), their orders with free-text notes, the documents shared with them | see "Erasing a person in a module" |
 | **MOD-02 Admin Dashboard** | None of its own: it shows figures it reads from other modules, plus the sessions of who is signed in | sessions expire |
 | **MOD-03 Inventory** | Suppliers (name, email), notes on movements and who booked them | edit the supplier; movements are history |
-| **MOD-04 Invoicing** | Customers, creditors with IBAN, invoices with the parties frozen on them, bills, payments, dunning letters | erase the customer in PS-11 or here; issued documents until the end of the retention period |
+| **MOD-04 Invoicing** | Customers, creditors with IBAN, invoices with the parties frozen on them, bills with the supplier's invoice as it arrived, payments, dunning letters with the parties of their day | erase the customer in PS-11 or here; issued documents until the end of the retention period |
 | **MOD-05 Employee Directory** | Employees (name, work contact, title, manager), private contact data, change requests | see "Erasing a person in a module" and "Private data" |
 | **MOD-06 Procurement** | Suppliers (name, contact person, email), notes, who approved what | edit or archive the supplier; approvals are history |
 | **MOD-07 Storefront** | Buyers' orders (name, email, address, company, VAT ID), withdrawals | see "Erasing a person in a module" |

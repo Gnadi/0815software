@@ -260,6 +260,9 @@ export const api = {
   createBill: (values: Record<string, unknown>) => request<BillRow>('/api/bills', post(values)),
   updateBill: (id: number, values: Record<string, unknown>) =>
     request<BillRow>(`/api/bills/${id}`, { method: 'PUT', body: JSON.stringify(values) }),
+  /** The supplier's own file, added to a bill that has none. */
+  addBillDocument: (id: number, document: { content_base64: string; filename: string }) => request<BillRow>(`/api/bills/${id}/documents`, post(document)),
+  archive: () => request<ArchiveStatus>('/api/archive'),
   deleteBill: (id: number) => request<{ ok: true }>(`/api/bills/${id}`, { method: 'DELETE' }),
   cancelBill: (id: number) => request<BillRow>(`/api/bills/${id}/cancel`, post()),
   markBillPaid: (id: number) => request<BillRow>(`/api/bills/${id}/mark-paid`, post()),
@@ -292,7 +295,7 @@ export const api = {
 /** A file that went out: stored at its first download and served unchanged since. */
 export interface IssuedDocumentInfo {
   document: string;
-  format: EInvoiceFormat;
+  format: EInvoiceFormat | 'pdf';
   number: string;
   filename: string;
   sha256: string;
@@ -418,9 +421,28 @@ export interface PayablesTotals {
   scheduled_cents: number;
 }
 
-/** URL of the PDF for an invoice (opens in a new tab / downloads). */
-export function invoicePdfUrl(id: number): string {
-  return `/api/invoices/${id}/pdf`;
+/** The PDF of an invoice as it went out; its cancellation's; a draft's preview. */
+export function invoicePdfUrl(id: number, document: 'invoice' | 'cancellation' = 'invoice'): string {
+  return `/api/invoices/${id}/pdf${documentQuery(document)}`;
+}
+
+/** The invoice with what happened since — paid, open, cancelled. Drawn now, not kept. */
+export function invoiceAccountPdfUrl(id: number): string {
+  return `/api/invoices/${id}/pdf?view=account`;
+}
+
+/** The supplier's invoice as it arrived. */
+export function billDocumentUrl(billId: number, documentId: number): string {
+  return `/api/bills/${billId}/documents/${documentId}`;
+}
+
+/** Whether every issued document has its copy in PS-06 (server/document-archive.ts). */
+export interface ArchiveStatus {
+  configured: boolean;
+  archived: number;
+  waiting: number;
+  failing: number;
+  last_error: string | null;
 }
 
 /**

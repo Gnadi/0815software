@@ -81,27 +81,27 @@ describe('where an invoice stands is derived', () => {
 
   it('goes level by level, waiting min_days_between, even when far overdue', async () => {
     const id = await overdueInvoice(60);
-    expect(issueDunningNotice(db, id, 'ada', today).level).toBe(1);
+    expect(issueDunningNotice(db, id, 'ada', seller, today).level).toBe(1);
     // 60 days late is past every level, but not three letters in one day.
-    expect(() => issueDunningNotice(db, id, 'ada', today)).toThrow(/next notice .* is due on/);
+    expect(() => issueDunningNotice(db, id, 'ada', seller, today)).toThrow(/next notice .* is due on/);
     const later = addDays(today, 10);
-    expect(issueDunningNotice(db, id, 'ada', later).level).toBe(2);
-    expect(issueDunningNotice(db, id, 'ada', addDays(later, 10)).level).toBe(3);
-    expect(() => issueDunningNotice(db, id, 'ada', addDays(later, 30))).toThrow(/every dunning level/);
+    expect(issueDunningNotice(db, id, 'ada', seller, later).level).toBe(2);
+    expect(issueDunningNotice(db, id, 'ada', seller, addDays(later, 10)).level).toBe(3);
+    expect(() => issueDunningNotice(db, id, 'ada', seller, addDays(later, 30))).toThrow(/every dunning level/);
   });
 
   it('a payment takes the invoice off the list — nothing to reset', async () => {
     const id = await overdueInvoice(30);
-    issueDunningNotice(db, id, 'ada', today);
+    issueDunningNotice(db, id, 'ada', seller, today);
     await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', as('edit')).send({ amount_cents: 12000 }).expect(201);
     expect(dunningOverview(db, today).find((r) => r.invoice_id === id)).toBeUndefined();
-    expect(() => issueDunningNotice(db, id, 'ada', addDays(today, 30))).toThrow(/not overdue with an open amount/);
+    expect(() => issueDunningNotice(db, id, 'ada', seller, addDays(today, 30))).toThrow(/not overdue with an open amount/);
   });
 
   it('a part payment lowers what the next notice claims', async () => {
     const id = await overdueInvoice(30);
     await request(app).post(`/api/invoices/${id}/payments`).set('Cookie', as('edit')).send({ amount_cents: 2000 }).expect(201);
-    expect(issueDunningNotice(db, id, 'ada', today).open_cents).toBe(10000);
+    expect(issueDunningNotice(db, id, 'ada', seller, today).open_cents).toBe(10000);
   });
 });
 
@@ -112,7 +112,7 @@ describe('a notice is a stored fact', () => {
     settings.interest_rate_percent = 9.2;
     writeDunningSettings(db, settings, 'boss');
     const id = await overdueInvoice(40);
-    const notice = issueDunningNotice(db, id, 'ada', today);
+    const notice = issueDunningNotice(db, id, 'ada', seller, today);
     expect(notice).toMatchObject({ level: 1, open_cents: 12000, fee_cents: 500, interest_rate_percent: 9.2, days_overdue: 40, actor: 'ada' });
     expect(notice.interest_cents).toBe(interestCents(12000, 9.2, 40));
     expect(notice.interest_cents).toBe(121); // 120 € × 9.2 % × 40/365
@@ -126,7 +126,7 @@ describe('a notice is a stored fact', () => {
 
   it('cannot be issued twice for the same level, even past the application rules', async () => {
     const id = await overdueInvoice(40);
-    issueDunningNotice(db, id, 'ada', today);
+    issueDunningNotice(db, id, 'ada', seller, today);
     expect(() =>
       db
         .prepare(`INSERT INTO dunning_notices (invoice_id, level, level_name, issued_on, days_overdue, open_cents, text, actor, created_at)
@@ -148,6 +148,35 @@ describe('a notice is a stored fact', () => {
     // A business letter names the company as the law asks (§ 35a GmbHG), as the invoice does.
     expect(text).toContain('(Sitz Wien \\267 Firmenbuchgericht Handelsgericht Wien) Tj'); // · is WinAnsi 0xB7
     expect(text).toContain('(FN 123456a) Tj');
+  });
+});
+
+describe('the parties on the letter', () => {
+  const letter = async (noticeId: number): Promise<string> =>
+    ((await request(app).get(`/api/dunning-notices/${noticeId}/pdf`).set('Cookie', as('view')).buffer(true).expect(200)).body as Buffer).toString('latin1');
+
+  it('are those of the day it went out, wherever the customer and we moved since', async () => {
+    const id = await overdueInvoice(40);
+    db.prepare("UPDATE customers SET address = 'Neugasse 9\n8020 Graz'").run(); // moved after the invoice, before the notice
+    const own = { ...seller };
+    const notice = issueDunningNotice(db, id, 'ada', own, today);
+    const before = await letter(notice.id);
+    expect(before).toContain('(Neugasse 9)');
+
+    db.prepare("UPDATE customers SET name = 'Ganz Anders AG', address = 'Woanders 1\n1010 Wien'").run();
+    app = createApp({ db, auth, seller: { ...seller, iban: 'AT483200000012345864' } });
+    expect(await letter(notice.id)).toBe(before);
+    expect(notice).not.toHaveProperty('buyer_snapshot');
+  });
+
+  it('are those of the invoice for a notice from before they were kept', async () => {
+    const id = await overdueInvoice(40);
+    const notice = issueDunningNotice(db, id, 'ada', seller, today);
+    db.prepare('UPDATE dunning_notices SET seller_snapshot = NULL, buyer_snapshot = NULL').run();
+    db.prepare("UPDATE customers SET name = 'Ganz Anders AG'").run();
+    const text = await letter(notice.id);
+    expect(text).toContain('(Kunde GmbH)');
+    expect(text).not.toContain('Ganz Anders');
   });
 });
 
