@@ -169,8 +169,10 @@ describe('settings, set by the admin instead of only the environment', () => {
   });
 
   it('says when MOD-03 cannot be asked, rather than saving a warehouse blind', async () => {
-    await new Promise<void>((resolve) => server!.close(() => resolve()));
-    server = null;
+    // Cut off, not closed: a port given back is taken by the next suite running
+    // beside this one, and its answer is not an outage.
+    server!.closeAllConnections();
+    server!.on('connection', (socket) => socket.destroy());
     expect((await enable().expect(502)).body.error).toMatch(/cannot be checked/);
     const res = (await request(app).get('/api/settings').set('Cookie', as('view')).expect(200)).body;
     expect(res.inventory).toMatchObject({ configured: true, warehouses: null, error: expect.stringMatching(/unreachable/) });
