@@ -17,6 +17,9 @@ import { renderEbInterface } from '../shared/ebinterface.js';
 import { eInvoiceProblems, renderCii, type EInvoiceModel } from '../shared/einvoice.js';
 import { UNIT_CODES, withUnit } from '../shared/units.js';
 import { CASES } from './einvoice-cases.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * Every line in its own unit of measure — review finding N7 in

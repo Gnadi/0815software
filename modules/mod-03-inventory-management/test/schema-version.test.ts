@@ -3,14 +3,19 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import Database from 'better-sqlite3';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { openDb } from '../server/db.js';
 import { SCHEMA_HASH, SCHEMA_VERSION } from '../server/schema-version.js';
 import { bringUp } from '../server/schema.js';
 
 /** Upgrades happen whole, and only forwards (server/schema.ts). */
 describe('the schema version', () => {
+  afterEach(() => void vi.useRealTimers());
+
   it('goes up with every change of the schema', () => {
+    // Some report views carry the clock changes from last year on (server/business-date.ts)
+    // and so read differently every year. That is no change of the schema.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-07-01T12:00:00Z') });
     const db = openDb(':memory:');
     const sql = db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").raw().all();
     const hash = createHash('sha256').update(JSON.stringify(sql)).digest('hex').slice(0, 16);

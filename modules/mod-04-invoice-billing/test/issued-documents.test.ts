@@ -11,6 +11,9 @@ import { openDb } from '../server/db.js';
 import { RENDERER_VERSION } from '../server/issued-documents.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * Issued e-invoices are stored at their first delivery and served unchanged

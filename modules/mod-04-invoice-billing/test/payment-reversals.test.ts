@@ -10,6 +10,9 @@ import { dunningOverview } from '../server/dunning.js';
 import { DomainError, customerLedger, listInvoices } from '../server/invoices.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
 import type { BankBooking } from '../shared/matching.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * Taking a payment back: a mistyped amount, a payment on the wrong invoice, a

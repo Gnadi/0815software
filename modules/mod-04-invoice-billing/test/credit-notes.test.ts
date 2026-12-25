@@ -14,7 +14,9 @@ import type { SellerConfig } from '../server/config.js';
 import { noopPlatform, type CreditNoteInfo } from '../server/platform.js';
 import { bookingsFor } from '../server/accounting-export.js';
 import { dunningOverview } from '../server/dunning.js';
-import { addDays, customerLedger, invoiceDetail, todayIso } from '../server/invoices.js';
+import { addDays, customerLedger, invoiceDetail } from '../server/invoices.js';
+import { itIs } from './clock.js';
+
 
 /**
  * Teilgutschriften (server/credit-notes.ts): a document of its own that takes
@@ -37,7 +39,8 @@ const seller: SellerConfig = {
 let db: Database.Database;
 let app: Express;
 let audited: CreditNoteInfo[];
-const today = todayIso();
+const today = '2026-12-15';
+itIs(today);
 const as = (access: AccessLevel) => `${COOKIE_NAME}=${openSessions(db, auth).create(`${access}@example`, access)}`;
 
 beforeEach(() => {

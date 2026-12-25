@@ -8,6 +8,9 @@ import { noopPlatform, type PlatformHooks } from '../server/platform.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
 import type { BankBooking } from '../shared/matching.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * Incoming payments, in the two postures this module has to hold.

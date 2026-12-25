@@ -18,7 +18,7 @@ async function cookie(app: Express): Promise<string> {
   const res = await request(app).post('/api/login').send({ username: 'admin', password: 'test-password' });
   return res.headers['set-cookie']![0]!.split(';')[0]!;
 }
-const offer = { customer_id: 1, title: 'Test offer', valid_until: '2026-12-31', lines: [{ description: 'Svc', quantity: 1, unit_price_cents: 10000, vat_rate: 20 }] };
+const offer = { customer_id: 1, title: 'Test offer', valid_until: new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10), lines: [{ description: 'Svc', quantity: 1, unit_price_cents: 10000, vat_rate: 20 }] };
 beforeEach(() => { db = openDb(':memory:'); seed(db); });
 
 describe('platform integration on offer send', () => {
