@@ -2,7 +2,7 @@
 
 Product catalogue, cart, checkout, and order management. No SaaS fees,
 no revenue cut. Part of the [0815software](https://0815software.com)
-module catalogue — standard business software, MIT-licensed, always
+module catalogue — standard business software, AGPL-licensed, always
 free.
 
 One app, two faces on one port: the **public shop** (no login, no
@@ -384,7 +384,7 @@ Pinned by `test/platform.test.ts`.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## The shell contract — appearing on a dashboard
 

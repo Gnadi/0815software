@@ -1,7 +1,7 @@
 # 0815software
 
 Standard business software — CRUD apps, dashboards, storefronts, internal
-tools — built to be boring, MIT-licensed, and free. The codebase is
+tools — built to be boring, AGPL-licensed, and free. The codebase is
 organized into **two independent catalogs**:
 
 1. **[Business Modules](./modules/README.md)** — complete, customer-facing
@@ -152,4 +152,11 @@ go to [Discussions](https://github.com/Gnadi/0815software/discussions)
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+Copyright (C) 2026 Johannes Gnadlinger
+
+0815software is free software under the GNU Affero General Public License,
+version 3 or (at your option) any later version (`AGPL-3.0-or-later`) — see
+[LICENSE](./LICENSE). You may use, study, change, sell and share it. Whoever
+passes on a changed version, or lets others use one over a network, must offer
+them its source code under the same license. Fonts, models and packages by
+others keep their own licenses.

@@ -2,7 +2,7 @@
   "name": "@0815software/mod-02-admin-dashboard",
   "version": "0.1.0",
   "description": "MOD-02 Admin Dashboard — internal CRUD interface over any data model. Tables, filters, bulk actions, exports.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

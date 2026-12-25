@@ -2,7 +2,7 @@
   "name": "@0815software/mod-17-orders-delivery",
   "version": "0.1.0",
   "description": "MOD-17 Orders & Delivery Notes — Order confirmations from accepted offers, partial deliveries with delivery notes, and each delivery handed to invoicing.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

@@ -1,0 +1,157 @@
+---
+import SubPage from '../layouts/SubPage.astro';
+// The file itself, so the page can never show another text than the repository.
+import licenseText from '../../LICENSE?raw';
+
+export const prerender = true;
+
+const plainTerms = [
+  { can: true,  term: 'Use commercially' },
+  { can: true,  term: 'Modify the source' },
+  { can: true,  term: 'Distribute and sell copies' },
+  { can: true,  term: 'Use privately' },
+  { can: false, term: 'Pass on a changed version without its source' },
+  { can: false, term: 'Offer a changed version over a network without its source' },
+  { can: false, term: 'Turn it into closed, proprietary software' },
+  { can: false, term: 'Remove the copyright notices' },
+  { can: false, term: 'Hold us liable' },
+  { can: false, term: 'Use our trademark without permission' },
+];
+---
+
+<SubPage
+  title="AGPL License — 0815software"
+  description="The GNU Affero General Public License that applies to all 0815software modules. The full text and a plain-language summary."
+  section="§ R1"
+  sectionName="AGPL License"
+  eyebrow="DIN 0815/R1 · LICENSE"
+  heading="AGPL License."
+  lead="The license that ships with every module: GNU Affero General Public License, version 3 or later. It keeps the software open, for good."
+>
+
+  <!-- Plain language -->
+  <section class="license-plain-section">
+    <div class="license-plain__inner">
+      <div class="section-rail" aria-hidden="true">
+        <div class="section-rail__num">§ R1.01</div>
+        <div class="section-rail__name">Plain language</div>
+      </div>
+      <div class="license-plain__content">
+        <h2 class="license-plain__h2">What you can and cannot do.</h2>
+        <div class="license-terms">
+          {plainTerms.map((t) => (
+            <div class="license-term">
+              <span class={`license-term__mark ${t.can ? 'license-term__mark--yes' : 'license-term__mark--no'}`}>
+                {t.can ? '✓' : '✗'}
+              </span>
+              <span class="license-term__text">{t.term}</span>
+            </div>
+          ))}
+        </div>
+        <p class="license-plain__note">
+          Running the software as it is asks nothing of you. If you change it and let others use your version, also over a network, offer them its source code under the same license.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Full text -->
+  <section class="license-text-section">
+    <div class="license-text__inner">
+      <div class="section-rail" aria-hidden="true">
+        <div class="section-rail__num">§ R1.02</div>
+        <div class="section-rail__name">Full text</div>
+      </div>
+      <div class="license-text__block">
+        <div class="license-text__header">// LICENSE</div>
+        <pre class="license-text__pre">{licenseText}</pre>
+      </div>
+    </div>
+  </section>
+
+</SubPage>
+
+<style>
+.license-plain-section {
+  padding: var(--sec-y-sm) var(--pad-x);
+  border-bottom: 1px solid var(--line);
+}
+.license-plain__inner {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 48px;
+  align-items: start;
+}
+.license-plain__h2 {
+  font-family: 'Inter Tight', sans-serif;
+  font-size: 28px;
+  font-weight: 500;
+  letter-spacing: -0.5px;
+  margin-bottom: 28px;
+}
+.license-terms {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  max-width: 560px;
+  margin-bottom: 28px;
+}
+.license-term {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 14px;
+  color: var(--fg-dim);
+}
+.license-term__mark {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.license-term__mark--yes { color: var(--accent); }
+.license-term__mark--no  { color: var(--fg-mute); }
+.license-plain__note {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--fg-mute);
+  max-width: 520px;
+}
+
+.license-text-section { padding: var(--sec-y-sm) var(--pad-x); }
+.license-text__inner {
+  display: grid;
+  grid-template-columns: 120px 1fr;
+  gap: 48px;
+  align-items: start;
+}
+.license-text__block {
+  border: 1px solid var(--line-strong);
+  padding: 28px 32px;
+  background: var(--bg-2);
+  max-width: 720px;
+}
+.license-text__header {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--fg-mute);
+  letter-spacing: 1px;
+  margin-bottom: 20px;
+}
+.license-text__pre {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  line-height: 1.8;
+  color: var(--fg-dim);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 999px) {
+  .license-plain__inner,
+  .license-text__inner { grid-template-columns: 1fr; gap: 24px; }
+  .license-terms { grid-template-columns: 1fr; }
+}
+</style>

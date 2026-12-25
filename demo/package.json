@@ -2,6 +2,7 @@
   "name": "@0815software/demo",
   "version": "0.1.0",
   "private": true,
+  "license": "AGPL-3.0-or-later",
   "description": "Live, clickable demo of the 0815software platform — boots the platform services and eight real business-app UIs, wired together, behind one hub page.",
   "type": "module",
   "scripts": {

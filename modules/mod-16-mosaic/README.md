@@ -5,7 +5,7 @@ own process, drawn into a frame and already signed in — arranged on a
 drag-and-drop grid you control. No widgets, no summaries, no second
 implementation of anything. Part of the
 [0815software](https://0815software.com) module catalogue — standard business
-software, MIT-licensed, always free.
+software, AGPL-licensed, always free.
 
 **Mosaic adds no capability to any module and takes none away.** Every module
 still installs, runs and ships on its own; this one stores nothing but which
@@ -245,7 +245,7 @@ module a pane can hold.
 
 ## Licence
 
-MIT. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later. See [LICENSE](./LICENSE).
 
 ## Users and access levels
 

@@ -2,7 +2,7 @@
   "name": "@0815software/ps-07-audit-log",
   "version": "0.1.0",
   "description": "PS-07 Audit Log — a tamper-evident, append-only activity trail shared by every module: hash-chained events with integrity verification.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

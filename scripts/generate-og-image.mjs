@@ -43,7 +43,7 @@ const LINE = 'rgba(232,228,220,0.12)';
 const LINE_STRONG = 'rgba(232,228,220,0.22)';
 
 const specs = [
-  ['LICENSE', 'MIT'],
+  ['LICENSE', 'AGPL-3.0'],
   ['LICENSE FEE', '€0.00'],
   ['SOURCE', 'GitHub / public'],
   ['LOCK-IN', 'None'],
@@ -85,7 +85,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" v
 
   <!-- subhead -->
   <text x="112" y="452" font-family="Inter Tight" font-size="20" fill="${DIM}">CRUD apps, dashboards, storefronts and internal tools —</text>
-  <text x="112" y="484" font-family="Inter Tight" font-size="20" fill="${DIM}">shipped in weeks, MIT-licensed, source in your hands day one.</text>
+  <text x="112" y="484" font-family="Inter Tight" font-size="20" fill="${DIM}">shipped in weeks, AGPL-licensed, source in your hands day one.</text>
 
   <!-- spec card -->
   <rect x="710" y="150" width="450" height="345" fill="none" stroke="${LINE_STRONG}" stroke-width="1"/>
@@ -95,7 +95,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" v
   ${rows}
 
   <!-- footer rule -->
-  <text x="112" y="580" font-family="JetBrains Mono" font-size="15" fill="${MUTE}" letter-spacing="0.6">MIT-LICENSED · NO LOCK-IN · LINZ, AT</text>
+  <text x="112" y="580" font-family="JetBrains Mono" font-size="15" fill="${MUTE}" letter-spacing="0.6">AGPL-LICENSED · NO LOCK-IN · LINZ, AT</text>
   <text x="1128" y="580" font-family="JetBrains Mono" font-size="15" fill="${DIM}" text-anchor="end" letter-spacing="0.6">0815software.com</text>
 </svg>`;
 

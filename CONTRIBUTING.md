@@ -142,7 +142,7 @@ remain. Details: [`docs/PROVISIONING.md`](./docs/PROVISIONING.md).
 Tick the last box of the pull request template. With it you confirm the
 [Developer Certificate of Origin](https://developercertificate.org/) for every
 commit in the pull request: that you wrote the change, or otherwise have the
-right to submit it under the project's MIT license. You keep the copyright of
+right to submit it under the project's license, AGPL-3.0-or-later. You keep the copyright of
 your contribution. Commits need no `Signed-off-by` line.
 
 ## Good first contributions
@@ -155,4 +155,4 @@ statements that one of the modules reads wrongly.
 ## License
 
 By contributing you agree that your contribution is licensed under the
-[MIT License](./LICENSE), like the rest of the project.
+[GNU Affero General Public License](./LICENSE), version 3 or later, like the rest of the project.

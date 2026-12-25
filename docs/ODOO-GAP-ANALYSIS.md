@@ -156,7 +156,7 @@ Legende: ✅ vorhanden · 🟡 teilweise · ❌ fehlt · ⛔ bewusst nicht bauen
 | --- | --- | --- |
 | Studio (E) | 🟡 MOD-02 (config-getriebenes CRUD) | Benutzerdefinierte Felder fehlen in allen Fachmodulen — als **Konvention** (`custom_fields`-JSON + Schema in Config) einführen |
 | Mobile Apps (E) | ✅ **alle 17 Module** als installierbare Web-Apps (PWA) und am Handy bedienbar — gemeinsame Mobile-Schicht, jede Ansicht automatisch bei 360/390/1280 px geprüft ([MOBILE-PLAN](./MOBILE-PLAN.md)); MOD-11 mit Offline-Erfassung; MOD-15/16 als App, in der die Module leben. **Push-Benachrichtigungen** (Web Push, RFC 8291/8292) mit Morgen-Briefing und Tagesabschluss, Ruhezeiten, Sperrbildschirm-Schutz, und **App-Badge** „wartet auf dich“ aus allen Modulen ([NOTIFICATIONS-PLAN](./NOTIFICATIONS-PLAN.md)). **Zwei-Faktor-Anmeldung** (TOTP), auf Wunsch Pflicht je Firma, mit Sicherheitsmeldungen | Keine nativen Apps, bewusst. Offen: auf echten iPhones/Android-Geräten abnehmen; Deep Links in einzelne Datensätze |
-| Versions-Upgrades (E) | ✅ strukturell: kein Upgrade-Zwang, MIT | Vorteil — aber Forks driften; Migrationsskripte pro Modul fehlen |
+| Versions-Upgrades (E) | ✅ strukturell: kein Upgrade-Zwang, AGPL | Vorteil — aber Forks driften; Migrationsskripte pro Modul fehlen |
 | Hosting / Odoo.sh | ✅ `deploy/` (Compose, Caddy, provision, smoke, backup) | gut; Staging-Branches à la Odoo.sh fehlen |
 
 ## 2. Erweiterungen bestehender Module (priorisiert)
@@ -336,7 +336,7 @@ Mensch, der haftet — das ist ohnehin das Geschäftsmodell.
    in MOD-11, Typcheck in der CI.
 5. **Positionierung:** nicht „Odoo-Klon“, sondern „die DACH-Pflichtteile, die
    Odoo Community fehlen (EBICS, SEPA, E-Rechnung, Finanzamtszahlung),
-   MIT-lizenziert, ohne Upgrade-Zwang, mit beweisbaren Invarianten“.
+   AGPL-lizenziert, ohne Upgrade-Zwang, mit beweisbaren Invarianten“.
    Gegen Odoos 45 Apps gewinnt man nicht über die Breite.
 
 ## 5. Bilanz November 2026
@@ -380,11 +380,11 @@ Service. Größe: rund 160.000 Zeilen TypeScript und 75.000 Zeilen Tests in
 | Breite | 17 Module, 12 Services | ~45 Apps, tausende OCA-Module, App-Store | Odoo klar vorne |
 | Tiefe im DACH-Recht | ebInterface, EBICS, BMD/DATEV, Löschfristen, RKSV-QR, Taggeld AT — gegen offizielle Schemas und Quellen getestet | Lokalisierungen, vieles in Enterprise oder über Partner | 0815 vorne |
 | Korrektheit | Invarianten ausdrücklich getestet (Summen abgeleitet, Zahlungsdatei nur einmal, nie die eigene Freigabe) | breit, weniger als Invarianten belegt | 0815 vorne, aber weniger im Echtbetrieb bewährt |
-| Betrieb, Unabhängigkeit | jedes Modul läuft allein, MIT, kein Upgrade-Zwang | eine Datenbank, jährliche Versionen mit Migration | 0815 vorne für klein startende Kunden |
+| Betrieb, Unabhängigkeit | jedes Modul läuft allein, AGPL, kein Upgrade-Zwang | eine Datenbank, jährliche Versionen mit Migration | 0815 vorne für klein startende Kunden |
 | Integration, Bedienung | Verträge zwischen Modulen, zwei Shells | ein Datenmodell, eine Suche, Chatter überall | Odoo vorne — bei uns sind Nahtstellen spürbar |
 | Anpassung ohne Code | MOD-02, Generator, sonst Code | Studio | Odoo vorne |
 | Anpassung mit Code und KI | kleine Pakete, Regeln, Drift-Tests | großer, versionsbrüchiger Kern | 0815 vorne |
-| Kosten | MIT, selbst betrieben; Geld für Einführung und Betrieb | Enterprise pro Nutzer und Monat | 0815 vorne |
+| Kosten | AGPL, selbst betrieben; Geld für Einführung und Betrieb | Enterprise pro Nutzer und Monat | 0815 vorne |
 | Mobil | installierbare Web-Apps, offline erfassen | native Apps | Odoo leicht vorne |
 | Ökosystem, Vertrauen | klein, keine Referenzkunden im Echtbetrieb | Partner, Community, Marke | Odoo klar vorne |
 

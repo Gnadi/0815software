@@ -2,7 +2,7 @@
   "name": "@0815software/mod-06-procurement-tracker",
   "version": "0.1.0",
   "description": "MOD-06 Procurement Tracker — RFQ, purchase orders, multi-tier approval workflows. Export to any ERP CSV format.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

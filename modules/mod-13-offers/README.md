@@ -7,7 +7,7 @@ outcome — accepted, rejected, expired, withdrawn or superseded by a
 revision.
 
 Part of the [0815software](https://0815software.com) module catalogue.
-Self-contained: one `package.json`, no external services, no SaaS, MIT.
+Self-contained: one `package.json`, no external services, no SaaS, AGPL-3.0.
 
 ---
 
@@ -314,7 +314,7 @@ token of an offer is never returned — it opens the offer to anyone.
 
 ## License
 
-MIT © 0815software. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later © 0815software. See [LICENSE](./LICENSE).
 
 ## Platform integration (optional)
 

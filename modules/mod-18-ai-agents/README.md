@@ -5,7 +5,7 @@ approved: an agent has a goal, instructions, a model and a schedule; each run
 is recorded step by step with what it cost, and ends in a report in the
 archive. Plan: [`docs/AI-AGENTS-PLAN.md`](../../docs/AI-AGENTS-PLAN.md).
 
-Part of the [0815software module catalogue](../README.md). MIT-licensed,
+Part of the [0815software module catalogue](../README.md). AGPL-licensed,
 runs on its own, and follows the conventions of every other module: one Node
 process, one SQLite file, no external services unless you wire them. Without
 PS-04 it runs on a **demo model** that writes a labelled sample answer
@@ -457,4 +457,4 @@ handoff routes. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
 
 ## License
 
-MIT © 2026 0815software. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later © 2026 0815software. See [LICENSE](./LICENSE).

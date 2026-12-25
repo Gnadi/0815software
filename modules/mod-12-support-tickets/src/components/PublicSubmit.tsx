@@ -163,7 +163,7 @@ export function PublicSubmit() {
         </div>
 
         <div className="public__foot mono">
-          <span>0815SOFTWARE · MIT</span>
+          <span>0815SOFTWARE · AGPL-3.0</span>
           <a href="/agent">AGENT SIGN IN ↗</a>
         </div>
       </form>

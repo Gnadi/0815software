@@ -8,7 +8,7 @@ them over APIs. The two catalogs are independent (see the
 [architecture overview](../README.md#architecture)).
 
 The 0815software module catalogue: fifteen standard modules for standard
-business problems, each shipped MIT-licensed with full source code. This
+business problems, each shipped AGPL-licensed with full source code. This
 directory holds the implementations. **All fifteen modules are now
 available**: MOD-01 Customer Portal, MOD-02 Admin Dashboard, MOD-03 Inventory
 Management, MOD-04 Invoice & Billing, MOD-05 Employee Directory, MOD-06

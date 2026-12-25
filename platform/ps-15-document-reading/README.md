@@ -7,7 +7,7 @@ refusal, never an invented invoice. The result is a proposal a person checks
 and saves in the module; nothing is saved here.
 
 Part of the [Platform Services catalog](../README.md). Backend service,
-MIT-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
+AGPL-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
 
 ## What it is, and what it is not
 
@@ -126,3 +126,7 @@ No runtime dependency beyond `express` and `better-sqlite3`:
 - **OCR of its own** — a scan is a vision model's, through PS-04.
 - **Sending a document to a vendor directly** — every model call goes through
   PS-04, so its approvals and budget hold for this too.
+
+## License
+
+AGPL-3.0-or-later © 2026 0815software — see [LICENSE](LICENSE).

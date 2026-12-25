@@ -5,7 +5,7 @@ widgets fed live by the modules a customer licensed, one shared customer/date
 context every widget honours, the full module UI embeddable inside the board,
 and cross-module actions that run as the person who clicked. Part of the
 [0815software](https://0815software.com) module catalogue — standard business
-software, MIT-licensed, always free.
+software, AGPL-licensed, always free.
 
 **The Workspace adds no capability to any module and takes none away.** Every
 module still installs, runs and ships on its own, exactly as before; every
@@ -301,7 +301,7 @@ it can open.
 
 ## Licence
 
-MIT. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later. See [LICENSE](./LICENSE).
 
 ## Users and access levels
 
