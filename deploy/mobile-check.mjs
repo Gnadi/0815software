@@ -151,7 +151,7 @@ async function judge(page, id, vp, view, failures, editor = false) {
 }
 
 /** What opens an editor or a dialog: "+ NEW INVOICE", "EDIT", "ADD WIDGET", "NEUER AGENT". Buttons that send a form are not asked. */
-const OPENERS = /^\s*(\+|(new|add|create|record|import|edit|change|book|switch|neue[rs]?|ändern|bearbeiten)(?=\s|$))|(anlegen|bearbeiten|ändern|hinzufügen|erfassen|buchen|importieren)\s*(…|→)?\s*$/i;
+const OPENERS = /^\s*(\+|(new|add|create|record|import|edit|change|book|switch|neue[rs]?|ändern|bearbeiten)(?=\s|$))|(anlegen|bearbeiten|ändern|hinzufügen|erfassen|erstellen|eintragen|wechseln|einschalten|ausschalten|buchen|importieren)\s*(…|→)?\s*$/i;
 
 /**
  * Every editor and dialog this view opens, and the first record of its list.
