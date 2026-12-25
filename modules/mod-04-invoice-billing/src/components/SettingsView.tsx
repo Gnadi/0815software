@@ -11,8 +11,10 @@ import {
   type SellerSettingsResponse,
 } from '../api';
 import { Can, useCan } from '../access';
+import { fieldName } from '../field-names';
 import { fmtDate } from '../format';
-import { t } from '../i18n';
+import { t, verbatim } from '../i18n';
+import { saidAbout } from '../server-texts';
 
 /**
  * SETTINGS — what someone with `manage` maintains: this company as seller (letterhead,
@@ -67,7 +69,8 @@ const num = (raw: string): number | null => (raw.trim() === '' ? null : Number(r
 const str = (value: number | null | undefined): string => (value === null || value === undefined ? '' : String(value));
 
 function stamp(at: string | null, by: string | null): string {
-  return at ? `Last saved ${fmtDate(at)}${by ? ` by ${by}` : ''}` : t('Never saved — the suggested defaults apply');
+  if (!at) return t('Never saved — the suggested defaults apply');
+  return by ? t('Last saved {date} by {person}', { date: fmtDate(at), person: by }) : t('Last saved {date}', { date: fmtDate(at) });
 }
 
 export function SettingsView({ onAuthLost }: Props) {
@@ -171,7 +174,7 @@ export function SettingsView({ onAuthLost }: Props) {
             <ul style={{ margin: '8px 0 0', paddingLeft: 18, textTransform: 'none' }}>
               {details.map((d) => (
                 <li key={`${d.field}-${d.message}`}>
-                  {SELLER_LABELS[d.field]?.label ?? d.field}: {d.message}
+                  {SELLER_LABELS[d.field]?.label ?? fieldName(d.field)}: {d.message}
                 </li>
               ))}
             </ul>
@@ -190,7 +193,7 @@ export function SettingsView({ onAuthLost }: Props) {
       <div className="section-title mono">{t('SELLER · LETTERHEAD AND E-INVOICE')}</div>
       <p className="resource__desc mono">
         {stamp(seller.updated_at, seller.updated_by)}
-        {seller.platform_managed && ' · Name, address, VAT id, IBAN and BIC are managed in PS-11 Customers'}
+        {seller.platform_managed && ` · ${t('Name, address, VAT id, IBAN and BIC are managed in PS-11 Customers')}`}
       </p>
       <div className="editor__meta">
         {seller.fields.map((f) => {
@@ -232,11 +235,11 @@ export function SettingsView({ onAuthLost }: Props) {
       <div className="totals">
         {(['xrechnung', 'zugferd', 'ebinterface'] as const).map((profile) => (
           <div key={profile} className="totals__row mono" style={{ alignItems: 'flex-start' }}>
-            <span>{{ xrechnung: 'XRECHNUNG', zugferd: 'ZUGFERD EN 16931', ebinterface: 'EBINTERFACE 6.1' }[profile]}</span>
+            <span>{{ xrechnung: verbatim('XRECHNUNG'), zugferd: verbatim('ZUGFERD EN 16931'), ebinterface: verbatim('EBINTERFACE 6.1') }[profile]}</span>
             <span style={{ textAlign: 'right', textTransform: 'none' }}>
               {seller.problems[profile].length === 0
                 ? t('READY')
-                : seller.problems[profile].map((p) => <div key={p.term + p.field}>{p.term}: {p.message}</div>)}
+                : seller.problems[profile].map((p) => <div key={p.term + p.field}>{p.term}: {saidAbout(p.message)}</div>)}
             </span>
           </div>
         ))}
@@ -267,8 +270,8 @@ export function SettingsView({ onAuthLost }: Props) {
         <label className="field">
           <span className="field__label mono">{t('KONTENRAHMEN')}</span>
           <select className="field__input" value={datev.chart} onChange={(e) => applySuggestions(e.target.value as 'SKR03' | 'SKR04')}>
-            <option value={t('SKR03')}>{t('SKR03')}</option>
-            <option value={t('SKR04')}>{t('SKR04')}</option>
+            <option value="SKR03">{verbatim('SKR03')}</option>
+            <option value="SKR04">{verbatim('SKR04')}</option>
           </select>
         </label>
         <label className="field">
@@ -303,7 +306,7 @@ export function SettingsView({ onAuthLost }: Props) {
       {/* ── BMD ── */}
       <div className="section-title mono">{t('BMD NTCS')}</div>
       <p className="resource__desc mono">
-        {t('Steuercodes come from your client&rsquo;s NTCS tax code table — ask your adviser. Groups without an account and a code make the export refuse rather than guess.')}
+        {t('Steuercodes come from your client’s NTCS tax code table — ask your adviser. Groups without an account and a code make the export refuse rather than guess.')}
       </p>
       <div className="editor__meta">
         <label className="field">
@@ -371,7 +374,7 @@ function AccountTable({
               <tr key={key}>
                 <td className="mono">{labels[key]}</td>
                 <td>
-                  <input aria-label={t('{labels}: Erlöskonto', { labels: labels[key] })}
+                  <input aria-label={t('{revenue}: Erlöskonto', { revenue: labels[key] })}
                     className="field__input"
                     value={str(row.account)}
                     onChange={(e) => onChange({ ...revenue, [key]: { ...row, account: num(e.target.value) } })}

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { IncomingBillDocument, IncomingMail, IncomingState } from '../../shared/types';
 import { api, ApiError, incomingFileUrl, type IncomingList } from '../api';
 import { fmtDate, fmtDateTime } from '../when';
+import { saidFiles } from '../server-texts';
 import { Modal } from './Modal';
 import { Pager } from './Pager';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 /**
  * Supplier invoices that came in by mail (server/bill-mailbox.ts). Nothing
@@ -43,12 +44,12 @@ export function senderOf(mail: Pick<IncomingMail, 'from_name' | 'from_address'>)
 
 /** Why it does not wait, or what to know before it is entered. */
 function history(d: IncomingBillDocument): string | null {
-  if (d.on_bill !== null && d.state !== 'billed') return t('The same file is on bill #{on_bill}', { on_bill: d.on_bill });
+  if (d.on_bill !== null && d.state !== 'billed') return t('The same file is on bill #{number}', { number: d.on_bill });
   const e = d.earlier;
   if (!e || d.state === 'billed') return null;
-  const came = t('The same file came on {received_at}', { received_at: fmtDate(e.received_at) });
-  if (e.state === 'set_aside') return t('{came} — {decided_by} set it aside: {reason}', { came, decided_by: e.decided_by, reason: e.reason });
-  return e.state === 'billed' ? t('{came} and became bill #{bill_id}', { came, bill_id: e.bill_id }) : came;
+  const came = t('The same file came on {date}', { date: fmtDate(e.received_at) });
+  if (e.state === 'set_aside') return t('{came} — {person} set it aside: {reason}', { came, person: e.decided_by, reason: e.reason });
+  return e.state === 'billed' ? t('{came} and became bill #{number}', { came, number: e.bill_id }) : came;
 }
 
 interface Props {
@@ -123,7 +124,7 @@ export function IncomingDocuments({ saved, opening, onOpen, onAuthLost }: Props)
   return (
     <div className="readbox incoming">
       <div className="incoming__head">
-        <span className="mono">{t('INCOMING · BY MAIL · {waiting} WAITING', { waiting: counts.waiting })}</span>
+        <span className="mono">{t('INCOMING · BY MAIL · {count} WAITING', { count: counts.waiting })}</span>
         <select
           aria-label={t('Show incoming documents')}
           className="field__input incoming__tab"
@@ -133,16 +134,16 @@ export function IncomingDocuments({ saved, opening, onOpen, onAuthLost }: Props)
             setOffset(0);
           }}
         >
-          {TABS.map((t) => (
-            <option key={t.tab} value={t.tab}>
-              {t.label} ({counts[t.count]})
+          {TABS.map((choice) => (
+            <option key={choice.tab} value={choice.tab}>
+              {choice.label} ({counts[choice.count]})
             </option>
           ))}
         </select>
       </div>
       {mailbox.last_poll && !mailbox.last_poll.ok && (
         <div className="readbox__warn mono" role="alert">
-          {t('The mailbox was last asked {at} and could not be read: {error}', { at: fmtDateTime(mailbox.last_poll.at), error: mailbox.last_poll.error })}
+          {t('The mailbox was last asked {time} and could not be read: {problem}', { time: fmtDateTime(mailbox.last_poll.at), problem: said(mailbox.last_poll.error ?? '') })}
         </div>
       )}
       {error && <div className="resource__error mono" role="alert">{error}</div>}
@@ -169,7 +170,7 @@ export function IncomingDocuments({ saved, opening, onOpen, onAuthLost }: Props)
                     </div>
                   </td>
                   <td>
-                    <div className="incoming__cell">{t('{left_out} — it is still in the mailbox.', { left_out: m.left_out })}</div>
+                    <div className="incoming__cell">{t('{files} — it is still in the mailbox.', { files: saidFiles(m.left_out ?? '') })}</div>
                   </td>
                 </tr>
               ))}
@@ -197,7 +198,7 @@ export function IncomingDocuments({ saved, opening, onOpen, onAuthLost }: Props)
                     </a>
                     <div className="mono table__id">
                       {sizeOf(d.size)}
-                      {d.files_in_mail > 1 && ` · ONE OF ${d.files_in_mail} IN THIS MAIL`}
+                      {d.files_in_mail > 1 && ` · ${t('ONE OF {count} IN THIS MAIL', { count: d.files_in_mail })}`}
                     </div>
                     {history(d) && <div className="incoming__note">{history(d)}</div>}
                     </div>
@@ -206,13 +207,13 @@ export function IncomingDocuments({ saved, opening, onOpen, onAuthLost }: Props)
                     <div className="incoming__cell">
                     <div>{d.subject || t('(no subject)')}</div>
                     <div className="mono table__id">{senderOf(d)}</div>
-                    {d.left_out && <div className="incoming__note">{t('Not taken over, still in the mailbox: {left_out}', { left_out: d.left_out })}</div>}
+                    {d.left_out && <div className="incoming__note">{t('Not taken over, still in the mailbox: {files}', { files: saidFiles(d.left_out) })}</div>}
                     </div>
                   </td>
                   <td>
                     <div className="mono incoming__dates">
                     {fmtDate(d.received_at)}
-                    {d.deleted_on && <div className="table__id">{t('KEPT UNTIL {deleted_on}', { deleted_on: fmtDate(d.deleted_on) })}</div>}
+                    {d.deleted_on && <div className="table__id">{t('KEPT UNTIL {date}', { date: fmtDate(d.deleted_on) })}</div>}
                     </div>
                   </td>
                   <td>
@@ -220,7 +221,7 @@ export function IncomingDocuments({ saved, opening, onOpen, onAuthLost }: Props)
                     {d.state === 'billed' ? (
                       <span>
                         <a className="linklike" href={`/#bills?bill=${d.bill_id}`}>
-                            {t('Bill #{bill_id} · {bill_reference}', { bill_id: d.bill_id, bill_reference: d.bill_reference })}
+                            {t('Bill #{number} · {reference}', { number: d.bill_id, reference: d.bill_reference })}
                           </a>
                         <div className="mono table__id">
                           {d.decided_by} · {fmtDateTime(d.decided_at)}

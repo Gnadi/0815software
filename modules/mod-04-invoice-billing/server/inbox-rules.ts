@@ -9,6 +9,7 @@ import { readMailboxSettings } from './bill-mailbox.js';
 import { waitingIncoming } from './incoming-documents.js';
 import { listInvoices, todayIso } from './invoices.js';
 import { businessDate } from './business-date.js';
+import { said } from './language.js';
 
 /**
  * What waits for someone in invoicing, and whom which step concerns
@@ -62,7 +63,8 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
   }
   const overdue = listInvoices(db, { overdueOnly: true }, today);
   if (overdue.length > 0) {
-    items.push({ id: 'overdue-invoices', kind: 'due', title: `${overdue.length} invoice${overdue.length === 1 ? ' is' : 's are'} overdue`, detail: `${euro(overdue.reduce((s, i) => s + i.open_cents, 0))} open`, tone: 'bad', at: null, href: '/#invoices?status=overdue' });
+    const amount = euro(overdue.reduce((s, i) => s + i.open_cents, 0));
+    items.push({ id: 'overdue-invoices', kind: 'due', title: overdue.length === 1 ? 'An invoice is overdue' : `${overdue.length} invoices are overdue`, detail: `${amount} open`, tone: 'bad', at: null, href: '/#invoices?status=overdue' });
   }
   const incoming = waitingIncoming(db);
   if (incoming.count > 0) {
@@ -90,7 +92,7 @@ export function watchInvoicing(db: Database.Database, people: People, nowMs: num
       amount_cents: number;
       name: string;
     };
-    people.notify({ kind: 'bill-held', category: 'approvals', urgency: 'digest', holders: 'manage', title: 'An incoming invoice is held by the three-way match', detail: `${b.name} · ${b.reference} · ${euro(b.amount_cents)} · ${c.message}`, href: `/#bills?bill=${c.bill_id}`, key: `held:${c.id}` });
+    people.notify({ kind: 'bill-held', category: 'approvals', urgency: 'digest', holders: 'manage', title: 'An incoming invoice is held by the three-way match', detail: `${b.name} · ${b.reference} · ${euro(b.amount_cents)} · ${said(c.message)}`, href: `/#bills?bill=${c.bill_id}`, key: `held:${c.id}` });
   });
 
   consume<{ id: number; message_id: string; execution_date: string; created_by: string | null }>(db, 'payment_runs', 'payment_runs', (r) => {

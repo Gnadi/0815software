@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { FieldError } from '../../shared/types';
 import { api, ApiError, type CustomerRow } from '../api';
+import { fieldName } from '../field-names';
 import { fmtDate } from '../format';
 import { Can } from '../access';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   onOpenLedger: (id: number) => void;
@@ -86,8 +87,8 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
   }, [search, onAuthLost]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => void load(), 150);
+    return () => clearTimeout(timer);
   }, [load]);
 
   async function submit(event: FormEvent) {
@@ -170,7 +171,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? t('{count} CUSTOMERS', { count: rows.length }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(rows.length, '{n} CUSTOMER', '{n} CUSTOMERS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -261,7 +262,7 @@ export function CustomersView({ onOpenLedger, onAuthLost }: Props) {
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
-                {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+                {fieldErrors.map((e) => `${fieldName(e.field)}: ${e.message}`).join(' · ')}
               </div>
             )}
             <div className="modal__fields">

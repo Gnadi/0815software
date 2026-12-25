@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { computeTotals, LINE_ROUNDING } from '../../shared/money';
 import { fmtRate, VAT_RATES, vatRatesFor } from '../../shared/vat';
-import { DEFAULT_UNIT, UNIT_CODES, UNITS, type UnitCode } from '../../shared/units';
+import { DEFAULT_UNIT, UNIT_CODES, type UnitCode } from '../../shared/units';
 import {
   RECURRING_INTERVALS,
   TAX_EXEMPTION_CATEGORIES,
@@ -13,10 +13,12 @@ import {
 import { Can, useCan } from '../access';
 import { api, ApiError, type CustomerRow, type RecurringPayload } from '../api';
 import { centsToInput, fmtDate, fmtEur, parseEurToCents } from '../format';
+import { fieldName } from '../field-names';
 import { decimalText, parseDecimal } from '../numbers';
+import { UNIT_NAME } from '../units';
 import { DecimalInput } from './DecimalInput';
 import { Draft } from '../unsaved';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 /**
  * RECURRING — the same invoice every month, quarter or year.
@@ -82,8 +84,8 @@ export function RecurringView({ onOpenInvoice, onAuthLost }: Props) {
     }
   }
 
-  const drafts = (n: number) => `${n} draft${n === 1 ? '' : 's'} created`;
-  const due = templates?.reduce((sum, t) => sum + t.due_periods, 0) ?? 0;
+  const drafts = (n: number) => tn(n, '{n} draft created', '{n} drafts created');
+  const due = templates?.reduce((sum, template) => sum + template.due_periods, 0) ?? 0;
 
   if (editing !== null) {
     return (
@@ -120,7 +122,7 @@ export function RecurringView({ onOpenInvoice, onAuthLost }: Props) {
               disabled={busy || due === 0}
               onClick={() => void act(async () => drafts((await api.recurringRun()).created.length))}
             >
-              {t('GENERATE ALL — {due} DUE', { due })}
+              {t('GENERATE ALL — {count} DUE', { count: due })}
             </button>
           </Can>
         </div>
@@ -131,7 +133,7 @@ export function RecurringView({ onOpenInvoice, onAuthLost }: Props) {
           {error}
           {details.map((d) => (
             <div key={d.field + d.message}>
-              {d.field}: {d.message}
+              {fieldName(d.field)}: {d.message}
             </div>
           ))}
         </div>
@@ -159,53 +161,54 @@ export function RecurringView({ onOpenInvoice, onAuthLost }: Props) {
                 </td>
               </tr>
             )}
-            {templates?.map((t) => (
-              <tr key={t.id}>
+            {templates?.map((row) => (
+              <tr key={row.id}>
                 <td>
                   {canEdit ? (
-                    <button className="linklike" onClick={() => setEditing(t)}>
-                      {t.name}
+                    <button className="linklike" onClick={() => setEditing(row)}>
+                      {row.name}
                     </button>
                   ) : (
-                    t.name
+                    row.name
                   )}
-                  {!t.active && <span className="mono table__id"> {t('· PAUSED')}</span>}
+                  {!row.active && <span className="mono table__id"> {t('· PAUSED')}</span>}
                 </td>
-                <td>{t.customer_name}</td>
+                <td>{row.customer_name}</td>
                 <td className="mono">
-                  {INTERVAL_LABEL[t.interval]} from {fmtDate(t.start_date)}
-                  {t.end_date && ` to ${fmtDate(t.end_date)}`}
+                  {row.end_date
+                    ? t('{rhythm} from {from} to {to}', { rhythm: INTERVAL_LABEL[row.interval], from: fmtDate(row.start_date), to: fmtDate(row.end_date) })
+                    : t('{rhythm} from {from}', { rhythm: INTERVAL_LABEL[row.interval], from: fmtDate(row.start_date) })}
                 </td>
                 <td className="table__num mono">
-                  {fmtEur(computeTotals(t.lines, LINE_ROUNDING).net_cents)}
+                  {fmtEur(computeTotals(row.lines, LINE_ROUNDING).net_cents)}
                 </td>
                 <td className="mono">
-                  {t.next_period_start === null ? '—' : fmtDate(t.next_period_start)}
-                  {t.due_periods > 0 && ` · ${t.due_periods} DUE`}
+                  {row.next_period_start === null ? '—' : fmtDate(row.next_period_start)}
+                  {row.due_periods > 0 && ` · ${t('{count} DUE', { count: row.due_periods })}`}
                 </td>
                 <td>
-                  {t.recent.length === 0
+                  {row.recent.length === 0
                     ? '—'
-                    : t.recent.slice(0, 3).map((r) => (
+                    : row.recent.slice(0, 3).map((r) => (
                         <div key={r.period_start} className="mono">
                           {fmtDate(r.period_start)} ·{' '}
                           {r.invoice_id === null ? (
                             t('draft deleted')
                           ) : (
                             <button className="linklike mono" onClick={() => onOpenInvoice(r.invoice_id!)}>
-                              {r.number ?? t('draft #{invoice_id}', { invoice_id: r.invoice_id })}
+                              {r.number ?? t('draft #{id}', { id: r.invoice_id })}
                             </button>
                           )}
                         </div>
                       ))}
                 </td>
                 <td className="table__rowactions">
-                  {t.due_periods > 0 && (
+                  {row.due_periods > 0 && (
                     <Can>
                       <button
                         className="rowbtn mono"
                         disabled={busy}
-                        onClick={() => void act(async () => drafts((await api.generateRecurring(t.id)).created.length))}
+                        onClick={() => void act(async () => drafts((await api.generateRecurring(row.id)).created.length))}
                       >
                         {t('GENERATE')}
                       </button>
@@ -344,7 +347,7 @@ function TemplateForm({
 
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {fieldErrors.length > 0 && (
-        <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}</div>
+        <div className="resource__error mono" role="alert">{fieldErrors.map((e) => `${fieldName(e.field)}: ${e.message}`).join(' · ')}</div>
       )}
 
       <Draft>
@@ -411,7 +414,7 @@ function TemplateForm({
             <div key={i} className="inv-line">
               <label className="field">
                 <span className="field__label mono">
-                  {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                  {t('{number} · DESCRIPTION', { number: i + 1 })} <span className="field__req">*</span>
                 </span>
                 <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
               </label>
@@ -424,7 +427,7 @@ function TemplateForm({
                 <select className="field__input" value={line.unit} onChange={(e) => setLine(i, { unit: e.target.value as UnitCode })}>
                   {UNIT_CODES.map((code) => (
                     <option key={code} value={code}>
-                      {UNITS[code].name}
+                      {UNIT_NAME[code]}
                     </option>
                   ))}
                 </select>
@@ -438,7 +441,7 @@ function TemplateForm({
                 <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                   {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
                     <option key={r} value={r}>
-                      {fmtRate(r)}%
+                      {t('{rate}%', { rate: fmtRate(r) })}
                     </option>
                   ))}
                 </select>

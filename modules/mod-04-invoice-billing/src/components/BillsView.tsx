@@ -6,11 +6,13 @@ import { DecimalInput } from './DecimalInput';
 import { Can, useCan } from '../access';
 import { ExpenseClaimsPanel } from './ExpenseClaimsPanel';
 import { Pager } from './Pager';
+import { fieldName } from '../field-names';
 import { fmtDate } from '../when';
 import { fmtRate } from '../../shared/vat';
+import { saidAbout, saidAccount, saidMatch } from '../server-texts';
 import { DocumentPreview, IncomingDocuments, senderOf } from './IncomingDocuments';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { said, t, tn, verbatim } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -64,16 +66,16 @@ const EMPTY_BILL: BillForm = {
 
 /** The three-way match, in one word; the reason is in the tooltip. */
 const MATCH_LABEL: Record<Exclude<BillMatchState, 'not_linked'>, { text: string; cls: string }> = {
-  not_checked: { text: t('NOT CHECKED'), cls: t('badge--overdue') },
-  matched: { text: t('MATCHED'), cls: t('badge--bill-paid') },
-  held: { text: t('HELD'), cls: t('badge--overdue') },
-  released: { text: t('RELEASED'), cls: t('badge--bill-scheduled') },
+  not_checked: { text: t('NOT CHECKED'), cls: verbatim('badge--overdue') },
+  matched: { text: t('MATCHED'), cls: verbatim('badge--bill-paid') },
+  held: { text: t('HELD'), cls: verbatim('badge--overdue') },
+  released: { text: t('RELEASED'), cls: verbatim('badge--bill-scheduled') },
 };
 
 /** How a bill was read, for people: "e-invoice:cii:pdf" → "ZUGFeRD / Factur-X (CII in PDF)". */
 export function readFromText(readFrom: string): string {
   if (readFrom === 'text') return t('the document text');
-  if (readFrom.startsWith('model:')) return t('a model ({value}) — check every field', { value: readFrom.slice(6) });
+  if (readFrom.startsWith('model:')) return t('a model ({name}) — check every field', { name: readFrom.slice(6) });
   const [, syntax, pdf] = readFrom.split(':');
   const name = syntax === 'ubl' ? 'UBL' : syntax === 'ebinterface' ? 'ebInterface' : 'CII';
   return pdf ? t('the e-invoice inside the PDF ({name})', { name }) : t('the e-invoice ({name})', { name });
@@ -187,9 +189,9 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
     // Debounced, and the previous request aborted, so an older answer can
     // never land after a newer one.
     const controller = new AbortController();
-    const t = setTimeout(() => void load(controller.signal), 300);
+    const timer = setTimeout(() => void load(controller.signal), 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [load]);
@@ -239,7 +241,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
         return;
       }
       openForm(null, { incoming: document });
-      setFormError(`Type it from the document — it could not be read: ${err instanceof Error ? err.message : 'request failed'}`);
+      setFormError(t('Type it from the document — it could not be read: {problem}', { problem: err instanceof Error ? err.message : t('Request failed') }));
     } finally {
       setOpening(null);
     }
@@ -443,7 +445,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
           says so here, before anyone selects a single bill. */}
       {config && !config.ready && (
         <div className="resource__error mono" role="alert">
-          {t('{problem} · set SELLER_IBAN to your own account and restart.', { problem: config.problem })}
+          {t('{problem} · set SELLER_IBAN to your own account and restart.', { problem: saidAccount(config.problem ?? '') })}
         </div>
       )}
 
@@ -452,17 +454,17 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
           <div className="stat">
             <div className="stat__label mono">{t('OPEN')}</div>
             <div className="stat__value">{fmtEur(totals.open_cents)}</div>
-            <div className="stat__sub mono">{t('{open_count} BILLS', { open_count: totals.open_count })}</div>
+            <div className="stat__sub mono">{tn(totals.open_count, '{n} BILL', '{n} BILLS')}</div>
           </div>
           <div className="stat">
             <div className="stat__label mono">{t('OVERDUE')}</div>
             <div className="stat__value">{fmtEur(totals.overdue_cents)}</div>
-            <div className="stat__sub mono">{t('{overdue_count} BILLS', { overdue_count: totals.overdue_count })}</div>
+            <div className="stat__sub mono">{tn(totals.overdue_count, '{n} BILL', '{n} BILLS')}</div>
           </div>
           <div className="stat">
             <div className="stat__label mono">{t('SCHEDULED')}</div>
             <div className="stat__value">{fmtEur(totals.scheduled_cents)}</div>
-            <div className="stat__sub mono">{t('{scheduled_count} IN A RUN', { scheduled_count: totals.scheduled_count })}</div>
+            <div className="stat__sub mono">{t('{count} IN A RUN', { count: totals.scheduled_count })}</div>
           </div>
           <div className="stat">
             <div className="stat__label mono">{t('PAYING FROM')}</div>
@@ -494,7 +496,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
             {t('SHOW ALL BILLS')}
           </button>
         )}
-        <span className="toolbar__count mono">{rows ? t('{total} BILLS', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} BILL', '{n} BILLS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -547,7 +549,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
                 <td>
                   <div
                     className="mono"
-                    title={[b.read_from ? t('Read from {read_from}', { read_from: readFromText(b.read_from) }) : null, b.lines.length > 0 ? `${b.lines.length} lines` : null].filter(Boolean).join(' · ') || undefined}
+                    title={[b.read_from ? t('Read from {source}', { source: readFromText(b.read_from) }) : null, b.lines.length > 0 ? tn(b.lines.length, '{n} line', '{n} lines') : null].filter(Boolean).join(' · ') || undefined}
                   >
                     {b.reference}
                     {b.read_from && <span className="table__id"> ⎘</span>}
@@ -557,18 +559,18 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
                   )}
                   {b.documents.map((d) => (
                     <div key={d.id}>
-                      <a className="linklike mono" href={billDocumentUrl(b.id, d.id)} title={t('As it arrived · added by {created_by} · SHA-256 {sha256}', { created_by: d.created_by, sha256: d.sha256 })}>
+                      <a className="linklike mono" href={billDocumentUrl(b.id, d.id)} title={t('As it arrived · added by {person} · SHA-256 {sha256}', { person: d.created_by, sha256: d.sha256 })}>
                         {d.filename} ↓
                       </a>
                     </div>
                   ))}
                   {b.incoming && (
                     <div className="mono table__id" title={`${b.incoming.from_address ?? t('no sender')} · ${b.incoming.subject}`}>
-                      {t('BY MAIL · {received_at}', { received_at: fmtDate(b.incoming.received_at) })}
+                      {t('BY MAIL · {date}', { date: fmtDate(b.incoming.received_at) })}
                     </div>
                   )}
                 </td>
-                <td className="mono table__id">{b.due_date}</td>
+                <td className="mono table__id">{fmtDate(b.due_date)}</td>
                 <td>
                   <span className={`badge mono badge--bill-${b.status}`}>{STATUS_LABEL[b.status]}</span>
                   {b.overdue && <span className="badge mono badge--overdue">{t('OVERDUE')}</span>}
@@ -576,12 +578,12 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
                   {b.match.state !== 'not_linked' && (b.status === 'open' || b.match.state !== 'matched') && (
                     <div
                       className="mono table__id"
-                      title={[b.match.check?.message, b.match.release ? t('Released by {actor}: {reason}', { actor: b.match.release.actor, reason: b.match.release.reason }) : null, b.match.last_error ? t('Last attempt failed: {message}', { message: b.match.last_error.message }) : null]
+                      title={[b.match.check ? saidMatch(b.match.check.message) : null, b.match.release ? t('Released by {person}: {reason}', { person: b.match.release.actor, reason: b.match.release.reason }) : null, b.match.last_error ? t('Last attempt failed: {problem}', { problem: saidAbout(b.match.last_error.message) }) : null]
                         .filter(Boolean)
                         .join('\n')}
                     >
                       {b.po_number} · <span className={`badge mono ${MATCH_LABEL[b.match.state].cls}`}>{MATCH_LABEL[b.match.state].text}</span>
-                      {b.match.state === 'held' && b.match.check && <div>{b.match.check.message}</div>}
+                      {b.match.state === 'held' && b.match.check && <div>{saidMatch(b.match.check.message)}</div>}
                     </div>
                   )}
                 </td>
@@ -684,7 +686,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
                               }
                             }}
                           >
-                            {t('CANCEL')}
+                            {t('CANCEL{#void}')}
                           </button>
                         </Can>}
                       </>
@@ -710,7 +712,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
         <div className="payrun__figure">
           <div className="mono payrun__label">{t('SELECTED')}</div>
           <div className="payrun__total">{fmtEur(selectedCents)}</div>
-          <div className="mono payrun__label">{t('{size} TRANSFER(S)', { size: selected.size })}</div>
+          <div className="mono payrun__label">{tn(selected.size, '{n} TRANSFER', '{n} TRANSFERS')}</div>
         </div>
         <label className="field payrun__date">
           <span className="field__label mono">{t('EXECUTION DATE')}</span>
@@ -725,7 +727,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
           <button
             className="btn btn--primary"
             disabled={busy || selected.size === 0 || !(config?.ready ?? false)}
-            title={config?.ready ? undefined : config?.problem ?? undefined}
+            title={config?.ready || !config?.problem ? undefined : saidAccount(config.problem)}
             onClick={() => void pay()}
           >
             {busy ? t('WORKING…') : t('CREATE PAYMENT FILE →')}
@@ -743,24 +745,24 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
               {formError && <div className="modal__error mono" role="alert">{formError}</div>}
               {fieldErrors.length > 0 && (
                 <div className="modal__error mono" role="alert">
-                  {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+                  {fieldErrors.map((e) => `${fieldName(e.field)}: ${e.message}`).join(' · ')}
                 </div>
               )}
               {incoming && (
                 <div className="readbox">
                   <div>
-                    {t('Came by mail on {received_at}, stating {incoming} as its sender. Anybody can write that: whom you pay, and into which account, is what the document says compared with the creditor on file.', { received_at: fmtDate(incoming.received_at), incoming: senderOf(incoming) })}
+                    {t('Came by mail on {date}, stating {sender} as its sender. Anybody can write that: whom you pay, and into which account, is what the document says compared with the creditor on file.', { date: fmtDate(incoming.received_at), sender: senderOf(incoming) })}
                   </div>
-                  {!proposal && incoming.on_bill !== null && <div className="readbox__warn">{t('⚠ The same file is on bill #{on_bill} already', { on_bill: incoming.on_bill })}</div>}
+                  {!proposal && incoming.on_bill !== null && <div className="readbox__warn">{t('⚠ The same file is on bill #{number} already', { number: incoming.on_bill })}</div>}
                   {creditors.length === 0 && !proposal?.new_creditor && <div className="readbox__warn">{t('There is no creditor yet: add the supplier under Creditors first.')}</div>}
                 </div>
               )}
               {form.id === null && proposal && (
                 <div className="readbox mono">
-                  <div>{t('READ FROM {read_from} — CHECK, THEN SAVE', { read_from: readFromText(proposal.read_from).toUpperCase() })}</div>
+                  <div>{t('READ FROM {source} — CHECK, THEN SAVE', { source: readFromText(proposal.read_from).toUpperCase() })}</div>
                   {proposal.creditor && (
                     <div className="readbox__ok">
-                      Creditor {proposal.creditor.name}, found by {proposal.creditor.matched_by === 'iban' ? 'its IBAN' : 'its name'}
+                      {proposal.creditor.matched_by === 'iban' ? t('Creditor {name}, found by its IBAN', { name: proposal.creditor.name }) : t('Creditor {name}, found by its name', { name: proposal.creditor.name })}
                     </div>
                   )}
                   {proposal.new_creditor && (
@@ -774,7 +776,7 @@ export function BillsView({ billId, onShowAll, onOpenRun, onAuthLost }: Props) {
                   )}
                   {proposal.warnings.map((w) => (
                     <div key={w} className="readbox__warn">
-                      ⚠ {w}
+                      ⚠ {said(w)}
                     </div>
                   ))}
                 </div>
@@ -968,7 +970,7 @@ function BillLines({ form, onChange }: { form: BillForm; onChange: (lines: BillL
                   {l.unit_code ? ` ${l.unit_code}` : ''}
                 </td>
                 <td className="mono table__num">{l.unit_price_cents === null ? '—' : fmtEur(l.unit_price_cents)}</td>
-                <td className="mono table__num">{l.vat_rate === null ? '—' : `${fmtRate(l.vat_rate)}%`}</td>
+                <td className="mono table__num">{l.vat_rate === null ? '—' : t('{rate}%', { rate: fmtRate(l.vat_rate) })}</td>
                 <td className="mono table__num">{fmtEur(l.net_cents)}</td>
                 <td>
                   <button
@@ -986,8 +988,11 @@ function BillLines({ form, onChange }: { form: BillForm; onChange: (lines: BillL
         </table>
       </div>
       <div className={`billlines__sum mono ${net !== null && net !== sum ? 'readbox__warn' : ''}`}>
-        LINES {fmtEur(sum)} NET
-        {net !== null && (net === sum ? ' = THE BILL\'S NET' : ` · THE BILL SAYS ${fmtEur(net)} — AN ALLOWANCE OR CHARGE ON THE WHOLE INVOICE?`)}
+        {net === null
+          ? t('LINES {sum} NET', { sum: fmtEur(sum) })
+          : net === sum
+            ? t('LINES {sum} NET = THE BILL\'S NET', { sum: fmtEur(sum) })
+            : t('LINES {sum} NET · THE BILL SAYS {net} — AN ALLOWANCE OR CHARGE ON THE WHOLE INVOICE?', { sum: fmtEur(sum), net: fmtEur(net) })}
       </div>
     </div>
   );

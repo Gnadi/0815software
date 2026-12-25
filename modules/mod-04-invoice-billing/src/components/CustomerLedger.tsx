@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Ledger } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtEur } from '../format';
+import { fmtDate, fmtEur } from '../format';
 import { t } from '../i18n';
 
 interface Props {
@@ -83,7 +83,7 @@ export function CustomerLedger({ id, onBack, onOpenInvoice, onAuthLost }: Props)
           <tbody>
             {ledger.entries.map((entry, i) => (
               <tr key={i}>
-                <td className="mono table__id">{entry.date}</td>
+                <td className="mono table__id">{fmtDate(entry.date)}</td>
                 <td>
                   <span className={`movetype mono movetype--${entry.type}`}>{TYPE_LABELS[entry.type]}</span>
                 </td>

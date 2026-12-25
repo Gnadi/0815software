@@ -34,6 +34,8 @@
  * export profiles in MOD-06 carry.
  */
 
+import { msg } from './i18n.js';
+
 /**
  * The ISO 20022 message this module writes.
  *
@@ -133,20 +135,20 @@ function mod97(input: string): number {
  */
 export function ibanProblem(raw: string): string | null {
   const iban = normalizeIban(raw);
-  if (iban === '') return 'IBAN is required';
+  if (iban === '') return msg('IBAN is required');
   if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]+$/.test(iban)) {
-    return 'IBAN must start with two letters and two check digits, followed by letters and digits only';
+    return msg('IBAN must start with two letters and two check digits, followed by letters and digits only');
   }
   const country = iban.slice(0, 2);
   const expected = SEPA_IBAN_LENGTHS[country];
   if (expected === undefined) {
-    return `${country} is not a SEPA scheme country — a SEPA credit transfer cannot reach this account`;
+    return msg(`${country} is not a SEPA scheme country — a SEPA credit transfer cannot reach this account`);
   }
   if (iban.length !== expected) {
-    return `An ${country} IBAN has ${expected} characters, this one has ${iban.length}`;
+    return msg(`An ${country} IBAN has ${expected} characters, this one has ${iban.length}`);
   }
   if (mod97(iban.slice(4) + iban.slice(0, 4)) !== 1) {
-    return 'IBAN check digits do not match — check for a typo';
+    return msg('IBAN check digits do not match — check for a typo');
   }
   return null;
 }
@@ -335,13 +337,13 @@ export function austrianRemittanceProblem(
 export function taxAccountProblem(ordnungsbegriff: string): string | null {
   const digits = ordnungsbegriff.trim();
   if (!/^\d{9}$/.test(digits)) {
-    return 'must be the 9-digit tax account number (Ordnungsbegriff), with a leading zero if needed';
+    return msg('must be the 9-digit tax account number (Ordnungsbegriff), with a leading zero if needed');
   }
   const value = [...digits].map(Number);
   const doubled = [1, 3, 5, 7].reduce((sum, i) => sum + digitSum(value[i]! * 2), 0);
   const plain = [0, 2, 4, 6].reduce((sum, i) => sum + value[i]!, 0);
   const expected = (10 - ((doubled + plain) % 10)) % 10;
-  return value[8] === expected ? null : `check digit should be ${expected}`;
+  return value[8] === expected ? null : msg(`check digit should be ${expected}`);
 }
 
 function digitSum(n: number): number {
@@ -410,46 +412,46 @@ export function validateSepaInstruction(
   const problems: SepaProblem[] = [];
   const push = (field: string, message: string): void => void problems.push({ field, message });
 
-  if (instruction.message_id.trim() === '') push('message_id', 'is required');
+  if (instruction.message_id.trim() === '') push('message_id', msg('is required'));
   if (instruction.message_id.length > MAX_MESSAGE_ID) {
-    push('message_id', `must be at most ${MAX_MESSAGE_ID} characters`);
+    push('message_id', msg(`must be at most ${MAX_MESSAGE_ID} characters`));
   }
   if (Number.isNaN(Date.parse(instruction.created_at))) {
-    push('created_at', 'must be an ISO 8601 timestamp');
+    push('created_at', msg('must be an ISO 8601 timestamp'));
   }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(instruction.execution_date)) {
-    push('execution_date', 'must be a date in YYYY-MM-DD format');
+    push('execution_date', msg('must be a date in YYYY-MM-DD format'));
   }
   if (sepaText(instruction.debtor_name, MAX_NAME) === '') {
-    push('debtor_name', 'is required — the bank prints it as the payer');
+    push('debtor_name', msg('is required — the bank prints it as the payer'));
   }
   const debtorIban = ibanProblem(instruction.debtor_iban);
   if (debtorIban) push('debtor_iban', debtorIban);
   if (instruction.debtor_bic !== null && !isValidBic(instruction.debtor_bic)) {
-    push('debtor_bic', 'must be a valid 8 or 11 character BIC');
+    push('debtor_bic', msg('must be a valid 8 or 11 character BIC'));
   }
 
   if (instruction.payments.length === 0) {
-    push('payments', 'a payment run needs at least one transfer');
+    push('payments', msg('a payment run needs at least one transfer'));
   }
   instruction.payments.forEach((payment, i) => {
     const at = (field: string): string => `payments[${i}].${field}`;
-    if (payment.end_to_end_id.trim() === '') push(at('end_to_end_id'), 'is required');
+    if (payment.end_to_end_id.trim() === '') push(at('end_to_end_id'), msg('is required'));
     if (payment.end_to_end_id.length > MAX_END_TO_END_ID) {
-      push(at('end_to_end_id'), `must be at most ${MAX_END_TO_END_ID} characters`);
+      push(at('end_to_end_id'), msg(`must be at most ${MAX_END_TO_END_ID} characters`));
     }
     if (!Number.isInteger(payment.amount_cents) || payment.amount_cents <= 0) {
-      push(at('amount_cents'), 'must be a positive integer amount in cents');
+      push(at('amount_cents'), msg('must be a positive integer amount in cents'));
     } else if (payment.amount_cents > MAX_AMOUNT_CENTS) {
-      push(at('amount_cents'), `must not exceed ${sepaAmount(MAX_AMOUNT_CENTS)} EUR in one transfer`);
+      push(at('amount_cents'), msg(`must not exceed ${sepaAmount(MAX_AMOUNT_CENTS)} EUR in one transfer`));
     }
     if (sepaText(payment.creditor_name, MAX_NAME) === '') {
-      push(at('creditor_name'), 'is required, and must contain at least one SEPA character');
+      push(at('creditor_name'), msg('is required, and must contain at least one SEPA character'));
     }
     const iban = ibanProblem(payment.creditor_iban);
     if (iban) push(at('creditor_iban'), iban);
     if (payment.creditor_bic !== null && !isValidBic(payment.creditor_bic)) {
-      push(at('creditor_bic'), 'must be a valid 8 or 11 character BIC');
+      push(at('creditor_bic'), msg('must be a valid 8 or 11 character BIC'));
     }
     if (payment.purpose !== undefined) {
       const problem = austrianRemittanceProblem(payment.purpose, payment.remittance, austrianRemittancePattern);
@@ -457,7 +459,7 @@ export function validateSepaInstruction(
       // The Ordnungsbegriff travels in EndToEndId — the tax office books the
       // payment against it, so a typo lands the money in the wrong account.
       const account = taxAccountProblem(payment.end_to_end_id);
-      if (account !== null) push(at('end_to_end_id'), `is the tax account number and ${account}`);
+      if (account !== null) push(at('end_to_end_id'), msg(`is the tax account number and ${account}`));
     }
   });
 

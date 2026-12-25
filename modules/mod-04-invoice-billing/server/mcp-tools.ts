@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { money, MONEY_SCHEMA, nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { STATUSES, type CreditNote, type DunningRow, type InvoiceDetail, type InvoiceLine, type InvoiceRow, type Ledger, type Payment } from '../shared/types.js';
@@ -59,7 +60,7 @@ const INVOICE_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'billing_find_customers',
-    title: 'Kunden suchen',
+    title: msg('Search customers'),
     description: 'Search billing customers by name, email or VAT id. Returns id, name, contact data and how many invoices each has.',
     route: 'GET /api/customers',
     roles: ['search'],
@@ -94,7 +95,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'billing_find_invoices',
-    title: 'Rechnungen suchen',
+    title: msg('Search invoices'),
     description:
       'Search outgoing invoices by number or customer name, optionally only one status (draft, sent, paid, cancelled) or only overdue ones. Newest first, with gross and open amount.',
     route: 'GET /api/invoices',
@@ -125,7 +126,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'billing_get_invoice',
-    title: 'Rechnung ansehen',
+    title: msg('Look at an invoice'),
     description: 'One invoice with its lines, VAT breakdown, payments and credit notes. Needs the id from billing_find_invoices.',
     route: 'GET /api/invoices/:id',
     inputSchema: {
@@ -160,7 +161,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'billing_overdue',
-    title: 'Überfällige Rechnungen',
+    title: msg('Overdue invoices'),
     description:
       'Every overdue invoice with days overdue, the open amount, which reminders were sent and which reminder level is due next and when. Read-only: sending reminders stays with a person.',
     route: 'GET /api/dunning',
@@ -207,7 +208,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'billing_customer_ledger',
-    title: 'Kundenkonto',
+    title: msg('Customer account'),
     description:
       'The account of one customer: every invoice, cancellation, credit note and payment in date order with the running balance, and the totals invoiced, credited, paid and still owed.',
     route: 'GET /api/customers/:id/ledger',

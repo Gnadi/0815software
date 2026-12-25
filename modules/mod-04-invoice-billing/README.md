@@ -38,7 +38,9 @@ suite proves each of them:
    seller and the buyer into the invoice; the PDF, the XRechnung and the
    ZUGFeRD file are rendered from that copy, so a later address change never
    rewrites an invoice already sent — and every e-invoice file is produced only
-   when it validates. See [E-invoices](#e-invoices-xrechnung-and-zugferd).
+   when it validates. The PDF also keeps the language it was issued in, whatever
+   `DEFAULT_LANGUAGE` says later (`test/invoice-language.test.ts`).
+   See [E-invoices](#e-invoices-xrechnung-and-zugferd).
 
 ## Stack
 
@@ -114,7 +116,8 @@ invoices           number (NULL for drafts), customer, status,
                    (the service period, both or neither), tax_exemption_category
                    / _reason, seller_snapshot / buyer_snapshot (JSON,
                    frozen at finalize — see E-invoices), line_rounding
-                   (decimal | float, fixed at finalize — see Money)
+                   (decimal | float, fixed at finalize — see Money),
+                   language (of its PDFs, fixed at finalize; NULL on a draft)
 invoice_lines      invoice, position, description, quantity (at most four
                    decimals), unit (UN/ECE Rec 20, C62 = piece by default),
                    unit_price_cents, vat_rate (0 | 7 | 10 | 13 | 19 | 20)
@@ -330,6 +333,13 @@ draft ──finalize──▶ sent ──payments cover gross──▶ paid   (d
   customer block, line table, VAT summary, payment terms and bank
   details. Drafts render with a "NOT A VALID INVOICE" marker; cancelled
   invoices print as cancelled with their kept number.
+- **Languages** — screens are in English and German, in the reader's language
+  ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). The PDFs of invoices, credit
+  notes and cancellations and the mail that announces an invoice follow
+  `DEFAULT_LANGUAGE`; an issued invoice keeps the language it went out in, and
+  its credit notes speak that one too. Dunning letters and mails are German: so
+  are the texts of the levels the company writes itself. The e-invoice XML is the
+  same in every language.
 - **Customers** — CRUD with validation; deletion refused (409) once a
   customer has invoices.
 - **Customer ledger** — per-customer statement: invoices, cancellations

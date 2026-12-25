@@ -5,10 +5,11 @@ import { fmtEur } from '../format';
 import type { OnlinePaymentRow } from '../../shared/types';
 import { fmtDateTime } from '../when';
 import { t } from '../i18n';
+import { saidAbout } from '../server-texts';
 
 /** What PS-08's words mean to the person who sent the link. */
 function outcome(p: OnlinePaymentRow): string {
-  if (p.problem) return t('Paid, but not booked — {problem}', { problem: p.problem });
+  if (p.problem) return t('Paid, but not booked — {problem}', { problem: saidAbout(p.problem) });
   if (p.status === 'refunded') return t('Paid and refunded');
   if (p.status === 'partially_refunded') return t('Paid, refunded in part');
   if (p.booked) return t('Paid and booked');
@@ -69,7 +70,7 @@ export function OnlinePayments({
     try {
       const { payment } = await api.payOnline(invoiceId);
       setLink(payment.checkout_url ?? '');
-      if (!payment.checkout_url) setNote('NO PAGE TO SEND: THE PROVIDER COLLECTS THIS PAYMENT ITSELF');
+      if (!payment.checkout_url) setNote(t('NO PAGE TO SEND: THE PROVIDER COLLECTS THIS PAYMENT ITSELF'));
       await load();
       await onChanged();
     } catch (err) {
@@ -86,10 +87,10 @@ export function OnlinePayments({
   async function copy() {
     try {
       await navigator.clipboard.writeText(link);
-      setNote('COPIED');
+      setNote(t('COPIED'));
     } catch {
       // Without HTTPS the browser gives a page no clipboard.
-      setNote('COULD NOT COPY — SELECT THE LINK AND COPY IT BY HAND');
+      setNote(t('COULD NOT COPY — SELECT THE LINK AND COPY IT BY HAND'));
     }
   }
 
@@ -131,7 +132,7 @@ export function OnlinePayments({
         <Can>
           <div className="receive-bar">
             <button className="btn btn--ghost" type="button" disabled={busy} onClick={() => void start()}>
-              {t('GET PAYMENT LINK FOR {openCents}', { openCents: fmtEur(openCents) })}
+              {t('GET PAYMENT LINK FOR {amount}', { amount: fmtEur(openCents) })}
             </button>
             {link && (
               <>

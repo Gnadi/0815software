@@ -54,7 +54,7 @@ export function BillReadingSettings({ onError }: { onError: (err: unknown) => vo
         {state.available
           ? t('PS-15 reads e-invoices (XRechnung, ZUGFeRD, ebInterface) exactly and printed PDFs from their labels. A model, through PS-04, reads what has no text layer — the invoice is then sent to that provider.')
           : t('Not connected: set READING_URL to PS-15 Document Reading to read bills from their documents. Bills are typed until then.')}
-        {state.updated_at && ` · Last changed ${fmtDateTime(state.updated_at)} by ${state.updated_by}`}
+        {state.updated_at && ` ${t('Last changed by {person}, {time}.', { person: state.updated_by, time: fmtDateTime(state.updated_at) })}`}
       </p>
       <div className="editor__meta">
         <label className="field" style={{ gridColumn: '1 / -1' }}>

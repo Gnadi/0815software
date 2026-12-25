@@ -14,7 +14,9 @@ import { fmtEur } from '../shared/money.js';
 import { withUnit } from '../shared/units.js';
 import type { CreditNote, Customer, InvoiceDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
+import { writerIn, type Writer } from './document-language.js';
 import { fonts, unicodeOf, winAnsiOf } from './fonts.js';
+import { houseLanguage } from './language.js';
 import { fmtRate } from '../shared/vat.js';
 
 export const A4 = { width: 595.28, height: 841.89 };
@@ -214,13 +216,13 @@ function fmtQty(quantity: number): string {
   return fraction === '' ? whole : `${whole},${fraction}`;
 }
 
-function tableHead(page: Page, y: number): number {
-  page.text('F4', 7, M, y, 'POS', 0.45);
-  page.text('F4', 7, M + 30, y, 'DESCRIPTION', 0.45);
-  page.textRight('F4', 7, COL.qty, y, 'QTY', 0.45);
-  page.textRight('F4', 7, COL.price, y, 'UNIT PRICE', 0.45);
-  page.textRight('F4', 7, COL.vat, y, 'VAT', 0.45);
-  page.textRight('F4', 7, COL.net, y, 'NET', 0.45);
+function tableHead(page: Page, y: number, { t }: Writer): number {
+  page.text('F4', 7, M, y, t('POS'), 0.45);
+  page.text('F4', 7, M + 30, y, t('DESCRIPTION'), 0.45);
+  page.textRight('F4', 7, COL.qty, y, t('QTY'), 0.45);
+  page.textRight('F4', 7, COL.price, y, t('UNIT PRICE'), 0.45);
+  page.textRight('F4', 7, COL.vat, y, t('VAT'), 0.45);
+  page.textRight('F4', 7, COL.net, y, t('NET'), 0.45);
   page.line(M, y + 6, R, 0.7, 0.3);
   return y + 22;
 }
@@ -270,7 +272,8 @@ export function renderCreditNotePdf(invoice: InvoiceDetail, note: CreditNote, cu
 }
 
 /**
- * Lay an invoice out as pages. Shared by the plain PDF above and the PDF/A-3
+ * Lay an invoice out as pages, in the language it was issued in (a draft: the
+ * company's). Shared by the plain PDF above and the PDF/A-3
  * that carries a ZUGFeRD invoice (server/pdfa.ts), so the two cannot differ
  * in anything but the fonts they are set in.
  */
@@ -286,6 +289,9 @@ export function layoutInvoice(
    */
   cancellation?: { number: string; date: string; reason?: string },
 ): Page[] {
+  const writer = writerIn(invoice.language ?? houseLanguage());
+  const { t, tn, day } = writer;
+  const dated = (iso: string | null): string => (iso === null ? '—' : day(iso));
   const partial = cancellation?.reason !== undefined;
   const pages: Page[] = [];
   let page = new Page();
@@ -299,16 +305,16 @@ export function layoutInvoice(
 
   // ── Letterhead ──
   page.text('F2', 26, M, 78, '0815');
-  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · STANDARD BUSINESS SOFTWARE`, 0.45);
+  page.text('F3', 6.5, M, 92, `${seller.name.toUpperCase()} · ${t('STANDARD BUSINESS SOFTWARE')}`, 0.45);
   page.textRight(
     'F4', 13, R, 78,
     partial
-      ? 'CREDIT NOTE'
+      ? t('CREDIT NOTE')
       : cancellation
-        ? 'CREDIT NOTE · CANCELLATION'
+        ? t('CREDIT NOTE · CANCELLATION')
         : invoice.status === 'cancelled'
-          ? 'CANCELLED INVOICE'
-          : 'INVOICE',
+          ? t('CANCELLED INVOICE')
+          : t('INVOICE'),
   );
   page.line(M, 106, R, 0.8, 0.2);
 
@@ -319,7 +325,7 @@ export function layoutInvoice(
   let y = 150;
   const metaX = 356;
   const billTo = metaX - 12 - M;
-  page.text('F4', 7, M, y, 'BILL TO', 0.45);
+  page.text('F4', 7, M, y, t('BILL TO'), 0.45);
   let addrY = y + 16;
   for (const line of wrapText('F2', 10, customer.name, billTo)) {
     page.text('F2', 10, M, addrY, line);
@@ -331,7 +337,7 @@ export function layoutInvoice(
     addrY += 13;
   }
   if (customer.vat_id) {
-    page.text('F3', 8, M, addrY + 2, `VAT ${customer.vat_id}`, 0.45);
+    page.text('F3', 8, M, addrY + 2, t('VAT {vat_id}', { vat_id: customer.vat_id }), 0.45);
     addrY += 15;
   }
   // What identifies a buyer without a VAT id for reverse charge — the XML says it (BT-47).
@@ -342,16 +348,16 @@ export function layoutInvoice(
 
   const meta: [string, string][] = cancellation
     ? [
-        ['CREDIT NOTE NO', cancellation.number],
-        ['ISSUE DATE', cancellation.date],
-        [partial ? 'CORRECTS' : 'CANCELS', invoice.number ?? '—'],
-        ['INVOICE DATE', invoice.issue_date ?? '—'],
+        [partial ? t('CREDIT NOTE NO') : t('CREDIT NOTE NO{#cancellation}'), cancellation.number],
+        [t('ISSUE DATE'), day(cancellation.date)],
+        [partial ? t('CORRECTS') : t('CANCELS'), invoice.number ?? '—'],
+        [t('INVOICE DATE'), dated(invoice.issue_date)],
       ]
     : [
-        ['INVOICE NO', invoice.number ?? 'DRAFT'],
-        ['ISSUE DATE', invoice.issue_date ?? '—'],
-        ['DUE DATE', invoice.due_date ?? '—'],
-        ['TERMS', `${invoice.payment_terms_days} DAYS NET`],
+        [t('INVOICE NO'), invoice.number ?? t('DRAFT')],
+        [t('ISSUE DATE'), dated(invoice.issue_date)],
+        [t('DUE DATE'), dated(invoice.due_date)],
+        [t('TERMS{#payment}'), tn(invoice.payment_terms_days, '{n} DAY NET', '{n} DAYS NET')],
       ];
   // The date of supply is a mandatory invoice field (§ 14 Abs. 4 Nr. 6 UStG,
   // § 11 Abs. 1 Z 3 lit. d UStG-AT): the service period when there is one,
@@ -361,14 +367,14 @@ export function layoutInvoice(
     const period = invoice.period_start !== null && invoice.period_end !== null;
     const rows: [string, string][] = [];
     // One day per row like every other date here; as one value it would wrap.
-    if (period) rows.push(['SERVICE FROM', invoice.period_start!], ['SERVICE TO', invoice.period_end!]);
-    if (invoice.delivery_date !== null || !period) rows.push(['SERVICE DATE', invoice.delivery_date ?? invoice.issue_date]);
+    if (period) rows.push([t('SERVICE FROM'), day(invoice.period_start!)], [t('SERVICE TO'), day(invoice.period_end!)]);
+    if (invoice.delivery_date !== null || !period) rows.push([t('SERVICE DATE'), day(invoice.delivery_date ?? invoice.issue_date)]);
     meta.splice(2, 0, ...rows);
   }
-  if (invoice.buyer_reference) meta.push(['YOUR REF', invoice.buyer_reference]);
-  if (customer.supplier_number) meta.push(['SUPPLIER NO', customer.supplier_number]);
+  if (invoice.buyer_reference) meta.push([t('YOUR REF'), invoice.buyer_reference]);
+  if (customer.supplier_number) meta.push([t('SUPPLIER NO'), customer.supplier_number]);
   if (invoice.status === 'cancelled' && !cancellation) {
-    meta.push(['CANCELLED', invoice.cancelled_on ?? '']);
+    meta.push([t('CANCELLED{#date}'), invoice.cancelled_on === null ? '' : day(invoice.cancelled_on)]);
   }
   let metaY = y;
   for (const [label, value] of meta) {
@@ -381,14 +387,14 @@ export function layoutInvoice(
   y = Math.max(addrY, metaY) + 24;
 
   if (invoice.number === null) {
-    page.text('F2', 10, M, y, 'DRAFT — NOT A VALID INVOICE', 0.3);
+    page.text('F2', 10, M, y, t('DRAFT — NOT A VALID INVOICE'), 0.3);
     y += 20;
   }
 
   // ── Line items ──
-  y = tableHead(page, y);
+  y = tableHead(page, y, writer);
   for (const line of invoice.lines) {
-    const qty = withUnit(fmtQty(line.quantity), line.unit);
+    const qty = withUnit(fmtQty(line.quantity), line.unit, writer.said);
     // A unit can make the quantity wider than the widest bare one; the
     // description then yields, on that line only, rather than run under it.
     const width = Math.min(DESCRIPTION_WIDTH, COL.qty - textWidth('F3', 9, qty) - 6 - (M + 30));
@@ -397,13 +403,13 @@ export function layoutInvoice(
     if (y + extra > A4.height - 200) {
       page = new Page();
       pages.push(page);
-      y = tableHead(page, 78);
+      y = tableHead(page, 78, writer);
     }
     page.text('F3', 9, M, y, String(line.position), 0.45);
     description.forEach((text, i) => page.text('F1', 9, M + 30, y + i * 11, text));
     page.textRight('F3', 9, COL.qty, y, qty);
     page.textRight('F3', 9, COL.price, y, fmtEur(line.unit_price_cents));
-    page.textRight('F3', 9, COL.vat, y, `${fmtRate(line.vat_rate)}%`);
+    page.textRight('F3', 9, COL.vat, y, t('{rate}%', { rate: fmtRate(line.vat_rate) }));
     page.textRight('F3', 9, COL.net, y, fmtEur(line.net_cents));
     y += 16 + extra;
   }
@@ -421,17 +427,17 @@ export function layoutInvoice(
     page.textRight(bold ? 'F4' : 'F3', bold ? 10 : 9, R, y, value);
     y += 16;
   };
-  label('NET TOTAL', fmtEur(invoice.net_cents));
+  label(t('NET TOTAL'), fmtEur(invoice.net_cents));
   for (const row of invoice.vat_breakdown) {
     if (row.rate === 0) continue;
-    label(`VAT ${fmtRate(row.rate)}% OF ${fmtEur(row.base_cents)}`, fmtEur(row.vat_cents));
+    label(t('VAT {rate}% OF {base}', { rate: fmtRate(row.rate), base: fmtEur(row.base_cents) }), fmtEur(row.vat_cents));
   }
   page.line(340, y - 4, R, 0.8, 0.2);
   y += 6;
-  label('GROSS TOTAL', fmtEur(invoice.gross_cents), true);
+  label(t('GROSS TOTAL'), fmtEur(invoice.gross_cents), true);
   if (invoice.paid_cents > 0 && invoice.status !== 'cancelled') {
-    label('PAID', fmtEur(-invoice.paid_cents));
-    label('BALANCE DUE', fmtEur(invoice.open_cents), true);
+    label(t('PAID{#amount}'), fmtEur(-invoice.paid_cents));
+    label(t('BALANCE DUE'), fmtEur(invoice.open_cents), true);
   }
 
   // ── Notes / cancellation ──
@@ -452,13 +458,13 @@ export function layoutInvoice(
   };
   y += 12;
   if (partial) {
-    paragraph('F2', 9, `Partial credit on invoice ${invoice.number} of ${invoice.issue_date}.`, 0.2);
-    paragraph('F2', 9, `Reason: ${cancellation!.reason!}`, 0.2);
+    paragraph('F2', 9, t('Partial credit on invoice {number} of {date}.', { number: invoice.number, date: dated(invoice.issue_date) }), 0.2);
+    paragraph('F2', 9, t('Reason: {reason}', { reason: cancellation!.reason! }), 0.2);
   } else if (cancellation) {
-    paragraph('F2', 9, `Cancels invoice ${invoice.number} of ${invoice.issue_date} in full.`, 0.2);
+    paragraph('F2', 9, t('Cancels invoice {number} of {date} in full.', { number: invoice.number, date: dated(invoice.issue_date) }), 0.2);
   }
   if (invoice.status === 'cancelled' && invoice.cancellation_reason) {
-    paragraph('F2', 9, `${cancellation ? 'Reason' : 'Cancelled'}: ${invoice.cancellation_reason}`, 0.2);
+    paragraph('F2', 9, cancellation ? t('Reason: {reason}', { reason: invoice.cancellation_reason }) : t('Cancelled: {reason}', { reason: invoice.cancellation_reason }), 0.2);
   }
   if (invoice.note) paragraph('F1', 8.5, invoice.note, 0.3);
   // Why the 0 % lines carry no VAT. Required on the document itself — e.g.
@@ -468,13 +474,15 @@ export function layoutInvoice(
     if (reason) paragraph('F2', 8.5, reason, 0.2);
   }
   if (invoice.status !== 'cancelled' && !cancellation) {
-    const due = invoice.due_date ?? '—';
-    paragraph(
-      'F1', 8.5,
-      `Payment within ${invoice.payment_terms_days} days of the invoice date (due ${due}). ` +
-        `Please reference ${invoice.number ?? 'the invoice'} with your transfer.`,
-      0.3,
+    const terms = tn(
+      invoice.payment_terms_days,
+      'Payment within {n} day of the invoice date (due {date}).',
+      'Payment within {n} days of the invoice date (due {date}).',
+      { date: dated(invoice.due_date) },
     );
+    const reference =
+      invoice.number === null ? t('Please reference the invoice with your transfer.') : t('Please reference {number} with your transfer.', { number: invoice.number });
+    paragraph('F1', 8.5, `${terms} ${reference}`, 0.3);
   }
 
   // ── Footer ──
@@ -483,8 +491,8 @@ export function layoutInvoice(
   // only the Steuernummer used to get an empty "VAT" here while the XML named
   // it, so the plain PDF lacked it and the ZUGFeRD picture differed.
   const ids = [
-    seller.vatId && `VAT ${seller.vatId}`,
-    seller.taxNumber && `TAX NO ${seller.taxNumber}`,
+    seller.vatId && t('VAT {vat_id}', { vat_id: seller.vatId }),
+    seller.taxNumber && t('TAX NO {number}', { number: seller.taxNumber }),
     seller.registration,
     seller.identifier && `ID ${seller.identifier}`,
   ].filter((id) => typeof id === 'string' && id.trim() !== '');
@@ -492,7 +500,7 @@ export function layoutInvoice(
   const fy = A4.height - 64 - lift;
   page.line(M, fy - 14, R, 0.5, 0.6);
   footer.filter((line) => line !== '').forEach((line, i) => page.text('F3', 7, M, fy + i * 11, line, 0.45));
-  page.textRight('F3', 7, R, fy, cancellation?.number ?? invoice.number ?? 'DRAFT', 0.45);
+  page.textRight('F3', 7, R, fy, cancellation?.number ?? invoice.number ?? t('DRAFT'), 0.45);
 
   return pages;
 }

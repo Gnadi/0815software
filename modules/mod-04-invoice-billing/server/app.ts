@@ -1,4 +1,5 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
+import { msg } from '../shared/i18n.js';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { inReadersLanguage } from './language.js';
 import { requestError, rowsOf } from './request-errors.js';
@@ -2165,7 +2166,7 @@ export function createApp({ db, hardening, auth, seller, sellerSource, staticDir
       if (err instanceof DomainError) throw err;
       if (err instanceof PaymentNotSentError) {
         cancelSubmission(db, runId);
-        throw new DomainError(502, `The file was not sent: ${err.message}`);
+        throw new DomainError(502, `${msg('The file was not sent')}: ${err.message}`);
       }
       // Nobody knows whether the bank has the file. The run stays handed over,
       // its bills stay scheduled, and the screen says so and offers to ask

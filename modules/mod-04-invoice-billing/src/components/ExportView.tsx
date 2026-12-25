@@ -1,8 +1,9 @@
 import { useCallback, useState } from 'react';
 import type { FieldError } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { fieldName } from '../field-names';
 import { localDate } from '../format';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 /**
  * EXPORTS — the issued invoices of a period for the tax adviser, as a DATEV
@@ -59,7 +60,7 @@ export function ExportView({ onOpenSettings, onAuthLost }: Props) {
       link.download = file.filename;
       link.click();
       URL.revokeObjectURL(url);
-      setNotice(`${file.filename} — ${file.bookings} booking${file.bookings === 1 ? '' : 's'}`);
+      setNotice(tn(file.bookings, '{file} — {n} booking', '{file} — {n} bookings', { file: file.filename }));
     } catch (err) {
       handle(err);
     } finally {
@@ -94,7 +95,7 @@ export function ExportView({ onOpenSettings, onAuthLost }: Props) {
             <ul style={{ margin: '8px 0 0', paddingLeft: 18, textTransform: 'none' }}>
               {details.map((d) => (
                 <li key={`${d.field}-${d.message}`}>
-                  {d.field}: {d.message}
+                  {fieldName(d.field)}: {d.message}
                 </li>
               ))}
             </ul>
@@ -115,7 +116,7 @@ export function ExportView({ onOpenSettings, onAuthLost }: Props) {
           <input className="field__input" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
         </label>
         <label className="field">
-          <span className="field__label mono">{t('TO')}</span>
+          <span className="field__label mono">{t('TO{#date}')}</span>
           <input className="field__input" type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
         </label>
         <label className="field">

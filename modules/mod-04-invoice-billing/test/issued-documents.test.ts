@@ -195,6 +195,8 @@ const FINGERPRINTS: Record<string, string> = {
   // and `taxno` its Geschäftsbriefangaben as BT-33, which a seller without them does not write;
   // and again for the new case `at-lebensmittel` (4.9 % VAT) — no other file changed.
   'mod-04-einvoice-10': '6b20d791d60dd9c4ff46cbdd708afca0604cdeb306cc7778bfda5c35a6c23452',
+  // The PDF in the language the invoice was issued in, and "1 day" in the singular; the XML is unchanged.
+  'mod-04-einvoice-11': '6b20d791d60dd9c4ff46cbdd708afca0604cdeb306cc7778bfda5c35a6c23452',
 };
 
 describe('the renderer version', () => {

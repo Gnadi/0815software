@@ -4,8 +4,9 @@ import { api, ApiError } from '../api';
 import { fmtEur } from '../format';
 import { Can, useCan } from '../access';
 import { Modal } from './Modal';
+import { fieldName } from '../field-names';
 import { fmtDate, fmtDateTime } from '../when';
-import { t } from '../i18n';
+import { t, tn, verbatim } from '../i18n';
 
 /**
  * CREDITORS — the people we pay, and the accounts we pay them into.
@@ -36,6 +37,7 @@ interface FormState {
 }
 
 const FIELD_LABEL: Record<CreditorHistoryEntry['field'], string> = { name: t('NAME'), iban: t('IBAN'), bic: t('BIC'), note: t('NOTE') };
+const EVENT_LABEL: Record<CreditorHistoryEntry['event'], string> = { created: t('CREATED'), changed: t('CHANGED'), confirmed: t('ACCOUNT CONFIRMED'), deleted: t('DELETED') };
 
 const EMPTY: FormState = { id: null, name: '', iban: '', bic: '', note: '', storedIban: '', storedBic: '' };
 
@@ -70,8 +72,8 @@ export function CreditorsView({ onAuthLost }: Props) {
   }, [search, onAuthLost]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => void load(), 150);
+    return () => clearTimeout(timer);
   }, [load]);
 
   async function submit(event: FormEvent): Promise<void> {
@@ -168,7 +170,7 @@ export function CreditorsView({ onAuthLost }: Props) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? t('{count} CREDITORS', { count: rows.length }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(rows.length, '{n} CREDITOR', '{n} CREDITORS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -193,9 +195,9 @@ export function CreditorsView({ onAuthLost }: Props) {
                     <div>
                       <span
                         className="badge mono badge--overdue"
-                        title={t('Changed by {changed_by} on {changed_at}', { changed_by: c.bank_hold.changed_by, changed_at: fmtDate(c.bank_hold.changed_at) })}
+                        title={t('Changed by {person} on {date}', { person: c.bank_hold.changed_by, date: fmtDate(c.bank_hold.changed_at) })}
                       >
-                        {t('NEW ACCOUNT · HELD UNTIL {held_until}', { held_until: c.bank_hold.held_until })}
+                        {t('NEW ACCOUNT · HELD UNTIL {date}', { date: fmtDate(c.bank_hold.held_until) })}
                       </span>
                     </div>
                   )}
@@ -270,7 +272,7 @@ export function CreditorsView({ onAuthLost }: Props) {
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
-                {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+                {fieldErrors.map((e) => `${fieldName(e.field)}: ${e.message}`).join(' · ')}
               </div>
             )}
             <div className="modal__fields">
@@ -291,7 +293,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                 </span>
                 <input
                   className="field__input mono"
-                  placeholder={t('AT61 1904 3002 3457 3201')}
+                  placeholder={verbatim('AT61 1904 3002 3457 3201')}
                   disabled={form.id !== null && !canManage}
                   title={form.id !== null && !canManage ? t('Changing the account needs manage') : undefined}
                   value={form.iban}
@@ -352,7 +354,7 @@ export function CreditorsView({ onAuthLost }: Props) {
                       <td className="mono">{fmtDateTime(h.at)}</td>
                       <td>{h.actor}</td>
                       <td className="mono">
-                        {h.event === 'confirmed' ? t('ACCOUNT CONFIRMED') : `${h.event.toUpperCase()} · ${FIELD_LABEL[h.field]}`}
+                        {h.event === 'confirmed' ? EVENT_LABEL.confirmed : `${EVENT_LABEL[h.event]} · ${FIELD_LABEL[h.field]}`}
                       </td>
                       <td className="mono table__id">{h.old_value ?? '—'}</td>
                       <td className="mono table__id">{h.new_value ?? '—'}</td>

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { PaymentRunDetail, PaymentRunRow, RunStatus } from '../../shared/types';
 import { api, ApiError, paymentRunXmlUrl } from '../api';
-import { fmtDateTime, fmtEur } from '../format';
+import { fmtDate, fmtDateTime, fmtEur } from '../format';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { said, t, tn } from '../i18n';
 
 /**
  * PAYMENT RUNS — the files, and what happened to each of them.
@@ -31,6 +31,19 @@ const STATUS_LABEL: Record<RunStatus, string> = {
   executed: t('EXECUTED'),
   rejected: t('REFUSED BY BANK'),
   discarded: t('DISCARDED'),
+};
+
+/** Where the file stands at the bank, in the words of PS-12 (BankOrderStatus). */
+const ORDER_STATUS: Record<string, string> = {
+  queued: t('QUEUED'),
+  initialised: t('BEING SENT'),
+  transferred: t('TRANSFERRED'),
+  accepted: t('ACCEPTED'),
+  settled: t('SETTLED'),
+  partial: t('PARTLY CARRIED OUT'),
+  rejected: t('REJECTED'),
+  failed: t('FAILED'),
+  contested: t('CONTRADICTORY ANSWERS'),
 };
 
 export function PaymentRunsView({ onOpen, onAuthLost }: ListProps) {
@@ -86,7 +99,7 @@ export function PaymentRunsView({ onOpen, onAuthLost }: ListProps) {
                     {run.message_id}
                   </button>
                 </td>
-                <td className="mono table__id">{run.execution_date}</td>
+                <td className="mono table__id">{fmtDate(run.execution_date)}</td>
                 <td>
                   <span className={`badge mono badge--run-${run.status}`}>{STATUS_LABEL[run.status]}</span>
                 </td>
@@ -201,7 +214,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
           <div className="resource__eyebrow mono">{t('§ INV.06 · SEPA CREDIT TRANSFER')}</div>
           <h1 className="resource__title mono">{run.message_id}</h1>
           <p className="resource__desc">
-            {t('{item_count} transfer(s) of {total_cents} from {debtor_name}, to be executed on {execution_date}.', { item_count: run.item_count, total_cents: fmtEur(run.total_cents), debtor_name: run.debtor_name, execution_date: run.execution_date })}
+            {tn(run.item_count, '{n} transfer of {amount} from {payer}, to be executed on {date}.', '{n} transfers of {amount} from {payer}, to be executed on {date}.', { amount: fmtEur(run.total_cents), payer: run.debtor_name, date: fmtDate(run.execution_date) })}
           </p>
         </div>
         <div className="resource__actions">
@@ -219,8 +232,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
                 onClick={() => {
                   if (
                     window.confirm(
-                      `Send ${run.message_id} to the bank? ${run.item_count} transfer(s), ` +
-                        `${fmtEur(run.total_cents)}. This authorises the payment — it cannot be taken back here.`,
+                      tn(run.item_count, 'Send {run} to the bank? {n} transfer, {amount}. This authorises the payment — it cannot be taken back here.', 'Send {run} to the bank? {n} transfers, {amount}. This authorises the payment — it cannot be taken back here.', { run: run.message_id, amount: fmtEur(run.total_cents) }),
                     )
                   ) {
                     void act(() => api.submitRun(run.id), t('Could not send the run to the bank'));
@@ -252,8 +264,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
                 onClick={() => {
                   if (
                     window.confirm(
-                      `Has your bank confirmed that ${run.message_id} never arrived? Its bills go back to open. ` +
-                        'If the bank does have the file, they will be paid twice.',
+                      t('Has your bank confirmed that {run} never arrived? Its bills go back to open. If the bank does have the file, they will be paid twice.', { run: run.message_id }),
                     )
                   ) {
                     void act(() => api.releaseRun(run.id), t('Could not release the run'));
@@ -342,7 +353,7 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
           forgetting it is safe. */}
       {outcomeUnknown && (
         <div className="resource__error mono" role="alert">
-          {t('THE CONVERSATION WITH THE BANK BROKE — WHETHER THE FILE ARRIVED IS UNKNOWN. CHECK IN YOUR ONLINE BANKING BEFORE SENDING ANYTHING ELSE. {bank_message}', { bank_message: run.bank_message?.toUpperCase() })}
+          {t('THE CONVERSATION WITH THE BANK BROKE — WHETHER THE FILE ARRIVED IS UNKNOWN. CHECK IN YOUR ONLINE BANKING BEFORE SENDING ANYTHING ELSE. {message}', { message: run.bank_message ? said(run.bank_message).toUpperCase() : '' })}
         </div>
       )}
       {run.bank_status === 'partial' && (
@@ -357,15 +368,16 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
       )}
       {run.status === 'rejected' && (
         <div className="resource__error mono" role="alert">
-          THE BANK REFUSED THIS FILE{run.bank_message ? ` — ${run.bank_message.toUpperCase()}` : ''}. ITS BILLS
-          ARE BACK TO OPEN; BUILD A NEW RUN, WHICH GETS A NEW MESSAGE ID.
+          {run.bank_message
+            ? t('THE BANK REFUSED THIS FILE — {message}. ITS BILLS ARE BACK TO OPEN; BUILD A NEW RUN, WHICH GETS A NEW MESSAGE ID.', { message: said(run.bank_message).toUpperCase() })
+            : t('THE BANK REFUSED THIS FILE. ITS BILLS ARE BACK TO OPEN; BUILD A NEW RUN, WHICH GETS A NEW MESSAGE ID.')}
         </div>
       )}
       {run.banking_order_id !== null && (
         <p className="resource__desc mono">
-          BANK ORDER {run.banking_order_id}
-          {run.bank_status ? ` · ${run.bank_status.toUpperCase()}` : ''}
-          {run.submitted_at ? ` · SENT ${fmtDateTime(run.submitted_at)}` : ''}
+          {t('BANK ORDER {id}', { id: run.banking_order_id })}
+          {run.bank_status ? ` · ${ORDER_STATUS[run.bank_status] ?? run.bank_status.toUpperCase()}` : ''}
+          {run.submitted_at ? ` · ${t('SENT {time}', { time: fmtDateTime(run.submitted_at) })}` : ''}
         </p>
       )}
 
@@ -391,11 +403,11 @@ export function PaymentRunDetailView({ id, onBack, onAuthLost }: DetailProps) {
                 <td className="mono table__id">{item.end_to_end_id}</td>
                 <td className="mono table__id">{item.remittance}</td>
                 {answered && (
-                  <td className="mono table__id" title={item.bank_message ?? undefined}>
+                  <td className="mono table__id" title={item.bank_message ? said(item.bank_message) : undefined}>
                     {item.bank_status === null
                       ? '—'
                       : item.bank_status === 'rejected'
-                        ? `REFUSED${item.bank_message ? ` — ${item.bank_message}` : ''}`
+                        ? `${t('REFUSED')}${item.bank_message ? ` — ${said(item.bank_message)}` : ''}`
                         : item.bank_status === 'settled'
                           ? t('PAID')
                           : t('UNCLEAR')}

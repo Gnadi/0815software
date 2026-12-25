@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+
 /** Prev / Next under a paged list, with where the page sits in the total. */
 export function Pager({
   offset,
@@ -16,7 +17,7 @@ export function Pager({
   return (
     <div className="toolbar" style={{ justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8, marginTop: 14 }}>
       <span className="toolbar__count mono">
-        {total === 0 ? '0' : `${offset + 1}–${last}`} OF {total}
+        {t('{first}–{last} OF {total}', { first: total === 0 ? 0 : offset + 1, last, total })}
       </span>
       <button className="btn" disabled={offset === 0} onClick={() => onOffset(Math.max(0, offset - limit))}>
         {t('← PREV')}

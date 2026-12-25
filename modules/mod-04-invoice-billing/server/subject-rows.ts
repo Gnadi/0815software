@@ -27,7 +27,7 @@ export function subjectRules(): SubjectRules {
         text: 'note cancellation_reason',
         show:
           'id number customer_id status issue_date due_date payment_terms_days note cancelled_at cancellation_reason created_at origin_offer_number delivers_offer_number buyer_reference delivery_date ' +
-          'tax_exemption_category tax_exemption_reason seller_snapshot buyer_snapshot line_rounding period_start period_end cancelled_on cancelled_by',
+          'tax_exemption_category tax_exemption_reason seller_snapshot buyer_snapshot line_rounding period_start period_end cancelled_on cancelled_by language',
         acted: 'id number cancelled_at cancelled_by',
       },
       invoice_lines: { heading: 'What was billed', via: { invoice_id: 'invoices' }, show: 'id invoice_id position description quantity unit_price_cents vat_rate unit' },

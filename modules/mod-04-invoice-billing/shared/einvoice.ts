@@ -33,6 +33,7 @@
 
 import { ADDRESS_HINT } from './address.js';
 import { hasVatPrefix, isCountryCode } from './countries.js';
+import { msg } from './i18n.js';
 import { computeTotals, lineNetCents, withVatRounding, type LineRounding, type VatRounding } from './money.js';
 import { EAS_CODES, ICD_CODES } from './schemes.js';
 import { ibanProblem, isValidBic, normalizeBic, normalizeIban, PLACEHOLDER_BIC, PLACEHOLDER_IBAN } from './sepa.js';
@@ -242,7 +243,7 @@ export function mistypedLeitweg(value: string | null | undefined): boolean {
  * and "fixing" the check digits would turn it into a valid ID of the wrong
  * office.
  */
-export const MISTYPED_LEITWEG = 'fails its check digits (ISO/IEC 7064 MOD 97-10) — compare it with the Leitweg-ID the public body gave you';
+export const MISTYPED_LEITWEG = msg('fails its check digits (ISO/IEC 7064 MOD 97-10) — compare it with the Leitweg-ID the public body gave you');
 
 /** An identifier with the scheme it is written in: BT-34/BT-34-1, BT-49/BT-49-1, BT-29/BT-29-1. */
 export interface SchemeIdentifier {
@@ -286,7 +287,7 @@ export function parseSchemeIdentifier(raw: string | null | undefined): SchemeIde
 }
 
 const NOT_AN_ADDRESS =
-  'is neither an email address, a Leitweg-ID nor a Peppol ID written scheme:identifier (e.g. 0088:4000001000005) — the e-invoice would be addressed to nobody';
+  msg('is neither an email address, a Leitweg-ID nor a Peppol ID written scheme:identifier (e.g. 0088:4000001000005) — the e-invoice would be addressed to nobody');
 
 export function blank(value: string | null | undefined): boolean {
   return value === null || value === undefined || value.trim() === '';
@@ -319,18 +320,18 @@ export function paymentAccountProblems(model: EInvoiceModel): EInvoiceProblem[] 
   const add = (term: string, field: string, message: string): void => {
     problems.push({ term, field, message });
   };
-  if (missing(iban)) add('BT-84', 'seller.iban', 'Seller IBAN is missing — the payment instructions need it');
+  if (missing(iban)) add('BT-84', 'seller.iban', msg('Seller IBAN is missing — the payment instructions need it'));
   else if (normalizeIban(iban) === normalizeIban(PLACEHOLDER_IBAN)) {
-    add('BT-84', 'seller.iban', `The seller IBAN is still the shipped placeholder ${PLACEHOLDER_IBAN} — enter the account invoices are paid into (Settings → Seller or SELLER_IBAN)`);
+    add('BT-84', 'seller.iban', msg(`The seller IBAN is still the shipped placeholder ${PLACEHOLDER_IBAN} — enter the account invoices are paid into (Settings → Seller or SELLER_IBAN)`));
   } else {
     const problem = ibanProblem(iban);
-    if (problem) add('BT-84', 'seller.iban', `Seller IBAN ${iban.trim()}: ${problem}`);
+    if (problem) add('BT-84', 'seller.iban', `${msg(`Seller IBAN ${iban.trim()}`)}: ${problem}`);
   }
   if (missing(bic)) return problems;
   if (normalizeBic(bic!) === PLACEHOLDER_BIC) {
-    add('BT-86', 'seller.bic', `The seller BIC is still the shipped placeholder ${PLACEHOLDER_BIC} — enter the bank's BIC, or set SELLER_BIC empty: a SEPA transfer needs none`);
+    add('BT-86', 'seller.bic', msg(`The seller BIC is still the shipped placeholder ${PLACEHOLDER_BIC} — enter the bank's BIC, or set SELLER_BIC empty: a SEPA transfer needs none`));
   } else if (!isValidBic(bic!)) {
-    add('BT-86', 'seller.bic', `Seller BIC "${bic!.trim()}" is not a BIC (8 or 11 characters, e.g. BYLADEMMXXX)`);
+    add('BT-86', 'seller.bic', msg(`Seller BIC "${bic!.trim()}" is not a BIC (8 or 11 characters, e.g. BYLADEMMXXX)`));
   }
   return problems;
 }
@@ -359,21 +360,21 @@ export function eInvoiceProblems(model: EInvoiceModel, profile: EInvoiceProfile)
   const xr = profile === 'xrechnung';
 
   // ── Seller (BG-4) ──
-  if (missing(seller.name)) add('BT-27', 'seller.name', 'Seller name is missing');
-  if (missing(seller.city)) add('BT-37', 'seller.city', `Seller city is missing (Settings → Seller: ${ADDRESS_HINT})`);
-  if (missing(seller.postcode)) add('BT-38', 'seller.postcode', `Seller postcode is missing (Settings → Seller: ${ADDRESS_HINT})`);
-  if (missing(seller.street)) add('BT-35', 'seller.street', 'Seller street is missing');
-  if (missing(seller.country)) add('BT-40', 'seller.country', 'Seller country (ISO code, e.g. DE or AT) is missing');
+  if (missing(seller.name)) add('BT-27', 'seller.name', msg('Seller name is missing'));
+  if (missing(seller.city)) add('BT-37', 'seller.city', msg(`Seller city is missing (Settings → Seller: ${ADDRESS_HINT})`));
+  if (missing(seller.postcode)) add('BT-38', 'seller.postcode', msg(`Seller postcode is missing (Settings → Seller: ${ADDRESS_HINT})`));
+  if (missing(seller.street)) add('BT-35', 'seller.street', msg('Seller street is missing'));
+  if (missing(seller.country)) add('BT-40', 'seller.country', msg('Seller country (ISO code, e.g. DE or AT) is missing'));
   else if (!isCountryCode(seller.country)) {
-    add('BT-40', 'seller.country', `Seller country "${seller.country}" is not in the EN 16931 country code list (BR-CL-14)`);
+    add('BT-40', 'seller.country', msg(`Seller country "${seller.country}" is not in the EN 16931 country code list (BR-CL-14)`));
   }
   if (!missing(seller.vat_id) && !VAT_ID_RE.test(seller.vat_id!.replace(/\s/g, ''))) {
-    add('BT-31', 'seller.vatId', `Seller VAT id "${seller.vat_id}" is not a VAT id (country prefix + number)`);
+    add('BT-31', 'seller.vatId', msg(`Seller VAT id "${seller.vat_id}" is not a VAT id (country prefix + number)`));
   } else if (!missing(seller.vat_id) && !hasVatPrefix(seller.vat_id!)) {
-    add('BT-31', 'seller.vatId', `Seller VAT id "${seller.vat_id}" does not start with a country code (BR-CO-09)`);
+    add('BT-31', 'seller.vatId', msg(`Seller VAT id "${seller.vat_id}" does not start with a country code (BR-CO-09)`));
   }
   if (/^ATU0{8}$/.test(seller.vat_id ?? '')) {
-    add('BT-31', 'seller.vatId', 'The seller VAT id is still the shipped placeholder ATU00000000');
+    add('BT-31', 'seller.vatId', msg('The seller VAT id is still the shipped placeholder ATU00000000'));
   }
   problems.push(...paymentAccountProblems(model));
   const notSubject = model.exemption?.category === 'O';
@@ -386,47 +387,46 @@ export function eInvoiceProblems(model: EInvoiceModel, profile: EInvoiceProfile)
     add(
       'BT-30',
       'seller.registration',
-      (notSubject
-        ? 'A "not subject to VAT" invoice may not carry the VAT id (BR-O-02), so the seller must be identified otherwise'
-        : 'Without a VAT id the seller must be identified otherwise') +
-        ': its register number (e.g. HRB 12345), a seller identifier such as a GLN (Settings → Seller, BT-29) or the supplier number this customer assigned you (BR-CO-26)',
+      notSubject
+        ? msg('A "not subject to VAT" invoice may not carry the VAT id (BR-O-02), so the seller must be identified otherwise: its register number (e.g. HRB 12345), a seller identifier such as a GLN (Settings → Seller, BT-29) or the supplier number this customer assigned you (BR-CO-26)')
+        : msg('Without a VAT id the seller must be identified otherwise: its register number (e.g. HRB 12345), a seller identifier such as a GLN (Settings → Seller, BT-29) or the supplier number this customer assigned you (BR-CO-26)'),
     );
   }
   if (!missing(seller.identifier) && parseSchemeIdentifier(seller.identifier) === null) {
-    add('BT-29', 'seller.identifier', `Seller identifier "${seller.identifier!.trim()}" is not scheme:identifier with an ISO 6523 scheme (BR-CL-10), e.g. 0088:4000001000005 for a GLN`);
+    add('BT-29', 'seller.identifier', msg(`Seller identifier "${seller.identifier!.trim()}" is not scheme:identifier with an ISO 6523 scheme (BR-CL-10), e.g. 0088:4000001000005 for a GLN`));
   }
 
   if (xr) {
-    if (missing(seller.contact_name)) add('BT-41', 'seller.contactName', 'XRechnung requires a seller contact name');
-    if (missing(seller.phone)) add('BT-42', 'seller.phone', 'XRechnung requires a seller contact phone number');
+    if (missing(seller.contact_name)) add('BT-41', 'seller.contactName', msg('XRechnung requires a seller contact name'));
+    if (missing(seller.phone)) add('BT-42', 'seller.phone', msg('XRechnung requires a seller contact phone number'));
     else if (!isPhoneNumber(seller.phone)) {
-      add('BT-42', 'seller.phone', `Seller phone "${seller.phone!.trim()}" has fewer than three digits — XRechnung expects a number to call (BR-DE-27)`);
+      add('BT-42', 'seller.phone', msg(`Seller phone "${seller.phone!.trim()}" has fewer than three digits — XRechnung expects a number to call (BR-DE-27)`));
     }
-    if (missing(seller.email)) add('BT-43', 'seller.email', 'XRechnung requires a seller contact email');
+    if (missing(seller.email)) add('BT-43', 'seller.email', msg('XRechnung requires a seller contact email'));
     if (missing(seller.einvoice_address) && missing(seller.email)) {
-      add('BT-34', 'seller.einvoiceAddress', 'XRechnung requires the seller electronic address (e-invoice address or contact email)');
+      add('BT-34', 'seller.einvoiceAddress', msg('XRechnung requires the seller electronic address (e-invoice address or contact email)'));
     }
   }
-  if (!missing(seller.email) && !EMAIL_RE.test(seller.email!)) add('BT-43', 'seller.email', 'Seller email is not an email address');
+  if (!missing(seller.email) && !EMAIL_RE.test(seller.email!)) add('BT-43', 'seller.email', msg('Seller email is not an email address'));
 
   // ── Buyer (BG-7) ──
-  if (missing(buyer.name)) add('BT-44', 'customer.name', 'Buyer name is missing');
-  if (missing(buyer.country)) add('BT-55', 'customer.country_code', 'Buyer country (ISO code) is missing');
+  if (missing(buyer.name)) add('BT-44', 'customer.name', msg('Buyer name is missing'));
+  if (missing(buyer.country)) add('BT-55', 'customer.country_code', msg('Buyer country (ISO code) is missing'));
   else if (!isCountryCode(buyer.country)) {
-    add('BT-55', 'customer.country_code', `Buyer country "${buyer.country}" is not in the EN 16931 country code list (BR-CL-14) — the United Kingdom is GB`);
+    add('BT-55', 'customer.country_code', msg(`Buyer country "${buyer.country}" is not in the EN 16931 country code list (BR-CL-14) — the United Kingdom is GB`));
   }
   // Not written at all for "not subject to VAT" (BR-O-02), so not checked there.
   if (!missing(buyer.vat_id) && !notSubject && !hasVatPrefix(buyer.vat_id!)) {
-    add('BT-48', 'customer.vat_id', `Buyer VAT id "${buyer.vat_id}" does not start with a country code (BR-CO-09)`);
+    add('BT-48', 'customer.vat_id', msg(`Buyer VAT id "${buyer.vat_id}" does not start with a country code (BR-CO-09)`));
   }
   if (xr) {
-    if (missing(buyer.city)) add('BT-52', 'customer.city', `XRechnung requires the buyer city (on the customer: ${ADDRESS_HINT})`);
-    if (missing(buyer.postcode)) add('BT-53', 'customer.postcode', `XRechnung requires the buyer postcode (on the customer: ${ADDRESS_HINT})`);
+    if (missing(buyer.city)) add('BT-52', 'customer.city', msg(`XRechnung requires the buyer city (on the customer: ${ADDRESS_HINT})`));
+    if (missing(buyer.postcode)) add('BT-53', 'customer.postcode', msg(`XRechnung requires the buyer postcode (on the customer: ${ADDRESS_HINT})`));
     if (missing(buyer.einvoice_address) && missing(buyer.email)) {
-      add('BT-49', 'customer.einvoice_address', 'XRechnung requires the buyer electronic address (e-invoice address, Leitweg-ID or email)');
+      add('BT-49', 'customer.einvoice_address', msg('XRechnung requires the buyer electronic address (e-invoice address, Leitweg-ID or email)'));
     }
     if (missing(model.buyer_reference)) {
-      add('BT-10', 'buyer_reference', 'XRechnung requires a buyer reference — the Leitweg-ID for a public body, else the customer\'s order or contact reference');
+      add('BT-10', 'buyer_reference', msg('XRechnung requires a buyer reference — the Leitweg-ID for a public body, else the customer\'s order or contact reference'));
     }
   }
   // The electronic addresses as they are written: each must be one of the
@@ -443,11 +443,11 @@ export function eInvoiceProblems(model: EInvoiceModel, profile: EInvoiceProfile)
     if (missing(raw)) continue;
     const address = parseElectronicAddress(raw);
     const where = missing(own) ? field[1] : field[0];
-    if (address === null) add(term, where, `Electronic address "${raw!.trim()}" ${NOT_AN_ADDRESS}`);
-    else if (address.scheme === '0204' && mistypedLeitweg(address.value)) add(term, where, `Leitweg-ID "${address.value}" ${MISTYPED_LEITWEG}`);
+    if (address === null) add(term, where, msg(`Electronic address "${raw!.trim()}" ${NOT_AN_ADDRESS}`));
+    else if (address.scheme === '0204' && mistypedLeitweg(address.value)) add(term, where, msg(`Leitweg-ID "${address.value}" ${MISTYPED_LEITWEG}`));
   }
   if (parseElectronicAddress(missing(buyer.einvoice_address) ? buyer.email : buyer.einvoice_address)?.scheme === '0204' && mistypedLeitweg(model.buyer_reference)) {
-    add('BT-10', 'buyer_reference', `Leitweg-ID "${model.buyer_reference!.trim()}" ${MISTYPED_LEITWEG}`);
+    add('BT-10', 'buyer_reference', msg(`Leitweg-ID "${model.buyer_reference!.trim()}" ${MISTYPED_LEITWEG}`));
   }
 
   // ── Tax (BG-23) ──
@@ -466,44 +466,46 @@ export function eInvoiceProblems(model: EInvoiceModel, profile: EInvoiceProfile)
   const domestic = !missing(seller.country) && seller.country === buyer.country;
   const vatIdRequiredBy =
     categories.has('AE') && !domestic
-      ? 'Reverse charge across a border (§ 14a Abs. 1 UStG)'
-      : categories.has('K') ? 'An intra-EU supply (BR-IC-02)' : categories.has('G') ? 'An export outside the EU (BR-G-02)' : null;
+      ? msg("Reverse charge across a border (§ 14a Abs. 1 UStG) requires the seller's VAT id")
+      : categories.has('K')
+        ? msg("An intra-EU supply (BR-IC-02) requires the seller's VAT id")
+        : categories.has('G') ? msg("An export outside the EU (BR-G-02) requires the seller's VAT id") : null;
   if (vatIdRequiredBy !== null) {
-    if (missing(seller.vat_id)) add('BT-31', 'seller.vatId', `${vatIdRequiredBy} requires the seller's VAT id`);
+    if (missing(seller.vat_id)) add('BT-31', 'seller.vatId', vatIdRequiredBy);
   } else if ([...categories].some((c) => c !== 'O' && c !== '?') && missing(seller.vat_id) && missing(seller.tax_number)) {
-    add('BT-31', 'seller.vatId', `Lines in VAT category ${[...categories].filter((c) => c !== 'O' && c !== '?').join(', ')} need the seller VAT id or Steuernummer (BR-S-02, BR-Z-02, BR-E-02, BR-AE-02, BR-DE-16)`);
+    add('BT-31', 'seller.vatId', msg(`Lines in VAT category ${[...categories].filter((c) => c !== 'O' && c !== '?').join(', ')} need the seller VAT id or Steuernummer (BR-S-02, BR-Z-02, BR-E-02, BR-AE-02, BR-DE-16)`));
   }
   if (hasZero) {
     const exemption = model.exemption;
     if (!exemption) {
-      add('BT-118', 'tax_exemption_category', 'The invoice has 0 % lines — say why (exempt, reverse charge, intra-EU supply, export …)');
+      add('BT-118', 'tax_exemption_category', msg('The invoice has 0 % lines — say why (exempt, reverse charge, intra-EU supply, export …)'));
     } else {
       const reason = exemption.reason ?? EXEMPTION_DEFAULT_REASON[exemption.category];
       if (exemption.category === 'E' && missing(reason)) {
-        add('BT-120', 'tax_exemption_reason', 'An exempt invoice must name the legal ground, e.g. "Steuerfrei nach § 4 Nr. 14 UStG" or the § 19 UStG Kleinunternehmer note');
+        add('BT-120', 'tax_exemption_reason', msg('An exempt invoice must name the legal ground, e.g. "Steuerfrei nach § 4 Nr. 14 UStG" or the § 19 UStG Kleinunternehmer note'));
       }
-      if (exemption.category === 'K' && missing(buyer.vat_id)) add('BT-48', 'customer.vat_id', "An intra-EU supply requires the buyer's VAT id");
+      if (exemption.category === 'K' && missing(buyer.vat_id)) add('BT-48', 'customer.vat_id', msg("An intra-EU supply requires the buyer's VAT id"));
       if (exemption.category === 'AE' && missing(buyer.vat_id)) {
-        if (!domestic) add('BT-48', 'customer.vat_id', "Reverse charge across a border requires the buyer's VAT id (§ 14a Abs. 1 UStG)");
+        if (!domestic) add('BT-48', 'customer.vat_id', msg("Reverse charge across a border requires the buyer's VAT id (§ 14a Abs. 1 UStG)"));
         else if (missing(buyer.registration)) {
-          add('BT-48', 'customer.vat_id', "Reverse charge needs the buyer's VAT id or its register number, e.g. HRB 12345 (BR-AE-02)");
+          add('BT-48', 'customer.vat_id', msg("Reverse charge needs the buyer's VAT id or its register number, e.g. HRB 12345 (BR-AE-02)"));
         }
       }
       if (exemption.category === 'O' && hasStandard) {
-        add('BT-118', 'tax_exemption_category', '"Not subject to VAT" cannot be combined with taxed lines on one invoice (BR-O-11)');
+        add('BT-118', 'tax_exemption_category', msg('"Not subject to VAT" cannot be combined with taxed lines on one invoice (BR-O-11)'));
       }
     }
   }
 
   // ── Document ──
   if (model.type_code === '381' && !model.preceding) {
-    add('BT-25', 'preceding', 'A cancellation must name the invoice it cancels');
+    add('BT-25', 'preceding', msg('A cancellation must name the invoice it cancels'));
   }
-  if (model.lines.length === 0) add('BG-25', 'lines', 'An invoice needs at least one line');
+  if (model.lines.length === 0) add('BG-25', 'lines', msg('An invoice needs at least one line'));
   model.lines.forEach((line, i) => {
-    if (missing(line.description)) add('BT-153', `lines[${i}].description`, 'A line needs a description that is not only control characters');
+    if (missing(line.description)) add('BT-153', `lines[${i}].description`, msg('A line needs a description that is not only control characters'));
     if (line.unit !== undefined && !isUnitCode(line.unit)) {
-      add('BT-130', `lines[${i}].unit`, `Unit "${line.unit}" is not one of ${UNIT_CODES.join(', ')} (UN/ECE Rec 20, BR-CL-23)`);
+      add('BT-130', `lines[${i}].unit`, msg(`Unit "${line.unit}" is not one of ${UNIT_CODES.join(', ')} (UN/ECE Rec 20, BR-CL-23)`));
     }
   });
   // Format 102 is checked for its digits only, by every validator: an
@@ -517,9 +519,9 @@ export function eInvoiceProblems(model: EInvoiceModel, profile: EInvoiceProfile)
     ['BT-26', 'preceding.issue_date', model.preceding?.issue_date ?? null],
   ];
   for (const [term, field, value] of dates) {
-    if (value !== null && !isCalendarDate(value)) add(term, field, `"${value}" is not a calendar date`);
+    if (value !== null && !isCalendarDate(value)) add(term, field, msg(`"${value}" is not a calendar date`));
   }
-  if (model.period && model.period.end < model.period.start) add('BT-74', 'period_end', 'The service period ends before it starts (BR-29)');
+  if (model.period && model.period.end < model.period.start) add('BT-74', 'period_end', msg('The service period ends before it starts (BR-29)'));
   return problems;
 }
 

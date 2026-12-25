@@ -3,10 +3,12 @@ import { EXEMPTION_DEFAULT_REASON } from '../../shared/einvoice';
 import { computeTotals, LINE_ROUNDING, type LineAmounts } from '../../shared/money';
 import { fmtRate, VAT_RATES, vatRatesFor } from '../../shared/vat';
 import { TAX_EXEMPTION_CATEGORIES, type FieldError, type TaxExemptionCategory } from '../../shared/types';
-import { DEFAULT_UNIT, UNIT_CODES, UNITS, type UnitCode } from '../../shared/units';
+import { DEFAULT_UNIT, UNIT_CODES, type UnitCode } from '../../shared/units';
 import { api, ApiError, type CustomerRow } from '../api';
 import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { fieldName } from '../field-names';
 import { decimalText, parseDecimal } from '../numbers';
+import { UNIT_NAME } from '../units';
 import { DecimalInput } from './DecimalInput';
 import { t } from '../i18n';
 
@@ -174,7 +176,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {fieldErrors.length > 0 && (
         <div className="resource__error mono" role="alert">
-          {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+          {fieldErrors.map((e) => `${fieldName(e.field)}: ${e.message}`).join(' · ')}
         </div>
       )}
 
@@ -253,7 +255,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
           <div key={i} className="inv-line">
             <label className="field">
               <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                {t('{number} · DESCRIPTION', { number: i + 1 })} <span className="field__req">*</span>
               </span>
               <input
                 className="field__input"
@@ -270,7 +272,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
               <select className="field__input" value={line.unit} onChange={(e) => setLine(i, { unit: e.target.value as UnitCode })}>
                 {UNIT_CODES.map((code) => (
                   <option key={code} value={code}>
-                    {UNITS[code].name}
+                    {UNIT_NAME[code]}
                   </option>
                 ))}
               </select>
@@ -284,7 +286,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
               <select className="field__input" value={line.vatRate} onChange={(e) => setLine(i, { vatRate: e.target.value })}>
                 {(rates.includes(Number(line.vatRate)) ? rates : [...rates, Number(line.vatRate)]).map((r) => (
                   <option key={r} value={r}>
-                    {fmtRate(r)}%
+                    {t('{rate}%', { rate: fmtRate(r) })}
                   </option>
                 ))}
               </select>
@@ -347,7 +349,7 @@ export function InvoiceEditor({ id, onDone, onAuthLost }: Props) {
             .map((r) => (
               <div key={r.rate} className="totals__row mono">
                 <span>
-                  {t('VAT {rate}% OF {base_cents}', { rate: fmtRate(r.rate), base_cents: fmtEur(r.base_cents) })}
+                  {t('VAT {rate}% OF {base}', { rate: fmtRate(r.rate), base: fmtEur(r.base_cents) })}
                 </span>
                 <span className="table__num">{fmtEur(r.vat_cents)}</span>
               </div>

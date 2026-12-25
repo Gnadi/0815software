@@ -5,7 +5,7 @@ import { fmtDate, fmtEur } from '../format';
 import { PaymentBadge, StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
-import { t } from '../i18n';
+import { said, t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -43,7 +43,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
 
   // The same for a delivery note from MOD-17: one invoice per delivery.
   const importDocument = useCallback(
-    async (what: 'offer' | 'delivery note') => {
+    async (what: 'offer' | 'delivery_note') => {
       const number = window
         .prompt(what === 'offer' ? t('Offer number to bill (e.g. AN-2026-0007):') : t('Delivery note number to bill (e.g. LS-2026-0001):'))
         ?.trim();
@@ -53,12 +53,12 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
         const invoice = what === 'offer' ? await api.importOffer(number) : await api.importDeliveryNote(number);
         setError('');
         if (!invoice.imported) {
-          window.alert(`${what === 'offer' ? 'Offer' : 'Delivery note'} ${number} was already billed — opening that invoice.`);
+          window.alert(what === 'offer' ? t('Offer {number} was already billed — opening that invoice.', { number }) : t('Delivery note {number} was already billed — opening that invoice.', { number }));
         }
         onOpen(invoice.id);
       } catch (err) {
         if (err instanceof ApiError && err.status === 401) onAuthLost();
-        else setError(err instanceof Error ? err.message : t('Failed to import the {what}', { what }));
+        else setError(err instanceof Error ? err.message : what === 'offer' ? t('Failed to import the offer') : t('Failed to import the delivery note'));
       } finally {
         setImporting(false);
       }
@@ -84,7 +84,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
         const params = new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) });
         if (search.trim()) params.set('search', search.trim());
@@ -101,7 +101,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
       }
     }, 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [search, filter, offset, onAuthLost]);
@@ -121,7 +121,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
             </button>
           </Can>
           <Can>
-            <button className="btn" onClick={() => void importDocument(t('delivery note'))} disabled={importing}>
+            <button className="btn" onClick={() => void importDocument('delivery_note')} disabled={importing}>
               {t('BILL DELIVERY NOTE')}
             </button>
           </Can>
@@ -136,7 +136,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {archive && archive.configured && archive.failing > 0 && (
         <div className="resource__error mono" role="alert">
-          {t('{waiting} issued document(s) are not in the archive (PS-06) yet: {last_error} · sent again every five minutes.', { waiting: archive.waiting, last_error: archive.last_error })}
+          {tn(archive.waiting, '{n} issued document is not in the archive (PS-06) yet: {problem} · sent again every five minutes.', '{n} issued documents are not in the archive (PS-06) yet: {problem} · sent again every five minutes.', { problem: said(archive.last_error ?? '') })}
         </div>
       )}
 
@@ -154,7 +154,7 @@ export function InvoicesView({ initialStatus, onOpen, onNew, onAuthLost }: Props
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} INVOICES', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} INVOICE', '{n} INVOICES') : ''}</span>
       </div>
 
       <div className="table-wrap">

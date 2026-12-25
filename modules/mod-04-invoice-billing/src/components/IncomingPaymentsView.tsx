@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ReceivableProposal, ReceivableSuggestions, UnmatchedReceivable } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtEur } from '../format';
+import { fmtDate, fmtEur } from '../format';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { said, t, tn } from '../i18n';
 
 /**
  * INCOMING PAYMENTS — money that arrived, against invoices that are open.
@@ -116,10 +116,8 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
       );
       const recorded = outcomes.filter((o) => o.status === 'recorded').length;
       const refused = outcomes.filter((o) => o.status === 'refused');
-      setDone(
-        `${recorded} payment${recorded === 1 ? '' : 's'} recorded` +
-          (refused.length > 0 ? ` — ${refused.length} refused: ${refused[0]!.message ?? ''}` : ''),
-      );
+      const done = tn(recorded, '{n} payment recorded', '{n} payments recorded');
+      setDone(refused.length > 0 ? t('{done} — {count} refused: {reason}', { done, count: refused.length, reason: said(refused[0]!.message ?? '') }) : done);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
@@ -177,13 +175,13 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                       type="checkbox"
                       checked={chosen.has(keyOf(p))}
                       onChange={() => toggle(keyOf(p))}
-                      aria-label={t('Record {amount_cents} against {number}', { amount_cents: fmtEur(p.amount_cents), number: p.invoice.number })}
+                      aria-label={t('Record {amount} against {number}', { amount: fmtEur(p.amount_cents), number: p.invoice.number })}
                     />
                   </td>
                   <td>
                     {received(p.booking)}
                     <br />
-                    <span className="muted">{p.booking.booking_date ?? ''}</span>
+                    <span className="muted">{p.booking.booking_date ? fmtDate(p.booking.booking_date) : ''}</span>
                   </td>
                   <td>
                     {p.booking.counterparty_name ?? '—'}
@@ -198,7 +196,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                     {p.invoice.number}
                     <br />
                     <span className="muted">
-                      {t('{customer_name} · {open_cents} open', { customer_name: p.invoice.customer_name, open_cents: fmtEur(p.invoice.open_cents) })}
+                      {t('{customer} · {amount} open', { customer: p.invoice.customer_name, amount: fmtEur(p.invoice.open_cents) })}
                     </span>
                   </td>
                   <td>{REASON_LABEL[p.reason]}</td>
@@ -213,7 +211,7 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
           </table>
           <Can>
             <button type="button" onClick={() => void confirm()} disabled={busy || chosen.size === 0}>
-              {busy ? t('Recording…') : `Record ${chosen.size} payment${chosen.size === 1 ? '' : 's'}`}
+              {busy ? t('Recording…') : tn(chosen.size, 'Record {n} payment', 'Record {n} payments')}
             </button>
           </Can>
         </>
@@ -240,9 +238,9 @@ export function IncomingPaymentsView({ onAuthLost }: { onAuthLost: () => void })
                     {/* The bank's own string: an amount this could not convert
                         is exactly the one an operator has to read here. */}
                     {received(u.booking)}
-                    {u.left_cents !== null && <div className="muted">{t('{left_cents} of it not recorded yet', { left_cents: fmtEur(u.left_cents) })}</div>}
+                    {u.left_cents !== null && <div className="muted">{t('{amount} of it not recorded yet', { amount: fmtEur(u.left_cents) })}</div>}
                     <br />
-                    <span className="muted">{u.booking.booking_date ?? ''}</span>
+                    <span className="muted">{u.booking.booking_date ? fmtDate(u.booking.booking_date) : ''}</span>
                   </td>
                   <td>
                     {u.booking.counterparty_name ?? '—'}

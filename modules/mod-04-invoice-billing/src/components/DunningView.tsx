@@ -3,9 +3,10 @@ import type { DunningRow, DunningSettings, FieldError } from '../../shared/types
 import { Can, useCan } from '../access';
 import { api, ApiError, dunningLetterUrl } from '../api';
 import { centsToInput, fmtDate, fmtEur, parseEurToCents } from '../format';
+import { fieldName } from '../field-names';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
-import { t } from '../i18n';
+import { said, t, tn } from '../i18n';
 
 /**
  * DUNNING — the overdue invoices and which reminder each needs next.
@@ -81,9 +82,7 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">{t('§ INV.05 · RECEIVABLES')}</div>
           <h1 className="resource__title">{t('Dunning')}</h1>
           <p className="resource__desc">
-            Overdue invoices with an open amount, and the reminder each needs next. Levels go in order, with at
-            least {settings?.min_days_between ?? '…'} days between two notices. Fees and interest are stated on the
-            letter, not booked onto the invoice.
+            {t('Overdue invoices with an open amount, and the reminder each needs next. Levels go in order, with at least {days} days between two notices. Fees and interest are stated on the letter, not booked onto the invoice.', { days: settings?.min_days_between ?? '…' })}
           </p>
         </div>
         <Can level="manage">
@@ -94,8 +93,9 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
               onClick={() =>
                 void act(async () => {
                   const { issued, skipped } = await api.dunningRun();
-                  const left = skipped.map((s) => `${s.number}: ${s.reason}`).join('; ');
-                  return `${issued.length} notice${issued.length === 1 ? '' : 's'} issued${left ? ` — not reminded: ${left}` : ''}`;
+                  const left = skipped.map((s) => `${s.number}: ${said(s.reason)}`).join('; ');
+                  const done = tn(issued.length, '{n} notice issued', '{n} notices issued');
+                  return left ? t('{done} — not reminded: {list}', { done, list: left }) : done;
                 })
               }
             >
@@ -110,7 +110,7 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
           {error}
           {details.map((d) => (
             <div key={d.field + d.message}>
-              {d.field}: {d.message}
+              {fieldName(d.field)}: {d.message}
             </div>
           ))}
         </div>
@@ -162,7 +162,7 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
                       ))}
                 </td>
                 <td className="mono">
-                  {r.next_level_name === null ? t('ALL LEVELS SENT') : r.due_now ? r.next_level_name : t('{next_level_name} from {next_on}', { next_level_name: r.next_level_name, next_on: fmtDate(r.next_on!) })}
+                  {r.next_level_name === null ? t('ALL LEVELS SENT') : r.due_now ? r.next_level_name : t('{level} from {date}', { level: r.next_level_name, date: fmtDate(r.next_on!) })}
                 </td>
                 <td className="table__rowactions">
                   {r.due_now && (
@@ -173,11 +173,11 @@ export function DunningView({ onOpenInvoice, onAuthLost }: Props) {
                         onClick={() =>
                           void act(async () => {
                             const issued = await api.issueDunningNotice(r.invoice_id);
-                            return t('{level_name} for {number} issued', { level_name: issued.level_name, number: r.number });
+                            return t('{level} for {number} issued', { level: issued.level_name, number: r.number });
                           })
                         }
                       >
-                        {t('ISSUE {next_level_name}', { next_level_name: r.next_level_name?.toUpperCase() })}
+                        {t('ISSUE {level}', { level: r.next_level_name?.toUpperCase() })}
                       </button>
                     </Can>
                   )}
@@ -236,7 +236,7 @@ function LevelsPanel({
         levels: form.levels.map((l, i) => ({ ...l, fee_cents: feeCents[i]! })),
         interest_rate_percent: rate,
       });
-      setSaved(t('Saved by {updated_by}', { updated_by: res.updated_by ?? '—' }));
+      setSaved(t('Saved by {person}', { person: res.updated_by ?? '—' }));
       await onSaved();
     } catch (err) {
       onError(err);
@@ -248,7 +248,7 @@ function LevelsPanel({
       <div className="section-title mono">{t('LEVELS')}</div>
       {form.levels.map((level, i) => (
         <div key={i} className="editbar" style={{ alignItems: 'flex-start', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
-          <input aria-label={t('Name of level {value}', { value: i + 1 })} className="field__input" style={{ width: 180 }} disabled={!editable} value={level.name} onChange={(e) => setLevel(i, { name: e.target.value })} />
+          <input aria-label={t('Name of level {number}', { number: i + 1 })} className="field__input" style={{ width: 180 }} disabled={!editable} value={level.name} onChange={(e) => setLevel(i, { name: e.target.value })} />
           <label className="mono">
             {t('FROM DAY')}{' '}
             <input className="field__input" style={{ width: 70 }} disabled={!editable} value={level.days_after_due} onChange={(e) => setLevel(i, { days_after_due: Number(e.target.value) })} />
@@ -257,7 +257,7 @@ function LevelsPanel({
             {t('FEE €')}{' '}
             <DecimalInput money style={{ width: 90 }} disabled={!editable} value={fees[i] ?? ''} onText={(text) => setFees(fees.map((f, j) => (j === i ? text : f)))} />
           </label>
-          <textarea aria-label={t('Letter text of level {value}', { value: i + 1 })} className="field__input" style={{ width: '100%', minHeight: 60 }} disabled={!editable} value={level.text} onChange={(e) => setLevel(i, { text: e.target.value })} />
+          <textarea aria-label={t('Letter text of level {number}', { number: i + 1 })} className="field__input" style={{ width: '100%', minHeight: 60 }} disabled={!editable} value={level.text} onChange={(e) => setLevel(i, { text: e.target.value })} />
         </div>
       ))}
       <div className="editbar" style={{ gap: 12 }}>

@@ -29,6 +29,7 @@ import type { UnitCode } from '../shared/units';
 import type { DunningNotice, DunningRow, DunningRunSkip, DunningSettings, OnlinePaymentRow } from '../shared/types';
 import type { CreditNote, EInvoiceFormatChoice, RecurringInterval, RecurringTemplate, TaxExemptionCategory } from '../shared/types';
 import { t } from './i18n';
+import { saidAbout } from './server-texts';
 
 /** What the recurring-template form sends: the schedule plus a draft's fields. */
 export interface RecurringPayload {
@@ -75,8 +76,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let details: FieldError[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (body.error) message = body.error;
-      if (body.details) details = body.details;
+      if (body.error) message = saidAbout(body.error);
+      if (body.details) details = body.details.map((d) => ({ ...d, message: saidAbout(d.message) }));
     } catch {
       /* non-JSON error body */
     }
@@ -227,8 +228,8 @@ export const api = {
       let details: FieldError[] = [];
       try {
         const body = (await res.json()) as { error?: string; details?: FieldError[] };
-        if (body.error) message = body.error;
-        if (body.details) details = body.details;
+        if (body.error) message = saidAbout(body.error);
+        if (body.details) details = body.details.map((d) => ({ ...d, message: saidAbout(d.message) }));
       } catch {
         /* non-JSON error body */
       }

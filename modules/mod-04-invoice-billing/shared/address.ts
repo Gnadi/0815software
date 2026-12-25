@@ -17,6 +17,8 @@
  * by is worse than a refusal that says which field to fill in.
  */
 
+import { msg } from './i18n.js';
+
 export interface PostalAddress {
   street: string | null;
   postcode: string | null;
@@ -91,7 +93,7 @@ const POSTCODE_FORMATS: Record<string, string> = {
 };
 
 /** Where a missing postcode or city comes from — for the messages that ask for one. */
-export const ADDRESS_HINT = 'its own field, or an address line "PLZ Ort" in the format of the address\'s country';
+export const ADDRESS_HINT = msg('its own field, or an address line "PLZ Ort" in the format of the address\'s country');
 
 /** The country letters some still put before a postcode: "D-80331 München", "A-1010 Wien". */
 const LETTER_PREFIX: Record<string, string> = { A: 'AT', D: 'DE', CH: 'CH', FL: 'LI', I: 'IT', F: 'FR', L: 'LU' };

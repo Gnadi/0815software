@@ -3,7 +3,7 @@ import { api, ApiError, type ExpenseClaimsState } from '../api';
 import { fmtEur } from '../format';
 import { Can } from '../access';
 import { fmtDate } from '../when';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 /**
  * Employees' approved expense claims from MOD-11, to pay by transfer: each
@@ -49,9 +49,9 @@ export function ExpenseClaimsPanel({ onImported, onAuthLost }: { onImported: () 
   return (
     <div className="readbox">
       <div className="mono">{t('EXPENSE CLAIMS · MOD-11 · {count} WAITING', { count: waiting.length })}</div>
-      {state.unreachable && <div className="readbox__warn mono">{t('Time tracking could not be asked: {unreachable}', { unreachable: state.unreachable })}</div>}
+      {state.unreachable && <div className="readbox__warn mono">{t('Time tracking could not be asked: {problem}', { problem: said(state.unreachable) })}</div>}
       {state.unreported.length > 0 && (
-        <div className="readbox__warn mono">{t('Paid here, not yet confirmed by time tracking: {value} — sent again on the next visit.', { value: state.unreported.join(', ') })}</div>
+        <div className="readbox__warn mono">{t('Paid here, not yet confirmed by time tracking: {numbers} — sent again on the next visit.', { numbers: state.unreported.join(', ') })}</div>
       )}
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {waiting.length === 0 ? (

@@ -870,6 +870,17 @@ function schema(db: Database.Database): void {
   if (!columns('invoices').includes('cancelled_by')) db.exec('ALTER TABLE invoices ADD COLUMN cancelled_by TEXT');
   if (!columns('payments').includes('actor')) db.exec('ALTER TABLE payments ADD COLUMN actor TEXT');
 
+  // The language an invoice was issued in (server/document-language.ts). A
+  // format nobody fetched yet, a credit note and the view of the account are
+  // drawn later: they must match the paper that is out, not today's
+  // DEFAULT_LANGUAGE. NULL on a draft; before this every one was English.
+  if (!columns('invoices').includes('language')) {
+    db.transaction(() => {
+      db.exec('ALTER TABLE invoices ADD COLUMN language TEXT');
+      db.exec("UPDATE invoices SET language = 'en' WHERE status <> 'draft'");
+    })();
+  }
+
   ensureReportViews(db);
   appendOnly(db, {
     payments: {},
