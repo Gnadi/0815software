@@ -165,7 +165,6 @@ export default {
     'Switch the MCP server on?': 'Den MCP-Server einschalten?',
     'TIME ZONE': 'ZEITZONE',
     'TITLE': 'TITEL',
-    'TO': 'AN',
     'TO WAREHOUSE': 'IN LAGER',
     'TOTAL': 'GESAMT',
     'TRY AGAIN': 'ERNEUT VERSUCHEN',

@@ -180,7 +180,7 @@ export function WidgetBody({
   }
 
   if (widget.kind === 'tile') {
-    const tile = peer.summary.tiles.find((t) => t.key === widget.widget_key);
+    const tile = peer.summary.tiles.find((it) => it.key === widget.widget_key);
     if (!tile) {
       // The module is healthy but no longer offers this key — an upgrade
       // retired it. Saying so beats a blank card, and keeping the widget beats

@@ -180,7 +180,7 @@ export function Board({ panes, onLayout, onRemove, children, title }: Props) {
                 <span>{head.label}</span>
               </button>
               <span className="sr-only" id={`place-${pane.id}`} aria-live={preview ? 'polite' : 'off'}>
-                {t('Column {value}, row {value2}, {w} wide, {h} high', { value: place.x + 1, value2: place.y + 1, w: place.w, h: place.h })}
+                {t('Column {column}, row {row}, {width} wide, {height} high', { column: place.x + 1, row: place.y + 1, width: place.w, height: place.h })}
               </span>
               <span style={{ flex: 1 }} />
               <button

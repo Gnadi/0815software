@@ -29,7 +29,7 @@ const SAID = new Set(['error', 'message', 'title', 'label', 'detail', 'hint', 'b
 /** And only on what a shell shows; elsewhere `unit: 'pcs'` is a value. */
 const SAID_TO_SHELLS = new Set(['subtitle', 'unit', 'badge']);
 const TO_SHELLS = /(^|\/)(summary|inbox-rules)\.ts$/;
-/** Server files nobody reads the texts of on a screen: start-up, machines, AI apps, example data. */
+/** Server files nobody reads the texts of on a screen: start-up, machines, AI apps, example data. What is marked `msg('…')` there still counts. */
 const NOT_SAID = /(^|\/)(mcp|mcp-tools|config|guard|seed|index|manage|schema|schema-version|append-only|shutdown|openapi|cli)\.ts$/;
 
 const LETTERS = /\p{L}{2}/u;
@@ -213,7 +213,7 @@ export function screenTexts(file) {
 }
 
 /** Every text the server file may send to a screen; `written` are those of its own documents and mails (`t()`, server/language.ts). */
-export function serverTexts(file) {
+export function serverTexts(file, markedOnly = false) {
   const { walk: over } = parse(file);
   const keys = [];
   const written = [];
@@ -227,6 +227,7 @@ export function serverTexts(file) {
       if (name === 't') written.push(...textsOf(node.arguments[0]));
       if (name === 'tn') written.push(textsOf(node.arguments[1])[0] + ' | ' + textsOf(node.arguments[2])[0]);
     }
+    if (markedOnly) return true;
     if (node.type === 'NewExpression' && node.callee.type === 'Identifier' && /\wError$/.test(node.callee.name) && !['TypeError', 'RangeError', 'SyntaxError'].includes(node.callee.name)) {
       // DomainError(422, 'text', details), or a text first.
       const at = node.arguments[0]?.type === 'Literal' && typeof node.arguments[0].value === 'number' ? 1 : 0;
@@ -271,8 +272,8 @@ export function textsOfModule(root = ROOT) {
   }
   for (const path of [...filesIn(join(root, 'server'), /\.ts$/), ...filesIn(join(root, 'shared'), /\.ts$/)]) {
     const file = relative(root, path);
-    if (NOT_SAID.test(`/${file}`) || file.startsWith('shared/locales/')) continue;
-    const found = serverTexts(path);
+    if (file.startsWith('shared/locales/')) continue;
+    const found = serverTexts(path, NOT_SAID.test(`/${file}`));
     for (const key of found.keys) note(server, key, file);
     for (const key of found.written) note(messages, key, file);
   }

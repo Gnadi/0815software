@@ -4,7 +4,7 @@
  * all of them together is here: the shared catalogue, and one word for one
  * thing.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +29,21 @@ describe('every module', () => {
   });
 
   it.each(ids)('%s lets its reader choose, signed in or not', (id) => {
-    const sources = ['src/App.tsx', 'src/components/Login.tsx'].map((f) => readFileSync(join(root, 'modules', id, f), 'utf8'));
+    // The shop has two apps in one: the buyers' and the staff's.
+    const apps = id === 'mod-07-storefront' ? ['src/components/ShopApp.tsx', 'src/components/AdminApp.tsx'] : ['src/App.tsx'];
+    const sources = [...apps, 'src/components/Login.tsx'].map((f) => readFileSync(join(root, 'modules', id, f), 'utf8'));
     for (const source of sources) expect(source).toContain('<LanguagePicker');
+  });
+});
+
+describe('a translated text is shown, never sent', () => {
+  // `<option value={t('daily')}>` works in English and sends "täglich" in German.
+  it.each(ids)('%s compares, stores and sends its own words', (id) => {
+    const src = join(root, 'modules', id, 'src');
+    const wrong = readdirSync(src, { recursive: true, encoding: 'utf8' })
+      .filter((f) => /\.tsx?$/.test(f))
+      .flatMap((f) => (readFileSync(join(src, f), 'utf8').match(/\bvalue=\{tn?\(.*|[!=]==? tn?\(.*|\bcase tn?\(.*/g) ?? []).map((hit) => `${f}: ${hit}`));
+    expect(wrong).toEqual([]);
   });
 });
 
@@ -61,7 +74,7 @@ describe.each(languages)('the catalogues in "%s"', (language) => {
 
 describe('German', () => {
   it('addresses its reader formally', async () => {
-    const informal = /\b(du|dich|dir|dein|deine[mnrs]?)\b/i;
+    const informal = /\b([Dd]u|[Dd]ich|[Dd]ir|[Dd]ein|[Dd]eine[mnrs]?)\b/;
     for (const id of ids) {
       for (const file of ['de', 'de.common']) {
         const { messages, server } = await catalog(id, file);

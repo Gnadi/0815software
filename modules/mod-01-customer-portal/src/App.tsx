@@ -18,7 +18,7 @@ export type View =
   | { name: 'account' };
 
 const NAV: { view: View; label: string }[] = [
-  { view: { name: 'orders' }, label: t('Orders') },
+  { view: { name: 'orders' }, label: t('Orders{#shop}') },
   { view: { name: 'documents' }, label: t('Documents') },
   { view: { name: 'account' }, label: t('Account') },
 ];

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useCan } from '../access';
 import { api, type AgentModule, type ConnectorAction, type ConnectorFull, type ConnectorPublic, type ConnectorStatus } from '../api';
 import { decimalText, parseDecimal } from '../numbers';
+import { said, t, tn, verbatim } from '../i18n';
 import { Head, makeGuard, when } from './common';
 
 /**
@@ -12,24 +13,38 @@ import { Head, makeGuard, when } from './common';
  */
 
 const STATUS: Record<ConnectorStatus, string> = {
-  requested: 'ANGEFRAGT',
-  draft: 'IN EINRICHTUNG',
-  active: 'FREIGEGEBEN',
-  changed: 'ÄNDERUNG WARTET AUF PRÜFUNG',
-  withdrawn: 'ZURÜCKGEZOGEN',
+  requested: t('REQUESTED'),
+  draft: t('BEING SET UP'),
+  active: t('APPROVED{#connector}'),
+  changed: t('CHANGE WAITS FOR REVIEW'),
+  withdrawn: t('WITHDRAWN'),
+};
+
+/** In a connector's history (PS-05's words for what happened). */
+const EVENT: Record<string, string> = {
+  requested: t('Requested'),
+  configured: t('Set up'),
+  discovered: t('Offer read'),
+  approved: t('Approved'),
+  blocked: t('Blocked: the offer changed'),
+  withdrawn: t('Withdrawn'),
+  connected: t('Account connected'),
+  disconnected: t('Account disconnected'),
+  refresh_failed: t('Sign-in expired'),
 };
 
 const KINDS = [
-  { value: 'm365_graph', label: 'Microsoft 365 (Graph)' },
-  { value: 'workiq', label: 'Microsoft 365 (Work IQ)' },
-  { value: 'web', label: 'Web (suchen und lesen)' },
-  { value: 'browser', label: 'Browser (sichtbar, mit Anmeldung durch die Person)' },
-  { value: 'mcp', label: 'MCP-Server' },
+  { value: 'm365_graph', label: verbatim('Microsoft 365 (Graph)') },
+  { value: 'workiq', label: verbatim('Microsoft 365 (Work IQ)') },
+  { value: 'web', label: t('Web (search and read)') },
+  { value: 'browser', label: t('Browser (visible, the person signs in)') },
+  { value: 'mcp', label: t('MCP server') },
 ] as const;
 
 const kindLabel = (c: { kind: string; template: string | null }) =>
-  c.template === 'workiq' ? 'Microsoft 365 (Work IQ)' : c.kind === 'm365_graph' ? 'Microsoft 365 (Graph)' : c.kind === 'web' ? 'Web' : c.kind === 'browser' ? 'Browser' : 'MCP-Server';
-const defaultName = (kind: string) => (kind === 'mcp' ? '' : kind === 'web' ? 'Web' : kind === 'browser' ? 'Browser' : 'Microsoft 365');
+  c.template === 'workiq' ? verbatim('Microsoft 365 (Work IQ)') : c.kind === 'm365_graph' ? verbatim('Microsoft 365 (Graph)') : c.kind === 'web' ? t('Web') : c.kind === 'browser' ? t('Browser') : t('MCP server');
+/** What the request is sent with: a name the record keeps, the same in every language. */
+const defaultName = (kind: string) => (kind === 'mcp' ? '' : kind === 'web' ? verbatim('Web') : kind === 'browser' ? verbatim('Browser') : verbatim('Microsoft 365'));
 const sites = (raw: string) => raw.split(/[\s,]+/).filter(Boolean);
 
 function Badge({ status }: { status: ConnectorStatus }) {
@@ -40,7 +55,7 @@ function Badge({ status }: { status: ConnectorStatus }) {
 function signInOutcome(): string | null {
   const q = new URLSearchParams(window.location.search);
   if (!q.has('connector')) return null;
-  const message = q.get('connected') === '1' ? 'Konto verbunden.' : `Anmeldung fehlgeschlagen: ${q.get('error') ?? 'unbekannt'}`;
+  const message = q.get('connected') === '1' ? t('Account connected.') : t('Signing in failed: {error}', { error: said(q.get('error') ?? 'unknown') });
   window.history.replaceState(window.history.state, '', window.location.pathname + window.location.hash);
   return message;
 }
@@ -50,7 +65,7 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
   const [error, setError] = useState('');
   const [notice, setNotice] = useState<string | null>(signInOutcome);
   const [open, setOpen] = useState<number | null>(null);
-  const [ask, setAsk] = useState({ kind: 'm365_graph' as (typeof KINDS)[number]['value'], name: 'Microsoft 365', reason: '' });
+  const [ask, setAsk] = useState({ kind: 'm365_graph' as (typeof KINDS)[number]['value'], name: defaultName('m365_graph'), reason: '' });
   const canEdit = useCan('edit');
 
   const reload = useCallback(async () => setList(await api.connectors()), []);
@@ -66,32 +81,31 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
   return (
     <section>
       <AgentModules onAuthLost={onAuthLost} />
-      <Head eyebrow="AUSSERHALB DES STACKS" title="Konnektoren" />
+      <Head eyebrow={t('OUTSIDE THE STACK')} title={t('Connectors')} />
       <p className="resource__desc">
-        Microsoft 365 und andere Systeme, die Agenten lesen dürfen. Jeder Konnektor wird von der Administration geprüft und in einer festen Fassung freigegeben; ändert der Anbieter
-        etwas, wird er gesperrt, bis die Änderung geprüft ist. Agenten nutzen ihn immer mit deinem eigenen Konto.
+        {t('Microsoft 365 and other systems agents may read. The administration reviews each connector and approves it in a fixed version; if the provider changes something, it is blocked until the change has been reviewed. Agents always use it with your own account.')}
       </p>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {notice && (
         <div className="notice">
           {notice}{' '}
           <button className="rowbtn mono" onClick={() => setNotice(null)}>
-            OK
+            {t('OK')}
           </button>
         </div>
       )}
-      {!list.available && <div className="notice">Kein Konnektor-Gateway angebunden — dafür braucht es PS-05 (INTEGRATION_URL).</div>}
+      {!list.available && <div className="notice">{t('No connector gateway is connected — that needs PS-05 (INTEGRATION_URL).')}</div>}
 
       {list.available && (
         <div className="table-wrap">
           <table className="table">
             <thead>
               <tr>
-                <th>Konnektor</th>
-                <th>Art</th>
-                <th>Status</th>
-                <th>Aktionen</th>
-                <th>Mein Konto</th>
+                <th>{t('Connector')}</th>
+                <th>{t('Kind')}</th>
+                <th>{t('Status')}</th>
+                <th>{t('Actions')}</th>
+                <th>{t('My account')}</th>
                 <th />
               </tr>
             </thead>
@@ -99,7 +113,7 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
               {list.connectors.length === 0 && (
                 <tr>
                   <td className="table__empty" colSpan={6}>
-                    Noch kein Konnektor.
+                    {t('No connector yet.')}
                   </td>
                 </tr>
               )}
@@ -121,17 +135,17 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
                     <td className="mono">{actions}</td>
                     <td>
                       {mode !== 'person' ? (
-                        <span className="field__hint">{mode === 'company' ? 'Firmenzugang' : 'ohne Anmeldung'}</span>
+                        <span className="field__hint">{mode === 'company' ? t('company access') : t('no sign-in')}</span>
                       ) : mineConnected ? (
                         <>
-                          verbunden{' '}
+                          {t('connected')}{' '}
                           <button className="rowbtn rowbtn--danger mono" onClick={() => void guard(() => api.disconnectAccount(c.id))}>
-                            TRENNEN
+                            {t('DISCONNECT')}
                           </button>
                         </>
                       ) : c.status === 'active' || (full && c.status === 'draft') ? (
                         <button className="rowbtn mono" onClick={() => connect(c.id)}>
-                          VERBINDEN
+                          {t('CONNECT')}
                         </button>
                       ) : (
                         <span className="field__hint">—</span>
@@ -140,7 +154,7 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
                     <td className="table__rowactions">
                       {list.manage && (
                         <button className="rowbtn mono" onClick={() => setOpen(open === c.id ? null : c.id)}>
-                          {open === c.id ? 'SCHLIESSEN' : 'EINRICHTEN'}
+                          {open === c.id ? t('CLOSE') : t('SET UP')}
                         </button>
                       )}
                     </td>
@@ -156,8 +170,8 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
 
       {list.available && canEdit && (
         <>
-          <h3 className="section-title mono">KONNEKTOR ANFRAGEN</h3>
-          <p className="resource__desc">Fehlt eine Datenquelle? Die Anfrage geht an die Administration — ohne Zugangsdaten. Sie richtet ihn ein und gibt ihn frei.</p>
+          <h3 className="section-title mono">{t('REQUEST A CONNECTOR')}</h3>
+          <p className="resource__desc">{t('Is a data source missing? The request goes to the administration — without credentials. They set the connector up and approve it.')}</p>
           <form
             className="inline-form"
             onSubmit={(e) => {
@@ -165,21 +179,21 @@ export function ConnectorsView({ me, onAuthLost }: { me: string; onAuthLost: () 
               void guard(async () => {
                 await api.requestConnector({ name: ask.name, kind: ask.kind === 'workiq' ? 'mcp' : ask.kind, template: ask.kind === 'workiq' ? 'workiq' : undefined, reason: ask.reason });
                 setAsk({ ...ask, reason: '' });
-                setNotice('Angefragt — die Administration ist informiert.');
+                setNotice(t('Requested — the administration has been told.'));
               });
             }}
           >
-            <select aria-label="Art der Verbindung" className="field__input" value={ask.kind} onChange={(e) => setAsk({ ...ask, kind: e.target.value as typeof ask.kind, name: defaultName(e.target.value) })}>
+            <select aria-label={t('Kind of connection')} className="field__input" value={ask.kind} onChange={(e) => setAsk({ ...ask, kind: e.target.value as typeof ask.kind, name: defaultName(e.target.value) })}>
               {KINDS.map((k) => (
                 <option key={k.value} value={k.value}>
                   {k.label}
                 </option>
               ))}
             </select>
-            <input aria-label="Name" className="field__input" placeholder="Name, z. B. Business Central" value={ask.name} onChange={(e) => setAsk({ ...ask, name: e.target.value })} />
-            <input aria-label="Wofür?" className="field__input" placeholder="Wofür?" value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} />
+            <input aria-label={t('Name')} className="field__input" placeholder={t('Name, e.g. Business Central')} value={ask.name} onChange={(e) => setAsk({ ...ask, name: e.target.value })} />
+            <input aria-label={t('What for?')} className="field__input" placeholder={t('What for?')} value={ask.reason} onChange={(e) => setAsk({ ...ask, reason: e.target.value })} />
             <button className="btn" type="submit" disabled={!ask.name.trim()}>
-              ANFRAGEN
+              {t('REQUEST')}
             </button>
           </form>
         </>
@@ -207,25 +221,25 @@ function AgentModules({ onAuthLost }: { onAuthLost: () => void }) {
   if (!modules || modules.length === 0) return null;
   const flip = (m: AgentModule) => {
     const question = m.enabled
-      ? `${m.label} für Agenten ausschalten? Laufende Agenten verlieren den Zugriff beim nächsten Schritt.`
-      : `${m.label} für Agenten einschalten? Agenten lesen dort dann mit den Rechten der Person, für die sie laufen.`;
+      ? t('Switch {module} off for agents? Running agents lose access at their next step.', { module: said(m.label) })
+      : t('Switch {module} on for agents? Agents then read there with the rights of the person they run for.', { module: said(m.label) });
     if (window.confirm(question)) void guard(() => api.setAgentModule(m.slug, !m.enabled));
   };
   return (
     <>
-      <Head eyebrow="IM STACK" title="Module für Agenten" />
+      <Head eyebrow={t('IN THE STACK')} title={t('Modules for agents')} />
       <p className="resource__desc">
-        Welche 0815-Module Agenten lesen dürfen. Jedes Modul ist aus, bis die Administration es hier bewusst einschaltet; zusätzlich muss im Modul selbst der KI-Zugang an sein.
+        {t('Which 0815 modules agents may read. Every module is off until the administration switches it on here on purpose; the module’s own AI access has to be on as well.')}
       </p>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
-      {manage && modules.every((m) => !m.enabled) && <div className="notice">Noch kein Modul ist für Agenten freigeschaltet — Agenten können bisher nur Konnektoren nutzen.</div>}
+      {manage && modules.every((m) => !m.enabled) && <div className="notice">{t('No module is switched on for agents yet — so far agents can use only connectors.')}</div>}
       <ul className="plain-list">
         {modules.map((m) => (
           <li key={m.slug}>
-            <strong>{m.label}</strong> · {m.enabled ? `an (${m.enabled_by}, ${when(m.enabled_at!)})` : 'aus'}{' '}
+            <strong>{said(m.label)}</strong> · {m.enabled ? t('on ({person}, {date})', { person: m.enabled_by ?? '—', date: when(m.enabled_at) }) : t('off')}{' '}
             {manage && (
               <button className={`rowbtn mono${m.enabled ? ' rowbtn--danger' : ''}`} onClick={() => flip(m)}>
-                {m.enabled ? 'AUSSCHALTEN' : 'EINSCHALTEN'}
+                {m.enabled ? t('SWITCH OFF') : t('SWITCH ON')}
               </button>
             )}
           </li>
@@ -251,31 +265,31 @@ function LoginSites({ onAuthLost }: { onAuthLost: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (!data?.available) return null;
-  const block = (h: string) => window.confirm(`Anmelden bei ${h} sperren? Bestehende Bestätigungen fallen weg, und niemand kann die Website wieder selbst bestätigen.`) && void guard(() => api.blockLoginSite(h));
+  const block = (h: string) => window.confirm(t('Block signing in at {host}? Existing confirmations are dropped, and nobody can confirm the website themselves again.', { host: h })) && void guard(() => api.blockLoginSite(h));
   return (
     <>
-      <h3 className="section-title mono">SELBST BESTÄTIGTE ANMELDE-WEBSITES</h3>
-      <p className="resource__desc">Websites außerhalb der Login-Liste, auf denen sich jemand für seinen Agenten angemeldet hat. Lesen bleibt, wie die Regel es sagt; gesperrt wird nur das Anmelden.</p>
+      <h3 className="section-title mono">{t('SIGN-IN WEBSITES PEOPLE CONFIRMED THEMSELVES')}</h3>
+      <p className="resource__desc">{t('Websites outside the sign-in list where somebody signed in for their agent. Reading stays as the rule says; only signing in is blocked.')}</p>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <ul className="plain-list">
-        {data.confirmed.length === 0 && <li className="table__empty">Keine.</li>}
+        {data.confirmed.length === 0 && <li className="table__empty">{t('None.')}</li>}
         {data.confirmed.map((c) => (
           <li key={`${c.person}|${c.host}`}>
             <span className="mono">{c.host}</span> · {c.person} · {when(c.confirmed_at)}{' '}
             <button className="rowbtn rowbtn--danger mono" onClick={() => block(c.host)}>
-              SPERREN
+              {t('BLOCK')}
             </button>
           </li>
         ))}
       </ul>
-      <h4 className="mono">GESPERRT</h4>
+      <h4 className="mono">{t('BLOCKED')}</h4>
       <ul className="plain-list">
-        {data.blocked.length === 0 && <li className="table__empty">Keine.</li>}
+        {data.blocked.length === 0 && <li className="table__empty">{t('None.')}</li>}
         {data.blocked.map((b) => (
           <li key={b.host}>
-            <span className="mono">{b.host}</span> · von {b.blocked_by}, {when(b.blocked_at)}{' '}
+            <span className="mono">{b.host}</span> · {t('by {person}, {date}', { person: b.blocked_by, date: when(b.blocked_at) })}{' '}
             <button className="rowbtn mono" onClick={() => void guard(() => api.unblockLoginSite(b.host))}>
-              ENTSPERREN
+              {t('UNBLOCK')}
             </button>
           </li>
         ))}
@@ -288,9 +302,9 @@ function LoginSites({ onAuthLost }: { onAuthLost: () => void }) {
           setHost('');
         }}
       >
-        <input aria-label="Website" className="field__input mono" placeholder="website.example" value={host} onChange={(e) => setHost(e.target.value)} />
+        <input aria-label={t('Website')} className="field__input mono" placeholder={verbatim('website.example')} value={host} onChange={(e) => setHost(e.target.value)} />
         <button className="btn" type="submit" disabled={!host.includes('.')}>
-          SPERREN
+          {t('BLOCK')}
         </button>
       </form>
     </>
@@ -386,17 +400,33 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
 
   const chosen = Object.entries(picks).filter(([, p]) => p.on);
   const approve = () => {
-    const lines = chosen.map(([name, p]) => `• ${name} — ${p.access === 'read' ? 'liest' : 'schreibt (erst mit Vorschlägen nutzbar)'}`).join('\n');
+    const lines = chosen.map(([name, p]) => (p.access === 'read' ? t('• {name} — reads', { name }) : t('• {name} — writes (usable only through proposals)', { name }))).join('\n');
     // The rule is part of the version: the confirmation says which one is approved.
+    const allowed = sites(form.allowed_sites).length;
+    const blocked = sites(form.blocked_sites).length;
+    const logins = sites(form.login_sites).join(', ');
+    const previews = sites(form.preview_sites ?? '').join(', ');
     const rule = web
-      ? `\n\nWebsites: ${form.site_rule === 'list' ? `nur die Liste (${sites(form.allowed_sites).length})` : `alle öffentlichen${sites(form.blocked_sites).length ? `, ohne ${sites(form.blocked_sites).length} gesperrte` : ''}`}.` +
-        `\nLäufe mit Firmendaten: ${form.with_company_data === 'yes' ? 'nur die Liste, ohne Suche' : 'kein Web'}.` +
-        (browser
-          ? `\nAnmelden (nur durch die Person selbst): ${sites(form.login_sites).length ? sites(form.login_sites).join(', ') : 'nirgends'}${form.self_confirm_logins === 'yes' ? ' — weitere bestätigt die Person selbst' : ''}.` +
-            (sites(form.preview_sites ?? '').length ? `\nVorschau-Adressen (auch im Firmennetz): ${sites(form.preview_sites ?? '').join(', ')}.` : '')
-          : '')
-      : '';
-    if (!window.confirm(`Diese Fassung freigeben? Agenten dürfen dann:\n${lines}${rule}\n\nDas Modell liest nur die Beschreibungen, die hier stehen.`)) return;
+      ? [
+          '',
+          form.site_rule === 'list' ? t('Websites: only the list ({n}).', { n: allowed }) : blocked ? t('Websites: all public ones, except {n} blocked.', { n: blocked }) : t('Websites: all public ones.'),
+          form.with_company_data === 'yes' ? t('Runs with company data: only the list, without searching.') : t('Runs with company data: no web.'),
+          ...(browser
+            ? [
+                form.self_confirm_logins === 'yes'
+                  ? logins
+                    ? t('Signing in (only by the person themselves): {sites} — others the person confirms.', { sites: logins })
+                    : t('Signing in (only by the person themselves): only where the person confirms the website.')
+                  : logins
+                    ? t('Signing in (only by the person themselves): {sites}.', { sites: logins })
+                    : t('Signing in (only by the person themselves): nowhere.'),
+                ...(previews ? [t('Preview addresses (inside the company network too): {sites}.', { sites: previews })] : []),
+              ]
+            : []),
+        ]
+      : [];
+    const question = [t('Approve this version? Agents may then:'), lines, ...rule, '', t('The model reads only the descriptions shown here.')].join('\n');
+    if (!window.confirm(question)) return;
     void guard(() => api.approveConnector(id, chosen.map(([name, p]) => ({ name, access: p.access, description: p.description, ...(p.reviewed ? { reviewed_read: true } : {}) }))));
   };
 
@@ -422,104 +452,104 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {c.reason && (
         <p className="resource__desc">
-          Angefragt von {c.requested_by}: „{c.reason}“
+          {t('Requested by {person}: “{reason}”', { person: c.requested_by, reason: c.reason })}
         </p>
       )}
-      {c.status === 'changed' && <div className="notice">Der Anbieter hat etwas geändert, oder die Einrichtung wurde geändert. Lies das Angebot neu, prüfe den Unterschied und gib eine neue Fassung frei.</div>}
+      {c.status === 'changed' && <div className="notice">{t('The provider changed something, or the set-up was changed. Read the offer again, review the difference and approve a new version.')}</div>}
 
-      <h4 className="mono">1 · EINRICHTUNG</h4>
+      <h4 className="mono">{t('1 · SET-UP')}</h4>
       <div className="setup-grid">
-        {generic && field('url', 'Adresse des MCP-Servers', text('url', 'https://…/mcp'))}
+        {generic && field('url', t('Address of the MCP server'), text('url', verbatim('https://…/mcp')))}
         {generic &&
           field(
             'auth_mode',
-            'Anmeldung',
+            t('Sign-in'),
             <select className="field__input" value={form.auth_mode} onChange={(e) => setForm({ ...form, auth_mode: e.target.value })}>
-              <option value="person">pro Person (OAuth)</option>
-              <option value="company">Firmenzugang (Token)</option>
-              <option value="none">ohne</option>
+              <option value="person">{t('per person (OAuth)')}</option>
+              <option value="company">{t('company access (token)')}</option>
+              <option value="none">{t('none')}</option>
             </select>,
           )}
-        {microsoft && field('tenant', 'Entra-Mandant', text('tenant', 'firma.onmicrosoft.com'))}
+        {microsoft && field('tenant', t('Entra tenant'), text('tenant', verbatim('company.onmicrosoft.com')))}
         {web &&
           field(
             'site_rule',
-            'Welche Websites',
+            t('Which websites'),
             <select className="field__input" value={form.site_rule} onChange={(e) => setForm({ ...form, site_rule: e.target.value })}>
-              <option value="public">alle öffentlichen (mit Sperrliste) — für Recherche</option>
-              <option value="list">nur die Liste</option>
+              <option value="public">{t('all public ones (with a block list) — for research')}</option>
+              <option value="list">{t('only the list')}</option>
             </select>,
-            'Eine Regel, nicht jede Website einzeln. Private Adressen sind immer gesperrt.',
+            t('One rule, not every website on its own. Private addresses are always blocked.'),
           )}
-        {web && field('allowed_sites', 'Liste erlaubter Websites', textarea('allowed_sites', 'wko.at\nfoerderportal.at'), 'Eine je Zeile; gilt auch für Unterseiten (portal.wko.at).')}
-        {web && form.site_rule === 'public' && field('blocked_sites', 'Sperrliste', textarea('blocked_sites', 'casino.example'))}
+        {web && field('allowed_sites', t('List of allowed websites'), textarea('allowed_sites', verbatim('portal.example\nfunding.example')), t('One per line; subdomains are included (www.portal.example).'))}
+        {web && form.site_rule === 'public' && field('blocked_sites', t('Block list'), textarea('blocked_sites', verbatim('casino.example')))}
         {web &&
           field(
             'with_company_data',
-            'Läufe, die auch Firmendaten lesen',
+            t('Runs that also read company data'),
             <select className="field__input" value={form.with_company_data} onChange={(e) => setForm({ ...form, with_company_data: e.target.value })}>
-              <option value="no">lesen kein Web</option>
-              <option value="yes">lesen nur die Liste, ohne Suche</option>
+              <option value="no">{t('read no web')}</option>
+              <option value="yes">{t('read only the list, without searching')}</option>
             </select>,
-            'Sonst könnte eine Webseite den Agenten dazu bringen, Firmendaten in eine Adresse oder Suche zu packen.',
+            t('Otherwise a web page could get the agent to put company data into an address or a search.'),
           )}
         {browser &&
           field(
             'login_sites',
-            'Anmelde-Websites',
-            textarea('login_sites', 'portal.wko.at\nfinanzonline.bmf.gv.at'),
-            'Genau diese Adressen, eine je Zeile. Nur hier darf die Person den Browser übernehmen und sich anmelden — der Agent selbst nie. Sonst könnte eine nachgemachte Seite ein Passwort abgreifen.',
+            t('Sign-in websites'),
+            textarea('login_sites', verbatim('portal.example\ntax.example')),
+            t('Exactly these addresses, one per line. Only here may the person take over the browser and sign in — never the agent itself. Otherwise a fake page could steal a password.'),
           )}
         {browser &&
           field(
             'preview_sites',
-            'Vorschau-Adressen',
-            textarea('preview_sites', 'http://vorschau.firma.internal:3000'),
-            'Für Prüf-Agenten: genau diese Adressen (mit Port), eine je Zeile — auch im Firmennetz. Erreichbar nur, wenn sie auch beim Browser-Dienst eingetragen sind (BROWSER_PREVIEW_ORIGINS); sonst bleibt das Firmennetz gesperrt.',
+            t('Preview addresses'),
+            textarea('preview_sites', verbatim('http://preview.company.internal:3000')),
+            t('For check agents: exactly these addresses (with the port), one per line — inside the company network too. Reachable only if they are also entered at the browser service (BROWSER_PREVIEW_ORIGINS); otherwise the company network stays blocked.'),
           )}
         {browser &&
           field(
             'self_confirm_logins',
-            'Andere Anmelde-Websites',
+            t('Other sign-in websites'),
             <select className="field__input" value={form.self_confirm_logins} onChange={(e) => setForm({ ...form, self_confirm_logins: e.target.value })}>
-              <option value="no">nicht erlaubt</option>
-              <option value="yes">die Person bestätigt sie selbst (mit der echten Adresse vor Augen)</option>
+              <option value="no">{t('not allowed')}</option>
+              <option value="yes">{t('the person confirms them (with the real address in view)')}</option>
             </select>,
           )}
         {search &&
           field(
             'search_provider',
-            'Websuche',
+            t('Web search'),
             <select className="field__input" value={form.search_provider} onChange={(e) => setForm({ ...form, search_provider: e.target.value })}>
-              <option value="">keine — nur Seiten lesen</option>
-              <option value="brave">Brave Search API</option>
+              <option value="">{t('none — only read pages')}</option>
+              <option value="brave">{verbatim('Brave Search API')}</option>
             </select>,
           )}
-        {search && form.search_provider && field('secret', 'API-Schlüssel', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
-        {search && form.search_provider && field('search_price_cents', 'Preis je Suche (Cent)', text('search_price_cents', '0,5'), 'Zählt in die Kosten des Laufs.')}
-        {(microsoft || form.auth_mode === 'person') && field('client_id', 'App-ID (Client-ID)', text('client_id'), microsoft ? 'Die App-Registrierung der Firma in Entra.' : 'Leer: der Server nimmt die Client-Adresse von PS-05.')}
+        {search && form.search_provider && field('secret', t('API key'), text('secret', c.has_secret ? t('•••••• (saved — leave empty)') : '', 'password'))}
+        {search && form.search_provider && field('search_price_cents', t('Price per search (cents)'), text('search_price_cents', verbatim('0,5')), t('Counts towards the cost of the run.'))}
+        {(microsoft || form.auth_mode === 'person') && field('client_id', t('App ID (client ID)'), text('client_id'), microsoft ? t('The company’s app registration in Entra.') : t('Empty: the server takes the client address of PS-05.'))}
         {!web && (microsoft || form.auth_mode !== 'none') &&
-          field('secret', form.auth_mode === 'company' ? 'Token' : 'App-Geheimnis', text('secret', c.has_secret ? '•••••• (gespeichert — leer lassen)' : '', 'password'))}
-        {form.auth_mode === 'company' && field('allowed_people', 'Wer darf den Firmenzugang nutzen', text('allowed_people', 'anna@firma.at, ben@firma.at'), 'Bei jedem Aufruf geprüft.')}
-        {field('daily_limit', 'Aufrufe pro Tag', text('daily_limit', '', 'number'), `Heute: ${c.calls_today}`)}
+          field('secret', form.auth_mode === 'company' ? t('Token') : t('App secret'), text('secret', c.has_secret ? t('•••••• (saved — leave empty)') : '', 'password'))}
+        {form.auth_mode === 'company' && field('allowed_people', t('Who may use the company access'), text('allowed_people', verbatim('anna@company.example, ben@company.example')), t('Checked at every call.'))}
+        {field('daily_limit', t('Calls per day'), text('daily_limit', '', 'number'), t('Today: {n}', { n: c.calls_today }))}
       </div>
       <button className="btn" onClick={save}>
-        SPEICHERN
+        {t('SAVE')}
       </button>
 
-      <h4 className="mono">2 · ANGEBOT LESEN UND AUSPROBIEREN</h4>
+      <h4 className="mono">{t('2 · READ THE OFFER AND TRY IT')}</h4>
       <p className="resource__desc">
-        {c.settings.auth_mode === 'person' && !c.accounts.some(() => true) ? 'Verbinde zuerst dein eigenes Konto — gelesen wird mit deinem Zugang. ' : ''}
-        Gelesen am {when(c.discovered_at)}.
+        {c.settings.auth_mode === 'person' && c.accounts.length === 0 ? `${t('Connect your own account first — the offer is read with your access.')} ` : ''}
+        {c.discovered_at ? t('Read on {date}.', { date: when(c.discovered_at) }) : t('Not read yet.')}
       </p>
       <div className="inline-form">
         {c.settings.auth_mode === 'person' && (
           <button className="btn btn--ghost" onClick={() => connect(id)}>
-            MEIN KONTO VERBINDEN
+            {t('CONNECT MY ACCOUNT')}
           </button>
         )}
         <button className="btn" onClick={() => void guard(() => api.discoverConnector(id))}>
-          ANGEBOT LESEN
+          {t('READ THE OFFER')}
         </button>
       </div>
 
@@ -529,9 +559,9 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
             <thead>
               <tr>
                 <th />
-                <th>Aktion</th>
-                <th>Einstufung</th>
-                <th>Text für das Modell</th>
+                <th>{t('Action')}</th>
+                <th>{t('Classification')}</th>
+                <th>{t('Text for the model')}</th>
                 <th />
               </tr>
             </thead>
@@ -542,34 +572,34 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
                 return (
                   <tr key={a.name}>
                     <td>
-                      <input aria-label={`${a.name} erlauben`} type="checkbox" disabled={a.missing} checked={p.on} onChange={(e) => set({ on: e.target.checked })} />
+                      <input aria-label={t('Allow {action}', { action: a.name })} type="checkbox" disabled={a.missing} checked={p.on} onChange={(e) => set({ on: e.target.checked })} />
                     </td>
                     <td>
                       <strong>
                         {c.prefix}.{a.name}
                       </strong>
                       <div className="note-cell">{a.title}</div>
-                      {a.missing && <div className="field__error" role="alert">Der Server bietet {a.remote_tool} nicht an.</div>}
+                      {a.missing && <div className="field__error" role="alert">{t('The server does not offer {tool}.', { tool: a.remote_tool })}</div>}
                     </td>
                     <td>
-                      <select aria-label={`${a.name}: Zugriff`} className="field__input" value={p.access} onChange={(e) => set({ access: e.target.value as 'read' | 'write' })}>
-                        <option value="read">liest</option>
-                        <option value="write">schreibt</option>
+                      <select aria-label={t('{action}: access', { action: a.name })} className="field__input" value={p.access} onChange={(e) => set({ access: e.target.value as 'read' | 'write' })}>
+                        <option value="read">{t('reads')}</option>
+                        <option value="write">{t('writes')}</option>
                       </select>
                       {a.access === 'write' && p.access === 'read' && (
                         <label className="actions__item">
                           <input type="checkbox" checked={p.reviewed} onChange={(e) => set({ reviewed: e.target.checked })} />
-                          <span>Geprüft: liest nur</span>
+                          <span>{t('Reviewed: only reads')}</span>
                         </label>
                       )}
                     </td>
                     <td>
-                      <textarea aria-label={`${a.name}: Beschreibung`} className="field__input" rows={3} value={p.description} onChange={(e) => set({ description: e.target.value })} />
+                      <textarea aria-label={t('{action}: description', { action: a.name })} className="field__input" rows={3} value={p.description} onChange={(e) => set({ description: e.target.value })} />
                     </td>
                     <td className="table__rowactions">
                       {a.access === 'read' && !a.missing && (
                         <button className="rowbtn mono" onClick={() => setTrial({ action: a.name, args: '{}', result: '' })}>
-                          TESTEN
+                          {t('TEST')}
                         </button>
                       )}
                     </td>
@@ -583,74 +613,78 @@ function ConnectorSetup({ id, onAuthLost, onChanged, connect }: { id: number; on
 
       {trial && (
         <div className="notice">
-          <strong className="mono">TEST: {trial.action}</strong>
-          <textarea aria-label="Eingaben für den Test (JSON)" className="field__input mono" rows={3} value={trial.args} onChange={(e) => setTrial({ ...trial, args: e.target.value })} />
+          <strong className="mono">{t('TEST: {action}', { action: trial.action })}</strong>
+          <textarea aria-label={t('Input for the test (JSON)')} className="field__input mono" rows={3} value={trial.args} onChange={(e) => setTrial({ ...trial, args: e.target.value })} />
           <button
             className="btn"
-            onClick={() =>
+            onClick={() => {
+              // Read before the guard: thrown inside it, the reason became "Something went wrong".
+              let args: Record<string, unknown>;
+              try {
+                args = JSON.parse(trial.args) as Record<string, unknown>;
+              } catch {
+                setError(t('The input is not valid JSON.'));
+                return;
+              }
               void guard(async () => {
-                let args: Record<string, unknown>;
-                try {
-                  args = JSON.parse(trial.args) as Record<string, unknown>;
-                } catch {
-                  throw new Error('Die Argumente sind kein JSON');
-                }
                 const out = await api.testConnector(id, trial.action, args);
                 setTrial({ ...trial, result: out.text.slice(0, 4000) });
-              })
-            }
+              });
+            }}
           >
-            AUSFÜHREN
+            {t('RUN')}
           </button>
           {trial.result && <pre className="trial-result mono">{trial.result}</pre>}
         </div>
       )}
 
-      <h4 className="mono">3 · FREIGEBEN</h4>
+      <h4 className="mono">{t('3 · APPROVE')}</h4>
       <p className="resource__desc">
-        {c.version ? `Freigegeben: Fassung ${c.version.version} von ${c.version.approved_by}, ${when(c.version.approved_at)} · ${c.version.hash.slice(0, 12)}` : 'Noch keine Fassung freigegeben.'} Nur die Administration
-        gibt frei; jede Freigabe gilt genau für diese Fassung.
+        {c.version
+          ? t('Approved: version {version} by {person}, {date} · {hash}.', { version: c.version.version, person: c.version.approved_by, date: when(c.version.approved_at), hash: c.version.hash.slice(0, 12) })
+          : t('No version approved yet.')}{' '}
+        {t('Only the administration approves; each approval holds for exactly this version.')}
       </p>
       <div className="inline-form">
         <button className="btn btn--primary" disabled={chosen.length === 0 || c.status === 'withdrawn'} onClick={approve}>
-          {chosen.length} AKTION(EN) FREIGEBEN
+          {tn(chosen.length, 'APPROVE {n} ACTION', 'APPROVE {n} ACTIONS')}
         </button>
         {c.status !== 'withdrawn' && (
           <button
             className="btn btn--ghost"
             onClick={() => {
-              const reason = window.prompt('Warum zurückziehen? Laufende Agenten scheitern beim nächsten Aufruf mit diesem Grund.');
+              const reason = window.prompt(t('Why withdraw it? Running agents fail at their next call with this reason.'));
               if (reason !== null) void guard(() => api.withdrawConnector(id, reason));
             }}
           >
-            ZURÜCKZIEHEN
+            {t('WITHDRAW')}
           </button>
         )}
       </div>
 
-      <h4 className="mono">VERBUNDENE KONTEN</h4>
+      <h4 className="mono">{t('CONNECTED ACCOUNTS')}</h4>
       <ul className="plain-list">
-        {c.accounts.length === 0 && <li className="table__empty">Niemand.</li>}
+        {c.accounts.length === 0 && <li className="table__empty">{t('Nobody.')}</li>}
         {c.accounts.map((a) => (
           <li key={a.person}>
-            {a.person} · seit {when(a.connected_at)}{' '}
+            {t('{person} · since {date}', { person: a.person, date: when(a.connected_at) })}{' '}
             <button className="rowbtn rowbtn--danger mono" onClick={() => {
-                if (window.confirm(`Das Konto von ${a.person} trennen? Die Person muss es danach selbst neu verbinden.`)) void guard(() => api.removeAccount(id, a.person));
+                if (window.confirm(t('Disconnect the account of {person}? They then have to connect it again themselves.', { person: a.person }))) void guard(() => api.removeAccount(id, a.person));
               }}>
-              ENTFERNEN
+              {t('REMOVE')}
             </button>
           </li>
         ))}
       </ul>
 
-      <h4 className="mono">VERLAUF</h4>
+      <h4 className="mono">{t('HISTORY')}</h4>
       <ul className="plain-list">
         {data.events
           .slice()
           .reverse()
           .map((e, i) => (
             <li key={i}>
-              <span className="mono">{when(e.at)}</span> · {e.type} · {e.actor}
+              <span className="mono">{when(e.at)}</span> · {EVENT[e.type] ?? e.type} · {e.actor}
             </li>
           ))}
       </ul>

@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type { McpServerInfo, McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 
@@ -14,7 +15,7 @@ import { MODULE_SLUG } from './access.js';
 
 export const MCP_SERVER: McpServerInfo = {
   name: MODULE_SLUG,
-  title: 'MOD-18 KI-Agenten',
+  title: 'MOD-18 AI Agents',
   version: '0.1.0',
   instructions:
     'The calling person’s AI agents and the reports they wrote. agents_mine lists the agents with schedule, last run and cost; reports_latest returns the newest report whole; reports_find searches the archive and report_get reads one.',
@@ -23,7 +24,7 @@ export const MCP_SERVER: McpServerInfo = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'agents_mine',
-    title: 'Meine Agenten',
+    title: msg('My agents'),
     description: 'The agents the calling person uses: title, schedule, next run, last run with its status, and cost this month in cents.',
     route: 'GET /api/executions',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -43,7 +44,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'reports_latest',
-    title: 'Letzter Bericht',
+    title: msg('Latest report'),
     description: 'The newest report the calling person may read, with its full Markdown content — of one agent if agent_id is given. Null when there is none yet.',
     route: 'GET /api/reports/latest',
     inputSchema: {
@@ -56,7 +57,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'reports_find',
-    title: 'Berichte suchen',
+    title: msg('Search reports'),
     description: 'Search the reports the calling person may read, newest first, by words in title or content. Returns titles and ids, not content — read one with report_get.',
     route: 'GET /api/reports',
     inputSchema: {
@@ -76,7 +77,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'report_get',
-    title: 'Bericht lesen',
+    title: msg('Read a report'),
     description: 'One report with its full content, and what changed since the previous report of the same agent.',
     route: 'GET /api/reports/:id',
     inputSchema: {

@@ -121,6 +121,13 @@ may overlap: the grid never moves something you did not touch. The minimum size
 is a quarter of the width — narrower than that, a real application is unusable
 rather than merely small.
 
+**Languages.** The screens are in English and German, chosen in the bar or
+under ACCOUNT ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). Every pane follows:
+its module is opened with `?lang=`, and the inboxes are asked for in the same
+language (`test/reader-language.test.ts`).
+Mosaic writes no documents or mails of its own. A board's name stays as it was
+typed.
+
 ## An app of its own
 
 Mosaic installs as an app — "Install" in a desktop browser, "Add to Home
@@ -221,7 +228,7 @@ GET    /api/notify/devices
 POST   /api/notify/devices             register this device for push
 POST   /api/notify/devices/remove
 GET    /api/notifications              ?limit=&offset= — one PS-03 page
-GET    /api/inbox                      what waits for me, across every module
+GET    /api/inbox?lang=                what waits for me, across every module, in the reader's language
 GET    /api/inbox/count                the badge's number
 ```
 

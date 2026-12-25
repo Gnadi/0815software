@@ -1,5 +1,6 @@
-import type { ActivityEvent, Board, PeerSummary, Preferences, ShellContext, WidgetPlacement } from '../shared/types';
-import { t } from './i18n';
+import { STARTER_BOARD, type ActivityEvent, type Board, type PeerSummary, type Preferences, type ShellContext, type WidgetPlacement } from '../shared/types';
+import { inLanguage } from './frame';
+import { language, said, t } from './i18n';
 
 export interface FieldError {
   field: string;
@@ -28,8 +29,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let details: FieldError[] = [];
     try {
       const b = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (b.error) message = b.error;
-      if (b.details) details = b.details;
+      if (b.error) message = said(b.error);
+      if (b.details) details = b.details.map((d) => ({ ...d, message: said(d.message) }));
     } catch {
       /* non-JSON error body */
     }
@@ -77,6 +78,20 @@ export interface Catalogue {
   identity_configured: boolean;
 }
 
+/**
+ * The catalogue with its names in the reader's language. The one kept for a
+ * start without a connection (App.tsx) stays as the server sent it, so whoever
+ * changes the language in between does not meet the old one again.
+ */
+export const inWords = (catalogue: Catalogue): Catalogue => ({
+  ...catalogue,
+  modules: catalogue.modules.map((m) => ({ ...m, label: said(m.label) })),
+  actions: catalogue.actions.map((a) => ({ ...a, label: said(a.label) })),
+});
+
+/** A board under its name — but the first one, which nobody has named yet, in the reader's language. */
+export const boardName = (board: { name: string }): string => (board.name === STARTER_BOARD ? said(STARTER_BOARD) : board.name);
+
 export interface PartyOption {
   id: number;
   name: string;
@@ -112,12 +127,17 @@ export const api = {
   parties: (q: string) =>
     request<{ parties: PartyOption[]; configured: boolean }>(`/api/parties?q=${encodeURIComponent(q)}`),
 
-  summaries: () => request<{ summaries: PeerSummary[]; context: ShellContext }>('/api/summaries'),
+  /** The modules write the labels, so they are asked in the reader's language. */
+  summaries: async () => {
+    const answer = await request<{ summaries: PeerSummary[]; context: ShellContext }>(`/api/summaries?lang=${language()}`);
+    return { ...answer, summaries: answer.summaries.map((s) => (s.ok ? s : { ...s, problem: said(s.problem) })) };
+  },
   activity: () =>
     request<{ events: ActivityEvent[]; configured: boolean; readable: boolean }>('/api/activity'),
 
+  /** Opens the module at `path`, in the reader's language. */
   embedUrl: (moduleId: string, path: string) =>
-    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(path)}`),
+    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(inLanguage(path))}`),
 
   runAction: (actionId: string, itemId: string) =>
     request<{ ok: true; message: string }>(`/api/actions/${encodeURIComponent(actionId)}`, post({ item_id: itemId })),

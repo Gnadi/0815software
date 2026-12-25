@@ -184,7 +184,7 @@ describe('the stack’s one address', () => {
     expect((await rpc(null, 'initialize')).status).toBe(404);
     const screen = await request(app).get('/api/stack').set('Cookie', admin()).expect(200);
     expect(screen.body.available).toBe(false);
-    expect(screen.body.blockers.join(' ')).toMatch(/MCP-Server dieses Moduls ist aus/);
+    expect(screen.body.blockers.join(' ')).toMatch(/This module’s MCP server is off/);
     await switchOn();
     expect((await request(app).get('/api/stack').set('Cookie', admin())).body).toMatchObject({ available: true, endpoint: MCP });
   });

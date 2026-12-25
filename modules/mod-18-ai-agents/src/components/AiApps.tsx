@@ -212,7 +212,7 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
                 <td>
                   <span className="mono">{tool.name}</span>
                   <br />
-                  {tool.title}
+                  {said(tool.title)}
                 </td>
                 <td>{tool.description}</td>
                 <td className="mono">{tool.level}</td>

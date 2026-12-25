@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import Database from 'better-sqlite3';
@@ -6,6 +6,7 @@ import type { ModelChatInput } from '@0815software/platform-clients';
 import { createApp } from '../server/app.js';
 import { openDb } from '../server/db.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
+import { speakAtHome } from '../server/language.js';
 import { createRunner, type Runner, type ToolHost } from '../server/runs.js';
 import type { Connectors } from '../server/connectors.js';
 import type { ModelGateway } from '../server/ai.js';
@@ -99,6 +100,8 @@ beforeEach(() => {
   app = createApp({ db, auth, gateway, runner, connectors, tools: host });
 });
 
+afterEach(() => speakAtHome('en'));
+
 async function checkRun(): Promise<{ run: number; report: { title: string; content: string; files?: unknown[] } }> {
   const created = await request(app).post('/api/agents').set('Cookie', as()).send(definition()).expect(201);
   const run = (await request(app).post(`/api/executions/${created.body.execution.id}/run`).set('Cookie', as()).send({}).expect(202)).body.run.id as number;
@@ -125,11 +128,11 @@ describe('a check agent', () => {
     expect(first.messages[0]!.content).toMatch(/You check an implementation at http:\/\/vorschau\.firma\.internal:3000\//);
     expect(first.messages[1]!.content).toMatch(/1\. Als Testkunde anmelden\n2\. Angebot anlegen\n3\. PDF öffnen/);
     expect(first.tools?.map((t) => t.name)).toContain('check__record');
-    expect(called.filter((c) => c.name === 'browser.screenshot').map((c) => c.args)).toEqual([{ caption: 'Schritt 1' }, { caption: 'Schritt 2' }]);
+    expect(called.filter((c) => c.name === 'browser.screenshot').map((c) => c.args)).toEqual([{ caption: 'Step 1' }, { caption: 'Step 2' }]);
     const rows = db.prepare('SELECT step, result, screenshot FROM run_checks WHERE run_id = ? ORDER BY id').all(run);
     expect(rows).toEqual([
-      { step: 1, result: 'passed', screenshot: 'Schritt 1.jpg' },
-      { step: 2, result: 'failed', screenshot: 'Schritt 2.jpg' },
+      { step: 1, result: 'passed', screenshot: 'Step 1.jpg' },
+      { step: 2, result: 'failed', screenshot: 'Step 2.jpg' },
     ]);
     // A step that is not planned is refused, not recorded.
     const toolSteps = (await request(app).get(`/api/runs/${run}`).set('Cookie', as())).body.run.steps.filter((s: { name: string }) => s.name === 'check.record');
@@ -139,17 +142,30 @@ describe('a check agent', () => {
 
   it('reports a protocol derived from the records — a skipped step stays visible, whatever the model says', async () => {
     const { report } = await checkRun();
-    expect(report.title).toMatch(/^Prüfprotokoll · Angebote prüfen · /);
+    expect(report.title).toMatch(/^Check protocol · Angebote prüfen · /);
     expect(report.content).toContain('Alles bestens.');
-    expect(report.content).toContain('Ergebnis: 1 bestanden · 1 nicht bestanden · 0 nicht prüfbar · 1 nicht geprüft');
-    expect(report.content).toContain('| 1 | Als Testkunde anmelden | bestanden | Angemeldet als Testkunde | Schritt 1.jpg |');
-    expect(report.content).toContain('| 2 | Angebot anlegen | NICHT BESTANDEN | Knopf \\| Angebot fehlt | Schritt 2.jpg |');
-    expect(report.content).toContain('| 3 | PDF öffnen — Summe muss 1.234,00 € sein | nicht geprüft | — | — |');
+    expect(report.content).toContain('Result: 1 passed · 1 failed · 0 not checkable · 1 not checked');
+    expect(report.content).toContain('| 1 | Als Testkunde anmelden | passed | Angemeldet als Testkunde | Step 1.jpg |');
+    expect(report.content).toContain('| 2 | Angebot anlegen | FAILED | Knopf \\| Angebot fehlt | Step 2.jpg |');
+    expect(report.content).toContain('| 3 | PDF öffnen — Summe muss 1.234,00 € sein | not checked | — | — |');
   });
 
   it('keeps the verdict when the screenshot cannot be taken', async () => {
     shotFails = true;
     const { report } = await checkRun();
-    expect(report.content).toContain('| 1 | Als Testkunde anmelden | bestanden | Angemeldet als Testkunde | — |');
+    expect(report.content).toContain('| 1 | Als Testkunde anmelden | passed | Angemeldet als Testkunde | — |');
+  });
+
+  it('writes the protocol in the language of the company, while the verdicts stay codes', async () => {
+    await speakAtHome('de');
+    const { run, report } = await checkRun();
+    expect(report.title).toMatch(/^Prüfprotokoll · Angebote prüfen · \d{4}-/);
+    expect(report.content).toContain('## Prüfprotokoll');
+    expect(report.content).toContain('Ergebnis: 1 bestanden · 1 nicht bestanden · 0 nicht prüfbar · 1 nicht geprüft');
+    expect(report.content).toContain('| # | Schritt | Ergebnis | Beobachtung | Bildschirmfoto |');
+    expect(report.content).toContain('| 2 | Angebot anlegen | NICHT BESTANDEN | Knopf \\| Angebot fehlt | Schritt 2.jpg |');
+    // The person's words and the model's answer are nobody's to translate.
+    expect(report.content).toContain('Alles bestens.');
+    expect(db.prepare('SELECT result FROM run_checks WHERE run_id = ? ORDER BY id').all(run)).toEqual([{ result: 'passed' }, { result: 'failed' }]);
   });
 });

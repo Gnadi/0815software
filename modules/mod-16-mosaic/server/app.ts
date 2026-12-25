@@ -211,12 +211,12 @@ export function createApp({
       vault,
       relink: (res, token) => sessions.relink(res.locals.sessionId as string, token),
       actorOf: (res) => actorOf(res, auth),
-      inbox: (actor) =>
+      inbox: (actor, language) =>
         collectShellInbox(
           actor,
           CATALOGUE.filter((entry) => entry.id !== 'mod-16-mosaic' && peers.has(entry.id)),
           (who, moduleId) => grants.levelFor(who, moduleId),
-          (moduleId, who, access) => peers.inbox(moduleId, who, access),
+          (moduleId, who, access) => peers.inbox(moduleId, who, access, language),
         ),
     }),
   );

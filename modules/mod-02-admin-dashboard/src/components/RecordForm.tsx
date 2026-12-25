@@ -5,6 +5,7 @@ import { Modal } from './Modal';
 import { DecimalInput } from './DecimalInput';
 import { centsToInput, decimalText, parseDecimal, parseEurToCents } from '../numbers';
 import { t } from '../i18n';
+import { labelOf, optionText, refusalText } from '../resource-texts';
 
 interface Props {
   resource: ResourceDef;
@@ -62,7 +63,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
           onAuthLost();
           return;
         }
-        setFieldErrors(Object.fromEntries(err.details.map((d) => [d.field, d.message])));
+        setFieldErrors(Object.fromEntries(err.details.map((d) => [d.field, refusalText(resource, d)])));
         setError(err.details.length > 0 ? '' : err.message);
       } else {
         setError(t('Request failed'));
@@ -76,7 +77,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
     <Modal onClose={onClose}>
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">
-          {record ? t('EDIT · {name} #{id}', { name: resource.name.toUpperCase(), id: record.id }) : t('NEW · {name}', { name: resource.name.toUpperCase() })}
+          {record ? t('EDIT · {name} #{id}', { name: labelOf(resource).toUpperCase(), id: record.id }) : t('NEW · {name}', { name: labelOf(resource).toUpperCase() })}
         </div>
         <h2 className="modal__title">{record ? t('Edit record') : t('Create record')}</h2>
 
@@ -84,7 +85,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
           {resource.fields.map((field) => (
             <label key={field.name} className="field">
               <span className="field__label mono">
-                {field.label.toUpperCase()}
+                {labelOf(field).toUpperCase()}
                 {field.required && <span className="field__req"> *</span>}
               </span>
               {field.type === 'select' && field.options ? (
@@ -96,7 +97,7 @@ export function RecordForm({ resource, record, onClose, onSaved, onAuthLost }: P
                   <option value="">—</option>
                   {field.options.map((opt) => (
                     <option key={opt} value={opt}>
-                      {opt}
+                      {optionText(opt)}
                     </option>
                   ))}
                 </select>

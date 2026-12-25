@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { useCan } from '../access';
 import { api, type Connection, type SignIn, type StackScreen } from '../api';
 import { Head, makeGuard, when } from './common';
+import { said, t, tx, verbatim } from '../i18n';
 
 /**
- * The stack's one MCP address (server/stack.ts): "Meine KI-Apps" for
- * everyone — which AI apps I connected, and "Trennen" — and for the admin
+ * The stack's one MCP address (server/stack.ts): "My AI apps" for
+ * everyone — which AI apps I connected, and "Disconnect" — and for the admin
  * the two decisions nobody else makes: which modules are offered, and which
  * apps may connect at all.
  */
@@ -39,7 +40,7 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
   if (!screen) return null;
 
   const allow = (app: { client_id: string; name: string }) => {
-    const what = `${app.name} (${app.client_id}) darf sich dann verbinden. Was die App liest, geht an ihren Anbieter. Erlauben?`;
+    const what = t('{app} ({client_id}) may then connect. What the app reads goes to its provider. Allow it?', { app: app.name, client_id: app.client_id });
     if (window.confirm(what)) void guard(() => api.stackSettings({ apps: [...screen.apps.map(({ client_id, name }) => ({ client_id, name })), app] }));
   };
   const remove = (clientId: string) =>
@@ -54,10 +55,10 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
       <table className="table">
         <thead>
           <tr>
-            <th>App</th>
-            {showPerson && <th>Person</th>}
-            <th>Verbunden seit</th>
-            <th>Zuletzt genutzt</th>
+            <th>{t('App')}</th>
+            {showPerson && <th>{t('Person')}</th>}
+            <th>{t('Connected since')}</th>
+            <th>{t('Last used')}</th>
             <th />
           </tr>
         </thead>
@@ -65,7 +66,7 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
           {rows.length === 0 && (
             <tr>
               <td className="table__empty" colSpan={showPerson ? 5 : 4}>
-                Keine verbundenen Apps.
+                {t('No connected apps.')}
               </td>
             </tr>
           )}
@@ -80,7 +81,7 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
               <td className="mono">{when(c.last_used_at)}</td>
               <td className="table__rowactions">
                 <button className="rowbtn rowbtn--danger mono" onClick={() => void guard(() => api.disconnect(c.id))}>
-                  TRENNEN
+                  {t('DISCONNECT')}
                 </button>
               </td>
             </tr>
@@ -92,19 +93,19 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
 
   return (
     <section className="stack-apps">
-      <Head eyebrow="EINE ADRESSE FÜR ALLES" title="Meine KI-Apps" />
+      <Head eyebrow={t('ONE ADDRESS FOR EVERYTHING')} title={t('My AI apps')} />
       <p className="resource__desc">
-        Claude, ChatGPT und andere KI-Apps erreichen über eine Adresse alle Module, die die Administration anbietet — mit deinen Rechten, nur lesend. Verbunden wird in der App selbst; angemeldet wirst du dabei mit deinem Firmenkonto.
+        {t('Claude, ChatGPT and other AI apps reach every module the administration offers at one address — with your rights, reading only. You connect in the app itself, and sign in there with your company account.')}
       </p>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {screen.available ? (
         <div className="notice mono">{screen.endpoint}</div>
       ) : (
         <div className="notice">
-          Die Adresse ist noch nicht verfügbar:
+          {t('The address is not available yet:')}
           <ul>
             {screen.blockers.map((b) => (
-              <li key={b}>{b}</li>
+              <li key={b}>{said(b)}</li>
             ))}
           </ul>
         </div>
@@ -113,17 +114,21 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
 
       {signIns && (
         <>
-          <h3 className="section-title mono">GESPEICHERTE ANMELDUNGEN</h3>
-          <p className="resource__desc">Wo du dich für einen Agenten angemeldet und „merken“ gewählt hast. Gespeichert sind die Cookies der Website, verschlüsselt — nie dein Passwort. Nach höchstens 30 Tagen meldest du dich wieder an.</p>
+          <h3 className="section-title mono">{t('SAVED SIGN-INS')}</h3>
+          <p className="resource__desc">{t('Where you signed in for an agent and chose “remember”. What is kept are the website’s cookies, encrypted — never your password. After 30 days at the latest you sign in again.')}</p>
           {signIns.length === 0 ? (
-            <p className="table__empty">Keine gespeicherten Anmeldungen.</p>
+            <p className="table__empty">{t('No saved sign-ins.')}</p>
           ) : (
             <ul className="plain-list">
               {signIns.map((s) => (
                 <li key={s.id}>
-                  <strong>{s.agent_title ?? s.agent}</strong> bei <span className="mono">{s.host}</span> · bis {when(s.expires_at)}{' '}
-                  <button className="rowbtn rowbtn--danger mono" onClick={() => window.confirm(`Anmeldung bei ${s.host} löschen? Der Agent muss dich dann wieder bitten.`) && void guard(() => api.forgetSignIn(s.id))}>
-                    LÖSCHEN
+                  {tx('{agent} at {host} · until {date}', {
+                    agent: <strong>{s.agent_title ?? s.agent}</strong>,
+                    host: <span className="mono">{s.host}</span>,
+                    date: when(s.expires_at),
+                  })}{' '}
+                  <button className="rowbtn rowbtn--danger mono" onClick={() => window.confirm(t('Delete the sign-in at {host}? The agent then has to ask you again.', { host: s.host })) && void guard(() => api.forgetSignIn(s.id))}>
+                    {t('DELETE')}
                   </button>
                 </li>
               ))}
@@ -134,28 +139,28 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
 
       {canManage && (
         <>
-          <h3 className="section-title mono">ERLAUBTE KI-APPS</h3>
-          <p className="resource__desc">Nur diese Apps dürfen sich verbinden. Eine App erkennt man an ihrer Client-ID, einer https-Adresse.</p>
+          <h3 className="section-title mono">{t('ALLOWED AI APPS')}</h3>
+          <p className="resource__desc">{t('Only these apps may connect. An app is known by its client ID, an https address.')}</p>
           <ul className="plain-list">
-            {screen.apps.length === 0 && <li className="table__empty">Noch keine App erlaubt — niemand kann sich verbinden.</li>}
+            {screen.apps.length === 0 && <li className="table__empty">{t('No app is allowed yet — nobody can connect.')}</li>}
             {screen.apps.map((a) => (
               <li key={a.client_id}>
-                <strong>{a.name}</strong> <span className="mono note-cell">{a.client_id}</span> · erlaubt von {a.added_by}{' '}
+                <strong>{a.name}</strong> <span className="mono note-cell">{a.client_id}</span> · {t('allowed by {person}', { person: a.added_by })}{' '}
                 <button className="rowbtn rowbtn--danger mono" onClick={() => remove(a.client_id)}>
-                  ENTFERNEN
+                  {t('REMOVE')}
                 </button>
               </li>
             ))}
           </ul>
           {screen.requests.length > 0 && (
             <>
-              <h4 className="mono">HABEN ES VERSUCHT</h4>
+              <h4 className="mono">{t('HAVE TRIED')}</h4>
               <ul className="plain-list">
                 {screen.requests.map((r) => (
                   <li key={r.client_id}>
-                    <strong>{r.client_name}</strong> <span className="mono note-cell">{r.client_id}</span> · {r.attempts}× · zuletzt {r.last_person}, {when(r.last_at)}{' '}
+                    <strong>{r.client_name}</strong> <span className="mono note-cell">{r.client_id}</span> · {r.attempts}× · {t('last {person}, {date}', { person: r.last_person, date: when(r.last_at) })}{' '}
                     <button className="rowbtn mono" onClick={() => allow({ client_id: r.client_id, name: r.client_name })}>
-                      ERLAUBEN
+                      {t('ALLOW')}
                     </button>
                   </li>
                 ))}
@@ -170,28 +175,28 @@ export function StackApps({ onAuthLost }: { onAuthLost: () => void }) {
               setNewApp({ client_id: '', name: '' });
             }}
           >
-            <input aria-label="Name der App" className="field__input" placeholder="Name, z. B. Claude" value={newApp.name} onChange={(e) => setNewApp({ ...newApp, name: e.target.value })} />
-            <input aria-label="Client-ID der App" className="field__input mono" placeholder="https://…/client-id" value={newApp.client_id} onChange={(e) => setNewApp({ ...newApp, client_id: e.target.value })} />
+            <input aria-label={t('Name of the app')} className="field__input" placeholder={t('Name, e.g. Claude')} value={newApp.name} onChange={(e) => setNewApp({ ...newApp, name: e.target.value })} />
+            <input aria-label={t('Client ID of the app')} className="field__input mono" placeholder={verbatim('https://…/client-id')} value={newApp.client_id} onChange={(e) => setNewApp({ ...newApp, client_id: e.target.value })} />
             <button className="btn" type="submit" disabled={!newApp.name.trim() || !newApp.client_id.startsWith('https://')}>
-              APP ERLAUBEN
+              {t('ALLOW APP')}
             </button>
           </form>
 
-          <h3 className="section-title mono">ANGEBOTENE MODULE</h3>
-          <p className="resource__desc">Was hier abgehakt ist, erreicht eine verbundene App — sofern das Modul selbst seinen MCP-Server eingeschaltet hat und die Person dort Rechte hat.</p>
+          <h3 className="section-title mono">{t('OFFERED MODULES')}</h3>
+          <p className="resource__desc">{t('A connected app reaches what is ticked here — provided the module itself has switched its MCP server on and the person has rights there.')}</p>
           <div className="actions">
-            {screen.modules.length === 0 && <span className="field__hint">Keine Module angebunden — dafür braucht es PS-01 und die Adressen der Module.</span>}
+            {screen.modules.length === 0 && <span className="field__hint">{t('No modules are connected — that needs PS-01 and the modules’ addresses.')}</span>}
             {screen.modules.map((m) => (
               <label key={m.slug} className="actions__item">
                 <input type="checkbox" checked={m.offered} onChange={(e) => offer(m.slug, e.target.checked)} />
-                <span>{m.label}</span>
+                <span>{said(m.label)}</span>
               </label>
             ))}
           </div>
 
           {everyone && (
             <>
-              <h3 className="section-title mono">ALLE VERBINDUNGEN</h3>
+              <h3 className="section-title mono">{t('ALL CONNECTIONS')}</h3>
               {table(everyone, true)}
             </>
           )}

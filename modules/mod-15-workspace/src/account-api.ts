@@ -1,4 +1,4 @@
-import { t } from './i18n';
+import { language, said, t, verbatim } from './i18n';
 /**
  * The shell's account, notification and inbox calls (server/account.ts) —
  * copy-in for MOD-15 and MOD-16, with its own tiny fetch so it does not
@@ -29,7 +29,10 @@ async function call<T>(path: string, init?: { method?: string; body?: unknown })
   });
   const text = await res.text();
   const json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
-  if (!res.ok) throw new AccountError(res.status, String(json.error ?? t('Request failed ({status})', { status: res.status })), (json.details as FieldProblem[]) ?? []);
+  if (!res.ok) {
+    const details = ((json.details as FieldProblem[]) ?? []).map((d) => ({ ...d, message: said(d.message) }));
+    throw new AccountError(res.status, json.error === undefined ? t('Request failed ({status})', { status: res.status }) : said(String(json.error)), details);
+  }
   return json as T;
 }
 
@@ -113,7 +116,11 @@ export const accountApi = {
     call<unknown>('/api/notify/devices', { method: 'POST', body: { subscription, device } }),
   removeDevice: (which: { id?: number; endpoint?: string }) => call<unknown>('/api/notify/devices/remove', { method: 'POST', body: which }),
 
-  inbox: () => call<Inbox>('/api/inbox'),
+  /** The modules write the entries, so they are asked in the reader's language; their names are this shell's (shared/catalogue.ts). */
+  inbox: async (): Promise<Inbox> => {
+    const inbox = await call<Inbox>(`/api/inbox?lang=${language()}`);
+    return { ...inbox, items: inbox.items.map((item) => ({ ...item, label: said(item.label) })) };
+  },
   inboxCount: () => call<{ count: number }>('/api/inbox/count'),
 };
 
@@ -145,7 +152,7 @@ export type PushSupport = 'ok' | 'unsupported' | 'install-first' | 'denied';
 export function pushSupport(): PushSupport {
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
     const ios = /iPhone|iPad/.test(navigator.userAgent);
-    const standalone = window.matchMedia(t('(display-mode: standalone)')).matches;
+    const standalone = window.matchMedia(verbatim('(display-mode: standalone)')).matches;
     return ios && !standalone ? 'install-first' : 'unsupported';
   }
   if (Notification.permission === 'denied') return 'denied';

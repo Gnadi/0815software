@@ -56,7 +56,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
           factor.message === said('is invalid') ? t('That code did not work. Enter the current one.') : '',
         );
       } else {
-        setError(err instanceof ApiError ? err.message : t('Login failed'));
+        setError(err instanceof ApiError ? said(err.message) : t('Login failed'));
       }
     } finally {
       setBusy(false);

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { api, ApiError, type Catalogue } from './api';
+import { api, ApiError, boardName, inWords, type Catalogue } from './api';
 import { LanguagePicker } from './components/LanguagePicker';
-import { t, verbatim } from './i18n';
+import { t, tx, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { signedOut } from './session';
 import { useView, type Screens } from './view';
@@ -10,7 +10,7 @@ import { PaneFrame } from './components/PaneFrame';
 import { Sheet } from './components/Sheet';
 import { PanePicker } from './components/PanePicker';
 import type { Board as BoardModel, PanePlacement } from '../shared/types';
-import { forgetOffline, isOffline, keepOffline, readOffline, signOutOfModules } from './frame';
+import { forgetOffline, inLanguage, isOffline, keepOffline, readOffline, signOutOfModules } from './frame';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
 import { moduleNamed, useWanted } from './wanted';
@@ -116,7 +116,7 @@ export function App() {
       const cat = await api.catalogue();
       keepOffline<KeptOffline>(OFFLINE_KEY, { me: username, catalogue: cat, boards: [], active: null });
       await loadBoards();
-      setCatalogue(cat);
+      setCatalogue(inWords(cat));
       setOffline(false);
       setReady(true);
     } catch (err) {
@@ -127,7 +127,7 @@ export function App() {
       const kept = readOffline<KeptOffline>(OFFLINE_KEY);
       if (isOffline(err) && kept) {
         setMe(kept.me);
-        setCatalogue(kept.catalogue);
+        setCatalogue(inWords(kept.catalogue));
         setBoards(kept.boards);
         setActiveId(kept.active ?? kept.boards[0]?.id ?? null);
         setOffline(true);
@@ -188,8 +188,8 @@ export function App() {
       if (peer && !peer.embeddable && peer.publicUrl) {
         // It signs in its own users and cannot be framed. After a notification
         // it takes this tab: the browser blocks a new one that no click asked for.
-        if (fromNotification) window.location.assign(`${peer.publicUrl}${path}`);
-        else window.open(`${peer.publicUrl}${path}`, '_blank', 'noopener');
+        if (fromNotification) window.location.assign(`${peer.publicUrl}${inLanguage(path)}`);
+        else window.open(`${peer.publicUrl}${inLanguage(path)}`, '_blank', 'noopener');
         return;
       }
       const pane = path === '/' ? boards.find((b) => b.id === activeId)?.panes.find((p) => p.module_id === moduleId) : undefined;
@@ -254,7 +254,7 @@ export function App() {
         await loadBoards();
         if (!gone) return;
         const { module_id, x, y, w, h } = gone;
-        say('REMOVED FROM THIS BOARD', false, () => {
+        say(t('REMOVED FROM THIS BOARD'), false, () => {
           setToast(null);
           api
             .addPane(active.id, module_id, { x, y, w, h })
@@ -329,12 +329,12 @@ export function App() {
                 void api.setActiveBoard(board.id).catch(() => undefined);
               }}
               onDoubleClick={() => {
-                const name = window.prompt(t('Rename this board'), board.name)?.trim();
+                const name = window.prompt(t('Rename this board'), boardName(board))?.trim();
                 if (name) void api.renameBoard(board.id, name).then(loadBoards).catch((e) => guard(e, t('Rename failed')));
               }}
               title={t('Double-click to rename')}
             >
-              {board.name.toUpperCase()}
+              {boardName(board).toUpperCase()}
             </button>
           ))}
           <button
@@ -360,7 +360,7 @@ export function App() {
             className="ws__tab mono"
             title={t('Delete this board')}
             onClick={() => {
-              if (!window.confirm(t('Delete the board "{name}"?', { name: active.name }))) return;
+              if (!window.confirm(t('Delete the board “{name}”?', { name: boardName(active) }))) return;
               void api.deleteBoard(active.id).then(loadBoards).catch((e) => guard(e, t('Could not delete the board')));
             }}
           >
@@ -369,7 +369,7 @@ export function App() {
         )}
         {!offline && (
           <button className="ws__tab mono" onClick={() => setSheet('inbox')} title={t('What waits for you in the modules')}>
-            WAITING{waiting !== null ? ` · ${waiting}` : ''}
+            {waiting !== null ? t('WAITING · {count}', { count: waiting }) : t('WAITING')}
           </button>
         )}
         {!offline && (
@@ -380,6 +380,9 @@ export function App() {
         <button className="ws__tab mono" onClick={signOut} title={t('Signs you out of every module opened here, too')}>
           {t('SIGN OUT · {me}', { me })}
         </button>
+        <span className="ws__lang">
+          <LanguagePicker />
+        </span>
       </header>
 
       {catalogue && !catalogue.identity_configured && (
@@ -389,15 +392,24 @@ export function App() {
          * to the module it frames. Stated rather than left to be discovered.
          */
         <div className="ws__notice mono">
-          <strong>{t('NO IDENTITY PROVIDER.')}</strong> Everyone signs in as <code>{me}</code>, so boards are shared and every
-          module a pane opens is opened as that one account. Set <code>{t('IDENTITY_URL')}</code> and <code>{t('IDENTITY_ORG')}</code>{' '}
-          to give people separate boards and their own names.
+          <strong>{t('NO IDENTITY PROVIDER.')}</strong>{' '}
+          {tx('Everyone signs in as {me}, so boards are shared and every module a pane opens is opened as that one account. Set {url} and {org} to give people separate boards and their own names.', {
+            me: <code>{me}</code>,
+            url: <code>IDENTITY_URL</code>,
+            org: <code>IDENTITY_ORG</code>,
+          })}
         </div>
       )}
 
       {active && active.panes.length === 0 && (
         <p className="ws__empty mono">
-          {t('THIS BOARD IS EMPTY —')} <button className="ws__link mono" onClick={() => setPicking(true)}>{t('ADD A PANE')}</button> {t('TO PUT A MODULE ON IT')}
+          {tx('THIS BOARD IS EMPTY — {add} TO PUT A MODULE ON IT', {
+            add: (
+              <button className="ws__link mono" onClick={() => setPicking(true)}>
+                {t('ADD A PANE')}
+              </button>
+            ),
+          })}
         </p>
       )}
 

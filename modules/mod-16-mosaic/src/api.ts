@@ -1,5 +1,6 @@
-import type { Board, PanePlacement, PeerStatus, Preferences } from '../shared/types';
-import { t } from './i18n';
+import { STARTER_BOARD, type Board, type PanePlacement, type PeerStatus, type Preferences } from '../shared/types';
+import { inLanguage } from './frame';
+import { said, t } from './i18n';
 
 export interface FieldError {
   field: string;
@@ -28,8 +29,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let details: FieldError[] = [];
     try {
       const b = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (b.error) message = b.error;
-      if (b.details) details = b.details;
+      if (b.error) message = said(b.error);
+      if (b.details) details = b.details.map((d) => ({ ...d, message: said(d.message) }));
     } catch {
       /* non-JSON error body */
     }
@@ -56,6 +57,15 @@ export interface Catalogue {
   identity_configured: boolean;
 }
 
+/**
+ * The catalogue with its names in the reader's language. The one kept for a
+ * start without a connection (App.tsx) stays as the server sent it, so whoever
+ * changes the language in between does not meet the old one again.
+ */
+export const inWords = (catalogue: Catalogue): Catalogue => ({ ...catalogue, modules: catalogue.modules.map((m) => ({ ...m, label: said(m.label) })) });
+
+/** A board under its name — but the first one, which nobody has named yet, in the reader's language. */
+export const boardName = (board: { name: string }): string => (board.name === STARTER_BOARD ? said(STARTER_BOARD) : board.name);
 
 export const api = {
   login: (username: string, password: string, otp?: string) =>
@@ -83,11 +93,11 @@ export const api = {
     request<Board>(`/api/boards/${boardId}/layout`, { method: 'PUT', body: JSON.stringify({ panes }) }),
 
   /**
-   * A URL that opens this module already signed in.
+   * A URL that opens this module already signed in, in the reader's language.
    *
    * Single-use and short-lived, so the caller must hold the answer rather than
    * asking again on every render — see PaneFrame.
    */
   embed: (moduleId: string, path: string) =>
-    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(path)}`),
+    request<{ url: string }>(`/api/embed/${encodeURIComponent(moduleId)}?path=${encodeURIComponent(inLanguage(path))}`),
 };

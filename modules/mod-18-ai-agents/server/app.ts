@@ -65,6 +65,7 @@ import { MODULE_SLUG as INBOX_MODULE, accessPolicy } from './access.js';
 import { mountMcp } from './mcp.js';
 import { mountStack, type StackOptions } from './stack.js';
 import { MCP_SERVER, MCP_TOOLS } from './mcp-tools.js';
+import { MODULE_LABELS } from '../shared/module-labels.js';
 import { eventCatalogue, personLeftOf, receiveEvent } from './events.js';
 
 // ── Tiny validation helpers ────────────────────────────────────────────
@@ -385,7 +386,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
     db,
     allowed: mcpAllowed,
     audit: (e) => platform.audit(e),
-    ownInbox: { slug: INBOX_MODULE, label: 'KI-Agenten', collect: (person, level) => collectInbox(db, person, level) },
+    ownInbox: { slug: INBOX_MODULE, label: MODULE_LABELS[INBOX_MODULE], collect: (person, level) => collectInbox(db, person, level) },
   });
 
   app.post('/api/logout', (_req, res) => {

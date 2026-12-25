@@ -464,6 +464,13 @@ select.field__input {
   gap: 8px;
 }
 
+/* Five buttons are wider than a phone: without a second line the first one, "run now", lay outside the card. */
+@media (max-width: 700px) {
+  .table__rowactions {
+    flex-wrap: wrap;
+  }
+}
+
 .rowbtn {
   font-size: 10px;
   letter-spacing: 0.8px;

@@ -2,6 +2,8 @@
  * MOD-18 AI Agents — the wire contract shared by server and client.
  */
 
+import { msg } from './i18n.js';
+
 export interface FieldError {
   field: string;
   message: string;
@@ -51,7 +53,7 @@ export interface AgentDefinition {
   check?: CheckPlan | null;
 }
 
-/** "Umsetzung prüfen": one preview address and steps in everyday language. */
+/** "Check an implementation": one preview address and steps in everyday language. */
 export interface CheckPlan {
   preview_url: string;
   steps: string[];
@@ -139,6 +141,9 @@ export interface RunStep {
  * again or rejects it.
  */
 export type ProposalStatus = 'proposed' | 'approved' | 'rejected' | 'executed' | 'failed' | 'unknown';
+
+/** Kept as the outcome when its person confirmed it: the one outcome that is our sentence, not what a system outside answered. */
+export const CONFIRMED_BY_PERSON = msg('Confirmed by its person: it was carried out, the answer was lost');
 
 /** What an agent wanted to change, waiting for its person (server/proposals.ts). */
 export interface ProposalDetail {

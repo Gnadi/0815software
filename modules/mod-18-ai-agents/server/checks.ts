@@ -1,22 +1,24 @@
 import type Database from 'better-sqlite3';
+import { t } from './language.js';
 import type { CheckPlan, CheckResult, FieldError } from '../shared/types.js';
 
 /**
  * Checking an implementation (docs/AI-AGENTS-BROWSER.md § 4a): a check agent
  * goes through steps written in everyday language on one preview address
- * and gives each one *bestanden / nicht bestanden / nicht prüfbar*, with a
- * screenshot as evidence.
+ * and gives each one *passed / failed / not checkable*, with a screenshot as
+ * evidence.
  *
  * The verdicts are rows, not prose: the model records each one with the
  * built-in action `check.record`, and the protocol in the report is derived
- * from those rows — every planned step appears, one never recorded as "nicht
- * geprüft", so a model that skips a step cannot make it look passed. The
+ * from those rows — every planned step appears, one never recorded as "not
+ * checked", so a model that skips a step cannot make it look passed. The
  * protocol is part of the report's content, so the report series shows what
- * changed from one version of the implementation to the next.
+ * changed from one version of the implementation to the next. It is written
+ * in the company's language (server/language.ts), like every document; the
+ * rows hold codes, so the language never reaches a verdict.
  */
 
 export const CHECK_RESULTS = ['passed', 'failed', 'not_checkable'] as const;
-const LABEL: Record<CheckResult | 'missing', string> = { passed: 'bestanden', failed: 'NICHT BESTANDEN', not_checkable: 'nicht prüfbar', missing: 'nicht geprüft' };
 
 export const MAX_CHECK_STEPS = 30;
 
@@ -31,7 +33,7 @@ export function validateCheck(raw: unknown, errors: FieldError[]): CheckPlan | n
   } catch {
     // reported below
   }
-  if (!preview) errors.push({ field: 'check.preview_url', message: 'must be the preview address, like http://vorschau.firma.internal:3000/' });
+  if (!preview) errors.push({ field: 'check.preview_url', message: 'must be the preview address, like http://preview.company.internal:3000/' });
   const steps = Array.isArray(o.steps) ? (o.steps as unknown[]).map((s) => (typeof s === 'string' ? s.trim() : '')).filter(Boolean) : [];
   if (steps.length === 0 || steps.length > MAX_CHECK_STEPS || steps.some((s) => s.length > 500)) {
     errors.push({ field: 'check.steps', message: `1 to ${MAX_CHECK_STEPS} steps, each at most 500 characters` });
@@ -115,15 +117,17 @@ export function protocolMarkdown(db: Database.Database, runId: number, plan: Che
   const verdicts = checkVerdicts(db, runId, plan);
   const cell = (s: string) => s.replace(/\|/g, '\\|').replace(/\s+/g, ' ').trim();
   const count = (r: CheckResult | null) => verdicts.filter((v) => v.result === r).length;
+  // Read now, not when the file is loaded: the language is set at start-up.
+  const label: Record<CheckResult | 'missing', string> = { passed: t('passed'), failed: t('FAILED{#check}'), not_checkable: t('not checkable'), missing: t('not checked') };
   const lines = [
-    '## Prüfprotokoll',
+    `## ${t('Check protocol')}`,
     '',
-    `Vorschau: ${plan.preview_url}`,
-    `Ergebnis: ${count('passed')} bestanden · ${count('failed')} nicht bestanden · ${count('not_checkable')} nicht prüfbar · ${count(null)} nicht geprüft`,
+    t('Preview: {url}', { url: plan.preview_url }),
+    t('Result: {passed} passed · {failed} failed · {unclear} not checkable · {missing} not checked', { passed: count('passed'), failed: count('failed'), unclear: count('not_checkable'), missing: count(null) }),
     '',
-    '| # | Schritt | Ergebnis | Beobachtung | Bildschirmfoto |',
+    `| # | ${t('Step')} | ${t('Result')} | ${t('Observation')} | ${t('Screenshot')} |`,
     '| --- | --- | --- | --- | --- |',
-    ...verdicts.map((v) => `| ${v.step} | ${cell(v.text)} | ${LABEL[v.result ?? 'missing']} | ${cell(v.note) || '—'} | ${v.screenshot ? cell(v.screenshot) : '—'} |`),
+    ...verdicts.map((v) => `| ${v.step} | ${cell(v.text)} | ${label[v.result ?? 'missing']} | ${cell(v.note) || '—'} | ${v.screenshot ? cell(v.screenshot) : '—'} |`),
   ];
   return lines.join('\n');
 }

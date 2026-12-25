@@ -7,6 +7,7 @@ import { LanguagePicker } from './components/LanguagePicker';
 import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { ResourceView } from './components/ResourceView';
+import { labelOf } from './resource-texts';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { useView, type Screens } from './view';
 
@@ -54,7 +55,7 @@ export function App() {
                 className={`sidebar__item mono ${r.name === resource?.name ? 'is-active' : ''}`}
                 onClick={() => go({ name: 'resource', of: r.name })}
               >
-                {r.label}
+                {labelOf(r)}
               </button>
             ))}
             {access === 'manage' && (

@@ -13,7 +13,8 @@ import {
 import { QrCode } from './QrCode';
 import { Sheet } from './Sheet';
 import { fmtDate } from '../when';
-import { t } from '../i18n';
+import { LanguagePicker } from './LanguagePicker';
+import { t, tn, tx, verbatim } from '../i18n';
 
 /**
  * The person's account page — copy-in for both shells (server/account.ts is
@@ -32,10 +33,20 @@ const CATEGORIES: { key: string; label: string }[] = [
   { key: 'alerts', label: t('Thresholds and stock alerts') },
   { key: 'operations', label: t('Service outages and backups') },
 ];
-const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAYS = [t('Mon'), t('Tue'), t('Wed'), t('Thu'), t('Fri'), t('Sat'), t('Sun')];
+/** What PS-01 answers about, as this page calls it. */
+const FIELDS: Record<string, string> = { current_password: t('Password'), new_password: t('New password'), otp: t('Code'), timezone: t('Time zone') };
+const PERSON_STATUS: Record<string, string> = { active: t('ACTIVE'), disabled: t('DISABLED') };
+
+/** "Firefox on macOS", as the device named itself when it was added (account-api.ts: deviceName). */
+function deviceShown(name: string | null): string {
+  if (name === null) return t('A device');
+  const [, browser, os] = /^(\w+) on (\w+)$/.exec(name) ?? [];
+  return browser === undefined ? name : t('{browser} on {os}', { browser, os });
+}
 
 function message(err: unknown): string {
-  if (err instanceof AccountError) return err.details.length > 0 ? `${err.message}: ${err.details.map((d) => `${d.field} ${d.message}`).join(', ')}` : err.message;
+  if (err instanceof AccountError) return err.details.length > 0 ? `${err.message}: ${err.details.map((d) => `${FIELDS[d.field] ?? d.field} ${d.message}`).join(', ')}` : err.message;
   return err instanceof Error ? err.message : t('Something went wrong');
 }
 
@@ -69,7 +80,7 @@ function Codes({ codes, onDone }: { codes: string[]; onDone: () => void }) {
   );
 }
 
-function TwoFactor({ state, reload, say }: { state: AccountState; reload: () => void; say: (t: string, bad?: boolean) => void }) {
+function TwoFactor({ state, reload, say }: { state: AccountState; reload: () => void; say: (text: string, bad?: boolean) => void }) {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [setup, setSetup] = useState<{ secret: string; otpauth_uri: string } | null>(null);
@@ -105,7 +116,7 @@ function TwoFactor({ state, reload, say }: { state: AccountState; reload: () => 
         <p className="account__hint mono">{t('SCAN WITH AN AUTHENTICATOR APP (GOOGLE OR MICROSOFT AUTHENTICATOR, AEGIS, 1PASSWORD …).')}</p>
         <QrCode text={setup.otpauth_uri} label={t('QR code for your authenticator app')} />
         <p className="account__hint mono">
-          {t('OR TYPE THIS KEY:')} <span className="login__secret">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</span>
+          {tx('OR TYPE THIS KEY: {key}', { key: <span className="login__secret">{setup.secret.replace(/(.{4})/g, '$1 ').trim()}</span> })}
         </p>
         <label className="field">
           <span className="field__label mono">{t('THE CODE YOUR APP SHOWS')}</span>
@@ -127,9 +138,9 @@ function TwoFactor({ state, reload, say }: { state: AccountState; reload: () => 
     <>
       <p className="account__status mono">
         {on
-          ? t('ON SINCE {enabled_at} · {recovery_codes_left} RECOVERY CODES LEFT', { enabled_at: fmtDate(state.mfa?.enabled_at), recovery_codes_left: state.mfa?.recovery_codes_left })
+          ? tn(state.mfa?.recovery_codes_left ?? 0, 'ON SINCE {date} · {n} RECOVERY CODE LEFT', 'ON SINCE {date} · {n} RECOVERY CODES LEFT', { date: fmtDate(state.mfa?.enabled_at) })
           : t('OFF — YOUR PASSWORD ALONE SIGNS YOU IN.')}
-        {state.organization?.mfa_required ? ' · REQUIRED BY YOUR ORGANIZATION' : ''}
+        {state.organization?.mfa_required ? ` · ${t('REQUIRED BY YOUR ORGANIZATION')}` : ''}
       </p>
       <form className="account__form" onSubmit={(e) => e.preventDefault()}>
         <label className="field">
@@ -177,7 +188,7 @@ function TwoFactor({ state, reload, say }: { state: AccountState; reload: () => 
   );
 }
 
-function Password({ say, onSignedOut }: { say: (t: string, bad?: boolean) => void; onSignedOut: () => void }) {
+function Password({ say, onSignedOut }: { say: (text: string, bad?: boolean) => void; onSignedOut: () => void }) {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   return (
@@ -291,7 +302,7 @@ function PrefsForm({ prefs, onSave, defaults = false }: { prefs: Prefs; onSave: 
   );
 }
 
-function Notifications({ say }: { say: (t: string, bad?: boolean) => void }) {
+function Notifications({ say }: { say: (text: string, bad?: boolean) => void }) {
   const [config, setConfig] = useState<{ available: boolean; public_key: string | null } | null>(null);
   const [prefs, setPrefs] = useState<Prefs | null>(null);
   const [devices, setDevices] = useState<{ id: number; device: string | null; created_at: string }[]>([]);
@@ -354,7 +365,7 @@ function Notifications({ say }: { say: (t: string, bad?: boolean) => void }) {
         <ul className="account__devices mono">
           {devices.map((d) => (
             <li key={d.id}>
-              {d.device ?? t('A device')} · SINCE {fmtDate(d.created_at)}
+              {t('{device} · SINCE {date}', { device: deviceShown(d.device), date: fmtDate(d.created_at) })}
               <button className="btn mono" onClick={() => void accountApi.removeDevice({ id: d.id }).then(load).catch((e) => say(message(e), true))}>
                 {t('REMOVE')}
               </button>
@@ -368,7 +379,7 @@ function Notifications({ say }: { say: (t: string, bad?: boolean) => void }) {
           onSave={async (p) => {
             try {
               setPrefs((await accountApi.setPrefs(p)).prefs);
-              say('Saved.');
+              say(t('Saved.'));
             } catch (err) {
               say(message(err), true);
             }
@@ -379,7 +390,7 @@ function Notifications({ say }: { say: (t: string, bad?: boolean) => void }) {
   );
 }
 
-function Administration({ say, notifications }: { say: (t: string, bad?: boolean) => void; notifications: boolean }) {
+function Administration({ say, notifications }: { say: (text: string, bad?: boolean) => void; notifications: boolean }) {
   const [people, setPeople] = useState<Person[]>([]);
   const [required, setRequired] = useState(false);
   const [defaults, setDefaults] = useState<Prefs | null>(null);
@@ -417,7 +428,7 @@ function Administration({ say, notifications }: { say: (t: string, bad?: boolean
             void accountApi.setPolicy(next).then(load).catch((err) => say(message(err), true));
           }}
         />{' '}
-        REQUIRE TWO-FACTOR SIGN-IN FOR EVERYONE {without > 0 ? `· ${without} WITHOUT ONE YET` : ''}
+        {without > 0 ? t('REQUIRE TWO-FACTOR SIGN-IN FOR EVERYONE · {number} WITHOUT ONE YET', { number: without }) : t('REQUIRE TWO-FACTOR SIGN-IN FOR EVERYONE')}
       </label>
       <div className="table-wrap">
         <table className="table">
@@ -432,20 +443,20 @@ function Administration({ say, notifications }: { say: (t: string, bad?: boolean
           <tbody>
             {people.map((p) => (
               <tr key={p.id}>
-                <td data-label="Person">
+                <td>
                   {p.name}
                   <br />
                   <span className="mono">{p.email}</span>
                 </td>
-                <td data-label="Two-factor" className="mono">{p.mfa_enabled ? t('ON') : t('OFF')}</td>
-                <td data-label="Status" className="mono">{p.status.toUpperCase()}</td>
+                <td className="mono">{p.mfa_enabled ? t('ON') : t('OFF')}</td>
+                <td className="mono">{PERSON_STATUS[p.status] ?? p.status.toUpperCase()}</td>
                 <td data-label="">
                   <div className="account__row">
                     {p.mfa_enabled && (
                       <button
                         className="btn mono"
                         onClick={() => {
-                          if (!window.confirm(t('Reset {name}\'s second factor (lost phone)? They will set it up again.', { name: p.name }))) return;
+                          if (!window.confirm(t('Reset the second factor of {name} (lost phone)? They will set it up again.', { name: p.name }))) return;
                           void accountApi.resetFactor(p.id).then(load).catch((err) => say(message(err), true));
                         }}
                       >
@@ -479,7 +490,7 @@ function Administration({ say, notifications }: { say: (t: string, bad?: boolean
         >
           <label className="field">
             <span className="field__label mono">{t('STACK ALERTS (A SERVICE DOWN, A FAILED BACKUP) GO TO')}</span>
-            <input className="field__input" value={ops} onChange={(e) => setOps(e.target.value)} placeholder={t('it@company.example, boss@company.example')} />
+            <input className="field__input" value={ops} onChange={(e) => setOps(e.target.value)} placeholder={verbatim('it@company.example, boss@company.example')} />
           </label>
           <button className="btn mono" type="submit">
             {t('SAVE')}
@@ -527,11 +538,15 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
   return (
     <Sheet className="sheet" label={t('Your account')} onClose={onClose}>
       <div className="sheet__head">
-        <h2 className="sheet__title mono">YOUR ACCOUNT{state?.user ? ` · ${state.user.email}` : ''}</h2>
+        <h2 className="sheet__title mono">{state?.user ? t('YOUR ACCOUNT · {email}', { email: state.user.email }) : t('YOUR ACCOUNT')}</h2>
         <button className="btn mono" onClick={onClose} aria-label={t('Close')}>
           ✕
         </button>
       </div>
+      <Section title={t('LANGUAGE')}>
+        <p className="account__hint mono">{t('FOR THIS BROWSER. THE MODULES YOU OPEN HERE FOLLOW IT.')}</p>
+        <LanguagePicker />
+      </Section>
       {!state && <p className="account__hint mono">{t('LOADING…')}</p>}
       {state && !state.sso && <p className="account__hint mono">{t('THIS STACK SIGNS IN LOCALLY — ACCOUNTS ARE MANAGED BY PS-01 IDENTITY, WHICH IS NOT CONFIGURED.')}</p>}
       {state && state.sso && !state.signed_in_recently && (
@@ -557,7 +572,7 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
               onClick={() =>
                 void currentEndpoint()
                   .then((keep) => accountApi.signOutEverywhere(keep))
-                  .then((out) => say(t('Signed out everywhere else · {devices_removed} device(s) removed.', { devices_removed: out.devices_removed })))
+                  .then((out) => say(tn(out.devices_removed, 'Signed out everywhere else · {n} device removed.', 'Signed out everywhere else · {n} devices removed.')))
                   .catch((err) => say(message(err), true))
               }
             >
@@ -576,7 +591,7 @@ export function Account({ onClose, onSignInAgain }: { onClose: () => void; onSig
           <Administration say={say} notifications={state.notifications} />
         </Section>
       )}
-      {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`}>{toast.text}</div>}
+      {toast && <div className={`toast mono${toast.bad ? ' toast--bad' : ''}`} role={toast.bad ? 'alert' : 'status'}>{toast.text}</div>}
     </Sheet>
   );
 }

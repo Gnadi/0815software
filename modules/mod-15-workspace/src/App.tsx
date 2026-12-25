@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, ApiError, type Catalogue } from './api';
+import { api, ApiError, boardName, inWords, type Catalogue } from './api';
 import { Board } from './components/Board';
 import { ContextBar } from './components/ContextBar';
 import { LanguagePicker } from './components/LanguagePicker';
-import { t, verbatim } from './i18n';
+import { said, t, tx, verbatim } from './i18n';
+import { fmtTime } from './when';
 import { Login } from './components/Login';
 import { signedOut } from './session';
 import { useView, type Screens } from './view';
@@ -11,7 +12,7 @@ import { WidgetBody } from './components/WidgetBody';
 import { Sheet } from './components/Sheet';
 import { WidgetPicker } from './components/WidgetPicker';
 import type { ActivityEvent, Board as BoardModel, PeerSummary, ShellContext, Widget, WidgetPlacement } from '../shared/types';
-import { forgetOffline, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
+import { forgetOffline, inLanguage, isOffline, keepOffline, offlineUrl, readOffline, signOutOfModules } from './frame';
 import { moduleNamed, useWanted } from './wanted';
 import { Account } from './components/Account';
 import { Inbox } from './components/Inbox';
@@ -133,7 +134,7 @@ export function App() {
     if (asked !== figuresAsked.current) return;
     if (peerResult.status === 'fulfilled') {
       setSummaries(peerResult.value.summaries);
-      setFigures({ at: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), stale: false });
+      setFigures({ at: fmtTime(new Date().toISOString()), stale: false });
     } else if (peerResult.reason instanceof ApiError && peerResult.reason.status === 401) {
       onAuthLost();
       return;
@@ -158,7 +159,7 @@ export function App() {
       setMe(username);
       setLoggedOut(false);
       const [cat] = await Promise.all([api.catalogue(), loadBoards()]);
-      setCatalogue(cat);
+      setCatalogue(inWords(cat));
       setOffline(false);
       keepOffline<KeptOffline>(OFFLINE_KEY, { me: username, catalogue: cat });
       setReady(true);
@@ -171,7 +172,7 @@ export function App() {
       const kept = readOffline<KeptOffline>(OFFLINE_KEY);
       if (isOffline(err) && kept) {
         setMe(kept.me);
-        setCatalogue(kept.catalogue);
+        setCatalogue(inWords(kept.catalogue));
         setOffline(true);
         setReady(true);
         return;
@@ -316,7 +317,7 @@ export function App() {
         await loadBoards();
         if (!gone) return;
         const { kind, module_id, widget_key, x, y, w, h } = gone;
-        say('REMOVED FROM THIS BOARD', false, () => {
+        say(t('REMOVED FROM THIS BOARD'), false, () => {
           setToast(null);
           api
             .addWidget(active.id, { kind, module_id, widget_key, x, y, w, h })
@@ -346,8 +347,8 @@ export function App() {
       const module = moduleMap.get(moduleId);
       if (!module) return;
       if (!module.embeddable) {
-        if (module.publicUrl && fromNotification) window.location.assign(`${module.publicUrl}${path}`);
-        else if (module.publicUrl) window.open(`${module.publicUrl}${path}`, '_blank', 'noopener');
+        if (module.publicUrl && fromNotification) window.location.assign(`${module.publicUrl}${inLanguage(path)}`);
+        else if (module.publicUrl) window.open(`${module.publicUrl}${inLanguage(path)}`, '_blank', 'noopener');
         else say(t('{label} has no public URL configured', { label: module.label }), true);
         return;
       }
@@ -428,7 +429,7 @@ export function App() {
     async (actionId: string, itemId: string) => {
       try {
         const { message } = await api.runAction(actionId, itemId);
-        say(message);
+        say(said(message));
         // Both ends of the action moved: the source lost an item, the target
         // gained one. Re-reading everything is cheaper than reasoning about it.
         await loadWidgetData();
@@ -467,8 +468,8 @@ export function App() {
           </button>
         </header>
         <div className="ws__notice mono">
-          <strong>{t('OFFLINE.')}</strong> The figures need the connection. These modules open from this device&apos;s copy and keep
-          what you enter until the connection is back.
+          <strong>{t('OFFLINE.')}</strong>{' '}
+          {t('The figures need the connection. These modules open from this device’s copy and keep what you enter until the connection is back.')}
         </div>
         <div className="offline__list">
           {usable.length === 0 && <p className="ws__empty mono">{t('NO MODULE HERE WORKS WITHOUT A CONNECTION.')}</p>}
@@ -514,12 +515,12 @@ export function App() {
                 void api.setActiveBoard(board.id).catch(() => undefined);
               }}
               onDoubleClick={() => {
-                const name = window.prompt(t('Rename this board'), board.name)?.trim();
+                const name = window.prompt(t('Rename this board'), boardName(board))?.trim();
                 if (name) void api.renameBoard(board.id, name).then(loadBoards).catch((e) => guard(e, t('Rename failed')));
               }}
               title={t('Double-click to rename')}
             >
-              {board.name.toUpperCase()}
+              {boardName(board).toUpperCase()}
             </button>
           ))}
           <button
@@ -543,7 +544,7 @@ export function App() {
         />
 
         <button className="ws__tab mono" onClick={() => setSheet('inbox')} title={t('What waits for you in the modules')}>
-          WAITING{waiting !== null ? ` · ${waiting}` : ''}
+          {waiting !== null ? t('WAITING · {count}', { count: waiting }) : t('WAITING')}
         </button>
         <button className="ws__tab mono" onClick={() => setSheet('account')}>
           {t('ACCOUNT')}
@@ -558,7 +559,7 @@ export function App() {
           <button
             className="ws__tab mono"
             onClick={() => {
-              if (window.confirm(t('Delete the board “{name}”?', { name: active.name }))) {
+              if (window.confirm(t('Delete the board “{name}”?', { name: boardName(active) }))) {
                 void api.deleteBoard(active.id).then(loadBoards).catch((e) => guard(e, t('Could not delete the board')));
               }
             }}
@@ -573,6 +574,9 @@ export function App() {
         >
           {t('LOG OUT ↗')}
         </button>
+        <span className="ws__lang">
+          <LanguagePicker />
+        </span>
       </header>
 
       {catalogue && !catalogue.identity_configured && (
@@ -588,18 +592,19 @@ export function App() {
          * being true the moment IDENTITY_URL is set.
          */
         <div className="ws__notice mono">
-          <strong>{t('NO IDENTITY PROVIDER.')}</strong> Everyone signs in as{' '}
-          <code>{me}</code>, so boards, the customer filter and cross-module
-          actions are shared — and modules record those actions under that one
-          account. Set <code>{t('IDENTITY_URL')}</code> and <code>{t('IDENTITY_ORG')}</code>{' '}
-          to give people separate boards and their own names.
+          <strong>{t('NO IDENTITY PROVIDER.')}</strong>{' '}
+          {tx('Everyone signs in as {me}, so boards, the customer filter and cross-module actions are shared — and modules record those actions under that one account. Set {url} and {org} to give people separate boards and their own names.', {
+            me: <code>{me}</code>,
+            url: <code>IDENTITY_URL</code>,
+            org: <code>IDENTITY_ORG</code>,
+          })}
         </div>
       )}
 
       {figures.stale && (
         <div className="ws__notice mono" role="status">
-          <strong>{figures.at ? t('FIGURES FROM {at}.', { at: figures.at }) : t('NO FIGURES.')}</strong> The last refresh failed; the board
-          tries again every minute.
+          <strong>{figures.at ? t('FIGURES FROM {at}.', { at: figures.at }) : t('NO FIGURES.')}</strong>{' '}
+          {t('The last refresh failed; the board tries again every minute.')}
         </div>
       )}
 
@@ -609,7 +614,7 @@ export function App() {
           onLayout={(placements) => void saveLayout(placements)}
           onRemove={(id) => void removeWidget(id)}
           title={(widget: Widget) => ({
-            source: widget.module_id ? (moduleMap.get(widget.module_id)?.label ?? widget.module_id) : 'WORKSPACE',
+            source: widget.module_id ? (moduleMap.get(widget.module_id)?.label ?? widget.module_id) : t('WORKSPACE'),
             label: labelFor(widget, summaryMap),
           })}
         >
@@ -694,13 +699,13 @@ export function App() {
  * avoid.
  */
 function labelFor(widget: Widget, summaries: Map<string, PeerSummary>): string {
-  if (widget.kind === 'activity') return 'ACTIVITY';
-  if (widget.kind === 'launcher') return 'MODULES';
-  if (widget.kind === 'embed') return 'OPEN';
+  if (widget.kind === 'activity') return t('ACTIVITY');
+  if (widget.kind === 'launcher') return t('MODULES');
+  if (widget.kind === 'embed') return t('OPEN{#verb}');
   const peer = widget.module_id ? summaries.get(widget.module_id) : undefined;
   if (!peer?.ok) return (widget.widget_key ?? '').toUpperCase();
   const found =
-    peer.summary.tiles.find((t) => t.key === widget.widget_key) ??
-    peer.summary.lists.find((l) => l.key === widget.widget_key);
+    peer.summary.tiles.find((tile) => tile.key === widget.widget_key) ??
+    peer.summary.lists.find((list) => list.key === widget.widget_key);
   return (found?.label ?? widget.widget_key ?? '').toUpperCase();
 }

@@ -31,7 +31,7 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: st
   return (
     <Sheet className="sheet" label={t('Waiting for you')} onClose={onClose}>
       <div className="sheet__head">
-        <h2 className="sheet__title mono">WAITING FOR YOU{inbox ? ` · ${inbox.count}` : ''}</h2>
+        <h2 className="sheet__title mono">{inbox ? t('WAITING FOR YOU · {count}', { count: inbox.count }) : t('WAITING FOR YOU')}</h2>
         <button className="btn mono" onClick={() => void load()}>
           {t('REFRESH')}
         </button>
@@ -58,11 +58,11 @@ export function Inbox({ onOpen, onClose }: { onOpen: (moduleId: string, path: st
         </ul>
       )}
       {inbox && inbox.count > inbox.items.length && (
-        <p className="sheet__empty mono">{t('AND {value} MORE IN THE MODULES THEMSELVES.', { value: inbox.count - inbox.items.length })}</p>
+        <p className="sheet__empty mono">{t('AND {number} MORE IN THE MODULES THEMSELVES.', { number: inbox.count - inbox.items.length })}</p>
       )}
       {inbox && inbox.unavailable.length > 0 && (
         <p className="sheet__problem mono">
-          {t('NOT ANSWERING: {value} — THIS LIST MAY BE SHORT.', { value: inbox.unavailable.map((u) => u.module).join(', ') })}
+          {t('NOT ANSWERING: {modules} — THIS LIST MAY BE SHORT.', { modules: inbox.unavailable.map((u) => u.module).join(', ') })}
         </p>
       )}
     </Sheet>

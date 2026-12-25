@@ -11,6 +11,7 @@ import {
   type Widget,
   type WidgetKind,
   type WidgetPlacement,
+  STARTER_BOARD,
 } from '../shared/types.js';
 
 /**
@@ -37,8 +38,6 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-/** The board every new person starts with, so nobody meets an empty screen. */
-const STARTER_BOARD = 'Overview';
 
 interface BoardRow {
   id: number;

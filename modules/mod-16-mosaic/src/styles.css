@@ -1044,6 +1044,12 @@ textarea.field__input {
   flex: 1;
 }
 
+.ws__lang {
+  display: inline-flex;
+  font-size: 11px;
+  color: var(--fg-dim);
+}
+
 .ws__ctx {
   display: flex;
   align-items: center;

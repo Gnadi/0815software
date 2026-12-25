@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { nextCursor, PAGE_PROPERTIES, pageQuery, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 
@@ -81,7 +82,7 @@ const stockList = (data: unknown, origin: string) => {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'stock_find',
-    title: 'Bestand suchen',
+    title: msg('Search stock'),
     description:
       'Search products by SKU or name and get their stock: on hand over all warehouses, reserved for orders, available, and whether it is at or below the reorder point.',
     route: 'GET /api/stock',
@@ -101,7 +102,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'stock_low',
-    title: 'Bestand unter Mindestbestand',
+    title: msg('Stock below the reorder point'),
     description: 'Products at or below their reorder point — what needs to be ordered. Same fields as stock_find.',
     route: 'GET /api/stock',
     inputSchema: { type: 'object', properties: { ...PAGE_PROPERTIES }, additionalProperties: false },
@@ -112,7 +113,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'stock_check',
-    title: 'Bestand je Lager',
+    title: msg('Stock by warehouse'),
     description: 'One product with its stock in each warehouse. Needs the product id from stock_find.',
     route: 'GET /api/products/:id',
     inputSchema: {
@@ -147,7 +148,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'stock_movements',
-    title: 'Lagerbewegungen',
+    title: msg('Stock movements'),
     description:
       'The ledger of one product, newest first: receipts, issues, transfers and adjustments with warehouse, signed quantity, reference and date.',
     route: 'GET /api/products/:id/movements',

@@ -4,7 +4,9 @@ import type { FieldDef, ResourceDef } from '../../shared/resources';
 import { api, ApiError, exportUrl, type Row } from '../api';
 import { RecordForm } from './RecordForm';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { said, t, tn } from '../i18n';
+import { labelInText, labelOf, optionText, yesNo } from '../resource-texts';
+import { fmtDate } from '../when';
 
 interface Props {
   resource: ResourceDef;
@@ -17,7 +19,9 @@ const PAGE_SIZE = 25;
 
 function formatCell(field: FieldDef, value: string | number | null): string {
   if (value === null || value === undefined || value === '') return '—';
-  if (field.type === 'boolean') return value ? 'YES' : 'NO';
+  if (field.type === 'boolean') return yesNo(value);
+  if (field.type === 'date') return fmtDate(String(value));
+  if (field.type === 'select') return optionText(String(value));
   if (field.type === 'money' && typeof value === 'number') return centsToInput(value);
   if (field.type === 'number' && typeof value === 'number') {
     return Number.isInteger(value) ? String(value) : value.toFixed(2);
@@ -155,9 +159,9 @@ export function ResourceView({ resource, onAuthLost }: Props) {
     <section className="resource">
       <header className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">{t('RESOURCE · {name}', { name: resource.name.toUpperCase() })}</div>
-          <h1 className="resource__title">{resource.label}</h1>
-          {resource.description && <p className="resource__desc">{resource.description}</p>}
+          <div className="resource__eyebrow mono">{t('RESOURCE · {name}', { name: labelOf(resource).toUpperCase() })}</div>
+          <h1 className="resource__title">{labelOf(resource)}</h1>
+          {resource.description && <p className="resource__desc">{said(resource.description)}</p>}
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={exportUrl(resource.name, queryParams(false))} download>
@@ -172,9 +176,9 @@ export function ResourceView({ resource, onAuthLost }: Props) {
       </header>
 
       <div className="toolbar">
-        <input aria-label={t('Search {label}', { label: resource.label.toLowerCase() })}
+        <input aria-label={t('Search {label}', { label: labelInText(resource) })}
           className="toolbar__search field__input"
-          placeholder={t('Search {label}…', { label: resource.label.toLowerCase() })}
+          placeholder={t('Search {label}…', { label: labelInText(resource) })}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -192,13 +196,13 @@ export function ResourceView({ resource, onAuthLost }: Props) {
           </button>
         )}
         <div className="toolbar__count mono">
-          {total} {total === 1 ? t('ROW') : t('ROWS')}
+          {tn(total, '{n} ROW', '{n} ROWS')}
         </div>
       </div>
 
       {selected.size > 0 && (
         <div className="bulkbar">
-          <span className="mono">{t('{size} SELECTED', { size: selected.size })}</span>
+          <span className="mono">{t('{count} SELECTED', { count: selected.size })}</span>
           <a
             className="bulkbar__btn mono"
             href={exportUrl(resource.name, new URLSearchParams({ ids: [...selected].join(',') }))}
@@ -210,7 +214,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
             <button
               className="bulkbar__btn bulkbar__btn--danger mono"
               onClick={() => {
-                if (window.confirm(t('Delete {size} record(s)? This cannot be undone.', { size: selected.size }))) {
+                if (window.confirm(tn(selected.size, 'Delete {n} record? This cannot be undone.', 'Delete {n} records? This cannot be undone.'))) {
                   void guarded(() => api.bulkDelete(resource.name, [...selected]));
                 }
               }}
@@ -236,11 +240,11 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                 />
               </th>
               <th className="mono table__sortable" onClick={() => toggleSort('id')}>
-                ID {sort === 'id' ? (dir === 'asc' ? '↑' : '↓') : ''}
+                {t('ID')} {sort === 'id' ? (dir === 'asc' ? '↑' : '↓') : ''}
               </th>
               {tableFields.map((f) => (
                 <th key={f.name} className="mono table__sortable" onClick={() => toggleSort(f.name)}>
-                  {f.label.toUpperCase()} {sort === f.name ? (dir === 'asc' ? '↑' : '↓') : ''}
+                  {labelOf(f).toUpperCase()} {sort === f.name ? (dir === 'asc' ? '↑' : '↓') : ''}
                 </th>
               ))}
               <th className="mono">{t('ACTIONS')}</th>
@@ -251,7 +255,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
               {tableFields.map((f) => (
                 <th key={f.name}>
                   {f.type === 'select' && f.options ? (
-                    <select aria-label={t('Filter by {name}', { name: f.name })}
+                    <select aria-label={t('Filter by {name}', { name: labelOf(f) })}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -259,12 +263,12 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                       <option value="">{t('all')}</option>
                       {f.options.map((opt) => (
                         <option key={opt} value={opt}>
-                          {opt}
+                          {optionText(opt)}
                         </option>
                       ))}
                     </select>
                   ) : f.type === 'boolean' ? (
-                    <select aria-label={t('Filter by {name}', { name: f.name })}
+                    <select aria-label={t('Filter by {name}', { name: labelOf(f) })}
                       className="table__filter"
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -274,8 +278,10 @@ export function ResourceView({ resource, onAuthLost }: Props) {
                       <option value="false">{t('no')}</option>
                     </select>
                   ) : (
-                    <input aria-label={t('Filter by {name}', { name: f.name })}
+                    <input aria-label={t('Filter by {name}', { name: labelOf(f) })}
                       className="table__filter"
+                      // A day is asked for exactly: picked, not typed the way one language writes it.
+                      type={f.type === 'date' ? 'date' : 'text'}
                       placeholder={t('filter')}
                       value={filters[f.name] ?? ''}
                       onChange={(e) => setFilter(f.name, e.target.value)}
@@ -327,7 +333,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
             {rows.length === 0 && !loading && (
               <tr>
                 <td className="table__empty mono" colSpan={tableFields.length + 3}>
-                  NO ROWS{hasActiveFilters ? ' MATCH THE CURRENT FILTERS' : ''}
+                  {hasActiveFilters ? t('NO ROWS MATCH THE CURRENT FILTERS') : t('NO ROWS')}
                 </td>
               </tr>
             )}
@@ -344,7 +350,7 @@ export function ResourceView({ resource, onAuthLost }: Props) {
           {t('← PREV')}
         </button>
         <span className="pager__info mono">
-          {total === 0 ? '0' : `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, total)}`} OF {total}
+          {total === 0 ? t('0 OF 0') : t('{first}–{last} OF {total}', { first: (page - 1) * PAGE_SIZE + 1, last: Math.min(page * PAGE_SIZE, total), total })}
         </span>
         <button
           className="pager__btn mono"

@@ -6,6 +6,7 @@ import type { Catalog } from '../i18n.js';
  */
 export default {
   messages: {
+    'SHOW ALL ITEMS': 'ALLE EINTRÄGE ANZEIGEN',
     'ARCHIVE': 'ARCHIVIEREN',
     'ITEMS': 'EINTRÄGE',
     'Items': 'Einträge',
@@ -20,6 +21,8 @@ export default {
     '{{TITLE_QUOTED}}': '{{TITLE_QUOTED}}',
   },
   server: {
+    'Search entries': 'Einträge suchen',
+    'Entry with its history': 'Eintrag mit Verlauf',
     'ARCHIVED': 'ARCHIVIERT',
     'An archived item cannot be changed': 'Ein archivierter Eintrag kann nicht mehr geändert werden',
     'Cannot move an item from {status} to {to}': 'Ein Eintrag kann nicht von „{status}“ zu „{to}“ wechseln',

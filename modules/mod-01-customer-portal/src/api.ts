@@ -4,7 +4,7 @@ import type {
   OrderDetailResponse,
   OrderSummary,
 } from '../shared/types';
-import { t } from './i18n';
+import { said, t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -25,7 +25,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let message = t('Request failed ({status})', { status: res.status });
     try {
       const body = (await res.json()) as { error?: string };
-      if (body.error) message = body.error;
+      if (body.error) message = said(body.error);
     } catch {
       /* non-JSON error body */
     }

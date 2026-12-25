@@ -1,4 +1,5 @@
 import { CATALOGUE, catalogueEntry } from '../shared/catalogue.js';
+import { msg } from '../shared/i18n.js';
 import { INBOX_VERSION, validateInbox, validateSummary, type ModuleInbox, type ModuleSummary, type SummaryContext } from '../shared/summary.js';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { PeerConfig, PeerMap } from './config.js';
@@ -107,10 +108,12 @@ function contractProblem(problems: { field: string; message: string }[]): string
  * "unavailable" is what makes a dashboard useless for diagnosis.
  */
 function describe(err: unknown): string {
-  if (err instanceof Error && err.name === 'TimeoutError') return 'timed out';
-  if (err instanceof Error && err.name === 'AbortError') return 'timed out';
+  if (err instanceof Error && err.name === 'TimeoutError') return msg('timed out');
+  if (err instanceof Error && err.name === 'AbortError') return msg('timed out');
+  // All Node's fetch says when nothing answers at that address.
+  if (err instanceof Error && err.message === 'fetch failed') return msg('did not answer');
   if (err instanceof Error) return err.message;
-  return 'unreachable';
+  return msg('unreachable');
 }
 
 export interface PeerClient {
@@ -120,14 +123,14 @@ export interface PeerClient {
   has(moduleId: string): boolean;
   /** The public origin a browser should use for this module, if any. */
   publicUrl(moduleId: string): string | null;
-  /** One peer's summary under the given context. Never throws. */
-  summary(moduleId: string, context: SummaryContext): Promise<PeerSummary>;
+  /** One peer's summary under the given context, its texts in `language`. Never throws. */
+  summary(moduleId: string, context: SummaryContext, language?: string): Promise<PeerSummary>;
   /**
    * Every configured peer's summary, concurrently. Never throws. `refuse`
    * names why a module is not to be asked for this person; it is then answered
    * with that problem and never called.
    */
-  summaries(context: SummaryContext, refuse?: (moduleId: string) => string | null): Promise<PeerSummary[]>;
+  summaries(context: SummaryContext, refuse?: (moduleId: string) => string | null, language?: string): Promise<PeerSummary[]>;
   /**
    * Ask a peer for a single-use handoff ticket for `actor`, at `access` — the
    * level PS-01 grants them on that module (`grants.ts`). Never throws.
@@ -145,15 +148,15 @@ export interface PeerClient {
   /**
    * What waits for `actor` in this module (shared/summary.ts, ModuleInbox),
    * asked with the stack's service token and the level PS-01 grants them
-   * there. Never throws.
+   * there, in the reader's language: the module writes the titles. Never throws.
    */
-  inbox(moduleId: string, actor: string, access: AccessLevel): Promise<{ ok: true; inbox: ModuleInbox } | { ok: false; problem: string }>;
+  inbox(moduleId: string, actor: string, access: AccessLevel, language?: string): Promise<{ ok: true; inbox: ModuleInbox } | { ok: false; problem: string }>;
 }
 
 export function createPeerClient(options: PeerClientOptions): PeerClient {
   const { peers, serviceToken, timeoutMs } = options;
   const doFetch: FetchLike = options.fetch ?? ((input, init) => fetch(input, init));
-  /** Summary calls currently running, by module and context. See `summaries` for why. */
+  /** Summary calls currently running, by module, context and language. See `summaries` for why. */
   const inFlight = new Map<string, Promise<PeerSummary>>();
 
   async function call(
@@ -250,7 +253,7 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
       return peerOf(peers, moduleId)?.publicUrl ?? null;
     },
 
-    async summary(moduleId: string, context: SummaryContext): Promise<PeerSummary> {
+    async summary(moduleId: string, context: SummaryContext, language = 'en'): Promise<PeerSummary> {
       if (!serviceToken) {
         return { ok: false, module: moduleId, problem: 'no PEER_TOKEN is configured for this stack' };
       }
@@ -258,9 +261,10 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
       if (context.party !== undefined) query.set('party', String(context.party));
       if (context.from !== undefined) query.set('from', context.from);
       if (context.to !== undefined) query.set('to', context.to);
-      const suffix = query.toString() ? `?${query.toString()}` : '';
+      // Only the module can translate its texts: the shell has none of its catalogues.
+      query.set('lang', language);
 
-      const res = await call(moduleId, `/api/summary${suffix}`, { headers: machineHeaders() });
+      const res = await call(moduleId, `/api/summary?${query.toString()}`, { headers: machineHeaders() });
       if (!res.ok) return { ok: false, module: moduleId, problem: res.problem };
       if (res.status === 401) return { ok: false, module: moduleId, problem: 'refused the stack’s service token' };
       if (res.status === 404) {
@@ -283,20 +287,21 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
       return { ok: true, module: moduleId, summary };
     },
 
-    async summaries(context: SummaryContext, refuse: (moduleId: string) => string | null = () => null): Promise<PeerSummary[]> {
+    async summaries(context: SummaryContext, refuse: (moduleId: string) => string | null = () => null, language = 'en'): Promise<PeerSummary[]> {
       // Boards refresh on a timer, so several people watching the same thing
       // ask the same question at nearly the same moment. A call already in
       // flight for THIS module and context is shared rather than repeated: ten
       // open boards become one request per module instead of ten.
       //
-      // Keyed by module and context, never by a whole board: two people looking
-      // at different customers are not asking the same question, and two people
+      // Keyed by module, context and language, never by a whole board: two people
+      // looking at different customers, or reading different languages, are not
+      // asking the same question, and two people
       // with different grants must not be given each other's answer — each
       // round is put together from the modules its person may see. And it is
       // DEDUPLICATION, not a cache — nothing is retained once the request
       // settles, so a figure on a board is still one a module produced for that
       // very request. `db.ts` explains why that matters.
-      const suffix = JSON.stringify([context.party ?? null, context.from ?? null, context.to ?? null]);
+      const suffix = JSON.stringify([context.party ?? null, context.from ?? null, context.to ?? null, language]);
       const ask = (moduleId: string): Promise<PeerSummary> => {
         const key = `${moduleId} ${suffix}`;
         const existing = inFlight.get(key);
@@ -304,7 +309,7 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
         // Cleared however it settles. A rejected call that stayed in the map
         // would hand its failure to every later caller for the life of the
         // process — the one way deduplication can be worse than repetition.
-        const run = client.summary(moduleId, context).finally(() => inFlight.delete(key));
+        const run = client.summary(moduleId, context, language).finally(() => inFlight.delete(key));
         inFlight.set(key, run);
         return run;
       };
@@ -375,9 +380,9 @@ export function createPeerClient(options: PeerClientOptions): PeerClient {
       });
     },
 
-    async inbox(moduleId: string, actor: string, access: AccessLevel) {
+    async inbox(moduleId: string, actor: string, access: AccessLevel, language = 'en') {
       if (!serviceToken) return { ok: false as const, problem: 'no PEER_TOKEN is configured for this stack' };
-      const query = new URLSearchParams({ for: actor, level: access });
+      const query = new URLSearchParams({ for: actor, level: access, lang: language });
       const res = await call(moduleId, `/api/inbox?${query.toString()}`, { headers: machineHeaders() });
       if (!res.ok) return res;
       // A module that predates the inbox answers 404: it has nothing that waits.

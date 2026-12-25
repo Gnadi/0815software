@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { formatMoney, ORDER_STATUSES, type OrderSummary } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { formatDate } from '../format';
-import { StatusBadge } from './StatusBadge';
-import { t } from '../i18n';
+import { STATUS_LABELS, StatusBadge } from './StatusBadge';
+import { t, tn } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -68,7 +68,7 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
           <option value="">{t('All statuses')}</option>
           {ORDER_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s}
+              {STATUS_LABELS[s]}
             </option>
           ))}
         </select>
@@ -84,7 +84,7 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
           </button>
         )}
         <div className="toolbar__count mono">
-          {orders.length} {orders.length === 1 ? t('ORDER') : t('ORDERS')}
+          {tn(orders.length, '{n} ORDER{#shop}', '{n} ORDERS{#shop}')}
         </div>
       </div>
 
@@ -94,8 +94,8 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">{t('ORDER')}</th>
-              <th className="mono">{t('PLACED')}</th>
+              <th className="mono">{t('ORDER{#shop}')}</th>
+              <th className="mono">{t('PLACED{#date}')}</th>
               <th className="mono">{t('ITEMS')}</th>
               <th className="mono">{t('TOTAL')}</th>
               <th className="mono">{t('STATUS')}</th>
@@ -120,7 +120,7 @@ export function OrdersList({ onOpen, onAuthLost }: Props) {
             {orders.length === 0 && !loading && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  NO ORDERS{hasFilters ? ' MATCH THE CURRENT FILTERS' : ''}
+                  {hasFilters ? t('NO ORDERS MATCH THE CURRENT FILTERS') : t('NO ORDERS{#shop}')}
                 </td>
               </tr>
             )}

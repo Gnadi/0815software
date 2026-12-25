@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type Screen, type ScreenState, type ScreenSummary } from '../api';
 import { Head, makeGuard, when } from './common';
+import { said, t, tx } from '../i18n';
 
 const STATE: Record<ScreenState, string> = {
-  working: 'Agent arbeitet',
-  needs_person: 'Wartet auf Sie',
-  confirm: 'Wartet auf Ihr Ja',
-  taken_over: 'Sie bedienen',
-  paused: 'Angehalten',
-  closed: 'Beendet',
+  working: t('Agent is working'),
+  needs_person: t('Waits for you'),
+  confirm: t('Waits for your yes'),
+  taken_over: t('You are in control'),
+  paused: t('Stopped{#browser}'),
+  closed: t('Ended'),
 };
 // The run badges' colours: waiting for me, under way, done.
 const TONE: Record<ScreenState, string> = { working: 'run-running', needs_person: 'run-queued', confirm: 'run-queued', taken_over: 'run-running', paused: 'run-cancelled', closed: 'run-succeeded' };
@@ -18,30 +19,32 @@ function Badge({ state }: { state: ScreenState }) {
 }
 
 const EVENT: Record<string, string> = {
-  opened: 'Browser geöffnet',
-  visited: 'Seite geöffnet',
-  refused: 'Von der Regel abgelehnt',
-  action: 'Aktion',
-  needs_person: 'Wartet auf Sie',
-  confirm_asked: 'Fragt nach Ihrem Ja',
-  confirmed: 'Ja gesagt',
-  not_sent: 'Nicht gesendet, die Seite hatte sich geändert',
-  signed_in: 'Anmeldung',
-  declined: 'Nein gesagt',
-  taken_over: 'Übernommen',
-  given_back: 'Zurückgegeben',
-  login_site_confirmed: 'Anmelde-Website selbst bestätigt',
-  paused: 'Angehalten',
-  resumed: 'Fortgesetzt',
-  closed: 'Beendet',
+  opened: t('Browser opened'),
+  visited: t('Page opened'),
+  refused: t('Refused by the rule'),
+  action: t('Action'),
+  needs_person: t('Waits for you'),
+  confirm_asked: t('Asks for your yes'),
+  confirmed: t('Said yes'),
+  not_sent: t('Not sent, the page had changed'),
+  signed_in: t('Sign-in'),
+  declined: t('Said no'),
+  taken_over: t('Taken over'),
+  given_back: t('Given back'),
+  login_site_confirmed: t('Sign-in website confirmed by the person'),
+  paused: t('Stopped{#browser}'),
+  resumed: t('Resumed'),
+  closed: t('Ended'),
 };
 
-const REASON: Record<string, string> = {
-  login: 'sich anzumelden',
-  second_factor: 'den zweiten Faktor einzugeben',
-  captcha: 'ein Captcha zu lösen',
-  stuck: 'weiterzuhelfen',
-};
+/** Why the agent waits, one whole sentence each: no language builds it from the same pieces. */
+function waitsFor(reason: string, host: string | null) {
+  const at = host === null ? null : { host: <strong className="mono">{host}</strong> };
+  if (reason === 'login') return at ? tx('The agent waits for you to take over and sign in at {host}.', at) : t('The agent waits for you to take over and sign in.');
+  if (reason === 'second_factor') return at ? tx('The agent waits for you to take over and enter the second factor at {host}.', at) : t('The agent waits for you to take over and enter the second factor.');
+  if (reason === 'captcha') return at ? tx('The agent waits for you to take over and solve a captcha at {host}.', at) : t('The agent waits for you to take over and solve a captcha.');
+  return at ? tx('The agent waits for you to take over and help it on at {host}.', at) : t('The agent waits for you to take over and help it on.');
+}
 
 /** My agents' browsers, newest first — the ones waiting for me on top of mind. */
 export function ScreensView({ open, onAuthLost }: { open: (id: number) => void; onAuthLost: () => void }) {
@@ -56,27 +59,27 @@ export function ScreensView({ open, onAuthLost }: { open: (id: number) => void; 
 
   return (
     <section>
-      <Head eyebrow="BROWSER" title="Browser meiner Agenten" />
+      <Head eyebrow={t('BROWSER')} title={t('My agents’ browsers')} />
       <p className="field__hint">
-        Wo ein Agent im Browser arbeitet, sehen nur Sie zu. Anmelden, Codes und Captchas erledigen Sie selbst; senden, herunterladen und bezahlen tut er erst nach Ihrem Ja.
+        {t('Where an agent works in the browser, only you watch. You do the signing in, codes and captchas yourself; it sends, downloads and pays only after your yes.')}
       </p>
       {error && <div className="resource__error mono" role="alert">{error}</div>}
-      {data && !data.available && <div className="notice">Kein Browser-Dienst eingerichtet (BROWSER_URL fehlt).</div>}
+      {data && !data.available && <div className="notice">{t('No browser service is set up (BROWSER_URL is missing).')}</div>}
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
               <th>#</th>
-              <th>Lauf</th>
-              <th>Status</th>
-              <th>Geöffnet</th>
+              <th>{t('Run')}</th>
+              <th>{t('Status')}</th>
+              <th>{t('Opened')}</th>
             </tr>
           </thead>
           <tbody>
             {data?.screens.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={4}>
-                  Noch kein Browser.
+                  {t('No browser yet.')}
                 </td>
               </tr>
             )}
@@ -148,19 +151,19 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
   // out of order — a password with two letters swapped.
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const send = (event: Parameters<typeof api.screenInput>[1]) => {
-    queue.current = queue.current.then(() => api.screenInput(id, event)).catch((err) => setError((err as Error).message));
+    queue.current = queue.current.then(() => api.screenInput(id, event)).catch((err) => setError(said((err as Error).message)));
   };
 
   const w = screen?.waiting;
   return (
     <section>
       <button className="backlink mono" onClick={back}>
-        ← BROWSER
+        {t('← BROWSER')}
       </button>
-      <Head eyebrow={`BROWSER #${id}`} title={screen?.host ?? '…'}>
+      <Head eyebrow={t('BROWSER #{id}', { id })} title={screen?.host ?? '…'}>
         {screen?.run_id && (
           <button className="btn btn--ghost" onClick={() => openRun(screen.run_id!)}>
-            Lauf #{screen.run_id}
+            {t('Run #{id}', { id: screen.run_id })}
           </button>
         )}
       </Head>
@@ -169,17 +172,17 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
         <>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label mono">STATUS</div>
+              <div className="stat__label mono">{t('STATUS')}</div>
               <div className="stat__value">
                 <Badge state={screen.state} />
               </div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">ADRESSE</div>
+              <div className="stat__label mono">{t('ADDRESS')}</div>
               <div className="stat__value mono">{screen.url ?? '—'}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">SCHLIESST SPÄTESTENS</div>
+              <div className="stat__label mono">{t('CLOSES AT THE LATEST')}</div>
               <div className="stat__value mono">{when(screen.closes_at)}</div>
             </div>
           </div>
@@ -187,11 +190,11 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
           {w?.reason === 'confirm' && (
             <div className="notice">
               <p>
-                Der Agent möchte: <strong>{w.what}</strong>
+                {tx('The agent wants to: {action}', { action: <strong>{w.what}</strong> })}
               </p>
               {w.sending?.to && (
                 <p>
-                  Geht an: <span className="mono screen__address">{w.sending.to}</span>
+                  {tx('Goes to: {address}', { address: <span className="mono screen__address">{w.sending.to}</span> })}
                 </p>
               )}
               {w.sending && w.sending.fields.length > 0 && (
@@ -206,10 +209,10 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
               )}
               <div className="form__actions">
                 <button className="btn btn--primary" onClick={() => void guard(() => api.confirmScreen(id, true))}>
-                  Ja, ausführen
+                  {t('Yes, do it')}
                 </button>
                 <button className="btn btn--ghost" onClick={() => void guard(() => api.confirmScreen(id, false))}>
-                  Nein
+                  {t('No')}
                 </button>
               </div>
             </div>
@@ -217,27 +220,21 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
           {w && w.reason !== 'confirm' && !mine && (
             <div className="notice">
               <p>
-                Der Agent wartet darauf, dass Sie übernehmen, um {REASON[w.reason]}
-                {w.host ? (
-                  <>
-                    {' '}
-                    bei <strong className="mono">{w.host}</strong>
-                  </>
-                ) : null}
-                .{w.what ? ` ${w.what}` : ''}
+                {waitsFor(w.reason, w.host)}
+                {w.what ? ` ${w.what}` : ''}
               </p>
               {w.login_allowed === false && (
                 <label className="field">
                   <span className="field__hint">
-                    {w.host} steht nicht auf der Liste der Anmelde-Websites. Prüfen Sie die Adresse oben genau — eine nachgemachte Seite kann Ihr Passwort abgreifen. Ob Sie sie selbst bestätigen dürfen, hat der Admin festgelegt.
+                    {t('{host} is not on the list of sign-in websites. Check the address above closely — a fake page can steal your password. Whether you may confirm it yourself was decided by the administration.', { host: w.host ?? '—' })}
                   </span>
                   <span>
-                    <input type="checkbox" checked={siteChecked} onChange={(e) => setSiteChecked(e.target.checked)} /> Die Adresse ist die echte.
+                    <input type="checkbox" checked={siteChecked} onChange={(e) => setSiteChecked(e.target.checked)} /> {t('The address is the real one.')}
                   </span>
                 </label>
               )}
               <button className="btn btn--primary" onClick={() => void guard(() => api.takeOver(id, siteChecked))}>
-                Übernehmen
+                {t('Take over')}
               </button>
             </div>
           )}
@@ -259,13 +256,13 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
               <img
                 ref={img}
                 src={frame}
-                alt="Der Browser des Agenten"
+                alt={t('The agent’s browser')}
                 className="screen__picture"
                 onClick={(e) => mine && send({ type: 'click', ...point(e) })}
                 onWheel={(e) => mine && send({ type: 'scroll', ...point(e), dy: Math.round(e.deltaY) })}
               />
             ) : (
-              <div className="field__hint">{closed ? 'Der Browser ist geschlossen.' : 'Bild wird geladen…'}</div>
+              <div className="field__hint">{closed ? t('The browser is closed.') : t('Loading the picture…')}</div>
             )}
           </div>
           {mine &&
@@ -274,15 +271,16 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
               .map((p) => (
                 <div className="notice" key={p.host}>
                   <p>
-                    <strong className="mono">{p.host}</strong> verlangt eine Anmeldung und steht nicht auf der Liste der Anmelde-Websites. Tippen ist hier gesperrt: Eine nachgemachte Seite kann Ihr Passwort abgreifen. Prüfen Sie die Adresse oben genau. Ob Sie sie
-                    selbst bestätigen dürfen, hat der Admin festgelegt.
+                    {tx('{host} asks for a sign-in and is not on the list of sign-in websites. Typing is blocked here: a fake page can steal your password. Check the address above closely. Whether you may confirm it yourself was decided by the administration.', {
+                      host: <strong className="mono">{p.host}</strong>,
+                    })}
                   </p>
                   <button className="btn btn--ghost" onClick={() => void guard(() => api.takeOver(id, true))}>
-                    Die Adresse ist die echte
+                    {t('The address is the real one')}
                   </button>
                 </div>
               ))}
-          {mine && <p className="field__hint">Sie bedienen den Browser: Klicken und Tippen gehen direkt an die Seite. Der Agent sieht nichts, bis Sie zurückgeben.</p>}
+          {mine && <p className="field__hint">{t('You are in control of the browser: clicks and typing go straight to the page. The agent sees nothing until you give it back.')}</p>}
 
           {!closed && (
             <div className="form__actions">
@@ -291,38 +289,38 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
                   {w && w.reason !== 'stuck' && w.reason !== 'confirm' && (
                     <label className="actions__item">
                       <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-                      <span>Anmeldung für spätere Läufe dieses Agenten merken (höchstens 30 Tage; das Passwort nie)</span>
+                      <span>{t('Remember the sign-in for later runs of this agent (at most 30 days; never the password)')}</span>
                     </label>
                   )}
                   <button className="btn btn--primary" onClick={() => void guard(() => api.giveBack(id, remember && !!w && w.reason !== 'stuck' && w.reason !== 'confirm'))}>
-                    Zurückgeben
+                    {t('Give back')}
                   </button>
                 </>
               ) : (
                 !w && (
                   <button className="btn" onClick={() => void guard(() => api.takeOver(id))}>
-                    Übernehmen
+                    {t('Take over')}
                   </button>
                 )
               )}
               {screen.state === 'paused' ? (
                 <button className="btn" onClick={() => void guard(() => api.resumeScreen(id))}>
-                  Fortsetzen
+                  {t('Resume')}
                 </button>
               ) : (
                 screen.state === 'working' && (
                   <button className="btn btn--ghost" onClick={() => void guard(() => api.pauseScreen(id))}>
-                    Anhalten
+                    {t('Pause{#verb}')}
                   </button>
                 )
               )}
-              <button className="btn btn--ghost" onClick={() => window.confirm('Browser schließen? Der Agent kann dann dort nicht weiterarbeiten.') && void guard(() => api.stopScreen(id))}>
-                Stoppen
+              <button className="btn btn--ghost" onClick={() => window.confirm(t('Close the browser? The agent then cannot go on working there.')) && void guard(() => api.stopScreen(id))}>
+                {t('Stop')}
               </button>
             </div>
           )}
 
-          <h2 className="section-title mono">VERLAUF</h2>
+          <h2 className="section-title mono">{t('HISTORY')}</h2>
           <ul className="mono">
             {screen.events.map((e, i) => (
               <li key={i}>
@@ -330,7 +328,7 @@ export function ScreenDetailView({ id, back, openRun, onAuthLost }: { id: number
                 {typeof e.detail?.url === 'string' ? ` · ${e.detail.url}` : ''}
                 {typeof e.detail?.label === 'string' ? ` · ${e.detail.label}` : ''}
                 {typeof e.detail?.what === 'string' ? ` · ${e.detail.what}` : ''}
-                {typeof e.detail?.reason === 'string' && e.type !== 'needs_person' ? ` · ${e.detail.reason}` : ''} · {e.actor}
+                {typeof e.detail?.reason === 'string' && e.type !== 'needs_person' ? ` · ${said(e.detail.reason)}` : ''} · {e.actor}
               </li>
             ))}
           </ul>

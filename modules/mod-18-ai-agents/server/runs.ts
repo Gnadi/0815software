@@ -1,10 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { WireMessage, ToolSpec } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import { eventLabel } from '../shared/events.js';
 import { causeOf } from './events.js';
 import type { AgentDefinition, RunDetail, RunStatus, RunStep, RunSummary, RunTrigger } from '../shared/types.js';
 import { agentRow, definitionAt, DomainError, dueSlot, executionRow, nowIso, runnableBy } from './agents.js';
+import { t } from './language.js';
 import { ModelError, type ModelGateway } from './ai.js';
 import type { SessionCheck } from './auth.js';
 import { createReport } from './reports.js';
@@ -209,8 +211,10 @@ export function cancelRun(db: Database.Database, id: number, actor: string): Run
   const row = runRow(db, id);
   if (row.person !== actor) throw new DomainError(404, 'Run not found');
   const last = lastEvent(db, id);
-  if (last.type !== 'queued' && last.type !== 'running' && last.type !== 'paused') throw new DomainError(409, `The run already ${last.type === 'succeeded' ? 'succeeded' : last.type === 'failed' ? 'failed' : 'was cancelled'}`);
-  addEvent(db, id, 'cancelled', actor, 'cancelled by its person');
+  if (last.type !== 'queued' && last.type !== 'running' && last.type !== 'paused') {
+    throw new DomainError(409, last.type === 'succeeded' ? 'The run already succeeded' : last.type === 'failed' ? 'The run already failed' : 'The run was already cancelled');
+  }
+  addEvent(db, id, 'cancelled', actor, msg('cancelled by its person'));
   dropPause(db, id);
   return { ...summary(db, row), was_paused: last.type === 'paused' };
 }
@@ -223,7 +227,7 @@ export function resumeRun(db: Database.Database, id: number, actor: string): Run
   const row = runRow(db, id);
   if (row.person !== actor) throw new DomainError(404, 'Run not found');
   if (lastEvent(db, id).type !== 'paused') throw new DomainError(409, 'The run is not paused');
-  addEvent(db, id, 'queued', actor, 'resumed by its person');
+  addEvent(db, id, 'queued', actor, msg('resumed by its person'));
   return summary(db, row);
 }
 
@@ -245,7 +249,7 @@ export interface RunnerOptions {
 }
 
 /** Why a run is queued that makes up for one a restart interrupted. */
-const REPEATED = 'made up for a run a restart interrupted';
+const REPEATED = msg('made up for a run a restart interrupted');
 
 /** A run that starts another over is about the same event. */
 function copyCause(db: Database.Database, from: number, to: number): void {
@@ -372,7 +376,7 @@ export function createRunner(opts: RunnerOptions): Runner {
           let shot: string | null = null;
           if (call.arguments.screenshot === true && shooter) {
             try {
-              const taken = await tools.call(context, shooter.name, { caption: `Schritt ${String(call.arguments.step)}` });
+              const taken = await tools.call(context, shooter.name, { caption: t('Step {n}', { n: String(call.arguments.step) }) });
               shot = /Screenshot “([^”]+)”/.exec(taken.output)?.[1] ?? null;
             } catch {
               // No evidence, still a verdict: the protocol shows the missing screenshot.
@@ -405,7 +409,7 @@ export function createRunner(opts: RunnerOptions): Runner {
     };
     const pause = (turn: number, calls: PendingCall[], action: string, waiting: BrowserPause): never => {
       savePause(db, run.id, { messages, sent, turn, calls, action, pause: waiting }, nowIso());
-      addEvent(db, run.id, 'paused', 'runner', 'Nobody answered the browser in time — it goes on when its person gives the browser back or resumes it');
+      addEvent(db, run.id, 'paused', 'runner', msg('Nobody answered the browser in time — it goes on when its person gives the browser back or resumes it'));
       throw new Paused();
     };
 
@@ -487,10 +491,11 @@ export function createRunner(opts: RunnerOptions): Runner {
       if (answer.stop_reason !== 'tool_calls' || answer.tool_calls.length === 0) {
         stopIfCancelled(run.id);
         const complete = `${written}${answer.text}`;
-        const said = answer.stop_reason === 'length' ? `> **Unvollständig:** Das Modell hat seine Längengrenze erreicht. Der Bericht bricht am Ende ab.\n\n${complete}` : complete || '_(keine Antwort)_';
+        // Ours around the model's words, in the company's language: the report is a document.
+        const said = answer.stop_reason === 'length' ? `> **${t('Incomplete:')}** ${t('The model reached its length limit. The report breaks off at the end.')}\n\n${complete}` : complete || `_${t('(no answer)')}_`;
         // A check's protocol comes from its recorded verdicts, not from the model's prose.
         const content = plan ? `${said}\n\n${protocolMarkdown(db, run.id, plan)}` : said;
-        createReport(db, { runId: run.id, agentId: run.agent_id, owner: run.person, title: `${plan ? 'Prüfprotokoll · ' : ''}${def.title} · ${nowIso().slice(0, 10)}`, content });
+        createReport(db, { runId: run.id, agentId: run.agent_id, owner: run.person, title: `${plan ? `${t('Check protocol')} · ` : ''}${def.title} · ${nowIso().slice(0, 10)}`, content });
         return;
       }
 
@@ -516,9 +521,9 @@ export function createRunner(opts: RunnerOptions): Runner {
         // The run ends and the same execution runs again from the start.
         const again = queueRun(db, run.execution_id, run.trigger === 'trial' ? 'trial' : 'manual', null, run.person);
         if (again) copyCause(db, run.id, again.id);
-        addEvent(db, run.id, 'failed', 'runner', `The browser had already closed when the run was resumed — started again as run ${again?.id ?? '(not queued)'}`);
+        addEvent(db, run.id, 'failed', 'runner', again ? msg(`The browser had already closed when the run was resumed — started again as run ${again.id}`) : msg('The browser had already closed when the run was resumed'));
       } else if (!(err instanceof Stop) && lastEvent(db, run.id).type !== 'cancelled') {
-        addEvent(db, run.id, 'failed', 'runner', err instanceof ModelError ? err.message : `Unexpected error: ${(err as Error).message}`);
+        addEvent(db, run.id, 'failed', 'runner', err instanceof ModelError ? err.message : msg(`Unexpected error: ${(err as Error).message}`));
       }
     } finally {
       // A paused run keeps its browser: that is what lets it go on.
@@ -566,7 +571,7 @@ export function createRunner(opts: RunnerOptions): Runner {
         db.transaction(() => {
           const again = unattended && !repeat && !proposed ? queueRun(db, run.execution_id, run.trigger, null, 'runner', REPEATED) : null;
           if (again) copyCause(db, run.id, again.id);
-          addEvent(db, run.id, 'failed', 'runner', again ? `Interrupted by a restart — started again as run ${again.id}` : 'Interrupted by a restart');
+          addEvent(db, run.id, 'failed', 'runner', again ? msg(`Interrupted by a restart — started again as run ${again.id}`) : msg('Interrupted by a restart'));
         })();
         dropPause(db, run.id);
         const def = definitionAt(db, run.agent_id, run.version);

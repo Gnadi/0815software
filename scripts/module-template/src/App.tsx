@@ -59,7 +59,7 @@ export function App() {
             </button>
             {me.access === 'manage' && (
               <button className={`sidebar__item mono ${view.name === 'changes' ? 'is-active' : ''}`} onClick={() => go({ name: 'changes' })}>
-                Change log
+                {t('Change log')}
               </button>
             )}
           </nav>

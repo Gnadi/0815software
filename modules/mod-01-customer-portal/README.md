@@ -13,6 +13,12 @@ correctness property — every query is scoped to the signed-in customer,
 and requesting anyone else's order or document returns 404, proven by
 tests.
 
+The portal is in English and German: a customer gets their browser's language
+and can choose the other on the sign-in page or in the menu
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). The module writes no documents
+or mails of its own; titles, notes and files come from your ERP and are shown as
+they arrive (`test/portal-language.test.ts`).
+
 ## Stack
 
 Deliberately standard and boring (same as MOD-02):

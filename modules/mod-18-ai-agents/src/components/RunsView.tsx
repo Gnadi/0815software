@@ -3,8 +3,9 @@ import type { RunDetail, RunSummary } from '../../shared/types';
 import { eventLabel } from '../../shared/events';
 import { api } from '../api';
 import { Attachments, cents, Head, makeGuard, StatusBadge, when } from './common';
+import { said, t, tx, verbatim } from '../i18n';
 
-const TRIGGER: Record<RunSummary['trigger'], string> = { schedule: 'Zeitplan', manual: 'Von Hand', trial: 'Probelauf', event: 'Ereignis' };
+const TRIGGER: Record<RunSummary['trigger'], string> = { schedule: t('Schedule'), manual: t('By hand'), trial: t('Trial run'), event: t('Event') };
 
 /** My runs, newest first. Only ever my own: a run carries what I could see. */
 export function RunsView({ open, onAuthLost }: { open: (id: number) => void; onAuthLost: () => void }) {
@@ -31,25 +32,25 @@ export function RunsView({ open, onAuthLost }: { open: (id: number) => void; onA
 
   return (
     <section>
-      <Head eyebrow="LÄUFE" title="Läufe" />
+      <Head eyebrow={t('RUNS')} title={t('Runs')} />
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
               <th>#</th>
-              <th>Agent</th>
-              <th>Anlass</th>
-              <th>Status</th>
-              <th>Gestartet</th>
-              <th className="table__num">Kosten</th>
+              <th>{t('Agent')}</th>
+              <th>{t('Trigger')}</th>
+              <th>{t('Status')}</th>
+              <th>{t('Started')}</th>
+              <th className="table__num">{t('Cost')}</th>
             </tr>
           </thead>
           <tbody>
             {runs?.length === 0 && (
               <tr>
                 <td className="table__empty" colSpan={6}>
-                  Noch keine Läufe.
+                  {t('No runs yet.')}
                 </td>
               </tr>
             )}
@@ -108,22 +109,22 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
   return (
     <section>
       <button className="backlink mono" onClick={back}>
-        ← LÄUFE
+        {t('← RUNS')}
       </button>
-      <Head eyebrow={`LAUF ${id}`} title={run?.agent_title ?? '…'}>
+      <Head eyebrow={t('RUN {id}', { id })} title={run?.agent_title ?? '…'}>
         {run?.status === 'paused' && (
           <button className="btn btn--primary" onClick={() => void guard(() => api.resumeRun(id))}>
-            FORTSETZEN
+            {t('RESUME')}
           </button>
         )}
         {run && (run.status === 'queued' || run.status === 'running' || run.status === 'paused') && (
           <button className="btn btn--ghost" onClick={() => void guard(() => api.cancelRun(id))}>
-            ABBRECHEN
+            {t('CANCEL')}
           </button>
         )}
         {run?.report_id && (
           <button className="btn btn--primary" onClick={() => openReport(run.report_id!)}>
-            BERICHT ÖFFNEN
+            {t('OPEN THE REPORT')}
           </button>
         )}
       </Head>
@@ -132,40 +133,44 @@ export function RunDetailView({ id, back, openReport, onAuthLost }: { id: number
         <>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label mono">STATUS</div>
+              <div className="stat__label mono">{t('STATUS')}</div>
               <div className="stat__value">
                 <StatusBadge status={run.status} />
               </div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">ANLASS</div>
+              <div className="stat__label mono">{t('TRIGGER')}</div>
               <div className="stat__value">{TRIGGER[run.trigger]}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">VERSION</div>
+              <div className="stat__label mono">{t('VERSION')}</div>
               <div className="stat__value">{run.version}</div>
             </div>
             <div className="stat">
-              <div className="stat__label mono">KOSTEN</div>
+              <div className="stat__label mono">{t('COST')}</div>
               <div className="stat__value">{cents(run.cost_cents)}</div>
             </div>
           </div>
-          {run.reason && <div className="resource__error mono" role="alert">{run.reason}</div>}
+          {run.reason && <div className="resource__error mono" role="alert">{said(run.reason)}</div>}
           {run.cause && (
             <p className="field__hint">
-              Gestartet durch {eventLabel(run.cause.module, run.cause.action)} — Datensatz <span className="mono">{run.cause.resource}</span>, {when(run.cause.at)}
+              {tx('Started by {event} — record {record}, {date}', {
+                event: eventLabel(run.cause.module, run.cause.action, said),
+                record: <span className="mono">{run.cause.resource}</span>,
+                date: when(run.cause.at),
+              })}
             </p>
           )}
-          <Attachments files={run.files} base={`/api/runs/${run.id}`} />
-          <h2 className="section-title mono">SCHRITTE</h2>
-          {run.steps.length === 0 && <div className="table__empty">Noch keine Schritte.</div>}
+          <Attachments files={run.files} base={verbatim(`/api/runs/${run.id}`)} />
+          <h2 className="section-title mono">{t('STEPS')}</h2>
+          {run.steps.length === 0 && <div className="table__empty">{t('No steps yet.')}</div>}
           {run.steps.map((s) => (
             <details key={s.seq} className="step">
               <summary className="mono">
-                {s.seq}. {s.kind === 'model' ? 'MODELL' : 'AKTION'} · {s.name} · {s.prompt_tokens + s.completion_tokens} Tokens · {when(s.at)}
+                {s.seq}. {s.kind === 'model' ? t('MODEL') : t('ACTION')} · {s.name} · {t('{n} tokens', { n: s.prompt_tokens + s.completion_tokens })} · {when(s.at)}
               </summary>
               {s.input === null && s.output === null ? (
-                <p className="note-cell">Inhalt nach Ablauf der Aufbewahrungsfrist gelöscht.</p>
+                <p className="note-cell">{t('Content deleted after the retention period.')}</p>
               ) : (
                 <>
                   <pre className="step__body">{s.input}</pre>

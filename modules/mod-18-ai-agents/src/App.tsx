@@ -18,6 +18,7 @@ import { ScreenDetailView, ScreensView } from './components/ScreensView';
 import { NotRunning, SignInAgain, useSession } from './session';
 import { Draft } from './unsaved';
 import { useView, type Screens } from './view';
+import { t, verbatim } from './i18n';
 
 type View =
   | { name: 'mine' }
@@ -69,16 +70,18 @@ const RECORDS: Record<string, (id: string) => View> = {
 };
 
 const NAV: { name: 'mine' | 'catalogue' | 'runs' | 'proposals' | 'screens' | 'reports' | 'connectors' | 'ai' | 'changes'; label: string; manage?: true }[] = [
-  { name: 'mine', label: 'Meine Agenten' },
-  { name: 'catalogue', label: 'Firmen-Agenten' },
-  { name: 'runs', label: 'Läufe' },
-  { name: 'proposals', label: 'Vorschläge' },
-  { name: 'screens', label: 'Browser' },
-  { name: 'reports', label: 'Berichte' },
-  { name: 'connectors', label: 'Konnektoren' },
-  { name: 'ai', label: 'KI-Apps' },
-  { name: 'changes', label: 'Änderungsprotokoll', manage: true },
+  { name: 'mine', label: t('My agents') },
+  { name: 'catalogue', label: t('Company agents') },
+  { name: 'runs', label: t('Runs') },
+  { name: 'proposals', label: t('Proposals') },
+  { name: 'screens', label: t('Browser') },
+  { name: 'reports', label: t('Reports') },
+  { name: 'connectors', label: t('Connectors') },
+  { name: 'ai', label: t('AI apps') },
+  { name: 'changes', label: t('Change log'), manage: true },
 ];
+
+const LEVEL: Record<Me['access'], string> = { view: t('VIEW'), edit: t('EDIT'), manage: t('MANAGE') };
 
 export function App() {
   const [me, setMe] = useState<Me | null>(null);
@@ -109,8 +112,8 @@ export function App() {
         </SignInAgain>
         <aside className="sidebar">
           <div className="sidebar__brand mono">
-            <span className="sidebar__num">MOD-18</span>
-            <span>KI-AGENTEN</span>
+            <span className="sidebar__num">{verbatim('MOD-18')}</span>
+            <span>{t('AI AGENTS')}</span>
           </div>
           <nav className="sidebar__nav">
             {NAV.filter((n) => !n.manage || me.access === 'manage').map((n) => (
@@ -121,11 +124,11 @@ export function App() {
           </nav>
           <div className="sidebar__foot mono">
             <span>
-              {me.username} · {me.access.toUpperCase()}
+              {me.username} · {LEVEL[me.access]}
             </span>
             <LanguagePicker />
             <button className="sidebar__logout mono" onClick={() => void session.signOut(api.logout)}>
-              ABMELDEN ↗
+              {t('LOG OUT ↗')}
             </button>
           </div>
         </aside>

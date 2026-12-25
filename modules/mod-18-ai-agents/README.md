@@ -1,4 +1,4 @@
-# MOD-18 · KI-Agenten (AI Agents)
+# MOD-18 · AI Agents
 
 AI agents that do a person's recurring work on the models the company
 approved: an agent has a goal, instructions, a model and a schedule; each run
@@ -39,7 +39,7 @@ Local dev login: `admin` / `admin`.
   its owner publishes it. Every change is a new **version**.
 - **Execution** — one person's use of an agent: their schedule, the version
   they adopted, run with **their** rights. Publishing makes an agent a
-  template in the *Firmen-Agenten* catalogue; using it makes your own
+  template in the *Company agents* catalogue; using it makes your own
   execution, never a share of the owner's access. When the owner changes the
   agent, users see "new version" and take it when they choose.
 - **Action** — a reading tool of a 0815 module, named `<module>.<tool>`
@@ -52,7 +52,7 @@ Local dev login: `admin` / `admin`.
   as a trial; its steps (each model turn, each action) with tokens and cost.
 - **Proposal** — what a run would change (a writing action, e.g.
   `m365.mail_draft`): the agent does not do it, it proposes it, with a
-  title and the arguments. Its person reads it under *Vorschläge*, may
+  title and the arguments. Its person reads it under *Proposals*, may
   correct the arguments, and approves — only then is it carried out, with
   their account — or rejects it.
 - **Report** — what a run produced, in Markdown. Private to its person until
@@ -69,7 +69,7 @@ Local dev login: `admin` / `admin`.
 - `run_causes` — what event started a run (module, action, record, ref);
   `event_subscriptions` — the types subscribed at PS-02 and their secrets.
 - `reports` (content never changes) and `report_events` (append-only).
-- `execution_files` — "Unterlagen": files a person gave their agent to
+- `execution_files` — "Files": what a person gave their agent to
   upload in its browser; removed by the person or with the execution.
 - `run_checks` — a check agent's verdict per step (append-only; the newest
   per step counts), from which the report's protocol is derived.
@@ -104,7 +104,7 @@ phase 2).
    *(connectors: "refuses an action the person is not offered…")*
 5. **No module unless the admin switched it on for agents.** Every module
    is off for agents until someone with `manage` switches it on
-   (Konnektoren → "Module für Agenten", `agent_module_history` append-only,
+   (Connectors → "Modules for agents", `agent_module_history` append-only,
    audited). A module that is off is not offered, not named in a run's
    delegation and not called — switching off counts at a running agent's next
    step. Independent of the module's own MCP switch: both must be on.
@@ -146,7 +146,7 @@ phase 2).
    (`server/interview.ts`) only drafts: PS-04 holds the model's answer to a
    schema, then actions the person is not offered are dropped and a
    schedule that does not parse becomes "by hand", each with a note; the
-   draft goes into the form, and "Anlegen & Probelauf" saves it privately and
+   draft goes into the form, and "Create and try out" saves it privately and
    runs it once as a trial (not notified). With the demo model the interview
    is a fixed script. *(interview: "asks what is open… and saves nothing",
    "holds the model's proposal…")* Goals that decide
@@ -190,15 +190,15 @@ phase 2).
    back, and its browser closes when the run ends. **Nobody answers within 30
    minutes: the run pauses** (status `paused`, not failed) — its browser
    stays open, its place among the parallel runs is free, its person finds it
-   in the inbox. Giving the browser back, answering, or "Fortsetzen" lets it
+   in the inbox. Giving the browser back, answering, or "Resume" lets it
    go on where it stopped (same conversation, no new model turn for what was
    done); if the browser closed meanwhile (PS-13's limit), the run fails with
    that reason and the execution runs again from the start. Cancelling a
    paused run closes its browser. *(pause: "keeps its browser and its place…",
    "starts again when the browser is gone…")* When every browser is busy the run waits its turn (up to 30 minutes) instead of telling the model there is none; after that the agent is told to stop and say so, not to find another way. *(browser-wait: "every browser busy")* Giving back with
-   "merken" keeps the sign-in for this agent's later runs (cookies only,
+   "remember" keeps the sign-in for this agent's later runs (cookies only,
    encrypted in PS-05, 30 days at most); the person sees and deletes them
-   under "Meine KI-Apps"; when PS-01 reports them disabled or erased
+   under "My AI apps"; when PS-01 reports them disabled or erased
    (`identity.person_left` through PS-02, delivered to `/hooks/ps-02`), every
    one of theirs is deleted at PS-05 at once. *(browser: "waits for its person to sign in…"; events: "a person who left")*
    **What the browser downloaded becomes the report's attachment** — only
@@ -210,7 +210,7 @@ phase 2).
    `application/octet-stream`), to the run's person and to whoever may see
    the report, and goes with the report. *(run-files: all five)*
    **An upload takes two decisions of the person**: they put the file
-   under "Unterlagen" for this agent (same short list of kinds, 5 files, 10 MB
+   under "Files" for this agent (same short list of kinds, 5 files, 10 MB
    each), and they say yes in the browser to the file and the website each
    time. The model sees `doc-<id>` and the name only; MOD-18 sends the bytes
    to PS-13 (through PS-05) and the action carries PS-13's handle — the file
@@ -218,22 +218,22 @@ phase 2).
    *(uploads: all five; PS-13 "uploads a file its caller handed over only
    after a yes")*
 13. **A check's protocol is derived from its verdicts.** A check agent
-   (`check: {preview_url, steps}`, "Umsetzung prüfen") needs the browser
+   (`check: {preview_url, steps}`, "Check an implementation") needs the browser
    with `screenshot`; it is offered the built-in `check.record` and records
    each step as passed, failed or not checkable, a screenshot taken by the
-   runner as evidence. The report's "Prüfprotokoll" table is built from those
-   rows: every planned step appears, one never recorded as "nicht geprüft",
+   runner as evidence. The report's "Check protocol" table is built from those
+   rows: every planned step appears, one never recorded as "not checked",
    whatever the model's summary says; a step outside the plan is refused.
    The preview must be in the browser approval (`preview_sites`) and in
-   PS-13's `BROWSER_PREVIEW_ORIGINS`. *(checks: all four)*
+   PS-13's `BROWSER_PREVIEW_ORIGINS`. *(checks: all five)*
 
 Cron schedules carry their time zone (`CRON_TZ=Europe/Vienna 45 7 * * 1-5`):
 7:45 stays 7:45 across summer time, a local time that does not exist is
 skipped, one that happens twice runs once (`test/cron.test.ts`). At most one
 run every 15 minutes.
 
-**Started by an event** (`{kind: 'event', module, action}`, "Bei einem
-Ereignis"): when a module records one of the actions in
+**Started by an event** (`{kind: 'event', module, action}`, "On an
+event"): when a module records one of the actions in
 `shared/events.ts` — a ticket arrives, an invoice is paid, an order is
 delivered. The module already reports every write to PS-07; PS-07 forwards it
 to PS-02 as `audit.<module>.<action>` with only `{resource, at, ref}`, and
@@ -275,6 +275,18 @@ another person's private agent, run or report answers **404**. A refused request
 `GET /api/me` reports the caller's `access`, and the UI hides what they cannot
 do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 
+## Languages
+
+The screens are in English and German; each reader chooses
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). What the module writes itself
+follows the company's `DEFAULT_LANGUAGE`: notifications, the names of
+screenshots, and in a report the check protocol, the notice that it is
+incomplete and the demo model's sample answer. An agent answers in the language
+its goal and instructions are written in. Records — the reasons in a run's or a
+proposal's history, statuses, verdicts — are kept in English and translated
+where a person reads them. *(german: all; checks: "writes the protocol in the
+language of the company…")*
+
 ## Configuration
 
 | Variable | Default | Purpose |
@@ -296,6 +308,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `AGENT_TICK_SECONDS` | `30` | how often the clock looks for due runs |
 | `AGENT_MAX_PARALLEL_RUNS` | `10` | runs at once (1–50); the rest wait queued. A run waiting for its person in the browser keeps its place |
 | `RUN_RETENTION_DAYS` | `90` | after this, step content is blanked and unkept reports go |
+| `DEFAULT_LANGUAGE` | `en` | the company's language (`en`, `de`): see Languages below |
 | `NOTIFICATION_URL` | — | PS-03: tell people about failed runs and new reports |
 | `INVENTORY_URL` · `INVOICING_URL` · `DIRECTORY_URL` · `PROCUREMENT_URL` · `REPORTING_URL` · `CRM_URL` · `TIME_URL` · `SUPPORT_URL` · `OFFERS_URL` · `SUBSIDIES_URL` · `ORDERS_URL` | — | the modules whose MCP servers agents may use as actions — with PS-01 (`IDENTITY_URL`, `IDENTITY_ORG`, `PLATFORM_SERVICE_TOKEN` granted `delegation`) |
 | `MCP_PUBLIC_URL` | — | the stack's one MCP address as AI apps reach it (`…/mcp/stack`); PS-01 must list the same value in `OAUTH_RESOURCES`. Unset → `/mcp/stack` answers 404 |
@@ -310,7 +323,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | --- | --- | --- |
 | `POST /api/login` · `GET /api/auth-mode` | public | sign in; which credentials apply |
 | `GET /api/me` | view | who is signed in, and their `access` |
-| `POST /api/interview` | edit | one turn of "Neuer Agent" as a conversation: `{messages, model_id?}` → `{reply, done, draft, notes, next_runs, first_agent}`. Proposes the form, saves nothing |
+| `POST /api/interview` | edit | one turn of "New agent" as a conversation: `{messages, model_id?}` → `{reply, done, draft, notes, next_runs, first_agent}`. Proposes the form, saves nothing |
 | `GET /api/actions` | view | the actions the modules offer the caller now (`available: false` without PS-01 or module URLs), and which modules did not answer |
 | `GET /api/agent-modules` · `PUT /api/agent-modules/:slug` | view · manage | which modules agents may use; switch one on or off `{enabled}` |
 | `GET /api/events` | view | what can start an agent here, by module (`available: false` without PS-02) |
@@ -335,8 +348,8 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `GET /api/reports/:id/files/:fid` · `GET /api/runs/:id/files/:fid` | view | a downloaded attachment, as a download — for whoever may see the report; the run's only for its person |
 | `GET /api/stack` | view | the stack address: `endpoint`, whether it answers and why not (`blockers`), offered modules, allowed apps; apps that tried (`manage` only) |
 | `PUT /api/stack/settings` | manage | `{modules?: [slug] \| null, apps?: [{client_id, name}]}` — which modules are offered, which AI apps may connect |
-| `GET /api/stack/connections` · `/all` | view · manage | "Meine KI-Apps": the caller's connected apps; everyone's (`manage`) |
-| `POST /api/stack/connections/:id/disconnect` | view | "Trennen": your own connection, or anyone's with `manage` (`server/stack.ts: mayDisconnect`) |
+| `GET /api/stack/connections` · `/all` | view · manage | "My AI apps": the caller's connected apps; everyone's (`manage`) |
+| `POST /api/stack/connections/:id/disconnect` | view | "Disconnect": your own connection, or anyone's with `manage` (`server/stack.ts: mayDisconnect`) |
 | `GET /api/connectors` | view | connectors: the whole set-up for `manage`; for everyone else what each offers and whether their own account is connected (`available: false` without PS-05) |
 | `POST /api/connectors` | edit | request one `{name, kind: mcp\|m365_graph\|web\|browser, template?: workiq, reason}` — never credentials |
 | `GET /api/connectors/:id` · `PUT …/settings` · `POST …/discover` · `…/test` · `…/approve` · `…/withdraw` | manage | set up, read the offer, try a reading action, approve one version `{actions: [{name, access, description, reviewed_read?}]}`, withdraw — passed to PS-05 with the caller as actor, and to PS-07 |
@@ -344,7 +357,7 @@ do. The contract is [`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md).
 | `POST /api/connectors/:id/connect` · `DELETE /api/connectors/:id/account` | view | sign in with your own account (`{return_to}` → `authorize_url`); remove it |
 | `GET /api/screens` · `GET /api/screens/:id` · `GET …/frame` | view | your agents' browsers (`available: false` without PS-13); one with what it waits for and its history; the live picture (base64 JPEG, never cached) |
 | `POST /api/screens/:id/takeover` · `/input` · `/give-back` · `/confirm` · `/pause` · `/resume` · `/stop` | view | yours only: take over `{confirm_site?}`, pass a click, scroll, key or text (not audited), give back `{remember?}`, answer `{approve}`, pause, resume, stop |
-| `GET /api/sign-ins` · `DELETE /api/sign-ins/:id` | view | "Gespeicherte Anmeldungen": which of your agents is signed in where and until when (never the cookies); forget one |
+| `GET /api/sign-ins` · `DELETE /api/sign-ins/:id` | view | "Saved sign-ins": which of your agents is signed in where and until when (never the cookies); forget one |
 | `GET /api/login-sites` · `POST /api/login-sites/block` · `/unblock` | manage | sign-in websites people confirmed for themselves, and blocking one `{host}` (its confirmations go; nobody can confirm it again) — passed to PS-13 with the admin as actor, and to PS-07 |
 | `POST /mcp/stack` | OAuth (PS-01) | the stack's one MCP address — see below |
 | `GET /.well-known/oauth-protected-resource/mcp/stack` | public | RFC 9728 metadata: this address and PS-01 as its authorization server |
@@ -393,15 +406,15 @@ two modules use gets the module's slug in front); three tools are its own:
 | `customer_overview` | A customer's name through every tool that declares the role `customer` |
 
 Only the admin (`manage`) decides: the module's MCP switch turns the
-address on, **ERLAUBTE KI-APPS** lists the apps that may connect (an app not
-on it gets 403 and is shown under "Haben es versucht", to allow with one
-click), **ANGEBOTENE MODULE** what is offered. Every change goes to the
+address on, **ALLOWED AI APPS** lists the apps that may connect (an app not
+on it gets 403 and is shown under "Have tried", to allow with one
+click), **OFFERED MODULES** what is offered. Every change goes to the
 append-only `stack_settings_history` and PS-07. Each call is logged like a
 key's (`mcp_calls`, key `oauth:<connection>`, the app's name) without its
 arguments or answer. The module it calls logs the app too: MOD-18 sends
 `<app> via MOD-18` as the User-Agent (an agent run sends `MOD-18 AI agents`).
 Everyone sees and ends their own connections under
-**Meine KI-Apps**; the admin sees and ends anyone's.
+**My AI apps**; the admin sees and ends anyone's.
 Pinned in `test/stack.test.ts`; PS-01's half in its `test/authorization.test.ts`.
 
 ## Connectors outside the stack — `server/external.ts`, `server/connector-admin.ts`
@@ -421,15 +434,19 @@ all if the approval says so (`RunContext.companyData`). A search's price goes
 into the run's cost. An approved **writing** action is offered too, as a
 proposal (invariant 7). What reaches the model is only what `manage` approved,
 the text included; PS-05 pins that version and refuses a call the moment a
-server changes a tool, marking the connector "Änderung wartet auf Prüfung".
+server changes a tool, marking the connector "Change waits for review".
 A run calls with its **person**: their own Microsoft account, signed in once
-on "Konnektoren" — a published agent never borrows its author's. A module's
+on "Connectors" — a published agent never borrows its author's. A module's
 slug always wins over a connector's name. Tested end to end against a real
 PS-05 (`test/external.test.ts`).
 
 ## Why a module of its own
 
-PS-04 ist eine Fähigkeit ohne Personen und Oberfläche; PS-05 hält Verbindungen, aber nicht, wer was freigegeben hat und welche Agenten was dürfen. Agenten, die Personen gehören, Freigaben, Zeitpläne, Läufe und Berichte gehören keinem bestehenden Modul; MOD-11s Aufgaben sind die To-dos einer Person, keine Läufe auf einem Modell. MOD-08 berichtet über Daten, es führt keine Aufträge aus.
+PS-04 is a capability without people or screens; PS-05 holds connections, but not
+who approved what and which agent may do what. Agents that belong to people,
+approvals, schedules, runs and reports belong to no existing module: MOD-11's
+tasks are a person's to-dos, not runs on a model, and MOD-08 reports on data, it
+carries out no orders.
 
 ## Out of scope
 

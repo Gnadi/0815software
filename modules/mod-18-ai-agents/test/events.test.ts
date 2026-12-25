@@ -198,7 +198,7 @@ describe('agents started by an event', () => {
     const run = (await request(app).get(`/api/runs/${runs[0].id}`).set('Cookie', as()).expect(200)).body.run;
     expect(run.cause).toEqual({ module: 'support-tickets', action: 'ticket.created', resource: 'ticket:42', at: '2026-12-08T08:00:00Z' });
     const goal = seen[0]!.messages.find((m) => m.role === 'user')!.content as string;
-    expect(goal).toMatch(/started by an event: Support: Ticket eingegangen — record "ticket:42"/);
+    expect(goal).toMatch(/started by an event: Support: Ticket received — record "ticket:42"/);
     // Someone else's run stays theirs.
     expect((await request(app).get(`/api/runs/${runs[0].id}`).set('Cookie', as('max@example'))).status).toBe(404);
   });

@@ -190,7 +190,7 @@ describe('runs', () => {
     expect(run.events.map((e: { type: string }) => e.type)).toEqual(['queued', 'running', 'succeeded']);
     expect(run.steps).toEqual([expect.objectContaining({ seq: 1, kind: 'model' })]);
     const report = (await request(app).get(`/api/reports/${run.report_id}`).set('Cookie', as('view')).expect(200)).body.report;
-    expect(report.content).toContain('Demo');
+    expect(report.content).toContain('Result (demo model)');
     expect(() => db.prepare("UPDATE run_events SET type = 'failed'").run()).toThrow(/append-only/);
     expect(() => db.prepare('DELETE FROM run_steps').run()).toThrow(/append-only/);
     expect(() => db.prepare("UPDATE reports SET content = 'anders'").run()).toThrow(/never changes/);
@@ -225,7 +225,7 @@ describe('runs', () => {
     const endless = await newAgent('ada@example', { model_id: 7 });
     const cut = await runNow(endless.execution.id);
     expect(cut.steps).toHaveLength(4);
-    expect(await report(cut.id)).toMatch(/^> \*\*Unvollständig:/);
+    expect(await report(cut.id)).toMatch(/^> \*\*Incomplete:/);
   });
 
   it('fails, with the reason, when the model declines — an empty report is no result', async () => {

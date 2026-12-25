@@ -8,6 +8,7 @@ import {
   type Board,
   type Pane,
   type PanePlacement,
+  STARTER_BOARD,
 } from '../shared/types.js';
 import { catalogueEntry } from '../shared/catalogue.js';
 
@@ -35,8 +36,6 @@ export function nowIso(): string {
   return new Date().toISOString();
 }
 
-/** The board every new person starts with, so nobody meets an empty screen. */
-const STARTER_BOARD = 'Overview';
 
 interface BoardRow {
   id: number;

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
+import { CATALOGUE } from '../../shared/catalogue';
 import type { PeerStatus } from '../../shared/types';
 import { offlineUrl } from '../frame';
 import { ModuleFrame } from './ModuleFrame';
@@ -65,7 +66,7 @@ export function PaneFrame({ module: peer, offline = false, path = '/', view }: P
     return <p className="pane__state mono">{t('THIS MODULE IS NOT IN THIS STACK')}</p>;
   }
   if (!peer.configured) {
-    return <p className="pane__state mono">{t('{label} IS NOT WIRED — SET {value}_URL', { label: peer.label.toUpperCase(), value: peer.id.replace(/^mod-\d+-/, '').toUpperCase() })}</p>;
+    return <p className="pane__state mono">{t('{label} IS NOT WIRED — SET {name}', { label: peer.label.toUpperCase(), name: CATALOGUE.find((e) => e.id === peer.id)?.urlEnv })}</p>;
   }
   if (!peer.embeddable) {
     return (

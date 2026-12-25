@@ -126,6 +126,10 @@ export default {
     '← PURCHASE ORDERS': '← BESTELLUNGEN',
   },
   server: {
+    'Search stock': 'Bestand suchen',
+    'Stock below the reorder point': 'Bestand unter Mindestbestand',
+    'Stock by warehouse': 'Bestand je Lager',
+    'Stock movements': 'Lagerbewegungen',
     'A goods issue issues at least one line': 'Ein Warenausgang braucht mindestens eine Position',
     'A goods receipt receives at least one line': 'Ein Wareneingang braucht mindestens eine Position',
     'A reason is required': 'Ein Grund ist erforderlich',

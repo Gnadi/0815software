@@ -1,4 +1,5 @@
 import type { WireMessage } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import type { FieldError, Schedule } from '../shared/types.js';
 import { ModelError, type ModelGateway } from './ai.js';
 import { DomainError, validateSchedule } from './agents.js';
@@ -6,7 +7,7 @@ import { nextAfter, parseCron } from './cron.js';
 import type { CatalogueEntry } from './connectors.js';
 
 /**
- * "Neuer Agent" as a conversation (docs/AI-AGENTS-PLAN.md § 9): a model asks
+ * "New agent" as a conversation (docs/AI-AGENTS-PLAN.md § 9): a model asks
  * only what the person's description leaves open, and ends with a DRAFT of
  * the form. The draft is never saved here — the person sees it in the form
  * and saves it there, checked like any other (invariant 9). What the model
@@ -45,7 +46,7 @@ export const DRAFT_SCHEMA = {
   required: ['reply', 'done', 'draft'],
   additionalProperties: false,
   properties: {
-    reply: { type: 'string', description: 'Your next question, or a short summary when done. German, one to three sentences.' },
+    reply: { type: 'string', description: 'Your next question, or a short summary when done, in the language the person writes in. One to three sentences.' },
     done: { type: 'boolean', description: 'True once goal and trigger are clear.' },
     draft: {
       type: 'object',
@@ -69,7 +70,7 @@ function systemPrompt(actions: readonly CatalogueEntry[], now: Date, first: bool
   return [
     'You help a person at a small company set up an AI agent that does a recurring task for them in the company software.',
     `Today is ${now.toISOString().slice(0, 10)}; the company is in Europe/Vienna.`,
-    'Ask only what the description leaves open, one question at a time, in German: the goal (what should be different afterwards), when it runs (once, regularly, by hand), which data it reads, and what the report should contain.',
+    'Ask only what the description leaves open, one question at a time, in the language the person writes in: the goal (what should be different afterwards), when it runs (once, regularly, by hand), which data it reads, and what the report should contain.',
     'Agents only READ and write a report for the person. They cannot change data, send mail or decide about people at work (applicants, ratings, dismissals) — say so if asked, and do not draft such an agent.',
     'Every turn, return your current draft. Use only these actions, by exact name:',
     actions.length ? actions.map((a) => `- ${a.name}: ${a.module_label} — ${a.title}. ${a.description}`).join('\n') : '- (none available to this person)',
@@ -103,14 +104,14 @@ export function settle(raw: unknown, actions: readonly CatalogueEntry[], now = D
   const asked = Array.isArray(d.tools) ? d.tools.filter((t): t is string => typeof t === 'string') : [];
   const tools = [...new Set(asked.filter((t) => offered.has(t)))].sort();
   const dropped = asked.filter((t) => !offered.has(t));
-  if (dropped.length) notes.push(`Nicht verfügbar und daher weggelassen: ${dropped.join(', ')}`);
+  if (dropped.length) notes.push(msg(`Not available, therefore left out: ${dropped.join(', ')}`));
 
   let schedule: Schedule = { kind: 'manual' };
   const kind = d.schedule_kind;
   if (kind === 'cron' || kind === 'once') {
     const errors: FieldError[] = [];
     const candidate = validateSchedule(kind === 'cron' ? { kind, cron: str(d.cron, 200) } : { kind, at: str(d.at, 40) }, 'schedule', errors);
-    if (errors.length) notes.push(`Zeitplan nicht übernommen (${errors.map((e) => e.message).join('; ')}) — bitte im Formular setzen`);
+    if (errors.length) notes.push(msg(`Schedule not taken over (${errors.map((e) => e.message).join('; ')}) — please set it in the form`));
     else schedule = candidate;
   }
   const next_runs: string[] = [];

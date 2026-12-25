@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { DocumentMeta } from '../../shared/types';
 import { api, ApiError, documentDownloadUrl } from '../api';
-import { formatBytes, formatDate } from '../format';
+import { docType, formatBytes, formatDate } from '../format';
 import { t } from '../i18n';
 
 export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
@@ -34,7 +34,7 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
             <tr>
               <th className="mono">{t('TYPE')}</th>
               <th className="mono">{t('TITLE')}</th>
-              <th className="mono">{t('ORDER')}</th>
+              <th className="mono">{t('ORDER{#shop}')}</th>
               <th className="mono">{t('DATE')}</th>
               <th className="mono">{t('SIZE')}</th>
               <th />
@@ -43,7 +43,7 @@ export function DocumentsList({ onAuthLost }: { onAuthLost: () => void }) {
           <tbody>
             {(documents ?? []).map((doc) => (
               <tr key={doc.id}>
-                <td className="mono">{doc.doc_type.replace('_', ' ').toUpperCase()}</td>
+                <td className="mono">{docType(doc.doc_type)}</td>
                 <td>{doc.title}</td>
                 <td className="mono">{doc.order_no ?? '—'}</td>
                 <td>{formatDate(doc.created_at)}</td>

@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import type { CustomerProfile } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { formatDate } from '../format';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 interface Props {
   customer: CustomerProfile;
@@ -33,7 +33,7 @@ export function Account({ customer, onAuthLost }: Props) {
       setNewPassword('');
       setRepeatPassword('');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401 && err.message === 'Authentication required') {
+      if (err instanceof ApiError && err.status === 401 && err.message === said('Authentication required')) {
         onAuthLost();
         return;
       }

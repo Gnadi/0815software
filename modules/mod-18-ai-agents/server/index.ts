@@ -13,7 +13,7 @@ import { stopCleanly } from './shutdown.js';
 import { seed } from './seed.js';
 import { buildPeople } from './people.js';
 import { startWatch } from './watch.js';
-import { watchModule } from './inbox-rules.js';
+import { notifyBrowserWaits, watchModule } from './inbox-rules.js';
 import { MODULE_SLUG } from './access.js';
 import { demoGateway, ps04Gateway } from './ai.js';
 import { recoverProposals } from './proposals.js';
@@ -25,6 +25,7 @@ import { combineHosts, createExternal } from './external.js';
 import { keepRunFiles } from './run-files.js';
 import { executionFile, executionFiles } from './execution-files.js';
 import { MODULE_SLUGS } from './config.js';
+import { MODULE_LABELS } from '../shared/module-labels.js';
 
 const config = configFromEnv();
 assertProductionConfig([
@@ -100,20 +101,7 @@ const external = integration
         const { refused } = keepRunFiles(db, run.runId, files, new Date().toISOString());
         for (const r of refused) console.warn(`[mod-18] run ${run.runId}: a download was not kept (${r.reason})`);
       },
-      // The browser waits for its person: told at once — a run is held up,
-      // and a sign-in or a yes cannot wait for the evening digest.
-      onBrowserWait: (run, wait) =>
-        people.notify({
-          kind: 'browser-waiting',
-          category: 'approvals',
-          urgency: 'now',
-          recipients: [run.person],
-          // Lock-screen safe: the page can name a customer.
-          title: wait.reason === 'confirm' ? 'Your agent asks for a yes' : 'Your agent’s browser needs you',
-          detail: wait.text,
-          href: `/#screen?id=${wait.session}`,
-          key: `browser-${wait.session}-${wait.wait}`,
-        }),
+      onBrowserWait: (run, wait) => notifyBrowserWaits(people, run.person, wait),
     })
   : null;
 // PS-13's live view (server/screens.ts): only ever the signed-in person's own browser.
@@ -126,7 +114,7 @@ const runner = createRunner({ db, gateway, check: checkSession, maxParallel: con
 const identityForStack = identityUrl && identityOrg && config.platform.serviceToken ? new IdentityClient({ baseUrl: identityUrl, serviceToken: config.platform.serviceToken, timeoutMs: 10_000 }) : null;
 const resource = config.mcpPublicUrl ?? null;
 const stack = {
-  modules: identityForStack ? [...config.modules, { slug: MODULE_SLUG, label: 'KI-Agenten', url: `http://127.0.0.1:${config.port}` }] : config.modules,
+  modules: identityForStack ? [...config.modules, { slug: MODULE_SLUG, label: MODULE_LABELS[MODULE_SLUG], url: `http://127.0.0.1:${config.port}` }] : config.modules,
   publicUrl: resource,
   authorizationServer: identityForStack ? (config.identityPublicUrl ?? identityUrl!) : null,
   org: identityOrg ?? null,

@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { WorkflowClient } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import { EVENT_SOURCES, eventTypeOf } from '../shared/events.js';
 import type { Schedule } from '../shared/types.js';
 import { DomainError, executionRow, runnableBy } from './agents.js';
@@ -182,7 +183,7 @@ export function receiveEvent(db: Database.Database, body: string, signature: str
     if (today >= EVENT_RUNS_PER_DAY) {
       // Said once a day, as a failed run the person sees; not once per event.
       const notice = queueRun(db, w.id, 'event', `event-limit:${new Date(now).toISOString().slice(0, 10)}`, 'event');
-      if (notice) addEvent(db, notice.id, 'failed', 'event', `More than ${EVENT_RUNS_PER_DAY} events in 24 hours — further ones are skipped until fewer arrive`);
+      if (notice) addEvent(db, notice.id, 'failed', 'event', msg(`More than ${EVENT_RUNS_PER_DAY} events in 24 hours — further ones are skipped until fewer arrive`));
       limited += 1;
       continue;
     }
