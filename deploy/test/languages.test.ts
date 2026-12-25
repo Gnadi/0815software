@@ -4,7 +4,7 @@
  * all of them together is here: the shared catalogue, and one word for one
  * thing.
  */
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,7 +97,8 @@ describe('scripts/new-language.mjs', () => {
   mkdirSync(join(scratch, 'scripts'));
   cpSync(join(root, 'scripts/module-template/shared'), join(scratch, 'scripts/module-template/shared'), { recursive: true });
   cpSync(join(root, 'scripts', 'new-module.mjs'), join(scratch, 'scripts', 'new-module.mjs'));
-  cpSync(join(root, 'modules', REFERENCE, 'node_modules'), join(scratch, 'node_modules'), { recursive: true, filter: (from) => !from.includes('platform-clients') });
+  // The scripts read the screens with Vite's parser. This package has it; a module's own node_modules is not here in CI.
+  symlinkSync(join(root, 'deploy', 'node_modules'), join(scratch, 'node_modules'));
 
   it('refuses a language nobody can count in, and one without a name and a date', async () => {
     await expect(newLanguage({ code: 'en' } as never, scratch)).rejects.toThrow(/ISO 639/);
