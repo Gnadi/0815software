@@ -2,7 +2,7 @@
   "name": "@0815software/ps-11-customers",
   "version": "0.1.0",
   "description": "PS-11 Customers — party master data for one customer's stack: customers and the stack owner's own seller identity, with deterministic matching and per-module references. One answer to \"who is this customer?\" across every module.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

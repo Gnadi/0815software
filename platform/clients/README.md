@@ -109,3 +109,7 @@ git push origin platform-clients-v0.1.0
 The [`publish-platform-clients`](../../.github/workflows/publish-platform-clients.yml)
 workflow builds, tests and runs `npm publish` with provenance, using the repo
 secret `NPM_TOKEN`. Validate locally first with `npm publish --dry-run`.
+
+## License
+
+AGPL-3.0-or-later © 2026 0815software — see [LICENSE](LICENSE).

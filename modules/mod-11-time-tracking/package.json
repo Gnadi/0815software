@@ -2,7 +2,7 @@
   "name": "@0815software/mod-11-time-tracking",
   "version": "0.1.0",
   "description": "MOD-11 Time Tracking — project allocation, daily entry, weekly approval, and export to payroll or billing. Works offline.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

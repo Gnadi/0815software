@@ -2,7 +2,7 @@
   "name": "@0815software/ps-10-number",
   "version": "0.1.0",
   "description": "PS-10 Number — atomic, gapless sequence numbers per scope, with formatting and optional period reset. One authority for invoice/order/offer numbering.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

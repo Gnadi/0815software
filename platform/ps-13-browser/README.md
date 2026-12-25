@@ -6,7 +6,7 @@ take over to sign in, and must say yes before anything is sent, downloaded
 or paid. Plan and decisions: [`docs/AI-AGENTS-BROWSER.md`](../../docs/AI-AGENTS-BROWSER.md).
 
 Part of the [Platform Services catalog](../README.md). Backend service,
-MIT-licensed, self-contained (Express 5 + SQLite; the browser engine is
+AGPL-licensed, self-contained (Express 5 + SQLite; the browser engine is
 Chromium, driven through Playwright MCP — see *Dependencies*).
 
 ## What it is
@@ -226,3 +226,7 @@ npm test
   the remembered sign-ins its caller hands it.
 - Keeping cookies: the caller (PS-05) keeps remembered sign-ins, encrypted;
   this service holds them only in memory until they are taken.
+
+## License
+
+AGPL-3.0-or-later © 2026 0815software — see [LICENSE](LICENSE).

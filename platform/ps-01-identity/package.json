@@ -2,7 +2,7 @@
   "name": "@0815software/ps-01-identity",
   "version": "0.1.0",
   "description": "PS-01 Identity — shared authentication and authorization service: organizations, users, roles, permissions, API keys, HMAC/JWT-style sessions, multi-tenancy.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

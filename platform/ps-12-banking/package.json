@@ -2,7 +2,7 @@
   "name": "@0815software/ps-12-banking",
   "version": "0.1.0",
   "description": "PS-12 Banking — EBICS 3.0 (H005) bank transport: subscriber key custody, the INI/HIA/HPB key exchange, and signed ISO 20022 uploads. Node built-in crypto only; a deterministic mock bank makes the whole protocol testable offline.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

@@ -2,7 +2,7 @@
 
 Scheduled exports, pivot tables, and chart embeds built on top of your
 existing database. Part of the [0815software](https://0815software.com)
-module catalogue — standard business software, MIT-licensed, always
+module catalogue — standard business software, AGPL-licensed, always
 free.
 
 The point of this module is to let one trusted admin turn a SQLite
@@ -671,7 +671,7 @@ queries is the report author's job under `manage`, which no tool may need.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

@@ -140,7 +140,7 @@ jobs:
             --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --label "org.opencontainers.image.version=$VERSION" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
-            --label "org.opencontainers.image.licenses=MIT" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-or-later" \
             -t "$ref" .
           mkdir -p "$RUNNER_TEMP/image"
           docker save "$ref" | gzip -1 > "$RUNNER_TEMP/image/image-$ID.tar.gz"

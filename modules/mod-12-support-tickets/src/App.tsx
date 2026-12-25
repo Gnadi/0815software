@@ -110,7 +110,7 @@ function AgentConsole() {
           </nav>
           <div className="sidebar__foot mono">
             <span>SIGNED IN · {config.agent.toUpperCase()}</span>
-            <span>0815SOFTWARE · MIT</span>
+            <span>0815SOFTWARE · AGPL-3.0</span>
             <button
               className="sidebar__logout mono"
               onClick={() => {

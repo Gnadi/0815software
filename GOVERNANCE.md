@@ -40,7 +40,8 @@ year is moved to an "emeritus" list, with thanks, and can come back any time.
 
 ## Contributions and copyright
 
-Contributions are licensed under the project's [MIT License](./LICENSE)
+Contributions are licensed under the project's
+[AGPL, version 3 or later](./LICENSE)
 ("inbound = outbound"). Contributors keep their copyright and confirm their
 right to contribute once per pull request, under the
 [Developer Certificate of Origin](https://developercertificate.org/) — see
@@ -49,7 +50,7 @@ contributor license agreement.
 
 ## The name
 
-"0815software" names this project. Forks are welcome under the MIT License,
+"0815software" names this project. Forks are welcome under the AGPL,
 but please give a fork that is distributed or offered to customers a name of
 its own, so that people can tell which software they run. Service providers
 who install and operate unmodified 0815software for customers may say so.

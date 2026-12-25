@@ -2,7 +2,7 @@
   "name": "@0815software/ps-14-local-models",
   "version": "0.1.0",
   "description": "PS-14 Local Models — open-weight models on the customer's own server: a licence-checked catalogue pinned by digest, a memory check before loading, a queue that puts people before machines, and no conversation kept.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

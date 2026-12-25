@@ -2,7 +2,7 @@
   "name": "@0815software/ps-08-payments",
   "version": "0.1.0",
   "description": "PS-08 Payments — take and reconcile money: payment intents, refunds, an append-only ledger, and PSP webhooks. Deterministic mock PSP plus an optional Stripe adapter.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

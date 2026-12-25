@@ -2,7 +2,7 @@
   "name": "@0815software/mod-10-crm-lite",
   "version": "0.1.0",
   "description": "MOD-10 CRM Lite — contacts, companies, deals, an append-only activity log and a config-driven pipeline. No AI upsells, no seat caps, no telemetry.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

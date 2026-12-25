@@ -1,6 +1,7 @@
 # Licences of what is not ours
 
-The code of this repository is under the [MIT License](../LICENSE). This page
+The code of this repository is under the
+[GNU Affero General Public License](../LICENSE), version 3 or later. This page
 covers the rest: what a release image carries from others, what handing it on
 asks of you, and the schemas the tests check against. It describes; it is not
 legal advice.
@@ -25,6 +26,11 @@ docker run --rm --entrypoint cat <image> /THIRD-PARTY-NOTICES.txt
 ```
 
 ## Handing images on
+
+Our own code asks for something too: whoever passes on a **changed** version, or
+lets others use one over a network, offers them its source under the same
+licence. For an unchanged image the repository named in the notices is that
+source, at the tag of the release.
 
 Pulling an image from the registry copies it from whoever runs the registry.
 Giving someone an [offline bundle](./NETWORK.md#installing-without-internet)

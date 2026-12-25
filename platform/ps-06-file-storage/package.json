@@ -2,7 +2,7 @@
   "name": "@0815software/ps-06-file-storage",
   "version": "0.1.0",
   "description": "PS-06 File / Object Storage — a shared blob store for every module: tenant-scoped buckets, content-addressed objects, and HMAC-signed download URLs.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

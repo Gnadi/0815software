@@ -25,10 +25,12 @@ describe('the operator of the website', () => {
   });
 
   it('licence and security policy are the files of the repository, not a second version', () => {
-    expect(read('src/data/operator.ts')).toContain("'../../LICENSE?raw'");
-    expect(read('LICENSE')).toMatch(/^Copyright \(c\) \d{4} \S/m);
+    expect(read('src/pages/license.astro')).toContain("'../../LICENSE?raw'");
+    // The AGPL's text names only its own author; whose software this is stands in the README.
+    expect(read('src/data/operator.ts')).toContain("'../../README.md?raw'");
+    expect(read('README.md')).toMatch(/^Copyright \(C\) \d{4} \S/m);
     expect(read('src/pages/security.astro')).toContain("'../../SECURITY.md'");
-    for (const { file, text } of site) expect(text, file).not.toMatch(/Copyright \(c\) \d{4}/);
+    for (const { file, text } of site) expect(text, file).not.toMatch(/Copyright \(c\) \d{4}/i);
   });
 });
 

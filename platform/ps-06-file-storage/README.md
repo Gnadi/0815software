@@ -6,7 +6,7 @@ here through one API instead of each writing to its own disk and reinventing
 checksums, metadata and signed links.
 
 Part of the [Platform Services catalog](../README.md). Backend service,
-MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
+AGPL-licensed, self-contained (Express 5 + SQLite, Node built-in crypto only).
 
 ## What it is
 
@@ -141,3 +141,7 @@ The full endpoint + auth surface is documented in [`openapi.yaml`](./openapi.yam
 [`@0815software/platform-clients`](../clients) and pinned by `test/contract.test.ts`,
 which boots this service and drives the real client over HTTP — so the client and
 the service cannot drift apart unnoticed.
+
+## License
+
+AGPL-3.0-or-later © 2026 0815software — see [LICENSE](LICENSE).

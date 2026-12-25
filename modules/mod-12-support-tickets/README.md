@@ -8,7 +8,7 @@ web form, an authenticated email-ingestion endpoint and — with PS-05 — the
 support mailbox itself, over IMAP. Standalone it needs no external service,
 no message broker and no cron.
 
-Part of the [0815software module catalogue](../README.md). MIT-licensed,
+Part of the [0815software module catalogue](../README.md). AGPL-licensed,
 runs on its own, mirrors the stack and conventions of the other eleven
 modules.
 
@@ -595,7 +595,7 @@ nothing is sent.
 
 ---
 
-MIT © 2026 0815software. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later © 2026 0815software. See [LICENSE](./LICENSE).
 
 ## Invariants and the tests that pin them
 

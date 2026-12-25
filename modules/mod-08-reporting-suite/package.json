@@ -2,7 +2,7 @@
   "name": "@0815software/mod-08-reporting-suite",
   "version": "0.1.0",
   "description": "MOD-08 Reporting Suite — scheduled exports, pivot tables, and chart embeds built on top of your existing database.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

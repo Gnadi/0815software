@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "description": "Provisioning and deployment tooling — turns a module selection from modules/registry.json into a ready-to-run per-customer platform stack, and smoke-tests it without Docker.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "scripts": {
     "setup": "node setup.mjs",

@@ -2,7 +2,7 @@
   "name": "@0815software/{{ID}}",
   "version": "0.1.0",
   "description": "{{N}} {{TITLE}} — {{DESCRIPTION}}",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

@@ -3,7 +3,7 @@
 Contacts, companies, deals, an append-only activity log and a
 config-driven pipeline. No AI upsells, no seat caps, no surprises. Part
 of the [0815software](https://0815software.com) module catalogue —
-standard business software, MIT-licensed, always free.
+standard business software, AGPL-licensed, always free.
 
 **No AI. No seat caps. No telemetry. No external calls.** The whole app
 is one Node process and one SQLite file. It never phones home, never
@@ -280,7 +280,7 @@ grow:
   conversion (one pipeline, euros as integer cents);
 - import wizards or deduplication.
 
-If you need one of those, fork it — the code is yours under MIT.
+If you need one of those, fork it — the AGPL lets you, and keeps your fork open too.
 
 ## MCP tools
 
@@ -307,7 +307,7 @@ Activity bodies are marked `source: "external"` — customers may have written t
 
 ## License
 
-MIT © 0815software. See [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software. See [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

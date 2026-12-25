@@ -24,5 +24,7 @@ export default defineConfig({
     // use case (/use-cases/<id>); keep old links working.
     '/case-studies': '/#use-cases',
     '/use-cases': '/#use-cases',
+    // The licence changed from MIT to the AGPL; the old page was in the footer.
+    '/mit-license': '/license',
   },
 });

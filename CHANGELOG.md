@@ -51,6 +51,11 @@ operator has to do. From 1.0, they need a major version.
 
 ### Changed
 
+- The license is now the GNU AGPL, version 3 or later, instead of MIT, so that
+  the software and every version derived from it stay open. Running it, also
+  commercially, needs nothing new. Whoever passes on a changed version, or
+  lets others use one over a network, must offer them its source code under the
+  same license. Copies received under MIT before this change keep that license.
 - The images run on Node 26 instead of Node 22.
 - **Stacks have to be provisioned again** (`deploy/provision.mjs`; it keeps
   what was filled in). New in `.env`: `IDENTITY_ORG` for the services, a token
