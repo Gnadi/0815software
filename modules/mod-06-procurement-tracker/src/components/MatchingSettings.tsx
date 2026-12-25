@@ -81,7 +81,7 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
           <div className="resource__eyebrow mono">{t('§ PRC.05 · MATCHING')}</div>
           <h1 className="resource__title">{t('Receiving & three-way match')}</h1>
           <p className="resource__desc">
-            {t('An invoice against a PO is paid without anyone releasing it when its net amount is no more than what has arrived, valued at the PO\'s prices, plus the tolerance: {value} % of it, at most {tolerance_cap_cents}. More than that is held in MOD-04 until the goods arrive or a manager releases it with a reason.', { value: String(s.tolerance_percent).replace('.', ','), tolerance_cap_cents: fmtEur(s.tolerance_cap_cents) })}
+            {t('An invoice against a PO is paid without anyone releasing it when its net amount is no more than what has arrived, valued at the PO\'s prices, plus the tolerance: {percent} % of it, at most {cap}. More than that is held in MOD-04 until the goods arrive or a manager releases it with a reason.', { percent: String(s.tolerance_percent).replace('.', ','), cap: fmtEur(s.tolerance_cap_cents) })}
           </p>
           <p className="resource__desc">
             {s.line_matching
@@ -140,7 +140,7 @@ export function MatchingSettingsView({ onAuthLost }: { onAuthLost: () => void })
       </div>
       {data.updated_by && (
         <p className="resource__desc mono table__id">
-          {t('CHANGED {updated_at} BY {updated_by}', { updated_at: fmtDate(data.updated_at), updated_by: data.updated_by })}
+          {t('CHANGED {date} BY {person}', { date: fmtDate(data.updated_at), person: data.updated_by })}
         </p>
       )}
     </div>

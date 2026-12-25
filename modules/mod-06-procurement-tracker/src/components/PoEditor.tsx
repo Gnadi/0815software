@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { computeTotalCents } from '../../shared/money';
 import type { AppConfig, SupplierRow } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { centsToInput, fmtEur, parseEurToCents } from '../format';
+import { centsToInput, fmtEur, lineError, parseEurToCents } from '../format';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { ApprovalRules } from './ApprovalRules';
@@ -101,7 +101,7 @@ export function PoEditor({ id, config, onDone, onAuthLost }: Props) {
       }
       setError(
         err instanceof ApiError
-          ? [err.message, ...err.details.map((d) => `${d.field}: ${d.message}`)].join(' · ')
+          ? [err.message, ...err.details.map(lineError)].join(' · ')
           : t('Request failed'),
       );
     } finally {

@@ -5,7 +5,7 @@ import { api, ApiError, type ExpenseSettingsState, type RatesInForce } from '../
 import { fmtEur } from '../../format';
 import { parseEuro } from './common';
 import { fmtDate, fmtDateTime } from '../../when';
-import { t } from '../../i18n';
+import { said, t, verbatim } from '../../i18n';
 
 /**
  * The office's settings for expenses (manage): how claims are paid out, how
@@ -131,7 +131,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
           </label>
           <label className="field">
             <span className="field__label mono">{t('TELL OF NEW CLAIMS (EMAILS)')}</span>
-            <input className="field__input" value={inbox} onChange={(e) => setInbox(e.target.value)} placeholder={t('office@example.com')} />
+            <input className="field__input" value={inbox} onChange={(e) => setInbox(e.target.value)} placeholder={verbatim('office@example.com')} />
           </label>
           <label className="field">
             <span className="field__label mono">{t('PS-03 CHANNEL')}</span>
@@ -153,13 +153,13 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
         </div>
       </form>
 
-      <div className="section-title mono">{t('RATES IN FORCE TODAY · {date}', { date: rates?.date })}</div>
+      <div className="section-title mono">{t('RATES IN FORCE TODAY · {date}', { date: fmtDate(rates?.date) })}</div>
       <div className="table-wrap">
         <table className="table">
           <tbody>
             {rates?.domestic.map((r) => (
               <tr key={r.kind}>
-                <td>{r.label}</td>
+                <td>{said(r.label)}</td>
                 <td className="mono table__num">{r.amount_cents === null ? '—' : fmtEur(r.amount_cents)}</td>
               </tr>
             ))}
@@ -175,7 +175,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
             <select className="field__input" value={kind} onChange={(e) => setKind(e.target.value as RateKind)}>
               {RATE_KINDS.map((k) => (
                 <option key={k} value={k}>
-                  {RATE_LABELS[k]}
+                  {said(RATE_LABELS[k])}
                 </option>
               ))}
             </select>
@@ -190,7 +190,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
             </label>
           )}
           <label className="field">
-            <span className="field__label mono">{t('FROM')}</span>
+            <span className="field__label mono">{t('FROM{#a day onwards}')}</span>
             <input className="field__input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} required />
           </label>
           <label className="field">
@@ -199,18 +199,18 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
           </label>
           <label className="field">
             <span className="field__label mono">{t('WHERE IT COMES FROM')}</span>
-            <input className="field__input" placeholder={t('Kollektivvertrag Handel § 12')} value={basis} onChange={(e) => setBasis(e.target.value)} maxLength={200} />
+            <input className="field__input" placeholder={verbatim('Kollektivvertrag Handel § 12')} value={basis} onChange={(e) => setBasis(e.target.value)} maxLength={200} />
           </label>
         </div>
         <button className="btn">{t('ADD RATE')}</button>
       </form>
 
-      <div className="section-title mono">{t('HISTORY · {RATE_LABELS}', { RATE_LABELS: RATE_LABELS[kind].toUpperCase() })}</div>
+      <div className="section-title mono">{t('HISTORY · {rate}', { rate: said(RATE_LABELS[kind]).toUpperCase() })}</div>
       <div className="table-wrap">
         <table className="table">
           <thead>
             <tr>
-              <th className="mono">{t('FROM')}</th>
+              <th className="mono">{t('FROM{#a day onwards}')}</th>
               {COUNTRY_RATE_KINDS.includes(kind) && <th className="mono">{t('COUNTRY')}</th>}
               <th className="mono table__num">{t('AMOUNT')}</th>
               <th className="mono">{t('BASIS')}</th>
@@ -220,7 +220,7 @@ export function ExpenseSettingsPanel({ onAuthLost }: { onAuthLost: () => void })
           <tbody>
             {history.slice(0, 60).map((r) => (
               <tr key={r.id}>
-                <td className="mono">{r.valid_from}</td>
+                <td className="mono">{fmtDate(r.valid_from)}</td>
                 {COUNTRY_RATE_KINDS.includes(kind) && <td>{r.country}</td>}
                 <td className="mono table__num">{fmtEur(r.amount_cents)}</td>
                 <td className="cell-note">{r.basis}</td>

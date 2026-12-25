@@ -290,6 +290,10 @@ is the catalogue's PWA copy-in (`src/pwa/`, `scripts/pwa-plugin.mjs`).
   with per-person access levels; signed session
   cookie naming a row in this database, so signing out ends it (HttpOnly, SameSite=Lax,
   optional Secure).
+- **Languages** — the screens are in English and German, as each reader
+  chooses ([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). The reminder and
+  expense mails and the notifications follow `DEFAULT_LANGUAGE`; the CSV
+  exports, the history and what is stored are the same in every language.
 
 ## Configuration
 

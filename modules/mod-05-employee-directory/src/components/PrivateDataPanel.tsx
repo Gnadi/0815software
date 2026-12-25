@@ -67,11 +67,11 @@ export function PrivateDataPanel({ employeeId, offboarded, onError }: { employee
     <>
       <div className="section-title mono">{t('PRIVATE · HR ONLY')}</div>
       <div className="editor__meta">
-        {field('private_phone', 'PRIVATE PHONE')}
-        {field('address', 'PRIVATE ADDRESS', true)}
-        {field('emergency_name', 'EMERGENCY CONTACT')}
-        {field('emergency_relation', 'RELATION')}
-        {field('emergency_phone', 'EMERGENCY PHONE')}
+        {field('private_phone', t('PRIVATE PHONE'))}
+        {field('address', t('PRIVATE ADDRESS'), true)}
+        {field('emergency_name', t('EMERGENCY CONTACT'))}
+        {field('emergency_relation', t('RELATION'))}
+        {field('emergency_phone', t('EMERGENCY PHONE'))}
       </div>
       <div className="editbar">
         <button

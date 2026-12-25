@@ -2,7 +2,10 @@ import { useEffect, useState } from 'react';
 import type { ExportProfileInfo } from '../../shared/types';
 import { api, ApiError, exportCsvUrl } from '../api';
 import { addDays, weekStartOf, todayIso } from '../format';
-import { t } from '../i18n';
+import { said, t, tx } from '../i18n';
+
+/** What a row of the file is: shown beside the profile and explained below. */
+const SCOPE_LABEL: Record<string, string> = { employee: t('employee'), project: t('project'), entry: t('entry') };
 
 interface Props {
   onAuthLost: () => void;
@@ -45,7 +48,7 @@ export function ExportView({ onAuthLost }: Props) {
       <div className="toolbar">
         <label className="field__label mono">{t('FROM')}</label>
         <input aria-label={t('From')} className="field__input toolbar__filter" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <label className="field__label mono">{t('TO')}</label>
+        <label className="field__label mono">{t('TO{#date}')}</label>
         <input aria-label={t('To')} className="field__input toolbar__filter" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
         {!rangeValid && <span className="resource__error mono" role="alert">{t('FROM must be on or before TO')}</span>}
       </div>
@@ -56,10 +59,10 @@ export function ExportView({ onAuthLost }: Props) {
             <div className="profile__name mono">
               {profile.name}{' '}
               <span className="table__id">
-                {t('· scope “{scope}” · delimiter “{delimiter}”', { scope: profile.scope, delimiter: profile.delimiter })}
+                {t('· scope “{scope}” · delimiter “{delimiter}”', { scope: SCOPE_LABEL[profile.scope] ?? profile.scope, delimiter: profile.delimiter })}
               </span>
             </div>
-            <div className="profile__desc">{profile.description}</div>
+            <div className="profile__desc">{said(profile.description)}</div>
             <div className="profile__cols mono">{profile.columns.map((c) => c.header).join(' · ')}</div>
             {rangeValid ? (
               <a className="btn btn--primary" href={exportCsvUrl(profile.name, from, to)}>
@@ -76,11 +79,11 @@ export function ExportView({ onAuthLost }: Props) {
 
       <div className="section-title mono">{t('SCOPE = ROW GRANULARITY')}</div>
       <p className="resource__desc">
-        <span className="mono">{t('employee')}</span> — one row per person (payroll hours).{' '}
-        <span className="mono">{t('project')}</span> — one row per project/client (billing amounts).{' '}
-        <span className="mono">{t('entry')}</span> — one row per time entry (full audit detail). The export
-        covers every entry whose date falls in the range, regardless of approval status; approval is
-        a separate control (see Timesheets).
+        {tx('{employee} — one row per person (payroll hours). {project} — one row per project/client (billing amounts). {entry} — one row per time entry (full audit detail). The export covers every entry whose date falls in the range, regardless of approval status; approval is a separate control (see Timesheets).', {
+          employee: <span className="mono">{SCOPE_LABEL.employee}</span>,
+          project: <span className="mono">{SCOPE_LABEL.project}</span>,
+          entry: <span className="mono">{SCOPE_LABEL.entry}</span>,
+        })}
       </p>
     </div>
   );

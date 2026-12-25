@@ -1,4 +1,5 @@
 import { AuditClient, CustomersClient, NotificationClient } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 
 /**
  * Optional integration with the Platform Services (best-effort, opt-in):
@@ -94,6 +95,9 @@ export class PeerError extends Error {
     this.name = 'PeerError';
   }
 }
+
+/** What MOD-03 answers to a goods receipt it refuses; kept on the receipt as it came, and shown there (PoDetail.tsx). */
+export const INVENTORY_REFUSALS = [msg('The goods cannot be received'), msg('There is no product with SKU {sku}'), msg('There is no warehouse {warehouseCode}')];
 
 const NO_INVENTORY = (): never => {
   throw new PeerError(501, 'No inventory is configured — set INVENTORY_URL to book received goods in MOD-03');

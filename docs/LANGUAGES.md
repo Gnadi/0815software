@@ -45,6 +45,10 @@ verbatim('MOD-03')                                  // on purpose not a text
   the pattern it was written with: `` `${what} not found` `` is the key
   `{what} not found`. So routes, tests and logs stay as they are. A text the
   tool cannot see at its place (built in a variable) is marked `msg('…')`.
+  A day in such a sentence is shown the way the language writes it.
+- **The change log** names a record and what was done to it by the route
+  (`shared/route-words.ts`). `scripts/messages.mjs` takes the routes from
+  `test/access-levels.txt` and asks for their words, as `Purchase order{#log}`.
 - **The server writes itself** (documents, mails) with `t()`, `tn()` and `day()`
   from `server/language.ts`, in the company's language. Notifications are
   written in English where they arise and translated when they leave

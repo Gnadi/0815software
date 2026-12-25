@@ -43,8 +43,8 @@ export function isSelf(db: Database.Database, actor: string, employeeId: number)
  * their contract hours. `manage` is trust in how one treats others; what it
  * gives oneself is somebody else's to give.
  */
-export function assertNotSelf(db: Database.Database, actor: string, employeeId: number, what: string): void {
-  if (isSelf(db, actor, employeeId)) throw new DomainError(403, `Nobody ${what} — somebody else with manage access has to`);
+export function assertNotSelf(db: Database.Database, actor: string, employeeId: number, refusal: string): void {
+  if (isSelf(db, actor, employeeId)) throw new DomainError(403, refusal);
 }
 
 /** Refuse unless `actor` at `access` may record time for `employeeId`. */

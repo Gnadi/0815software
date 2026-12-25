@@ -64,7 +64,7 @@ export function EmployeeModal({ initial, onClose, onSaved, onAuthLost }: Props) 
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
       else if (err instanceof ApiError && err.details.length > 0) {
-        setError(err.details.map((d) => `${d.field}: ${d.message}`).join(' · '));
+        setError(err.details.map((d) => d.message).join(' · '));
       } else setError(err instanceof Error ? err.message : t('Save failed'));
     } finally {
       setBusy(false);

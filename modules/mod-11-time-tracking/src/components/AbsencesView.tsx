@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import type { CalendarDay, CalendarRow, Employee, LeaveBalance, LeaveRequest, LeaveType, ShownLeaveType } from '../../shared/types';
+import type { CalendarDay, CalendarRow, Employee, LeaveBalance, LeaveRequest, LeaveStatus, LeaveType, ShownLeaveType } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { Can, useCan } from '../access';
-import { todayIso } from '../format';
+import { fmtDate, fmtDays, fmtMonth, todayIso } from '../format';
 import { LeaveSettingsPanel } from './LeaveSettingsPanel';
 import { t } from '../i18n';
 
@@ -31,14 +31,23 @@ export const LEAVE_LABEL: Record<ShownLeaveType, string> = {
 };
 
 /** One letter per type for the calendar grid; the title carries the word. */
-const LEAVE_MARK: Record<ShownLeaveType, string> = { vacation: 'V', sick: 'S', special: 'X', unpaid: 'U', comp_time: 'C', absent: 'A' };
+const LEAVE_MARK: Record<ShownLeaveType, string> = {
+  vacation: t('V{#vacation}'),
+  sick: t('S{#sick}'),
+  special: t('X{#special leave}'),
+  unpaid: t('U{#unpaid}'),
+  comp_time: t('C{#comp time}'),
+  absent: t('A{#absent}'),
+};
 
-function StatusBadge({ status }: { status: string }) {
+const STATUS_LABELS: Record<LeaveStatus, string> = { requested: t('REQUESTED{#leave}'), approved: t('APPROVED'), rejected: t('REJECTED'), withdrawn: t('WITHDRAWN') };
+const STATUS_WORDS: Record<string, string> = { requested: t('requested'), approved: t('approved') };
+
+function StatusBadge({ status }: { status: LeaveStatus }) {
   const cls = status === 'approved' ? 'badge--active' : status === 'requested' ? 'badge--submitted' : 'badge--offboarded';
-  return <span className={`badge ${cls}`}>{status.toUpperCase()}</span>;
+  return <span className={`badge ${cls}`}>{STATUS_LABELS[status]}</span>;
 }
 
-const fmtDays = (d: number) => (Number.isInteger(d) ? String(d) : d.toFixed(1));
 const thisYear = () => new Date().getFullYear();
 const thisMonth = () => todayIso().slice(0, 7);
 
@@ -180,8 +189,7 @@ export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
           <select aria-label={t('Person')} className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
-                {e.name}
-                {e.id === ownEmployeeId ? ' (you)' : ''}
+                {e.id === ownEmployeeId ? t('{name} (you)', { name: e.name }) : e.name}
               </option>
             ))}
           </select>
@@ -193,7 +201,7 @@ export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        {person && <span className="toolbar__count mono">{t('WORKS {value}', { value: person.work_days.split('').map((d) => 'MTWTFSS'[Number(d) - 1]).join(' ') })}</span>}
+        {person && <span className="toolbar__count mono">{t('WORKS {days}', { days: person.work_days.split('').map((d) => t('MTWTFSS{#Monday to Sunday, one letter each}')[Number(d) - 1]).join(' ') })}</span>}
       </div>
 
       {balance && (
@@ -207,11 +215,11 @@ export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
             <div className="stat__value">{fmtDays(balance.taken)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">{t('PENDING')}</div>
+            <div className="stat__label mono">{t('PENDING{#leave days}')}</div>
             <div className="stat__value">{fmtDays(balance.pending)}</div>
           </div>
           <div className="stat">
-            <div className="stat__label mono">{t('FREE')}</div>
+            <div className="stat__label mono">{t('FREE{#leave days}')}</div>
             <div className="stat__value">{fmtDays(balance.free)}</div>
           </div>
         </div>
@@ -222,10 +230,10 @@ export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
           <form className="editbar" onSubmit={submit}>
             <select aria-label={t('Kind of absence')} className="field__input field__input--narrow" value={type} onChange={(e) => setType(e.target.value as LeaveType)}>
               {(Object.keys(LEAVE_LABEL) as ShownLeaveType[])
-                .filter((t): t is LeaveType => t !== 'absent')
-                .map((t) => (
-                  <option key={t} value={t}>
-                    {LEAVE_LABEL[t]}
+                .filter((kind): kind is LeaveType => kind !== 'absent')
+                .map((kind) => (
+                  <option key={kind} value={kind}>
+                    {LEAVE_LABEL[kind]}
                   </option>
                 ))}
             </select>
@@ -240,8 +248,13 @@ export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
               <input aria-label={t('Note (optional)')} className="field__input" placeholder={t('Note (optional)')} value={note} onChange={(e) => setNote(e.target.value)} />
             )}
             <button className="btn btn--primary" type="submit" disabled={busy || start === ''}>
-              {type === 'sick' ? t('RECORD') : t('REQUEST')}
-              {!own && person ? ` FOR ${person.name.toUpperCase()}` : ''} →
+              {own || !person
+                ? type === 'sick'
+                  ? t('RECORD →')
+                  : t('REQUEST →')
+                : type === 'sick'
+                  ? t('RECORD FOR {name} →', { name: person.name.toUpperCase() })
+                  : t('REQUEST FOR {name} →', { name: person.name.toUpperCase() })}
             </button>
           </form>
         </Can>
@@ -257,18 +270,18 @@ export function AbsencesView({ link, ownEmployeeId, onAuthLost }: Props) {
       {employeeId !== null && (
         <>
           <div className="section-title mono">
-            {own ? 'YOUR' : (person?.name.toUpperCase() ?? '')} ABSENCES {year}
+            {own ? t('YOUR ABSENCES {year}', { year }) : t('{name} · ABSENCES {year}', { name: person?.name.toUpperCase(), year })}
           </div>
           <RequestTable requests={requests} busy={busy} run={run} empty={t('NONE IN THIS YEAR')} />
         </>
       )}
 
       <div className="section-title mono">
-        TEAM CALENDAR ·{' '}
+        {t('TEAM CALENDAR')} ·{' '}
         <button type="button" className="rowbtn mono" onClick={() => setMonth(shiftMonth(month, -1))}>
           ←
         </button>{' '}
-        {month}{' '}
+        {fmtMonth(month)}{' '}
         <button type="button" className="rowbtn mono" onClick={() => setMonth(shiftMonth(month, 1))}>
           →
         </button>
@@ -325,8 +338,8 @@ function RequestTable({
               {showPerson && <td>{r.employee_name}</td>}
               <td>{LEAVE_LABEL[r.type]}</td>
               <td className="mono">
-                {r.start_date}
-                {r.end_date !== r.start_date && <> – {r.end_date}</>}
+                {fmtDate(r.start_date)}
+                {r.end_date !== r.start_date && <> – {fmtDate(r.end_date)}</>}
                 {r.half_day && ' (½)'}
               </td>
               <td className="mono">{fmtDays(r.days)}</td>
@@ -463,7 +476,7 @@ function TeamCalendar({ days, rows }: { days: CalendarDay[]; rows: CalendarRow[]
                     <td
                       key={d.date}
                       className={`leavecal__cell mono ${d.holiday || d.weekday > 5 ? 'is-off' : ''} ${a ? (a.status === 'approved' ? 'is-approved' : 'is-requested') : ''}`}
-                      title={a ? `${LEAVE_LABEL[a.type]}${a.half ? ' (half day)' : ''} · ${a.status}` : (d.holiday ?? undefined)}
+                      title={a ? `${a.half ? t('{kind} (half day)', { kind: LEAVE_LABEL[a.type] }) : LEAVE_LABEL[a.type]} · ${STATUS_WORDS[a.status] ?? a.status}` : (d.holiday ?? undefined)}
                     >
                       {a ? `${LEAVE_MARK[a.type]}${a.half ? '½' : ''}` : ''}
                     </td>
@@ -475,8 +488,8 @@ function TeamCalendar({ days, rows }: { days: CalendarDay[]; rows: CalendarRow[]
         </tbody>
       </table>
       <div className="toolbar__count mono">
-        {t('{value} · FILLED = APPROVED, OUTLINED = REQUESTED · SHADED = WEEKEND OR HOLIDAY', { value: Object.entries(LEAVE_MARK)
-          .map(([t, m]) => `${m} ${LEAVE_LABEL[t as ShownLeaveType]}`)
+        {t('{kinds} · FILLED = APPROVED, OUTLINED = REQUESTED · SHADED = WEEKEND OR HOLIDAY', { kinds: Object.entries(LEAVE_MARK)
+          .map(([kind, m]) => `${m} ${LEAVE_LABEL[kind as ShownLeaveType]}`)
           .join(' · ') })}
       </div>
     </div>

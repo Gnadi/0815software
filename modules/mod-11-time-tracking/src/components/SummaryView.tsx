@@ -50,7 +50,7 @@ export function SummaryView({ onAuthLost }: Props) {
       <div className="toolbar">
         <label className="field__label mono">{t('FROM')}</label>
         <input aria-label={t('From')} className="field__input toolbar__filter" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-        <label className="field__label mono">{t('TO')}</label>
+        <label className="field__label mono">{t('TO{#date}')}</label>
         <input aria-label={t('To')} className="field__input toolbar__filter" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
       </div>
 

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { businessDate } from './business-date.js';
 import type { Contact, ContactRow } from '../shared/types.js';
 import { getCompany } from './companies.js';
@@ -17,7 +18,7 @@ export interface ContactInput {
 export function getContact(db: Database.Database, id: number): Contact {
   return requireRow(
     db.prepare('SELECT * FROM contacts WHERE id = ?').get(id) as Contact | undefined,
-    'Contact',
+    msg('Contact'),
   );
 }
 

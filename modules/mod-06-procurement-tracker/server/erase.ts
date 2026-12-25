@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3';
 import type { ContactErasure } from '../shared/types.js';
 import { getSupplier } from './purchase-orders.js';
+import { msg } from '../shared/i18n.js';
 import { ERASED, keepUntil } from './retention.js';
 
 /**
@@ -67,7 +68,7 @@ export function eraseSupplierContact(db: Database.Database, id: number, { today,
       .all(id) as { id: number; rfq_id: number; status: string }[];
     for (const q of quotes) {
       // '' lies before every day: nothing keeps it.
-      settle(`quote on RFQ #${q.rfq_id}`, q.status === 'open' ? null : '', () => db.prepare('UPDATE quotes SET note = ? WHERE id = ?').run(ERASED, q.id));
+      settle(msg(`quote on RFQ #${q.rfq_id}`), q.status === 'open' ? null : '', () => db.prepare('UPDATE quotes SET note = ? WHERE id = ?').run(ERASED, q.id));
     }
 
     if (!dryRun) db.prepare('UPDATE suppliers SET contact = NULL, email = NULL, notes = NULL WHERE id = ?').run(id);

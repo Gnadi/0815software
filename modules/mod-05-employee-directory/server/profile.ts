@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
 import type { FieldError, OwnProfile, PrivateData, ProfileChange, ProfileField, ProfileRequest, RequestField } from '../shared/types.js';
 import { DomainError, ERASED_DOMAIN, getEmployeeRow, isErased, nowIso } from './directory.js';
+import { msg } from '../shared/i18n.js';
 
 /**
  * Self-service: a person keeps their own record current instead of mailing
@@ -40,6 +41,9 @@ export function employeeOf(db: Database.Database, actor: string): number | null 
   const row = db.prepare('SELECT id FROM employees WHERE email = ? COLLATE NOCASE').get(actor.trim()) as { id: number } | undefined;
   return row?.id ?? null;
 }
+
+/** The words these messages put into a sentence, for the catalogue of the other languages. */
+export const MESSAGE_WORDS = [msg('name'), msg('address'), msg('value'), msg('pending'), msg('approved'), msg('rejected'), msg('withdrawn')];
 
 export function requireOwn(db: Database.Database, actor: string): number {
   const own = employeeOf(db, actor);
@@ -317,7 +321,9 @@ export function eraseEmployee(db: Database.Database, employeeId: number, actor: 
   db.transaction(() => {
     const row = getEmployeeRow(db, employeeId);
     if (row.status !== 'offboarded') {
-      throw new DomainError(409, `Only somebody who has been offboarded can be erased${row.last_day === null ? '' : ` — their last day is ${row.last_day}`}`);
+      throw row.last_day === null
+        ? new DomainError(409, 'Only somebody who has been offboarded can be erased')
+        : new DomainError(409, `Only somebody who has been offboarded can be erased — their last day is ${row.last_day}`);
     }
     if (isErased(row.email)) throw new DomainError(409, 'This person has already been erased');
     db.prepare('DELETE FROM employee_private WHERE employee_id = ?').run(employeeId);

@@ -96,7 +96,7 @@ export function validateLeaveSettings(input: Record<string, unknown>): LeaveSett
     const raw = field in input ? input[field] : DEFAULT_LEAVE_SETTINGS[field];
     if (raw === null) return null;
     if (!Number.isInteger(raw) || (raw as number) * sign < 0 || Math.abs(raw as number) > 100_000) {
-      errors.push({ field, message: `${field} is a whole number of minutes, ${sign > 0 ? 'zero or more' : 'zero or less'}, or null` });
+      errors.push({ field, message: sign > 0 ? `${field} is a whole number of minutes, zero or more, or null` : `${field} is a whole number of minutes, zero or less, or null` });
       return null;
     }
     return raw as number;
@@ -640,9 +640,9 @@ export function certifyRequest(db: Database.Database, id: number, viewer: Viewer
 }
 
 /** The request, if the viewer decides about it (`mayDecide`). */
-function decidable(db: Database.Database, id: number, viewer: Viewer, verb: string): RequestStored {
+function decidable(db: Database.Database, id: number, viewer: Viewer, verb: 'corrects' | 'confirms'): RequestStored {
   const row = requestRow(db, id);
-  if (employeeOf(db, viewer.actor) === row.employee_id) throw new DomainError(403, `Nobody ${verb} their own leave`);
+  if (employeeOf(db, viewer.actor) === row.employee_id) throw new DomainError(403, verb === 'corrects' ? 'Nobody corrects their own leave' : 'Nobody confirms their own leave');
   if (!mayDecide(db, viewer.actor, viewer.access, row.employee_id)) throw new DomainError(403, 'Leave is decided by someone with manage access');
   return row;
 }

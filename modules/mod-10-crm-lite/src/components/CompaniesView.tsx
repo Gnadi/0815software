@@ -4,7 +4,7 @@ import { api, ApiError } from '../api';
 import { Field, Modal } from './ui';
 import { Can } from '../access';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 export function CompaniesView({
   onOpen,
@@ -61,7 +61,7 @@ export function CompaniesView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{t('{total} COMPANIES', { total: page.total })}</span>
+        <span className="toolbar__count mono">{tn(page.total, '{n} COMPANY', '{n} COMPANIES')}</span>
       </div>
 
       <div className="table-wrap">

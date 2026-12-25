@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { Company, CompanyRow } from '../shared/types.js';
 import { DomainError, nowIso, requireRow } from './domain.js';
 
@@ -17,7 +18,7 @@ export interface CompanyInput {
 export function getCompany(db: Database.Database, id: number): Company {
   return requireRow(
     db.prepare('SELECT * FROM companies WHERE id = ?').get(id) as Company | undefined,
-    'Company',
+    msg('Company'),
   );
 }
 

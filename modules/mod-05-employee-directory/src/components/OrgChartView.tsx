@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { OrgNode } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -42,7 +42,7 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
       <div key={node.id}>
         <div className="tree__row" style={{ paddingLeft: depth * 26 }}>
           {node.report_count > 0 ? (
-            <button className="tree__toggle mono" onClick={() => toggle(node.id)} aria-label={t('toggle')}>
+            <button className="tree__toggle mono" onClick={() => toggle(node.id)} aria-label={isCollapsed ? t('Show the reports of {name}', { name: node.name }) : t('Hide the reports of {name}', { name: node.name })}>
               {isCollapsed ? '▸' : '▾'}
             </button>
           ) : (
@@ -53,10 +53,10 @@ export function OrgChartView({ onOpen, onAuthLost }: Props) {
           </button>
           <span className="tree__title">{node.job_title}</span>
           <span className="badge badge--dept mono">{node.department_code}</span>
-          {node.manager_left !== null && <span className="badge badge--warn mono">{t('MANAGER LEFT: {manager_left}', { manager_left: node.manager_left })}</span>}
+          {node.manager_left !== null && <span className="badge badge--warn mono">{t('MANAGER LEFT: {name}', { name: node.manager_left })}</span>}
           {node.report_count > 0 && (
             <span className="tree__count mono">
-              {node.report_count} {node.report_count === 1 ? t('REPORT') : t('REPORTS')}
+              {tn(node.report_count, '{n} REPORT', '{n} REPORTS')}
             </span>
           )}
         </div>

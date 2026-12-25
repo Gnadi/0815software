@@ -426,6 +426,12 @@ textarea.field__input {
   font-size: 12px;
 }
 
+/* Free text wraps, so that the columns after it stay on the screen with the longer words of another language. */
+.table .table__text {
+  white-space: normal;
+  min-width: 130px;
+}
+
 .table__num {
   font-variant-numeric: tabular-nums;
 }
@@ -474,6 +480,7 @@ textarea.field__input {
 .linklike {
   color: var(--fg);
   font-size: inherit;
+  text-align: inherit;
   text-decoration: underline;
   text-decoration-color: var(--line-strong);
   text-underline-offset: 3px;
@@ -623,6 +630,10 @@ textarea.field__input {
   color: var(--fg-dim);
 }
 
+.rules__row span:first-child {
+  white-space: nowrap;
+}
+
 .rules__row.is-active {
   color: var(--fg);
 }
@@ -669,7 +680,7 @@ textarea.field__input {
 
 .line-row {
   display: grid;
-  grid-template-columns: 1fr 90px 90px 130px 120px 32px;
+  grid-template-columns: 1fr 90px 90px 130px 150px 32px;
   gap: 10px;
   /* From the top: what a field says beneath it must not push it out of line. */
   align-items: start;
@@ -926,6 +937,25 @@ textarea.field__input {
 
   .line-row--noprice {
     grid-template-columns: 1fr 80px 80px 32px;
+  }
+}
+
+/* On a phone the description has a row of its own; beside four fields no word of it could be read. */
+@media (max-width: 600px) {
+  .line-row {
+    grid-template-columns: 1fr 1fr 1.3fr;
+  }
+
+  .line-row--noprice {
+    grid-template-columns: 1fr 1fr 44px;
+  }
+
+  .line-row > .field:first-child {
+    grid-column: 1 / -1;
+  }
+
+  .line-row > .field:nth-child(5) {
+    grid-column: span 2;
   }
 }
 

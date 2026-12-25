@@ -11,7 +11,7 @@ interface Props {
 }
 
 const FLAGS: { key: keyof OnboardingFlags; label: string }[] = [
-  { key: 'account_created', label: t('ACCOUNT') },
+  { key: 'account_created', label: t('ACCOUNT{#login}') },
   { key: 'hardware_issued', label: t('HARDWARE') },
   { key: 'intro_meeting_booked', label: t('INTRO MEETING') },
 ];
@@ -52,7 +52,7 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
         <thead>
           <tr>
             <th className="mono">{t('NAME')}</th>
-            <th className="mono">{t('TITLE')}</th>
+            <th className="mono">{t('TITLE{#job}')}</th>
             <th className="mono">{t('DEPT')}</th>
             <th className="mono">{t('STARTS')}</th>
             <th className="mono">{t('CHECKLIST')}</th>
@@ -119,9 +119,9 @@ export function OnboardingView({ onOpen, onAuthLost }: Props) {
       {lists && (
         <>
           <div className="section-title mono">{t('STARTING SOON ({count})', { count: lists.upcoming.length })}</div>
-          {renderTable(lists.upcoming, 'NOBODY STARTS IN THE NEXT 30 DAYS')}
+          {renderTable(lists.upcoming, t('NOBODY STARTS IN THE NEXT 30 DAYS'))}
           <div className="section-title mono">{t('JUST STARTED ({count})', { count: lists.recent.length })}</div>
-          {renderTable(lists.recent, 'NOBODY STARTED IN THE LAST 14 DAYS')}
+          {renderTable(lists.recent, t('NOBODY STARTED IN THE LAST 14 DAYS'))}
         </>
       )}
     </div>

@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { FieldError, GoodsReceipt, InvoicedLine, LineVerdict, MatchSettings, MatchVerdict, PoDetail } from '../shared/types.js';
 import { DomainError, nowIso, poDetail, receiptsOf, receivedByLine, requireRow } from './purchase-orders.js';
 
@@ -83,7 +84,7 @@ export function writeMatchSettings(db: Database.Database, settings: MatchSetting
 // ── Receipts ────────────────────────────────────────────────────────────
 
 export function getReceipt(db: Database.Database, id: number): GoodsReceipt {
-  const row = requireRow(db.prepare('SELECT po_id FROM goods_receipts WHERE id = ?').get(id) as { po_id: number } | undefined, 'Goods receipt');
+  const row = requireRow(db.prepare('SELECT po_id FROM goods_receipts WHERE id = ?').get(id) as { po_id: number } | undefined, msg('Goods receipt'));
   return receiptsOf(db, row.po_id).find((r) => r.id === id)!;
 }
 
@@ -99,7 +100,7 @@ export function receiveGoods(db: Database.Database, poId: number, input: Receipt
   return db.transaction((): GoodsReceipt => {
     const po = requireRow(
       db.prepare('SELECT id, number, status FROM purchase_orders WHERE id = ?').get(poId) as { id: number; number: string; status: string } | undefined,
-      'Purchase order',
+      msg('Purchase order'),
     );
     if (po.status !== 'ordered') {
       throw new DomainError(409, po.status === 'closed' ? 'This PO is closed — nothing more arrives on it' : 'Goods are received only on an ordered PO');
@@ -126,9 +127,11 @@ export function receiveGoods(db: Database.Database, poId: number, input: Receipt
       }
       const after = Math.round(((received.get(line.poLineId) ?? 0) + line.quantity) * 1000) / 1000;
       if (after > poLine.quantity) {
-        errors.push({ field: `lines[${i}].quantity`, message: `Line ${poLine.position}: only ${Math.round((poLine.quantity - (received.get(line.poLineId) ?? 0)) * 1000) / 1000} still to arrive` });
+        const open = Math.round((poLine.quantity - (received.get(line.poLineId) ?? 0)) * 1000) / 1000;
+        errors.push({ field: `lines[${i}].quantity`, message: `Line ${poLine.position}: only ${open} still to arrive` });
       } else if (after < 0) {
-        errors.push({ field: `lines[${i}].quantity`, message: `Line ${poLine.position}: only ${received.get(line.poLineId) ?? 0} have arrived` });
+        const arrived = received.get(line.poLineId) ?? 0;
+        errors.push({ field: `lines[${i}].quantity`, message: `Line ${poLine.position}: only ${arrived} have arrived` });
       }
     });
     if (errors.length > 0) throw new DomainError(422, 'Validation failed', errors);
@@ -178,6 +181,8 @@ export function lineVerdicts(po: PoDetail, settings: MatchSettings, invoiced: In
   }
 
   const eur = (c: number) => (c / 100).toFixed(2);
+  const cap = eur(settings.tolerance_cap_cents);
+  const { number } = po;
   return [...groups.values()].map(({ line, matchedBy, item, quantity, net }): LineVerdict => {
     const unitPrice = quantity !== null && quantity > 0 ? Math.round(net / quantity) : null;
     const base = {
@@ -195,21 +200,21 @@ export function lineVerdicts(po: PoDetail, settings: MatchSettings, invoiced: In
     const name = item.item_id ? `${item.description} (${item.item_id})` : item.description;
     if (!line) {
       const issue = net > settings.tolerance_cap_cents;
-      return { ...base, result: 'not_on_po', issue, message: `${name}: not on ${po.number}${issue ? ` — ${eur(net)} is more than the ${eur(settings.tolerance_cap_cents)} a line may add` : ''}` };
+      return { ...base, result: 'not_on_po', issue, message: issue ? `${name}: not on ${number} — ${eur(net)} is more than the ${cap} a line may add` : `${name}: not on ${number}` };
     }
-    const at = `PO line ${line.position}`;
-    if (quantity === null) return { ...base, result: 'unchecked', issue: false, message: `${name}: ${at}, no quantity on the invoice to compare` };
+    const { position } = line;
+    if (quantity === null) return { ...base, result: 'unchecked', issue: false, message: `${name}: PO line ${position}, no quantity on the invoice to compare` };
     if (quantity > line.quantity) {
-      return { ...base, result: 'over_ordered', issue: true, message: `${name}: ${quantity} invoiced, ${line.quantity} ordered (${at})` };
+      return { ...base, result: 'over_ordered', issue: true, message: `${name}: ${quantity} invoiced, ${line.quantity} ordered (PO line ${position})` };
     }
     if (quantity > line.received_quantity) {
-      return { ...base, result: 'awaiting_receipt', issue: true, message: `${name}: ${quantity} invoiced, ${line.received_quantity} received so far (${at})` };
+      return { ...base, result: 'awaiting_receipt', issue: true, message: `${name}: ${quantity} invoiced, ${line.received_quantity} received so far (PO line ${position})` };
     }
     const limit = Math.round(line.unit_price_cents * (1 + settings.tolerance_percent / 100));
     if (unitPrice !== null && unitPrice > limit) {
-      return { ...base, result: 'price_above', issue: true, message: `${name}: ${eur(unitPrice)} a unit invoiced, ${eur(line.unit_price_cents)} on the PO (${at})` };
+      return { ...base, result: 'price_above', issue: true, message: `${name}: ${eur(unitPrice)} a unit invoiced, ${eur(line.unit_price_cents)} on the PO (PO line ${position})` };
     }
-    return { ...base, result: 'ok', issue: false, message: `${name}: ${quantity} invoiced, ${line.received_quantity} received (${at})` };
+    return { ...base, result: 'ok', issue: false, message: `${name}: ${quantity} invoiced, ${line.received_quantity} received (PO line ${position})` };
   });
 }
 

@@ -441,7 +441,15 @@ select.field__input {
 
 .table__rowactions {
   display: flex;
+  /* German labels are longer: a second line beats a button outside the table. */
+  flex-wrap: wrap;
   gap: 8px;
+}
+
+.table td.cell-wrap {
+  width: 1px;
+  white-space: normal;
+  min-width: 150px;
 }
 
 .cell-note {
@@ -1302,4 +1310,13 @@ select.field__input {
 .field__read--bad {
   color: var(--danger);
   opacity: 1;
+}
+
+/* As a card (mobile.css) a value has the width of the phone: a long address or a German date range goes on below. */
+@media (max-width: 700px) {
+  .table.table--cards td,
+  .table.table--cards td.cell-wrap {
+    width: 100%;
+    white-space: normal;
+  }
 }

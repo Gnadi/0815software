@@ -3,6 +3,7 @@ import { api, ApiError } from '../api';
 import { decimalText, parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { t } from '../i18n';
+import { lineError } from '../format';
 
 interface Props {
   id: number | null;
@@ -76,7 +77,7 @@ export function RfqEditor({ id, onDone, onAuthLost }: Props) {
       }
       setError(
         err instanceof ApiError
-          ? [err.message, ...err.details.map((d) => `${d.field}: ${d.message}`)].join(' · ')
+          ? [err.message, ...err.details.map(lineError)].join(' · ')
           : t('Request failed'),
       );
     } finally {

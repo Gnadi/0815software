@@ -79,7 +79,10 @@ export interface Translator {
   said(text: string): string;
 }
 
-export function translator(language: string, catalogs: Catalog[]): Translator {
+/** A day in a sentence as the server writes it. */
+const ISO_DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function translator(language: string, catalogs: Catalog[], date = 'YYYY-MM-DD'): Translator {
   const messages = new Map<string, Translation>(catalogs.flatMap((c) => Object.entries(c.messages)));
   const server = new Map<string, string>(catalogs.flatMap((c) => Object.entries(c.server)));
   const plural = new Intl.PluralRules(language);
@@ -89,6 +92,8 @@ export function translator(language: string, catalogs: Catalog[]): Translator {
     const found = server.get(text) ?? messages.get(text);
     return typeof found === 'string' ? found : undefined;
   };
+
+  const value = (text: string): string => exact(text) ?? text.replace(ISO_DAY, (_, y: string, m: string, d: string) => date.replace('YYYY', y).replace('MM', m).replace('DD', d));
 
   return {
     language,
@@ -109,7 +114,7 @@ export function translator(language: string, catalogs: Catalog[]): Translator {
       patterns ??= patternsOf(Object.fromEntries(server));
       for (const p of patterns) {
         const match = p.re.exec(text);
-        if (match) return fill(p.translation, Object.fromEntries(p.names.map((name, i) => [name, exact(match[i + 1]!) ?? match[i + 1]!])));
+        if (match) return fill(p.translation, Object.fromEntries(p.names.map((name, i) => [name, value(match[i + 1]!)])));
       }
       return text;
     },

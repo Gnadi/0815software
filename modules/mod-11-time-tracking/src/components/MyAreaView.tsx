@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import type { MyOverview } from '../../shared/types';
 import { ApiError, timer as timerApi } from '../api';
 import { Can } from '../access';
-import { fmtHm, fmtSignedHm, statusLabel } from '../format';
+import { fmtDate, fmtDays, fmtHm, fmtSignedHm, statusLabel } from '../format';
 import type { View } from '../App';
 import { TimerWidget } from './TimerWidget';
 import { STATUS_LABEL } from './ProjectBoard';
 import { TimerSettingsPanel } from './TimerSettingsPanel';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 /**
  * "My area": the signed-in person's own figures on one screen, with the
@@ -67,22 +67,25 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
         <>
           <TimerWidget employeeId={o.employee.id} onStopped={() => void load()} onError={handle} />
           <div className="stat-row">
-            {card('THIS WEEK', fmtHm(o.week.minutes), `${o.week.week_start} · ${statusLabel(o.week.status).toUpperCase()}`, 'timesheets')}
+            {card(t('THIS WEEK'), fmtHm(o.week.minutes), `${fmtDate(o.week.week_start)} · ${statusLabel(o.week.status)}`, 'timesheets')}
             {card(
-              'LAST WEEK',
+              t('LAST WEEK'),
               fmtHm(o.last_week.minutes),
-              o.last_week.status === 'draft' && o.last_week.minutes > 0 ? 'NOT SUBMITTED YET' : statusLabel(o.last_week.status).toUpperCase(),
+              o.last_week.status === 'draft' && o.last_week.minutes > 0 ? t('NOT SUBMITTED YET') : statusLabel(o.last_week.status),
               'timesheets',
               o.last_week.status === 'draft' && o.last_week.minutes > 0,
             )}
-            {card('FLEXITIME', o.flex ? fmtSignedHm(o.flex.balance) : '—', o.flex ? (o.flex.over_cap > 0 ? `${fmtHm(o.flex.over_cap)} OVER THE CAP` : o.flex.under_floor > 0 ? `${fmtHm(o.flex.under_floor)} UNDER THE FLOOR` : 'BALANCE TODAY') : 'NO WEEKLY TARGET', 'flex', Boolean(o.flex && (o.flex.over_cap > 0 || o.flex.under_floor > 0)))}
+            {card(t('FLEXITIME'), o.flex ? fmtSignedHm(o.flex.balance) : '—', o.flex ? (o.flex.over_cap > 0 ? t('{hours} OVER THE CAP', { hours: fmtHm(o.flex.over_cap) }) : o.flex.under_floor > 0 ? t('{hours} UNDER THE FLOOR', { hours: fmtHm(o.flex.under_floor) }) : t('BALANCE TODAY')) : t('NO WEEKLY TARGET'), 'flex', Boolean(o.flex && (o.flex.over_cap > 0 || o.flex.under_floor > 0)))}
             {card(
-              `LEAVE ${o.leave.year}`,
-              `${o.leave.free} d`,
-              `${o.leave.remaining} LEFT · ${o.leave.pending} REQUESTED${o.next_absence ? ` · NEXT ${o.next_absence.start_date}` : ''}`,
+              t('LEAVE {year}', { year: o.leave.year }),
+              t('{days} d', { days: fmtDays(o.leave.free) }),
+              [
+                t('{left} LEFT · {requested} REQUESTED', { left: fmtDays(o.leave.remaining), requested: fmtDays(o.leave.pending) }),
+                ...(o.next_absence ? [t('NEXT {date}', { date: fmtDate(o.next_absence.start_date) })] : []),
+              ].join(' · '),
               'absences',
             )}
-            {card('MY TASKS', String(o.tasks.open), o.tasks.overdue > 0 ? `${o.tasks.overdue} OVERDUE` : 'OPEN', 'my-tasks', o.tasks.overdue > 0)}
+            {card(t('MY TASKS'), String(o.tasks.open), o.tasks.overdue > 0 ? t('{count} OVERDUE', { count: o.tasks.overdue }) : t('OPEN'), 'my-tasks', o.tasks.overdue > 0)}
           </div>
           {o.tasks.next.length > 0 && (
             <>
@@ -90,12 +93,12 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
               <div className="table-wrap">
                 <table className="table">
                   <tbody>
-                    {o.tasks.next.map((t) => (
-                      <tr key={t.id}>
-                        <td className={`mono table__id ${t.overdue ? 'qty-neg' : ''}`}>{t.due_date ?? '—'}</td>
-                        <td>{t.name}</td>
-                        <td className="mono table__id">{t.project_name}</td>
-                        <td className="mono">{STATUS_LABEL[t.status]}</td>
+                    {o.tasks.next.map((task) => (
+                      <tr key={task.id}>
+                        <td className={`mono table__id ${task.overdue ? 'qty-neg' : ''}`}>{fmtDate(task.due_date)}</td>
+                        <td>{task.name}</td>
+                        <td className="mono table__id">{task.project_name}</td>
+                        <td className="mono">{STATUS_LABEL[task.status]}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -103,7 +106,7 @@ export function MyAreaView({ onNavigate, onAuthLost }: { onNavigate: (view: View
               </div>
             </>
           )}
-          {o.pending_requests > 0 && <p className="resource__desc mono">{t('{pending_requests} LEAVE REQUEST(S) WAITING FOR A DECISION', { pending_requests: o.pending_requests })}</p>}
+          {o.pending_requests > 0 && <p className="resource__desc mono">{tn(o.pending_requests, '{n} LEAVE REQUEST WAITING FOR A DECISION', '{n} LEAVE REQUESTS WAITING FOR A DECISION')}</p>}
         </>
       )}
 

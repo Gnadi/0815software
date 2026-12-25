@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AppConfig } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { Field } from './ui';
+import { activityLabel, Field } from './ui';
 import { t } from '../i18n';
 
 /** Inline "log activity" form used on contact and deal detail pages. */
@@ -59,9 +59,9 @@ export function ActivityForm({
       <div className="inline-form__row">
         <Field label={t('TYPE')}>
           <select className="field__input" value={type} onChange={(e) => setType(e.target.value as typeof type)}>
-            {config.activity_types.map((t) => (
-              <option key={t} value={t}>
-                {t}
+            {config.activity_types.map((kind) => (
+              <option key={kind} value={kind}>
+                {activityLabel(kind)}
               </option>
             ))}
           </select>

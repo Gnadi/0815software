@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { fmtEur } from '../shared/money.js';
 import {
   appliedFilters,
@@ -43,6 +44,13 @@ function companyIdsForParty(db: Database.Database, partyId: number): Set<number>
   return new Set(rows.map((r) => r.id));
 }
 
+const ACTIVITY_BADGES: Record<FollowUp['type'], string> = {
+  call: msg('CALL'),
+  email: msg('EMAIL'),
+  meeting: msg('MEETING'),
+  note: msg('NOTE'),
+};
+
 function dealTone(deal: DealRow): SummaryTone {
   if (deal.stage === WON_KEY) return 'good';
   if (deal.terminal) return 'bad';
@@ -66,7 +74,7 @@ function followUpItem(followUp: FollowUp): SummaryItem {
     id: String(followUp.id),
     title: followUp.subject,
     subtitle: [followUp.contact_name, followUp.deal_title].filter(Boolean).join(' · ') || null,
-    badge: followUp.overdue ? 'OVERDUE' : followUp.type.toUpperCase(),
+    badge: followUp.overdue ? 'OVERDUE' : ACTIVITY_BADGES[followUp.type],
     tone: followUp.overdue ? 'bad' : 'warn',
     at: followUp.due_date,
     href: '/#followups',

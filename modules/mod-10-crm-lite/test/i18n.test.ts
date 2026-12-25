@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fill, parts, translator, type Catalog } from '../shared/i18n.js';
@@ -27,6 +27,11 @@ describe('the texts of this module', () => {
     const { missing, unused, wrong } = await check(language, undefined, texts);
     // `npm run messages -- --write` adds and removes the keys; the words are yours.
     expect({ missing, unused, wrong }).toEqual({ missing: { messages: [], server: [] }, unused: { messages: [], server: [] }, wrong: [] });
+  });
+
+  it('include what the change log calls the routes', () => {
+    if (!existsSync(join(import.meta.dirname, '..', 'src/components/ChangeLog.tsx'))) return;
+    expect([...texts.messages.keys()].filter((key) => key.endsWith('{#log}')).length).toBeGreaterThan(3);
   });
 
   it('has the language settled before the app is imported', () => {
@@ -73,6 +78,9 @@ describe('a translation', () => {
     expect(cs.said('Product not found')).toBe('Artikel nicht gefunden');
     expect(cs.said('Product X-1 not found')).toBe('Artikel X-1 gibt es nicht');
     expect(cs.said('is required')).toBe('fehlt');
+    // A day in the sentence as the language writes it; nothing else that looks a little like one.
+    const dated = translator('cs', [{ messages: {}, server: { 'Closed on {day}, see {ref}': 'Zavřeno {day}, viz {ref}' } }], 'DD.MM.YYYY');
+    expect(dated.said('Closed on 2026-12-24, see 2026-12-24-7')).toBe('Zavřeno 24.12.2026, viz 2026-12-24-7');
     // Nobody's pattern: as it came. A pattern of holes alone would take everything.
     expect(cs.said('something else entirely')).toBe('something else entirely');
   });

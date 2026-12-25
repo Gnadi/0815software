@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Project, ProjectProgress } from '../../shared/types';
 import { api, ApiError, planning } from '../api';
 import { useBusy } from '../busy';
-import { fmtEur, fmtHm, parseHours } from '../format';
+import { fmtDate, fmtEur, fmtHm, parseHours } from '../format';
 import { centsToInput, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Can } from '../access';
 import { ProjectBoard } from './ProjectBoard';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -222,12 +222,12 @@ export function ProjectsView({ onAuthLost }: Props) {
                   {p.name} {!p.active && <span className="badge badge--offboarded">{t('ARCHIVED')}</span>}
                 </div>
                 <div className="pcard__meta mono">
-                  {p.client ?? t('no client')} · {p.billable_default ? 'BILLABLE' : 'NON-BILLABLE'} ·{' '}
-                  {fmtEur(p.rate_cents)}/h · {p.entry_count} entries
+                  {p.client ?? t('no client')} · {p.billable_default ? t('BILLABLE') : t('NON-BILLABLE')} ·{' '}
+                  {fmtEur(p.rate_cents)}/h · {tn(p.entry_count, '{n} entry', '{n} entries')}
                 </div>
                 {p.rates.length > 1 && (
                   <div className="pcard__meta mono">
-                    {t('RATES: {value}', { value: p.rates.map((r) => `${fmtEur(r.rate_cents)}${r.valid_from ? ` from ${r.valid_from} (${r.actor})` : ' at first'}`).join(' · ') })}
+                    {t('RATES: {rates}', { rates: p.rates.map((r) => (r.valid_from ? t('{rate} from {date} ({person})', { rate: fmtEur(r.rate_cents), date: fmtDate(r.valid_from), person: r.actor }) : t('{rate} at first', { rate: fmtEur(r.rate_cents) }))).join(' · ') })}
                   </div>
                 )}
                 <ProgressLine progress={progress.get(p.id)} />
@@ -273,15 +273,15 @@ export function ProjectsView({ onAuthLost }: Props) {
               </div>
             </div>
             <div className="pcard__tasks">
-              {p.tasks.map((t) => (
-                <span key={t.id} className="taskchip mono">
-                  {t.name}
+              {p.tasks.map((task) => (
+                <span key={task.id} className="taskchip mono">
+                  {task.name}
                   <Can level="manage">
                     <button
                       className="taskchip__x"
-                      onClick={() => void removeTask(t.id, t.name)}
-                      disabled={t.entry_count > 0}
-                      title={t.entry_count > 0 ? t('Has entries') : t('Remove task')}
+                      onClick={() => void removeTask(task.id, task.name)}
+                      disabled={task.entry_count > 0}
+                      title={task.entry_count > 0 ? t('Has entries') : t('Remove task')}
                     >
                       ×
                     </button>
@@ -318,11 +318,13 @@ function ProgressLine({ progress }: { progress: ProjectProgress | undefined }) {
   return (
     <div className="pcard__meta mono">
       <span className={over ? 'qty-neg' : ''}>
-        {fmtHm(progress.spent_minutes)} h spent{progress.budget_minutes !== null && ` of ${fmtHm(progress.budget_minutes)} h budget`}
+        {progress.budget_minutes === null
+          ? t('{spent} h spent', { spent: fmtHm(progress.spent_minutes) })
+          : t('{spent} h spent of {budget} h budget', { spent: fmtHm(progress.spent_minutes), budget: fmtHm(progress.budget_minutes) })}
       </span>
-      {total > 0 && ` · ${progress.counts.done}/${total} tasks done`}
+      {total > 0 && ` · ${tn(total, '{done}/{n} task done', '{done}/{n} tasks done', { done: progress.counts.done })}`}
       {progress.overdue_tasks > 0 && <span className="qty-neg"> {t('· {overdue_tasks} overdue', { overdue_tasks: progress.overdue_tasks })}</span>}
-      {progress.next_milestone && ` · ◆ ${progress.next_milestone.name} ${progress.next_milestone.due_date}`}
+      {progress.next_milestone && ` · ◆ ${progress.next_milestone.name} ${fmtDate(progress.next_milestone.due_date)}`}
     </div>
   );
 }

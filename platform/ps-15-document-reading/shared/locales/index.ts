@@ -23,7 +23,7 @@ const loaded = new Map<string, Promise<Translator>>();
 export function translatorFor(code: string): Promise<Translator> {
   let one = loaded.get(code);
   if (!one) {
-    one = LANGUAGES[code]!.load().then((catalogs) => translator(code, catalogs.map((c) => c.default)));
+    one = LANGUAGES[code]!.load().then((catalogs) => translator(code, catalogs.map((c) => c.default), LANGUAGES[code]!.date));
     // A catalogue that did not arrive is asked for again, not remembered as missing.
     one.catch(() => loaded.delete(code));
     loaded.set(code, one);

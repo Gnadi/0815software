@@ -5,7 +5,7 @@ import { fmtDate } from '../format';
 import { Can } from '../access';
 import { EraseContact } from './EraseContact';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -48,8 +48,8 @@ export function SuppliersView({ onAuthLost }: Props) {
   }, [search, onAuthLost]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => void load(), 150);
+    return () => clearTimeout(timer);
   }, [load]);
 
   async function submit(event: FormEvent) {
@@ -122,7 +122,7 @@ export function SuppliersView({ onAuthLost }: Props) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{rows ? t('{count} SUPPLIERS', { count: rows.length }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(rows.length, '{n} SUPPLIER', '{n} SUPPLIERS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -133,7 +133,7 @@ export function SuppliersView({ onAuthLost }: Props) {
               <th className="mono">{t('CONTACT')}</th>
               <th className="mono">{t('EMAIL')}</th>
               <th className="mono">{t('RFQS')}</th>
-              <th className="mono">{t('POS')}</th>
+              <th className="mono">{t('POS{#purchase orders}')}</th>
               <th className="mono">{t('SINCE')}</th>
               <th className="mono">{t('ACTIONS')}</th>
             </tr>
@@ -141,7 +141,7 @@ export function SuppliersView({ onAuthLost }: Props) {
           <tbody>
             {rows?.map((s) => (
               <tr key={s.id}>
-                <td>{s.name}</td>
+                <td className="table__text">{s.name}</td>
                 <td className="table__id">{s.contact ?? '—'}</td>
                 <td className="table__id">{s.email ?? '—'}</td>
                 <td className="table__num mono">{s.rfq_count}</td>
@@ -204,7 +204,7 @@ export function SuppliersView({ onAuthLost }: Props) {
             {formError && <div className="modal__error mono" role="alert">{formError}</div>}
             {fieldErrors.length > 0 && (
               <div className="modal__error mono" role="alert">
-                {fieldErrors.map((e) => `${e.field}: ${e.message}`).join(' · ')}
+                {fieldErrors.map((e) => e.message).join(' · ')}
               </div>
             )}
             <div className="modal__fields">

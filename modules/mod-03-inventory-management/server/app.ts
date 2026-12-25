@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
 import { requestError, rowsOf } from './request-errors.js';
@@ -559,7 +560,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   // Erasing the person behind a supplier (server/erase.ts). `erasure` looks, `erase-contact` does it.
   const eraseContact = (id: number, dryRun: boolean) => {
     const report = eraseSupplierContact(db, id, { today: new Date().toISOString().slice(0, 10), dryRun });
-    report.not_reached.push('MOD-06 and MOD-04 keep their own suppliers: erase the contact there too.');
+    report.not_reached.push(msg('MOD-06 and MOD-04 keep their own suppliers: erase the contact there too.'));
     return report;
   };
 

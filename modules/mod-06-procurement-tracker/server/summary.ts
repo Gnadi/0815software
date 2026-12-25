@@ -8,6 +8,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
 import { listPos } from './purchase-orders.js';
 import { listRfqs } from './rfqs.js';
 import type { PoRow, RfqRow } from '../shared/types.js';
@@ -38,12 +39,27 @@ function awaitingApproval(po: PoRow): boolean {
   return po.status === 'submitted';
 }
 
+const PO_BADGES: Record<PoRow['status'], string> = {
+  draft: msg('DRAFT'),
+  submitted: msg('SUBMITTED'),
+  approved: msg('APPROVED'),
+  ordered: msg('ORDERED'),
+  closed: msg('CLOSED'),
+};
+
+const RFQ_BADGES: Record<RfqRow['status'], string> = {
+  open: msg('OPEN'),
+  quoted: msg('QUOTED'),
+  awarded: msg('AWARDED'),
+  closed: msg('CLOSED'),
+};
+
 function poItem(po: PoRow): SummaryItem {
   return {
     id: po.number,
     title: `${po.number} · ${po.supplier_name}`,
     subtitle: fmtEur(po.total_cents),
-    badge: po.status.toUpperCase(),
+    badge: PO_BADGES[po.status],
     tone: po.status === 'closed' ? 'good' : awaitingApproval(po) ? 'warn' : 'neutral',
     at: po.created_at,
     href: `/#po?id=${po.id}`,
@@ -55,7 +71,7 @@ function rfqItem(rfq: RfqRow): SummaryItem {
     id: String(rfq.id),
     title: rfq.title,
     subtitle: `${rfq.quote_count} of ${rfq.invited_count} suppliers quoted`,
-    badge: rfq.status.toUpperCase(),
+    badge: RFQ_BADGES[rfq.status],
     tone: rfq.status === 'awarded' ? 'good' : rfq.status === 'open' ? 'warn' : 'neutral',
     at: rfq.due_date ?? rfq.created_at,
     href: `/#rfq?id=${rfq.id}`,

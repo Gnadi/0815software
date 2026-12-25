@@ -5,7 +5,7 @@ import { fmtDate } from '../format';
 import { RfqBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -56,9 +56,9 @@ export function RfqsView({ onOpen, onNew, onAuthLost }: Props) {
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(() => void load(controller.signal), 300);
+    const timer = setTimeout(() => void load(controller.signal), 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [load]);
@@ -96,7 +96,7 @@ export function RfqsView({ onOpen, onNew, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} RFQS', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} RFQ', '{n} RFQS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -117,7 +117,7 @@ export function RfqsView({ onOpen, onNew, onAuthLost }: Props) {
             {rows?.map((rfq) => (
               <tr key={rfq.id}>
                 <td className="mono table__id">{t('RFQ-{id}', { id: rfq.id })}</td>
-                <td>
+                <td className="table__text">
                   <button className="linklike" onClick={() => onOpen(rfq.id)}>
                     {rfq.title}
                   </button>
@@ -129,7 +129,7 @@ export function RfqsView({ onOpen, onNew, onAuthLost }: Props) {
                 <td className="table__num mono">{rfq.invited_count}</td>
                 <td className="table__num mono">{rfq.quote_count}</td>
                 <td className="mono table__id">{rfq.due_date ? fmtDate(rfq.due_date) : '—'}</td>
-                <td className="table__id">{rfq.awarded_supplier_name ?? '—'}</td>
+                <td className="table__id table__text">{rfq.awarded_supplier_name ?? '—'}</td>
               </tr>
             ))}
             {rows && rows.length === 0 && (

@@ -4,11 +4,11 @@ import type { DaySheet, Employee, Project } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { newClientId } from '../pwa/outbox';
 import { useBusy } from '../busy';
-import { addDays, fmtEur, fmtHm, parseDuration, todayIso } from '../format';
+import { addDays, fmtDate, fmtEur, fmtHm, parseDuration, statusLabel, todayIso } from '../format';
 import { Can, useCan } from '../access';
 import { TimerWidget } from './TimerWidget';
 import { fmtTime } from '../when';
-import { t } from '../i18n';
+import { language, t, tx } from '../i18n';
 
 interface Props {
   /**
@@ -31,6 +31,11 @@ interface RowDraft {
 const EMPTY_ROW: RowDraft = { project_id: '', task_id: '', hours: '', billable: null, note: '' };
 
 const DRAFT_KEY = 'mod11.dailyDraft';
+
+function timerTitle(timer: { started_at: string; stopped_at: string; capped: boolean }): string {
+  const times = { from: fmtTime(timer.started_at), to: fmtTime(timer.stopped_at) };
+  return timer.capped ? t('Timer {from}–{to} · capped: the clock ran on past midnight or the daily maximum', times) : t('Timer {from}–{to}', times);
+}
 
 export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
   const canManage = useCan('manage');
@@ -147,8 +152,8 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
     }
   }
 
-  async function deleteRow(id: number, what: string) {
-    if (!window.confirm(t('Delete {what}?', { what }))) return;
+  async function deleteRow(id: number, duration: string, project: string) {
+    if (!window.confirm(t('Delete {duration} on {project}?', { duration, project }))) return;
     setError('');
     try {
       await api.deleteEntry(id);
@@ -167,9 +172,11 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">{t('§ TT.01 · DAILY ENTRY')}</div>
           <h1 className="resource__title">{t('Daily Entry')}</h1>
           <p className="resource__desc">
-            Pick a person and a day, then add rows fast. Durations accept <span className="mono">90</span>,{' '}
-            <span className="mono">1:30</span> or <span className="mono">1.5</span>. Your in-progress row
-            survives a reload (saved locally). Entries in a submitted or approved week are locked.
+            {tx('Pick a person and a day, then add rows fast. Durations accept {minutes}, {clock} or {hours}. Your in-progress row survives a reload (saved locally). Entries in a submitted or approved week are locked.', {
+              minutes: <span className="mono">90</span>,
+              clock: <span className="mono">1:30</span>,
+              hours: <span className="mono">{(1.5).toLocaleString(language())}</span>,
+            })}
           </p>
         </div>
       </div>
@@ -213,7 +220,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
         </button>
         {sheet && (
           <span className="toolbar__count mono">
-            {t('WEEK {week_start} · {timesheet_status}', { week_start: sheet.week_start, timesheet_status: sheet.timesheet_status.toUpperCase() })}
+            {t('WEEK {week_start} · {status}', { week_start: fmtDate(sheet.week_start), status: statusLabel(sheet.timesheet_status) })}
           </span>
         )}
       </div>
@@ -242,9 +249,9 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
               <tr key={entry.id}>
                 <td>{entry.project_name}</td>
                 <td className="mono">{entry.task_name ?? '—'}</td>
-                <td className="mono" title={entry.timer ? `Timer ${fmtTime(entry.timer.started_at)}–${fmtTime(entry.timer.stopped_at)}${entry.timer.capped ? ' · capped: the clock ran on past midnight or the daily maximum' : ''}` : undefined}>
+                <td className="mono" title={entry.timer ? timerTitle(entry.timer) : undefined}>
                   {fmtHm(entry.minutes)}
-                  {entry.timer && <span className={entry.timer.capped ? 'qty-neg' : 'table__id'}> ⏱{entry.timer.capped ? ' CAPPED' : ''}</span>}
+                  {entry.timer && <span className={entry.timer.capped ? 'qty-neg' : 'table__id'}> {entry.timer.capped ? t('⏱ CAPPED') : '⏱'}</span>}
                 </td>
                 <td>
                   {entry.billable ? (
@@ -259,7 +266,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                   <Can>
                     <button
                       className="rowbtn rowbtn--danger"
-                      onClick={() => void once(() => deleteRow(entry.id, `${fmtHm(entry.minutes)} on ${entry.project_name}`))}
+                      onClick={() => void once(() => deleteRow(entry.id, fmtHm(entry.minutes), entry.project_name))}
                       disabled={entry.locked || busy}
                       title={entry.locked ? t('Submitted or approved week — locked') : ''}
                     >
@@ -272,7 +279,7 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
             {sheet && sheet.entries.length === 0 && (
               <tr>
                 <td className="table__empty mono" colSpan={7}>
-                  {t('NO ENTRIES FOR {date}', { date })}
+                  {t('NO ENTRIES FOR {date}', { date: fmtDate(date) })}
                 </td>
               </tr>
             )}
@@ -302,10 +309,10 @@ export function DailyEntryView({ ownEmployeeId, onAuthLost }: Props) {
                     >
                       <option value="">{t('— none —')}</option>
                       {selectedProject?.tasks
-                        .filter((t) => t.active)
-                        .map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {t.name}
+                        .filter((task) => task.active)
+                        .map((task) => (
+                          <option key={task.id} value={task.id}>
+                            {task.name}
                           </option>
                         ))}
                     </select>

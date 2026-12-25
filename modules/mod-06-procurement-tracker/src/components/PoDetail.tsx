@@ -7,9 +7,17 @@ import { DecimalInput } from './DecimalInput';
 import { ApprovalRules } from './ApprovalRules';
 import { PoBadge, TierProgress } from './StatusBadge';
 import { Can, useCan } from '../access';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 const RECEIPT_LABEL = { none: t('NOTHING YET'), partial: t('PARTLY'), complete: t('COMPLETE') } as const;
+
+const DECISION_LABEL = { approved: t('APPROVED'), rejected: t('REJECTED') } as const;
+
+/** Why stock was not booked: this module's own words, or MOD-03's refusal with its reasons ("…: …; …"). */
+function saidByStock(reason: string | null): string {
+  const whole = said(reason ?? '');
+  return whole === reason ? whole.split(/(: |; )/).map(said).join('') : whole;
+}
 
 interface Props {
   id: number;
@@ -101,7 +109,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
   const isDraft = po.status === 'draft';
   const isSubmitted = po.status === 'submitted';
   const isApproved = po.status === 'approved';
-  const tierLabel = (tier: number) => config.tiers.find((t) => t.tier === tier)?.label ?? `Tier ${tier}`;
+  const tierLabel = (tier: number) => said(config.tiers.find((known) => known.tier === tier)?.label ?? `Tier ${tier}`);
   const wasRejected = isDraft && po.approvals.some((a) => a.decision === 'rejected');
   const receiving = po.status === 'ordered';
 
@@ -120,7 +128,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
               <>
                 {' · '}
                 <button className="linklike" onClick={() => onOpenRfq(po.rfq_id!)}>
-                  {t('from RFQ-{rfq_id}', { rfq_id: po.rfq_id })}
+                  {t('from RFQ-{id}', { id: po.rfq_id })}
                 </button>
               </>
             )}
@@ -240,7 +248,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
         )}
         {po.ordered_at && (
           <div className="stat">
-            <div className="stat__label mono">{t('RECEIVED (NET) · {RECEIPT_LABEL}', { RECEIPT_LABEL: RECEIPT_LABEL[po.receipt_status] })}</div>
+            <div className="stat__label mono">{t('RECEIVED (NET) · {progress}', { progress: RECEIPT_LABEL[po.receipt_status] })}</div>
             <div className="stat__value">{fmtEur(po.received_cents)}</div>
           </div>
         )}
@@ -266,7 +274,7 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
             {po.lines.map((line) => (
               <tr key={line.id}>
                 <td className="mono table__id">{line.position}</td>
-                <td>{line.description}</td>
+                <td className="table__text">{line.description}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtQty(line.quantity)}</td>
                 <td className="mono table__id">{line.unit}</td>
                 <td className="table__num mono" style={{ textAlign: 'right' }}>{fmtEur(line.unit_price_cents)}</td>
@@ -352,16 +360,16 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
                       {r.number}
                       {r.kind === 'correction' && <span className="badge mono badge--voided">{t('CORRECTION')}</span>}
                     </td>
-                    <td className="mono table__id">{r.received_on}</td>
+                    <td className="mono table__id">{fmtDate(r.received_on)}</td>
                     <td className="note-cell">
                       {r.lines.map((l) => `${fmtQty(l.quantity)} × ${l.description}`).join(' · ')}
                       {r.note && <div className="table__id">{r.note}</div>}
                     </td>
                     <td className="table__id">{r.actor}</td>
                     <td className="mono">
-                      {r.stock_status === 'booked' && t('BOOKED · {stock_warehouse}', { stock_warehouse: r.stock_warehouse })}
-                      {r.stock_status === 'not_booked' && <span className="table__id">{t('NOT BOOKED — {stock_error}', { stock_error: r.stock_error })}</span>}
-                      {r.stock_status === 'failed' && <span className="badge--rejected" title={r.stock_error ?? ''}>{t('FAILED — {stock_error}', { stock_error: r.stock_error })}</span>}
+                      {r.stock_status === 'booked' && t('BOOKED · {warehouse}', { warehouse: r.stock_warehouse })}
+                      {r.stock_status === 'not_booked' && <span className="table__id">{t('NOT BOOKED — {reason}', { reason: saidByStock(r.stock_error) })}</span>}
+                      {r.stock_status === 'failed' && <span className="badge--rejected" title={saidByStock(r.stock_error)}>{t('FAILED — {reason}', { reason: saidByStock(r.stock_error) })}</span>}
                       {r.stock_status === null && '—'}
                       {(r.stock_status === 'failed' || r.stock_status === 'not_booked') && r.kind === 'receipt' && (
                         <Can>
@@ -393,11 +401,11 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
       {(isSubmitted || isApproved) && (
         <>
           <div className="section-title mono">
-            {t('REQUIRED FOR THIS SUBMISSION — FROZEN AT {total_cents}', { total_cents: fmtEur(po.submissions.find((s) => s.active)?.total_cents ?? po.total_cents) })}
+            {t('REQUIRED FOR THIS SUBMISSION — FROZEN AT {total}', { total: fmtEur(po.submissions.find((s) => s.active)?.total_cents ?? po.total_cents) })}
           </div>
           <p className="resource__desc">
             {po.required_tiers
-              .map((t) => `${t} · ${tierLabel(t)}${po.approved_tiers.includes(t) ? ' ✓' : ''}`)
+              .map((tier) => `${tier} · ${tierLabel(tier)}${po.approved_tiers.includes(tier) ? ' ✓' : ''}`)
               .join('   →   ')}
           </p>
         </>
@@ -407,14 +415,14 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
         <Can level="manage">
           <form className="receive-bar" onSubmit={(e) => decide('approve', e)}>
             <span className="receive-bar__hint mono">
-              {t('NEXT: TIER {next_tier} · {next_tier2}', { next_tier: po.next_tier, next_tier2: tierLabel(po.next_tier).toUpperCase() })}
+              {t('NEXT: TIER {tier} · {label}', { tier: po.next_tier, label: tierLabel(po.next_tier).toUpperCase() })}
             </span>
             <label className="field" style={{ minWidth: 220 }}>
               <span className="field__label mono">{t('NOTE')}</span>
               <input className="field__input" value={decisionNote} onChange={(e) => setDecisionNote(e.target.value)} />
             </label>
             <button className="btn btn--primary" type="submit" disabled={busy}>
-              {t('APPROVE TIER {next_tier} →', { next_tier: po.next_tier })}
+              {t('APPROVE TIER {tier} →', { tier: po.next_tier })}
             </button>
             <button
               className="btn btn--danger"
@@ -451,9 +459,9 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
                   <span className={`badge mono ${sub.active ? 'badge--submitted' : 'badge--closed'}`}>{t('SUBMITTED')}</span>
                   {!sub.active && <span className="badge mono badge--voided">{t('SUPERSEDED')}</span>}
                 </td>
-                <td className="mono table__id">{t('req. {value}', { value: sub.required_tiers.join('+') })}</td>
+                <td className="mono table__id">{t('req. {tiers}', { tiers: sub.required_tiers.join('+') })}</td>
                 <td className="table__id">—</td>
-                <td className="note-cell mono table__id">{t('TOTAL {total_cents}', { total_cents: fmtEur(sub.total_cents) })}</td>
+                <td className="note-cell mono table__id">{t('TOTAL {total}', { total: fmtEur(sub.total_cents) })}</td>
               </tr>,
               ...po.approvals
                 .filter((a) => a.submission_no === sub.submission_no)
@@ -463,12 +471,12 @@ export function PoDetailView({ id, config, onBack, onEdit, onOpenRfq, onAuthLost
                     <td className="mono table__id">{a.submission_no}</td>
                     <td>
                       <span className={`badge mono badge--${a.decision === 'approved' ? 'approved' : 'rejected'}`}>
-                        {a.decision.toUpperCase()}
+                        {DECISION_LABEL[a.decision]}
                       </span>
                       {a.voided && a.decision === 'approved' && <span className="badge mono badge--voided">{t('VOIDED')}</span>}
                     </td>
                     <td className="mono table__id">
-                      {a.tier} · {a.tier_label}
+                      {a.tier} · {said(a.tier_label)}
                     </td>
                     <td>{a.approver}</td>
                     <td className="note-cell">{a.note ?? '—'}</td>

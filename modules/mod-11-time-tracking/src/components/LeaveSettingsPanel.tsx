@@ -91,9 +91,9 @@ export function LeaveSettingsPanel({ year, onSaved, onError }: { year: number; o
               const extra = settings.extra_holidays.some((x) => x.date === h.date && x.name === h.name);
               return (
                 <tr key={`${h.date}-${h.name}`}>
-                  <td className="mono table__id">{h.date}</td>
+                  <td className="mono table__id">{fmtDate(h.date)}</td>
                   <td>{h.name}</td>
-                  <td className="mono">{extra ? t('COMPANY') : t('STATUTORY')}</td>
+                  <td className="mono">{extra ? t('COMPANY{#day off}') : t('STATUTORY')}</td>
                   <td>
                     {extra && (
                       <div className="table__rowactions">

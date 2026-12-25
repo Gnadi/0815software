@@ -4,7 +4,7 @@ import type { ContactRow } from '../../shared/types';
 import { api, ApiError, type CompanyOption } from '../api';
 import { Field, Modal } from './ui';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 export function ContactsView({
   onOpen,
@@ -63,7 +63,7 @@ export function ContactsView({
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{t('{total} CONTACTS', { total: page.total })}</span>
+        <span className="toolbar__count mono">{tn(page.total, '{n} CONTACT', '{n} CONTACTS')}</span>
       </div>
 
       <div className="table-wrap">
@@ -71,7 +71,7 @@ export function ContactsView({
           <thead>
             <tr>
               <th>{t('NAME')}</th>
-              <th>{t('TITLE')}</th>
+              <th>{t('TITLE{#job}')}</th>
               <th>{t('COMPANY')}</th>
               <th>{t('EMAIL')}</th>
               <th>{t('DEALS')}</th>
@@ -88,14 +88,14 @@ export function ContactsView({
             )}
             {contacts.map((c) => (
               <tr key={c.id}>
-                <td>
+                <td className="table__text">
                   <button className="linklike" onClick={() => onOpen(c.id)}>
                     {c.name}
                   </button>
                 </td>
-                <td className="note-cell">{c.title ?? '—'}</td>
-                <td>{c.company_name ?? '—'}</td>
-                <td className="note-cell">{c.email ?? '—'}</td>
+                <td className="note-cell table__text">{c.title ?? '—'}</td>
+                <td className="table__text">{c.company_name ?? '—'}</td>
+                <td className="note-cell table__text">{c.email ?? '—'}</td>
                 <td className="table__num">{c.deal_count}</td>
                 <td className="table__num">{c.open_followup_count}</td>
               </tr>
@@ -191,7 +191,7 @@ export function ContactEditor({
         <Field label={t('NAME')} required>
           <input className="field__input" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
         </Field>
-        <Field label={t('TITLE')}>
+        <Field label={t('TITLE{#job}')}>
           <input className="field__input" value={title} onChange={(e) => setTitle(e.target.value)} />
         </Field>
         <Field label={t('EMAIL')}>

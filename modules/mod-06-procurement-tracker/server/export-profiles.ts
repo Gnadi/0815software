@@ -1,3 +1,5 @@
+import { msg } from '../shared/i18n.js';
+
 /**
  * ERP CSV export profiles — THE one place export formats live.
  *
@@ -86,7 +88,7 @@ export interface ExportProfile {
 export const EXPORT_PROFILES: ExportProfile[] = [
   {
     name: 'GENERIC',
-    description: 'Plain snake_case CSV: ISO dates, dot-decimal euro amounts. A sane default for spreadsheet tools and custom imports.',
+    description: msg('Plain snake_case CSV: ISO dates, dot-decimal euro amounts. A sane default for spreadsheet tools and custom imports.'),
     delimiter: ',',
     columns: [
       { header: 'po_number', field: 'po.number' },
@@ -105,7 +107,7 @@ export const EXPORT_PROFILES: ExportProfile[] = [
   },
   {
     name: 'SAP-B1-STYLE',
-    description: 'EXAMPLE ONLY — column names modelled on SAP Business One DTW purchasing imports (DocNum/CardName/…, compact YYYYMMDD dates). Not a certified SAP format.',
+    description: msg('EXAMPLE ONLY — column names modelled on SAP Business One DTW purchasing imports (DocNum/CardName/…, compact YYYYMMDD dates). Not a certified SAP format.'),
     delimiter: ',',
     columns: [
       { header: 'DocNum', field: 'po.number' },
@@ -122,7 +124,7 @@ export const EXPORT_PROFILES: ExportProfile[] = [
   },
   {
     name: 'DATEV-STYLE',
-    description: 'EXAMPLE ONLY — German bookkeeping conventions in the DATEV spirit: semicolon-separated, DD.MM.YYYY dates, comma-decimal amounts. Not a certified DATEV format.',
+    description: msg('EXAMPLE ONLY — German bookkeeping conventions in the DATEV spirit: semicolon-separated, DD.MM.YYYY dates, comma-decimal amounts. Not a certified DATEV format.'),
     delimiter: ';',
     columns: [
       { header: 'Belegnummer', field: 'po.number' },

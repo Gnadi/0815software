@@ -34,7 +34,7 @@ export function QrScanner({ onCode, onClose }: { onCode: (text: string) => void;
       .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 } }, audio: false })
       .then((s) => {
         if (stopped) {
-          s.getTracks().forEach((t) => t.stop());
+          s.getTracks().forEach((track) => track.stop());
           return;
         }
         stream = s;
@@ -48,7 +48,7 @@ export function QrScanner({ onCode, onClose }: { onCode: (text: string) => void;
     return () => {
       stopped = true;
       window.clearTimeout(timer);
-      stream?.getTracks().forEach((t) => t.stop());
+      stream?.getTracks().forEach((track) => track.stop());
     };
   }, [onCode]);
 

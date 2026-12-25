@@ -1,4 +1,5 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { DealDetail, DealRow, StageEvent, StageEventKind } from '../shared/types.js';
 import {
   defaultStageKey,
@@ -6,6 +7,7 @@ import {
   isStageKey,
   isTerminal,
   stageByKey,
+  WON_KEY,
 } from './pipeline-config.js';
 import { getCompany } from './companies.js';
 import { activitiesForDeal } from './activities.js';
@@ -37,7 +39,7 @@ export interface DealInput {
 function getDealRow(db: Database.Database, id: number): DealStoredRow {
   return requireRow(
     db.prepare('SELECT * FROM deals WHERE id = ?').get(id) as DealStoredRow | undefined,
-    'Deal',
+    msg('Deal'),
   );
 }
 
@@ -235,7 +237,9 @@ export function moveStage(db: Database.Database, id: number, toStage: string, no
   if (isTerminal(deal.stage)) {
     throw new DomainError(
       409,
-      `Deal is ${stageByKey(deal.stage)!.label.toLowerCase()} and terminal — reopen it before moving it again`,
+      deal.stage === WON_KEY
+        ? msg('Deal is won and terminal — reopen it before moving it again')
+        : msg('Deal is lost and terminal — reopen it before moving it again'),
     );
   }
   if (toStage === deal.stage) {

@@ -5,7 +5,7 @@ import { fmtDate, fmtEur } from '../format';
 import { PoBadge, TierProgress } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -59,9 +59,9 @@ export function PosView({ initialStatus = '', onOpen, onNew, onAuthLost }: Props
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(() => void load(controller.signal), 300);
+    const timer = setTimeout(() => void load(controller.signal), 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [load]);
@@ -101,7 +101,7 @@ export function PosView({ initialStatus = '', onOpen, onNew, onAuthLost }: Props
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} POS', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} PO', '{n} POS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -125,7 +125,7 @@ export function PosView({ initialStatus = '', onOpen, onNew, onAuthLost }: Props
                     {po.number}
                   </button>
                 </td>
-                <td>{po.supplier_name}</td>
+                <td className="table__text">{po.supplier_name}</td>
                 <td>
                   <PoBadge status={po.status} />
                 </td>

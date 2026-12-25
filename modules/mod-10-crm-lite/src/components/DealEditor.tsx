@@ -4,7 +4,7 @@ import { api, ApiError, type CompanyOption } from '../api';
 import { centsToInput, parseEurToCents } from '../format';
 import { DecimalInput } from './DecimalInput';
 import { Field, Modal, activeStages } from './ui';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 export function DealEditor({
   config,
@@ -139,7 +139,7 @@ export function DealEditor({
             <select className="field__input" value={stage} onChange={(e) => setStage(e.target.value)}>
               {activeStages(config.stages).map((s) => (
                 <option key={s.key} value={s.key}>
-                  {s.label}
+                  {said(s.label)}
                 </option>
               ))}
             </select>

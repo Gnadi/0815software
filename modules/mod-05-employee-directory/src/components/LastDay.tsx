@@ -1,10 +1,10 @@
 import { useState, type FormEvent } from 'react';
 import type { EmployeeDetail, LastDayReport } from '../../shared/types';
-import { api, ApiError } from '../api';
+import { api, ApiError, spoken } from '../api';
 import { fmtDate } from '../format';
 import { fmtDateTime } from '../when';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 /** Asks for the last working day — to offboard somebody, or to correct the day (server/leaving.ts). */
 export function LastDayModal({ employee, onClose, onSaved, onAuthLost }: { employee: EmployeeDetail; onClose: () => void; onSaved: () => void; onAuthLost: () => void }) {
@@ -34,7 +34,7 @@ export function LastDayModal({ employee, onClose, onSaved, onAuthLost }: { emplo
       <form className="modal__card" onSubmit={(e) => void submit(e)}>
         <div className="modal__eyebrow mono">{t('EMPLOYEE #{id}', { id: employee.id })}</div>
         <h2 className="modal__title">
-          {correcting ? t('Change the last day of') : t('Offboard')} {employee.name}
+          {correcting ? t('Change the last day of {name}', { name: employee.name }) : t('Offboard {name}', { name: employee.name })}
         </h2>
         {error && <div className="modal__error mono" role="alert">{error}</div>}
         <div className="modal__fields">
@@ -46,12 +46,16 @@ export function LastDayModal({ employee, onClose, onSaved, onAuthLost }: { emplo
           </label>
         </div>
         <p className="modal__note">
-          They stay active up to and including this day and leave the org chart the day after. The record is kept.
-          {employee.leaving?.tells_time_tracking && ' Time tracking is told the day.'}
+          {t('They stay active up to and including this day and leave the org chart the day after. The record is kept.')}
+          {employee.leaving?.tells_time_tracking && ` ${t('Time tracking is told the day.')}`}
         </p>
         {employee.direct_reports > 0 && (
           <p className="modal__note">
-            {employee.direct_reports === 1 ? 'One person still reports' : `${employee.direct_reports} people still report`} to them: name another manager before that day. For today or a day in the past, do it first.
+            {tn(
+              employee.direct_reports,
+              'One person still reports to them: name another manager before that day. For today or a day in the past, do it first.',
+              '{n} people still report to them: name another manager before that day. For today or a day in the past, do it first.',
+            )}
           </p>
         )}
         <div className="modal__actions">
@@ -67,21 +71,31 @@ export function LastDayModal({ employee, onClose, onSaved, onAuthLost }: { emplo
   );
 }
 
+/** Kept as time tracking said it, with the number of its answer behind some: "Service token required (401)". */
+function problemText(problem: string): string {
+  const [, text, status] = /^(.*)( \(\d{3}\))$/s.exec(problem) ?? [];
+  return text === undefined ? spoken(problem) : `${spoken(text)}${status}`;
+}
+
 /** What MOD-11 knows, in a sentence. */
 function reportText(report: LastDayReport | null, employee: EmployeeDetail): string {
   const day = fmtDate(employee.last_day);
   switch (report?.state) {
     case undefined:
-      return 'Not told yet.';
+      return t('Not told yet.');
     case 'told':
-      return employee.last_day === null ? 'Told that they stay.' : `Told: ${day}.`;
-    case 'waiting':
-      return `Waits — tried again every few minutes.${report!.problem ? ` ${report!.problem}` : ''}`;
+      return employee.last_day === null ? t('Told that they stay.') : t('Told: {day}.', { day });
+    case 'waiting': {
+      const waits = t('Waits — tried again every few minutes.');
+      return report!.problem ? `${waits} ${problemText(report!.problem)}` : waits;
+    }
     case 'unknown':
-      return `Nobody there carries ${employee.email}, so nothing was set.`;
+      return t('Nobody there carries {email}, so nothing was set.', { email: employee.email });
     case 'refused':
-      if (report!.booked === null) return `Refused: ${report!.problem}`;
-      return `Refused: ${report!.booked === 'hours' ? 'hours are booked' : 'leave is entered'} after ${day}, the last on ${fmtDate(report!.booked_last)}. Correct that in time tracking, or change the day here; it is asked again by itself.`;
+      if (report!.booked === null) return t('Refused: {problem}', { problem: problemText(report!.problem ?? '') });
+      return report!.booked === 'hours'
+        ? t('Refused: hours are booked after {day}, the last on {last}. Correct that in time tracking, or change the day here; it is asked again by itself.', { day, last: fmtDate(report!.booked_last) })
+        : t('Refused: leave is entered after {day}, the last on {last}. Correct that in time tracking, or change the day here; it is asked again by itself.', { day, last: fmtDate(report!.booked_last) });
   }
 }
 
@@ -110,7 +124,7 @@ export function LastDayPanel({ employee, busy, onTell }: { employee: EmployeeDet
           <thead>
             <tr>
               <th className="mono">{t('WHEN')}</th>
-              <th className="mono">{t('CHANGE')}</th>
+              <th className="mono">{t('CHANGE{#noun}')}</th>
               <th className="mono">{t('BY')}</th>
             </tr>
           </thead>

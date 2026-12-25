@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig } from '../../shared/types';
 import { api, ApiError, exportCsvUrl } from '../api';
 import { fmtEur } from '../format';
-import { t } from '../i18n';
+import { said, t, tx } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -59,7 +59,7 @@ export function ExportView({ config, onAuthLost }: Props) {
             <div className="profile__name mono">
               {profile.name} <span className="table__id">{t('· delimiter “{delimiter}”', { delimiter: profile.delimiter })}</span>
             </div>
-            <div className="profile__desc">{profile.description}</div>
+            <div className="profile__desc">{said(profile.description)}</div>
             <div className="profile__cols mono">{profile.columns.map((c) => c.header).join(' · ')}</div>
             <a className="btn btn--primary" href={exportCsvUrl(profile.name)}>
               {t('DOWNLOAD CSV ↓')}
@@ -70,8 +70,9 @@ export function ExportView({ config, onAuthLost }: Props) {
 
       <div className="section-title mono">{t('WHAT GETS EXPORTED')}</div>
       <p className="resource__desc">
-        POs whose status is <span className="mono">{t('ordered')}</span> — fully approved and sent to the supplier,
-        not yet closed. Close a PO after importing it into your ERP to take it out of the next export.
+        {tx('POs whose status is {status} — fully approved and sent to the supplier, not yet closed. Close a PO after importing it into your ERP to take it out of the next export.', {
+          status: <span className="mono">{t('ordered')}</span>,
+        })}
       </p>
     </div>
   );

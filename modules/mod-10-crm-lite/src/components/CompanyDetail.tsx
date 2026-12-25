@@ -89,7 +89,7 @@ export function CompanyDetailView({
               <thead>
                 <tr>
                   <th>{t('NAME')}</th>
-                  <th>{t('TITLE')}</th>
+                  <th>{t('TITLE{#job}')}</th>
                   <th>{t('EMAIL')}</th>
                 </tr>
               </thead>
@@ -103,13 +103,13 @@ export function CompanyDetailView({
                 )}
                 {company.contacts.map((c) => (
                   <tr key={c.id}>
-                    <td>
+                    <td className="table__text">
                       <button className="linklike" onClick={() => onOpenContact(c.id)}>
                         {c.name}
                       </button>
                     </td>
-                    <td className="note-cell">{c.title ?? '—'}</td>
-                    <td className="note-cell">{c.email ?? '—'}</td>
+                    <td className="note-cell table__text">{c.title ?? '—'}</td>
+                    <td className="note-cell table__text">{c.email ?? '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -137,7 +137,7 @@ export function CompanyDetailView({
                 )}
                 {company.deals.map((d) => (
                   <tr key={d.id}>
-                    <td>
+                    <td className="table__text">
                       <button className="linklike" onClick={() => onOpenDeal(d.id)}>
                         {d.title}
                       </button>
@@ -161,9 +161,9 @@ export function CompanyDetailView({
               <dt>{t('Domain')}</dt>
               <dd>{company.domain ?? '—'}</dd>
               <dt>{t('Contacts')}</dt>
-              <dd>{company.contact_count}</dd>
+              <dd>{company.contacts.length}</dd>
               <dt>{t('Deals')}</dt>
-              <dd>{company.deal_count}</dd>
+              <dd>{company.deals.length}</dd>
               <dt>{t('Added')}</dt>
               <dd>{fmtDateTime(company.created_at)}</dd>
             </dl>

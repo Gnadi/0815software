@@ -5,7 +5,8 @@ import { fmtEur } from '../../format';
 import { CATEGORY_LABEL, ClaimBadge, fmtKm, fmtLocal } from './common';
 import { Pager, usePagedList, type PageRequest } from '../../paging';
 import { fmtDate, fmtDateTime } from '../../when';
-import { t } from '../../i18n';
+import { t, tn } from '../../i18n';
+import { claimTitle } from '../../../shared/claim-title';
 
 /**
  * Claims: one's own, and — for `manage` — the office's desk: what is to be
@@ -22,7 +23,7 @@ interface Props {
 
 const EVENT_LABEL: Record<string, string> = {
   submitted: t('Submitted'),
-  approved: t('Approved'),
+  approved: t('Approved{#claim}'),
   rejected: t('Returned'),
   withdrawn: t('Withdrawn'),
   handed_over: t('Handed to invoicing'),
@@ -101,11 +102,11 @@ export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
     <button key={c.id} type="button" className={`item item--button ${open?.claim.id === c.id ? 'is-open' : ''}`} onClick={() => void api.claim(c.id).then(setOpen, handle)}>
       <div className="item__main">
         <div>
-          <span className="mono table__id">{c.number}</span> {c.title}
+          <span className="mono table__id">{c.number}</span> {claimTitle(c.title, t, fmtDate)}
         </div>
         <div className="mono item__meta">
           {scope === 'office' ? `${c.employee_name} · ` : ''}
-          {fmtDate(c.submitted_at)} · {c.counts.trips + c.counts.mileage + c.counts.receipts} ITEM(S)
+          {fmtDate(c.submitted_at)} · {tn(c.counts.trips + c.counts.mileage + c.counts.receipts, '{n} ITEM', '{n} ITEMS')}
           {c.handed_over_ref ? ` · ${c.handed_over_ref}` : ''}
         </div>
       </div>
@@ -125,7 +126,7 @@ export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
             {toDecide.map(row)}
             <div className="toolbar">
               <select aria-label={t('Status')} className="field__input field__input--narrow" value={status} onChange={(e) => setStatus(e.target.value)}>
-                <option value="approved">{t('Approved')}</option>
+                <option value="approved">{t('Approved{#claim}')}</option>
                 <option value="paid">{t('Paid')}</option>
                 <option value="submitted">{t('Submitted')}</option>
                 <option value="rejected">{t('Returned')}</option>
@@ -150,10 +151,10 @@ export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
           <div className="section-title mono">
             {open.claim.number} · <ClaimBadge status={open.claim.status} />
           </div>
-          <h2 className="claims__title">{open.claim.title}</h2>
+          <h2 className="claims__title">{claimTitle(open.claim.title, t, fmtDate)}</h2>
           <div className="mono item__meta">
             {open.claim.employee_name} · {open.claim.per_diem_mode === '24h' ? t('PER DIEM BY 24 HOURS') : t('PER DIEM BY CALENDAR DAY')}
-            {open.claim.payout_mode ? ` · PAID ${open.claim.payout_mode === 'payroll' ? 'WITH THE SALARY' : 'BY TRANSFER'}` : ''}
+            {open.claim.payout_mode ? ` · ${open.claim.payout_mode === 'payroll' ? t('PAID WITH THE SALARY') : t('PAID BY TRANSFER')}` : ''}
           </div>
           <div className="stat-row">
             <div className="stat">
@@ -175,30 +176,30 @@ export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
           </div>
 
           <div className="itemlist">
-            {open.trips.map((t) => (
-              <div key={`t${t.id}`} className="item">
+            {open.trips.map((trip) => (
+              <div key={`t${trip.id}`} className="item">
                 <div className="item__main">
                   <div>
-                    Trip · {t.destination}
-                    {t.country ? ` (${t.country})` : ''} — {t.purpose}
+                    {t('Trip · {destination}', { destination: trip.destination })}
+                    {trip.country ? ` (${trip.country})` : ''} — {trip.purpose}
                   </div>
                   <div className="mono item__meta">
-                    {fmtLocal(t.start_local)} – {fmtLocal(t.end_local)} ·{' '}
-                    {t.periods.map((p) => `${p.twelfths}/12${p.meals ? ` −${p.meals} meal` : ''}`).join(', ')}
-                    {t.nights_flat ? ` · ${t.nights_flat} × ${fmtEur(t.night_rate_cents)}` : ''}
+                    {fmtLocal(trip.start_local)} – {fmtLocal(trip.end_local)} ·{' '}
+                    {trip.periods.map((p) => `${p.twelfths}/12${p.meals ? ` −${tn(p.meals, '{n} meal', '{n} meals')}` : ''}`).join(', ')}
+                    {trip.nights_flat ? ` · ${trip.nights_flat} × ${fmtEur(trip.night_rate_cents)}` : ''}
                   </div>
                 </div>
-                <div className="item__amount mono">{fmtEur(t.total_cents)}</div>
+                <div className="item__amount mono">{fmtEur(trip.total_cents)}</div>
               </div>
             ))}
             {open.mileage.map((m) => (
               <div key={`m${m.id}`} className="item">
                 <div className="item__main">
                   <div>
-                    {t('Drive · {from_place} – {to_place} — {purpose}', { from_place: m.from_place, to_place: m.to_place, purpose: m.purpose })}
+                    {t('Drive · {from} – {to}', { from: m.from_place, to: m.to_place })} — {m.purpose}
                   </div>
                   <div className="mono item__meta">
-                    {m.travel_date} · {fmtKm(m.km_tenths)} × {fmtEur(m.rate_cents)}
+                    {fmtDate(m.travel_date)} · {fmtKm(m.km_tenths)} × {fmtEur(m.rate_cents)}
                     {m.passengers ? ` + ${m.passengers} × ${fmtEur(m.passenger_rate_cents)}` : ''}
                   </div>
                 </div>
@@ -212,11 +213,13 @@ export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
                     {r.merchant} · {CATEGORY_LABEL[r.category]}
                   </div>
                   <div className="mono item__meta">
-                    {r.receipt_date}
-                    {r.rksv ? ` · TILL ${r.rksv.cashbox_id} NO. ${r.rksv.receipt_id}` : ''}
-                    {r.rksv?.signature_failed ? ' · SIGNATURE DEVICE DOWN' : ''}
-                    {r.vat_cents !== null ? ` · VAT ${fmtEur(r.vat_cents)}` : ''}
-                    {r.paid_by === 'company' ? ' · COMPANY CARD' : ''}
+                    {[
+                      fmtDate(r.receipt_date),
+                      ...(r.rksv ? [t('TILL {till} NO. {number}', { till: r.rksv.cashbox_id, number: r.rksv.receipt_id })] : []),
+                      ...(r.rksv?.signature_failed ? [t('SIGNATURE DEVICE DOWN')] : []),
+                      ...(r.vat_cents !== null ? [t('VAT {amount}', { amount: fmtEur(r.vat_cents) })] : []),
+                      ...(r.paid_by === 'company' ? [t('COMPANY CARD')] : []),
+                    ].join(' · ')}
                     {r.file && (
                       <>
                         {' · '}
@@ -251,7 +254,7 @@ export function ClaimsPanel({ scope, openId, onAuthLost }: Props) {
           </div>
           {scope === 'office' && (
             <div className="mono item__meta">
-              PAID TO: {open.bank_account ? `${open.bank_account.holder} · ${open.bank_account.iban_masked}` : 'NO BANK ACCOUNT ON FILE'}
+              {open.bank_account ? t('PAID TO: {account}', { account: `${open.bank_account.holder} · ${open.bank_account.iban_masked}` }) : t('PAID TO: NO BANK ACCOUNT ON FILE')}
             </div>
           )}
 

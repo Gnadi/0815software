@@ -1,6 +1,6 @@
 import type { AppConfig } from '../../shared/types';
 import { fmtEur } from '../format';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 /**
  * Renders the approval brackets exactly as configured on the server
@@ -14,7 +14,7 @@ export function ApprovalRules({
   config: AppConfig;
   activeTotalCents?: number;
 }) {
-  const label = (tier: number) => config.tiers.find((t) => t.tier === tier)?.label ?? `Tier ${tier}`;
+  const label = (tier: number) => said(config.tiers.find((known) => known.tier === tier)?.label ?? `Tier ${tier}`);
   let prevBound = -1; // inclusive upper bound of the previous bracket, in cents
   return (
     <div className="rules">
@@ -26,14 +26,14 @@ export function ApprovalRules({
           activeTotalCents !== undefined && activeTotalCents > from && (to === null || activeTotalCents <= to);
         const range =
           to === null
-            ? `ABOVE ${fmtEur(from)}`
+            ? t('ABOVE {amount}', { amount: fmtEur(from) })
             : from < 0
-              ? `UP TO ${fmtEur(to)}`
+              ? t('UP TO {amount}', { amount: fmtEur(to) })
               : `${fmtEur(from + 1)} — ${fmtEur(to)}`;
         return (
           <div key={i} className={`rules__row mono ${active ? 'is-active' : ''}`}>
             <span>{active ? '▸ ' : ''}{range}</span>
-            <span>{rule.tiers.map((t) => `${t} · ${label(t).toUpperCase()}`).join('  +  ')}</span>
+            <span>{rule.tiers.map((tier) => `${tier} · ${label(tier).toUpperCase()}`).join('  +  ')}</span>
           </div>
         );
       })}

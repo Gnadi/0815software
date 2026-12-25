@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { BoardTask } from '../../shared/types';
 import { ApiError, planning } from '../api';
 import { fmtEffort, MoveButtons, STATUS_LABEL } from './ProjectBoard';
+import { fmtDate } from '../when';
 import { t } from '../i18n';
 
 /**
@@ -92,18 +93,18 @@ export function MyTasksView({ onAuthLost }: { onAuthLost: () => void }) {
                 </td>
               </tr>
             )}
-            {tasks?.map((t) => (
-              <tr key={t.id}>
+            {tasks?.map((task) => (
+              <tr key={task.id}>
                 <td>
-                  {t.name}
-                  {t.description && <div className="cell-note">{t.description}</div>}
+                  {task.name}
+                  {task.description && <div className="cell-note">{task.description}</div>}
                 </td>
-                <td>{t.project_name}</td>
-                <td className={`mono ${t.overdue ? 'qty-neg' : ''}`}>{t.due_date ?? '—'}</td>
-                <td className="mono">{STATUS_LABEL[t.status].toUpperCase()}</td>
-                <td className={`table__num mono ${t.over_estimate ? 'qty-neg' : ''}`}>{fmtEffort(t)}</td>
+                <td>{task.project_name}</td>
+                <td className={`mono ${task.overdue ? 'qty-neg' : ''}`}>{fmtDate(task.due_date)}</td>
+                <td className="mono">{STATUS_LABEL[task.status].toUpperCase()}</td>
+                <td className={`table__num mono ${task.over_estimate ? 'qty-neg' : ''}`}>{fmtEffort(task)}</td>
                 <td>
-                  <MoveButtons task={t} busy={busy} onMove={(to) => void move(t, to)} />
+                  <MoveButtons task={task} busy={busy} onMove={(to) => void move(task, to)} />
                 </td>
               </tr>
             ))}

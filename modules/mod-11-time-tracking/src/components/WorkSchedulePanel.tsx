@@ -6,7 +6,7 @@ import { fmtHm, parseHours } from '../format';
 import { fmtDate } from '../when';
 import { t } from '../i18n';
 
-const DAY_LETTERS = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+const DAY_LETTERS = [t('MO'), t('TU'), t('WE'), t('TH'), t('FR'), t('SA'), t('SU')];
 
 export function fmtWorkDays(days: string): string {
   return days
@@ -163,7 +163,7 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
             )}
             {rows.map((r) => (
               <tr key={r.id}>
-                <td className="mono">{r.valid_from}</td>
+                <td className="mono">{fmtDate(r.valid_from)}</td>
                 <td className="mono">{r.weekly_minutes === null ? t('— (no account)') : fmtHm(r.weekly_minutes)}</td>
                 <td className="mono">{fmtWorkDays(r.work_days)}</td>
                 <td className="cell-note">{r.note}</td>
@@ -186,8 +186,8 @@ export function WorkSchedulePanel({ employee, onChanged, onError }: { employee: 
           <ul>
             {corrections.map((c) => (
               <li key={c.id}>
-                {c.removed ? 'Taken away: ' : 'Until corrected: '}
-                {c.valid_from} · {c.weekly_minutes === null ? t('no account') : fmtHm(c.weekly_minutes)} · {fmtWorkDays(c.work_days)}
+                {c.removed ? t('Taken away:') : t('Until corrected:')}{' '}
+                {fmtDate(c.valid_from)} · {c.weekly_minutes === null ? t('no account') : fmtHm(c.weekly_minutes)} · {fmtWorkDays(c.work_days)}
                 {c.note && ` — ${c.note}`} ({c.actor}, {fmtDate(c.created_at)})
               </li>
             ))}

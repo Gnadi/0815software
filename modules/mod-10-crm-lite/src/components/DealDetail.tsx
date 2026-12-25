@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, DealDetail } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
-import { ActivityBadge, StageBadge, activeStages } from './ui';
+import { ActivityBadge, FollowUpDue, StageBadge, activeStages } from './ui';
 import { ActivityForm } from './ActivityForm';
 import { DealEditor } from './DealEditor';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 export function DealDetailView({
   id,
@@ -60,11 +60,14 @@ export function DealDetailView({
   function reopen() {
     const stages = activeStages(config.stages);
     const target = window.prompt(
-      t('Reopen to which stage? ({value})', { value: stages.map((s) => s.key).join(', ') }),
-      stages[0]!.key,
+      t('Reopen to which stage? ({stages})', { stages: stages.map((s) => said(s.label)).join(', ') }),
+      said(stages[0]!.label),
     );
     if (target === null) return;
-    void act(() => api.reopenDeal(id, target));
+    // Typed as it is shown, or by its key; anything else is the server's to refuse.
+    const typed = target.trim().toLowerCase();
+    const stage = stages.find((s) => s.key === typed || said(s.label).toLowerCase() === typed);
+    void act(() => api.reopenDeal(id, stage?.key ?? target));
   }
 
   if (!deal) {
@@ -106,9 +109,9 @@ export function DealDetailView({
                 {t('REOPEN')}
               </button>
             ) : (
-              targets.map((t) => (
-                <button key={t.key} className="btn btn--ghost" onClick={() => move(t.key, t.label)}>
-                  → {t.label.toUpperCase()}
+              targets.map((s) => (
+                <button key={s.key} className="btn btn--ghost" onClick={() => move(s.key, said(s.label))}>
+                  → {said(s.label).toUpperCase()}
                 </button>
               ))
             )}
@@ -130,9 +133,9 @@ export function DealDetailView({
                 <div className="tl-item__head">
                   <span className="tl-item__title">
                     {e.kind === 'open'
-                      ? t('Opened at {config}', { config: labelFor(config, e.to_stage) })
+                      ? t('Opened at {stage}', { stage: labelFor(config, e.to_stage) })
                       : e.kind === 'reopen'
-                        ? t('Reopened {config} → {config2}', { config: labelFor(config, e.from_stage), config2: labelFor(config, e.to_stage) })
+                        ? t('Reopened {from} → {to}', { from: labelFor(config, e.from_stage), to: labelFor(config, e.to_stage) })
                         : `${labelFor(config, e.from_stage)} → ${labelFor(config, e.to_stage)}`}
                   </span>
                   <span className="tl-item__time mono">{fmtDateTime(e.created_at)}{e.actor && ` · ${e.actor}`}</span>
@@ -162,11 +165,7 @@ export function DealDetailView({
                   <span className="tl-item__time mono">{fmtDateTime(a.created_at)}</span>
                 </div>
                 {a.body && <div className="tl-item__body">{a.body}</div>}
-                {a.due_date && (
-                  <div className="tl-item__meta mono">
-                    FOLLOW-UP DUE {a.due_date} {a.done ? '· DONE' : ''}
-                  </div>
-                )}
+                <FollowUpDue activity={a} />
               </div>
             ))}
           </div>
@@ -182,7 +181,7 @@ export function DealDetailView({
               <dt>{t('Value')}</dt>
               <dd>{fmtEur(deal.value_cents)}</dd>
               <dt>{t('Probability')}</dt>
-              <dd>{deal.probability}%</dd>
+              <dd>{t('{percent}%', { percent: deal.probability })}</dd>
               <dt>{t('Expected')}</dt>
               <dd>{fmtEur(deal.expected_value_cents)}</dd>
               <dt>{t('Created')}</dt>
@@ -227,5 +226,5 @@ export function DealDetailView({
 
 function labelFor(config: AppConfig, key: string | null): string {
   if (key === null) return '—';
-  return config.stages.find((s) => s.key === key)?.label ?? key;
+  return said(config.stages.find((s) => s.key === key)?.label ?? key);
 }

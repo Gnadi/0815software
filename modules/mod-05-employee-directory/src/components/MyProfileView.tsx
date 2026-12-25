@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { OwnProfile, ProfileChange, ProfileRequest } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDate } from '../format';
+import { fmtDate, REQUEST_STATUS } from '../format';
 import { fmtDateTime } from '../when';
 import { t } from '../i18n';
 
@@ -50,7 +50,6 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
   const handle = useCallback(
     (err: unknown) => {
       if (err instanceof ApiError && err.status === 401) onAuthLost();
-      else if (err instanceof ApiError && err.status === 404 && /No employee record/.test(err.message)) setNoRecord(true);
       else setError(err instanceof ApiError && err.details.length > 0 ? `${err.message}: ${err.details.map((d) => d.message).join(' · ')}` : err instanceof Error ? err.message : t('Request failed'));
     },
     [onAuthLost],
@@ -60,7 +59,9 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
     try {
       show(await api.myProfile());
     } catch (err) {
-      handle(err);
+      // By its status: the text comes in the reader's language.
+      if (err instanceof ApiError && err.status === 404) setNoRecord(true);
+      else handle(err);
     }
   }, [handle]);
 
@@ -110,14 +111,14 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
       {offboarded && <div className="resource__error mono" role="alert">{t('OFFBOARDED — THIS RECORD IS READ-ONLY')}</div>}
 
       <div className="section-title mono">{t('IN THE DIRECTORY')}</div>
-      <div className="editor__meta">{input('phone', 'WORK PHONE', '+43 1 234 567')}</div>
+      <div className="editor__meta">{input('phone', t('WORK PHONE'), '+43 1 234 567')}</div>
 
       <div className="section-title mono">{t('PRIVATE · SEEN BY YOU AND HR ONLY')}</div>
       <div className="editor__meta">
-        {input('private_phone', 'PRIVATE PHONE')}
-        {input('emergency_name', 'EMERGENCY CONTACT')}
-        {input('emergency_relation', 'RELATION', t('Partner, parent …'))}
-        {input('emergency_phone', 'EMERGENCY PHONE')}
+        {input('private_phone', t('PRIVATE PHONE'))}
+        {input('emergency_name', t('EMERGENCY CONTACT'))}
+        {input('emergency_relation', t('RELATION'), t('Partner, parent …'))}
+        {input('emergency_phone', t('EMERGENCY PHONE'))}
       </div>
       <div className="editbar">
         <button
@@ -126,7 +127,7 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
           onClick={() =>
             void run(async () => {
               show(await api.updateMyProfile(Object.fromEntries(Object.entries(form).map(([k, v]) => [k, v.trim() === '' ? null : v]))));
-              return 'Saved.';
+              return t('Saved.');
             })
           }
         >
@@ -184,7 +185,7 @@ export function MyProfileView({ onAuthLost }: { onAuthLost: () => void }) {
           void run(async () => {
             await api.withdrawChange(r.id);
             await load();
-            return 'Withdrawn.';
+            return t('Withdrawn.');
           })
         }
       />
@@ -207,7 +208,7 @@ function RequestTable({ requests, onWithdraw }: { requests: ProfileRequest[]; on
               <td>{FIELD_LABEL[r.field]}</td>
               <td style={{ whiteSpace: 'pre-line' }}>{r.proposed}</td>
               <td className="mono">
-                {r.status.toUpperCase()}
+                {REQUEST_STATUS[r.status]}
                 {r.decision_note && ` · ${r.decision_note}`}
               </td>
               <td>

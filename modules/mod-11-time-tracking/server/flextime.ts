@@ -321,7 +321,8 @@ export function addFlexEntry(db: Database.Database, employeeId: number, input: F
       for (const date of [input.effectiveDate, ...later.map((r) => r.date)]) {
         const available = flexBalance(db, employeeId, date);
         if (input.minutes > available) {
-          throw new DomainError(409, `Only ${fmtHoursDot(Math.max(0, available))} h are in the account on ${date}${date === input.effectiveDate ? '' : ', after the payout booked for that day'}`);
+          const hours = fmtHoursDot(Math.max(0, available));
+          throw new DomainError(409, date === input.effectiveDate ? `Only ${hours} h are in the account on ${date}` : `Only ${hours} h are in the account on ${date}, after the payout booked for that day`);
         }
       }
       minutes = -input.minutes;

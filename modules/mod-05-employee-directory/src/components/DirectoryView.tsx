@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { DepartmentRow, EmployeeRow } from '../../shared/types';
 import { api, ApiError, exportCsvUrl } from '../api';
-import { fmtDate } from '../format';
+import { EMPLOYEE_STATUS, fmtDate } from '../format';
 import { EmployeeModal } from './EmployeeModal';
 import { Can } from '../access';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
-import { t } from '../i18n';
+import { t, tn, tx } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -13,8 +13,8 @@ interface Props {
 }
 
 const STATUS_FILTERS = [
-  { value: 'active', label: t('ACTIVE') },
-  { value: 'offboarded', label: t('OFFBOARDED') },
+  { value: 'active', label: EMPLOYEE_STATUS.active },
+  { value: 'offboarded', label: EMPLOYEE_STATUS.offboarded },
   { value: '', label: t('ALL') },
 ];
 
@@ -119,7 +119,7 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} PEOPLE', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} PERSON', '{n} PEOPLE') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -127,12 +127,12 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
           <thead>
             <tr>
               <th className="mono">{t('NAME')}</th>
-              <th className="mono">{t('TITLE')}</th>
+              <th className="mono">{t('TITLE{#job}')}</th>
               <th className="mono">{t('DEPT')}</th>
               <th className="mono">{t('MANAGER')}</th>
               <th className="mono">{t('LOCATION')}</th>
-              <th className="mono">{t('STARTED')}</th>
-              <th className="mono">{t('REPORTS')}</th>
+              <th className="mono">{t('STARTED{#employment}')}</th>
+              <th className="mono">{t('REPORTS{#people}')}</th>
               <th className="mono">{t('STATUS')}</th>
             </tr>
           </thead>
@@ -144,11 +144,11 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
                     {emp.name}
                   </button>
                 </td>
-                <td>{emp.job_title}</td>
+                <td className="table__text">{emp.job_title}</td>
                 <td>
                   <span className="badge badge--dept mono">{emp.department_code}</span>
                 </td>
-                <td>
+                <td className="table__text">
                   {emp.manager_name ?? '—'}
                   {emp.status === 'active' && emp.manager_status === 'offboarded' && <span className="table__id mono"> {t('· LEFT')}</span>}
                 </td>
@@ -156,8 +156,8 @@ export function DirectoryView({ onOpen, onAuthLost }: Props) {
                 <td className="mono table__id">{fmtDate(emp.start_date)}</td>
                 <td className="mono table__id">{emp.direct_reports > 0 ? emp.direct_reports : '—'}</td>
                 <td>
-                  <span className={`badge badge--${emp.status} mono`}>{emp.status.toUpperCase()}</span>
-                  {emp.status === 'active' && emp.last_day && <span className="table__until mono">until <span>{fmtDate(emp.last_day)}</span></span>}
+                  <span className={`badge badge--${emp.status} mono`}>{EMPLOYEE_STATUS[emp.status]}</span>
+                  {emp.status === 'active' && emp.last_day && <span className="table__until mono">{tx('until {date}', { date: <span>{fmtDate(emp.last_day)}</span> })}</span>}
                 </td>
               </tr>
             ))}

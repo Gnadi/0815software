@@ -59,7 +59,7 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
       id: p.number,
       kind: 'approval',
       title: 'A purchase order waits for approval',
-      detail: `${p.number} · ${p.supplier} · ${euro(p.total_cents)} · ${tierLabel(p.next)}`,
+      detail: `${p.number} · ${p.supplier} · ${euro(p.total_cents)} · next: ${tierLabel(p.next)}`,
       tone: 'neutral',
       at: p.created_at,
       href: `/#po?id=${p.id}`,

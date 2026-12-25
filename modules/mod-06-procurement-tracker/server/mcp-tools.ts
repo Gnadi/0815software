@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { money, MONEY_SCHEMA, nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { PO_STATUSES, type PoDetail, type PoRow } from '../shared/types.js';
@@ -49,7 +50,7 @@ const PO_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'purchasing_find',
-    title: 'Bestellungen suchen',
+    title: msg('Search purchase orders'),
     description: 'Search purchase orders by number or supplier name, optionally by status. Returns total, status and the approval tiers still open.',
     route: 'GET /api/pos',
     roles: ['search'],
@@ -76,7 +77,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'purchasing_get',
-    title: 'Bestellung ansehen',
+    title: msg('Look at a purchase order'),
     description: 'One purchase order with its lines, the approval history, and goods received so far (what arrived, valued at the PO prices).',
     route: 'GET /api/pos/:id',
     inputSchema: {

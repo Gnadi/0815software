@@ -82,6 +82,7 @@ export const COPY_IN = [
   // The languages (docs/LANGUAGES.md): the layer, the texts every module
   // shares, and the tool that finds what is not translated.
   'shared/i18n.ts',
+  'shared/route-words.ts',
   'shared/locales/index.ts',
   'shared/locales/de.common.ts',
   'server/language.ts',
@@ -159,6 +160,7 @@ export const GUARDED = [
   // The languages (docs/LANGUAGES.md): the layer, the texts every module
   // shares, and the tool that finds what is not translated.
   'shared/i18n.ts',
+  'shared/route-words.ts',
   'shared/locales/index.ts',
   'shared/locales/de.common.ts',
   'server/language.ts',

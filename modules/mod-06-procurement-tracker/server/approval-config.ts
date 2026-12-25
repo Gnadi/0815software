@@ -1,3 +1,5 @@
+import { msg } from '../shared/i18n.js';
+
 /**
  * Approval workflow configuration — THE one place approval rules live.
  *
@@ -12,6 +14,9 @@
  * catch-all (`maxTotalCents: null`). Tiers must be approved strictly in
  * ascending order — that ordering is enforced by the domain layer, the
  * config only says WHICH tiers a total needs.
+ *
+ * Labels are shown in the reader's language where `shared/locales/` has the
+ * word (`msg()` puts it there); one of your own shows as written.
  */
 
 export interface ApprovalTier {
@@ -27,9 +32,9 @@ export interface ApprovalRule {
 }
 
 export const APPROVAL_TIERS: ApprovalTier[] = [
-  { tier: 1, label: 'Team lead' },
-  { tier: 2, label: 'Department head' },
-  { tier: 3, label: 'Finance' },
+  { tier: 1, label: msg('Team lead') },
+  { tier: 2, label: msg('Department head') },
+  { tier: 3, label: msg('Finance') },
 ];
 
 export const APPROVAL_RULES: ApprovalRule[] = [

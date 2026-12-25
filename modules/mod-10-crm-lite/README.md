@@ -222,10 +222,17 @@ Copy `.env.example` to `.env` (every value has a local-dev default):
 | `BUSINESS_TIMEZONE`| `Europe/Berlin`       | Zone "today" is read in (follow-ups due / overdue); an unknown zone stops the start. |
 | `MCP_ALLOWED` | `true` | `false` forbids switching the MCP server on ([MCP tools](#mcp-tools)) |
 
-Auth is a single admin, exactly as in MOD-03/04/06: credentials from env
-vars, and a signed `HttpOnly` session cookie naming a row in this database, so
-signing out ends it. No
-user table, no seats to count.
+People sign in through PS-01 and get a level for this module
+([`docs/ACCESS-LEVELS.md`](../../docs/ACCESS-LEVELS.md)). Without it there is
+the one local admin from the env vars. Either way the signed `HttpOnly` cookie
+names a session row in this database, so signing out ends it. No seats to count.
+
+The screens are in English and German, as each reader chooses
+([`docs/LANGUAGES.md`](../../docs/LANGUAGES.md)). The module writes no documents
+or mails of its own; its notifications follow `DEFAULT_LANGUAGE`. Stage keys, the
+deals CSV and the stage history stay as they are; a stage you rename in
+`server/pipeline-config.ts` is shown as you wrote it until the catalogue
+(`shared/locales/de.ts`) has a German word for it.
 
 ## Scripts
 

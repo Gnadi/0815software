@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig } from '../../shared/types';
 import { api, ApiError, type ContactDetail } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
-import { ActivityBadge, StageBadge } from './ui';
+import { ActivityBadge, FollowUpDue, StageBadge } from './ui';
 import { ActivityForm } from './ActivityForm';
 import { ContactEditor } from './ContactsView';
 import { Can } from '../access';
@@ -100,7 +100,7 @@ export function ContactDetailView({
                 )}
                 {contact.deals.map((d) => (
                   <tr key={d.id}>
-                    <td>
+                    <td className="table__text">
                       <button className="linklike" onClick={() => onOpenDeal(d.id)}>
                         {d.title}
                       </button>
@@ -132,11 +132,7 @@ export function ContactDetailView({
                   <span className="tl-item__time mono">{fmtDateTime(a.created_at)}</span>
                 </div>
                 {a.body && <div className="tl-item__body">{a.body}</div>}
-                {a.due_date && (
-                  <div className="tl-item__meta mono">
-                    FOLLOW-UP DUE {a.due_date} {a.done ? '· DONE' : ''}
-                  </div>
-                )}
+                <FollowUpDue activity={a} />
               </div>
             ))}
           </div>

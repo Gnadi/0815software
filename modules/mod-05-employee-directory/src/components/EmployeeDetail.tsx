@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { EmployeeDetail } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDate } from '../format';
+import { EMPLOYEE_STATUS, fmtDate } from '../format';
 import { EmployeeModal } from './EmployeeModal';
 import { LastDayModal, LastDayPanel } from './LastDay';
 import { PrivateDataPanel } from './PrivateDataPanel';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   id: number;
@@ -93,7 +93,9 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
               <button
                 className="btn btn--ghost"
                 onClick={() => {
-                  if (window.confirm(`Erase ${employee.name} from the directory for good? Name, address, contact and private data go; the record stays as "Former employee ${employee.id}". Time records, expenses and backups are not touched by this.${unheard ? ' Time tracking has not taken their last day, and cannot be told any more after this.' : ''}`)) {
+                  const { name, id } = employee;
+                  const question = t('Erase {name} from the directory for good? Name, address, contact and private data go; the record stays as "Former employee {id}". Time records, expenses and backups are not touched by this.', { name, id });
+                  if (window.confirm(unheard ? `${question} ${t('Time tracking has not taken their last day, and cannot be told any more after this.')}` : question)) {
                     void run(() => api.erase(employee.id));
                   }
                 }}
@@ -138,7 +140,9 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
       )}
       {employee.last_day !== null && employee.direct_reports > 0 && (
         <div className="resource__error mono" role="alert">
-          {employee.direct_reports} {employee.direct_reports === 1 ? 'PERSON STILL REPORTS' : 'PEOPLE STILL REPORT'} TO THEM — NAME ANOTHER MANAGER{offboarded ? '' : ' BEFORE THEN'}
+          {offboarded
+            ? tn(employee.direct_reports, '{n} PERSON STILL REPORTS TO THEM — NAME ANOTHER MANAGER', '{n} PEOPLE STILL REPORT TO THEM — NAME ANOTHER MANAGER')
+            : tn(employee.direct_reports, '{n} PERSON STILL REPORTS TO THEM — NAME ANOTHER MANAGER BEFORE THEN', '{n} PEOPLE STILL REPORT TO THEM — NAME ANOTHER MANAGER BEFORE THEN')}
         </div>
       )}
 
@@ -198,7 +202,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
             <thead>
               <tr>
                 <th className="mono">{t('NAME')}</th>
-                <th className="mono">{t('TITLE')}</th>
+                <th className="mono">{t('TITLE{#job}')}</th>
                 <th className="mono">{t('STATUS')}</th>
               </tr>
             </thead>
@@ -212,7 +216,7 @@ export function EmployeeDetailView({ id, onBack, onOpen, onAuthLost }: Props) {
                   </td>
                   <td>{report.job_title}</td>
                   <td>
-                    <span className={`badge badge--${report.status} mono`}>{report.status.toUpperCase()}</span>
+                    <span className={`badge badge--${report.status} mono`}>{EMPLOYEE_STATUS[report.status]}</span>
                   </td>
                 </tr>
               ))}

@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Employee, TimesheetDetail, TimesheetRow } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDate, fmtEur, fmtHm } from '../format';
+import { fmtDate, fmtEur, fmtHm, statusLabel } from '../format';
 import { Can, useCan } from '../access';
-import { t } from '../i18n';
+import { t, tx } from '../i18n';
+
+/** The history keeps the words of the code; these are what is shown for them. */
+const ACTION_LABELS: Record<string, string> = { submit: t('SUBMIT{#done}'), withdraw: t('WITHDRAW{#done}'), approve: t('APPROVE{#done}'), reject: t('REJECT{#done}') };
+const STATUS_WORDS: Record<string, string> = { draft: t('draft{#status}'), submitted: t('submitted'), approved: t('approved') };
 
 interface Props {
   /** From a link: whose week to open. */
@@ -20,7 +24,7 @@ interface Props {
 function StatusBadge({ status }: { status: string }) {
   const cls =
     status === 'approved' ? 'badge--active' : status === 'submitted' ? 'badge--submitted' : '';
-  return <span className={`badge ${cls}`}>{status.toUpperCase()}</span>;
+  return <span className={`badge ${cls}`}>{statusLabel(status)}</span>;
 }
 
 export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
@@ -121,8 +125,9 @@ export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">{t('§ TT.02 · WEEKLY APPROVAL')}</div>
           <h1 className="resource__title">{t('Timesheets')}</h1>
           <p className="resource__desc">
-            Entries roll up into a per-week timesheet: <span className="mono">{t('draft → submitted → approved')}</span>. A submitted week's entries are locked; withdrawing or rejecting it sends it
-            back to draft, a rejection with its reason. Every transition is written to an append-only history.
+            {tx("Entries roll up into a per-week timesheet: {steps}. A submitted week's entries are locked; withdrawing or rejecting it sends it back to draft, a rejection with its reason. Every transition is written to an append-only history.", {
+              steps: <span className="mono">{t('draft → submitted → approved')}</span>,
+            })}
           </p>
         </div>
       </div>
@@ -164,7 +169,7 @@ export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
             {weeks.map((w) => (
               <tr key={w.week_start}>
                 <td className="mono">
-                  {w.week_start} – {w.week_end}
+                  {fmtDate(w.week_start)} – {fmtDate(w.week_end)}
                 </td>
                 <td>
                   <StatusBadge status={w.status} />
@@ -229,7 +234,7 @@ export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
       {open && (
         <div className="detail">
           <div className="section-title mono">
-            {t('WEEK {week_start} – {week_end} ·', { week_start: open.week_start, week_end: open.week_end })} <StatusBadge status={open.status} />
+            {t('WEEK {week_start} – {week_end} ·', { week_start: fmtDate(open.week_start), week_end: fmtDate(open.week_end) })} <StatusBadge status={open.status} />
           </div>
 
           <div className="section-title mono">{t('BY PROJECT')}</div>
@@ -272,9 +277,9 @@ export function TimesheetsView({ link, ownEmployeeId, onAuthLost }: Props) {
             <div className="events">
               {open.events.map((ev) => (
                 <div key={ev.id} className="event mono">
-                  <span className="event__action">{ev.action.toUpperCase()}</span>
+                  <span className="event__action">{ACTION_LABELS[ev.action] ?? ev.action.toUpperCase()}</span>
                   <span className="event__flow">
-                    {ev.from_status} → {ev.to_status}
+                    {STATUS_WORDS[ev.from_status] ?? ev.from_status} → {STATUS_WORDS[ev.to_status] ?? ev.to_status}
                   </span>
                   <span className="event__meta">
                     {ev.actor} · {fmtDate(ev.created_at)}

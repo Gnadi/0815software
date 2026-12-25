@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
@@ -10,6 +10,8 @@ import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
 import { validateExpenseSettings } from '../server/expenses.js';
+import { speakAtHome } from '../server/language.js';
+import { translatorFor } from '../shared/locales/index.js';
 
 /**
  * Expenses (server/expenses.ts): trips, drives and receipts recorded by the
@@ -94,6 +96,45 @@ beforeEach(() => {
   VIEWER = as('view', 'auditor@0815software.example');
 });
 
+describe('the language of the company', () => {
+  afterEach(() => speakAtHome('en'));
+
+  it('writes the mails about a claim; what is stored stays as it is', async () => {
+    const mails = async (when: Record<string, unknown>) => {
+      const { detail } = await annasClaim({}, when);
+      await post(BOSS, `/api/expenses/claims/${detail.claim.id}/reject`, { note: 'Hotel?' }).expect(200);
+      expect(detail.claim.title).toMatch(/^Expenses 2026-10-/);
+      expect((await get(ANNA, `/api/expenses/claims/${detail.claim.id}`)).body.claim).toMatchObject({ title: detail.claim.title, status: 'rejected' });
+      return { number: detail.claim.number as string, total: detail.claim.totals.total_cents as number, ...sent.at(-1)! };
+    };
+    const euro = (cents: number) => `${(cents / 100).toFixed(2).replace('.', ',')} €`;
+    const en = await mails({});
+    expect([en.subject, en.body]).toEqual([
+      `Your expense claim ${en.number} was returned`,
+      `Hello Anna Berger,\n\nyour claim "Expenses 2026-10-05" (${euro(en.total)}) was returned: Hotel?\n\nIts items are free again — correct them and submit them anew.`,
+    ]);
+    await speakAtHome('de');
+    const de = await mails(LATER);
+    expect([de.subject, de.body]).toEqual([
+      `Ihre Reisekostenabrechnung ${de.number} geht an Sie zurück`,
+      `Guten Tag Anna Berger,\n\nIhre Abrechnung „Reisekosten 05.10.2026 – 12.10.2026“ (${euro(de.total)}) geht an Sie zurück: Hotel?\n\nDie Positionen sind wieder frei – bitte korrigieren Sie sie und reichen Sie sie neu ein.`,
+    ]);
+  });
+
+  it('leaves refusals English, in words the German screens recognise', async () => {
+    const { detail } = await annasClaim();
+    await post(BOSS, `/api/expenses/claims/${detail.claim.id}/approve`).expect(200);
+    const refused = (await post(BOSS, `/api/expenses/claims/${detail.claim.id}/approve`).expect(409)).body.error;
+    expect(refused).toBe('This claim is already approved');
+    const early = (await post(ANNA, '/api/expenses/mileage', { travel_date: '2025-06-30', from_place: 'Wien', to_place: 'Graz', purpose: 'Workshop', km_tenths: 100, vehicle: 'car' }).expect(201)).body.rate_problem;
+    const { said } = await translatorFor('de');
+    expect([said(refused), said(early)]).toEqual([
+      'Diese Abrechnung ist bereits genehmigt',
+      'Am 30.06.2025 gilt kein Satz „Kilometergeld, Pkw“ – das Büro trägt ihn unter Einstellungen & Sätze ein',
+    ]);
+  });
+});
+
 describe('the rates ship with the law, and are versioned', () => {
   it('domestic rates from EStG and RGV, foreign ones from the Auslandsreisesätze', async () => {
     const res = (await get(VIEWER, '/api/expenses/rates/in-force?date=2026-10-01').expect(200)).body;
@@ -114,7 +155,7 @@ describe('the rates ship with the law, and are versioned', () => {
     const june = (await get(VIEWER, '/api/expenses/rates/in-force?date=2025-06-30').expect(200)).body;
     expect(june.domestic.find((r: { kind: string }) => r.kind === 'mileage_car').amount_cents).toBeNull();
     const drive = await post(ANNA, '/api/expenses/mileage', { travel_date: '2025-06-30', from_place: 'Wien', to_place: 'Graz', purpose: 'Kunde', km_tenths: 2000 }).expect(201);
-    expect(drive.body.rate_problem).toMatch(/^No mileage, car \(kilometergeld\) is in force on 2025-06-30/);
+    expect(drive.body.rate_problem).toMatch(/^No Mileage, car \(Kilometergeld\) is in force on 2025-06-30/);
   });
 
   it('presets are written once, however often the module starts', async () => {

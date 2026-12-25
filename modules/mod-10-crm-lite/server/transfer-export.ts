@@ -1,6 +1,8 @@
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { DomainError } from './domain.js';
 import { dealRow } from './deals.js';
+import { WON_KEY } from './pipeline-config.js';
 import { TRANSFER_VERSION, transferTotals, type DocumentTransfer } from '../shared/transfer.js';
 
 export const MODULE_ID = 'mod-10-crm-lite';
@@ -54,9 +56,10 @@ interface ContactRow {
 export function dealTransfer(db: Database.Database, dealId: number, ctx: ExportContext = {}): DocumentTransfer {
   const deal = dealRow(db, dealId);
   if (deal.terminal) {
+    const outcome = deal.stage === WON_KEY ? msg('won') : msg('lost');
     throw new DomainError(
       409,
-      `Only a deal still in play can be quoted — this one is ${deal.stage_label.toLowerCase()}`,
+      `Only a deal still in play can be quoted — this one is ${outcome}`,
     );
   }
   if (deal.value_cents <= 0) {

@@ -40,7 +40,7 @@ export function EraseContact({ supplier, onClose, onErased, onAuthLost }: { supp
     }
   }
 
-  const goes = report ? [...report.fields.map((f) => FIELD[f]), ...(report.erased.length > 0 ? [t('the free text on {documents}', { documents: report.erased.join(', ') })] : [])] : [];
+  const goes = report ? [...report.fields.map((f) => FIELD[f]), ...(report.erased.length > 0 ? [t('the free text on {documents}', { documents: report.erased.map(said).join(', ') })] : [])] : [];
   return (
     <Modal onClose={onClose}>
       <div className="modal__card">
@@ -59,7 +59,7 @@ export function EraseContact({ supplier, onClose, onErased, onAuthLost }: { supp
                 <ul className="resource__desc">
                   {report.kept.map((k) => (
                     <li key={k.ref}>
-                      {k.ref} — {k.until ? t('until {until}', { until: fmtDate(k.until) }) : t('not closed yet')}
+                      {said(k.ref)} — {k.until ? t('until {until}', { until: fmtDate(k.until) }) : t('not closed yet')}
                     </li>
                   ))}
                 </ul>

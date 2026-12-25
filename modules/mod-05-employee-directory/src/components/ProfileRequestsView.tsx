@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { ProfileRequest } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDate } from '../format';
+import { fmtDate, REQUEST_STATUS } from '../format';
 import { FIELD_LABEL } from './MyProfileView';
 import { Pager, usePagedList, type PageRequest } from '../paging';
 import { t } from '../i18n';
@@ -92,10 +92,10 @@ export function ProfileRequestsView({ ownEmployeeId, onOpen, onAuthLost }: { own
                 <td>{FIELD_LABEL[r.field]}</td>
                 <td style={{ whiteSpace: 'pre-line' }}>{r.current ?? '—'}</td>
                 <td style={{ whiteSpace: 'pre-line' }}>{r.proposed}</td>
-                <td>
+                <td className="table__text">
                   {r.status !== 'pending' ? (
                     <span className="mono">
-                      {r.status.toUpperCase()}
+                      {REQUEST_STATUS[r.status]}
                       {r.decided_by && ` · ${r.decided_by}`}
                       {r.decision_note && ` · ${r.decision_note}`}
                     </span>

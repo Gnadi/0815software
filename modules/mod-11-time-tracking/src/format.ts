@@ -1,3 +1,6 @@
+import { LANGUAGES } from '../shared/locales';
+import { language, t } from './i18n';
+
 export {
   fmtEur,
   fmtHm,
@@ -10,21 +13,32 @@ export {
 } from '../shared/time';
 export { fmtDate } from './when';
 
+const STATUS_LABELS: Record<string, string> = { draft: t('DRAFT'), submitted: t('SUBMITTED'), approved: t('APPROVED') };
+
 /** Human status label for a timesheet status. */
 export function statusLabel(status: string): string {
-  return status.toUpperCase();
+  return STATUS_LABELS[status] ?? status.toUpperCase();
 }
+
+/** "2026-07" as the reader's language writes a day, without the day: 07.2026 in German. */
+export function fmtMonth(month: string): string {
+  const [y, m] = month.split('-') as [string, string];
+  return LANGUAGES[language()]!.date.replace(/DD\W|\WDD$/, '').replace('YYYY', y).replace('MM', m);
+}
+
+/** Whole and half days: "25", "2.5" — 2,5 in German. */
+export const fmtDays = (days: number): string => days.toLocaleString(language(), { maximumFractionDigits: 1 });
 
 /**
  * Hours typed by a person — "38,5", "38.5" or "38:30" — as whole minutes, or
  * null when it is not a number of hours. Signed, for corrections ("-2:15").
  */
 export function parseHours(text: string): number | null {
-  const t = text.trim();
-  const hm = /^(-?)(\d+):([0-5]\d)$/.exec(t);
+  const typed = text.trim();
+  const hm = /^(-?)(\d+):([0-5]\d)$/.exec(typed);
   if (hm) return (hm[1] ? -1 : 1) * (Number(hm[2]) * 60 + Number(hm[3]));
-  if (!/^-?\d+(?:[.,]\d+)?$/.test(t)) return null;
-  return Math.round(Number(t.replace(',', '.')) * 60);
+  if (!/^-?\d+(?:[.,]\d+)?$/.test(typed)) return null;
+  return Math.round(Number(typed.replace(',', '.')) * 60);
 }
 
 /**

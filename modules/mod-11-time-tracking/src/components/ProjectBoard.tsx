@@ -3,8 +3,8 @@ import type { BoardTask, Employee, Milestone, ProjectProgress, TaskStatus } from
 import { TASK_STATUSES } from '../../shared/types';
 import { api, ApiError, planning } from '../api';
 import { Can } from '../access';
-import { fmtHm, parseHours } from '../format';
-import { t } from '../i18n';
+import { fmtDate, fmtHm, parseHours } from '../format';
+import { t, tn } from '../i18n';
 
 /**
  * One project as a board. Where a task stands is moved by the person doing it
@@ -13,7 +13,7 @@ import { t } from '../i18n';
  * on the server from the hours booked and the date (server/planning.ts).
  */
 
-export const STATUS_LABEL: Record<TaskStatus, string> = { todo: t('To do'), in_progress: t('In progress'), review: t('Review'), done: t('Done') };
+export const STATUS_LABEL: Record<TaskStatus, string> = { todo: t('To do'), in_progress: t('In progress'), review: t('Review'), done: t('Done{#task}') };
 
 interface Props {
   projectId: number;
@@ -22,8 +22,8 @@ interface Props {
 }
 
 /** "3:00 / 8:00" — spent against the estimate, or spent alone. */
-export function fmtEffort(t: Pick<BoardTask, 'spent_minutes' | 'estimate_minutes'>): string {
-  return t.estimate_minutes === null ? fmtHm(t.spent_minutes) : `${fmtHm(t.spent_minutes)} / ${fmtHm(t.estimate_minutes)}`;
+export function fmtEffort(task: Pick<BoardTask, 'spent_minutes' | 'estimate_minutes'>): string {
+  return task.estimate_minutes === null ? fmtHm(task.spent_minutes) : `${fmtHm(task.spent_minutes)} / ${fmtHm(task.estimate_minutes)}`;
 }
 
 /** The buttons that move a task one column left or right. */
@@ -35,12 +35,12 @@ export function MoveButtons({ task, busy, onMove }: { task: BoardTask; busy: boo
   return (
     <span className="kcard__moves">
       {prev && (
-        <button type="button" className="rowbtn mono" disabled={busy} title={t('Back to {STATUS_LABEL}', { STATUS_LABEL: STATUS_LABEL[prev] })} onClick={() => onMove(prev)}>
+        <button type="button" className="rowbtn mono" disabled={busy} title={t('Back to {column}', { column: STATUS_LABEL[prev] })} onClick={() => onMove(prev)}>
           ←
         </button>
       )}
       {next && (
-        <button type="button" className="rowbtn mono" disabled={busy} title={t('On to {STATUS_LABEL}', { STATUS_LABEL: STATUS_LABEL[next] })} onClick={() => onMove(next)}>
+        <button type="button" className="rowbtn mono" disabled={busy} title={t('On to {column}', { column: STATUS_LABEL[next] })} onClick={() => onMove(next)}>
           {STATUS_LABEL[next].toUpperCase()} →
         </button>
       )}
@@ -115,7 +115,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
             {progress.next_milestone && (
               <>
                 {' '}
-                {t('· next milestone {name} on {due_date}', { name: progress.next_milestone.name, due_date: progress.next_milestone.due_date })}
+                {t('· next milestone {name} on {due_date}', { name: progress.next_milestone.name, due_date: fmtDate(progress.next_milestone.due_date) })}
               </>
             )}
           </p>
@@ -126,7 +126,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
 
       <div className="stat-row">
         <div className="stat">
-          <div className="stat__label mono">SPENT{progress.budget_minutes !== null ? ' / BUDGET' : ''}</div>
+          <div className="stat__label mono">{progress.budget_minutes !== null ? t('SPENT / BUDGET') : t('SPENT')}</div>
           <div className={`stat__value ${overBudget ? 'qty-neg' : ''}`}>
             {fmtHm(progress.spent_minutes)}
             {progress.budget_minutes !== null && ` / ${fmtHm(progress.budget_minutes)}`}
@@ -165,38 +165,38 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
         {TASK_STATUSES.map((status) => (
           <div key={status} className="kanban__col">
             <div className="kanban__head mono">
-              {STATUS_LABEL[status].toUpperCase()} <span className="table__id">{tasks.filter((t) => t.status === status).length}</span>
+              {STATUS_LABEL[status].toUpperCase()} <span className="table__id">{tasks.filter((task) => task.status === status).length}</span>
             </div>
             {tasks
-              .filter((t) => t.status === status)
-              .map((t) => (
-                <div key={t.id} className={`kcard ${t.overdue ? 'is-overdue' : ''}`}>
-                  <div className="kcard__name">{t.name}</div>
+              .filter((task) => task.status === status)
+              .map((task) => (
+                <div key={task.id} className={`kcard ${task.overdue ? 'is-overdue' : ''}`}>
+                  <div className="kcard__name">{task.name}</div>
                   <div className="kcard__meta mono">
-                    {t.assignee_name ?? t('unassigned')}
-                    {t.due_date && <span className={t.overdue ? 'qty-neg' : ''}> {t('· due {due_date}', { due_date: t.due_date })}</span>}
+                    {task.assignee_name ?? t('unassigned')}
+                    {task.due_date && <span className={task.overdue ? 'qty-neg' : ''}> {t('· due {due_date}', { due_date: fmtDate(task.due_date) })}</span>}
                   </div>
                   <div className="kcard__meta mono">
-                    <span className={t.over_estimate ? 'qty-neg' : ''}>{fmtEffort(t)}</span>
-                    {t.milestone_id !== null && <> · ◆ {milestoneName(t.milestone_id)}</>}
+                    <span className={task.over_estimate ? 'qty-neg' : ''}>{fmtEffort(task)}</span>
+                    {task.milestone_id !== null && <> · ◆ {milestoneName(task.milestone_id)}</>}
                   </div>
                   <div className="kcard__actions">
-                    <MoveButtons task={t} busy={busy} onMove={(to) => void run(() => planning.move(t.id, to))} />
+                    <MoveButtons task={task} busy={busy} onMove={(to) => void run(() => planning.move(task.id, to))} />
                     <Can level="manage">
-                      <button type="button" className="rowbtn mono" onClick={() => setPlanning(planning_?.id === t.id ? null : t)}>
+                      <button type="button" className="rowbtn mono" onClick={() => setPlanning(planning_?.id === task.id ? null : task)}>
                         {t('PLAN')}
                       </button>
                     </Can>
                   </div>
-                  {planning_?.id === t.id && (
+                  {planning_?.id === task.id && (
                     <PlanForm
-                      task={t}
+                      task={task}
                       employees={employees}
                       milestones={milestones}
                       busy={busy}
                       onSave={(values) =>
                         void run(async () => {
-                          await planning.plan(t.id, values);
+                          await planning.plan(task.id, values);
                           setPlanning(null);
                         })
                       }
@@ -240,7 +240,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
             )}
             {milestones.map((m) => (
               <tr key={m.id}>
-                <td className="mono table__id">{m.due_date}</td>
+                <td className="mono table__id">{fmtDate(m.due_date)}</td>
                 <td>◆ {m.name}</td>
                 <td className="mono">
                   {m.reached ? (
@@ -250,7 +250,7 @@ export function ProjectBoard({ projectId, onBack, onAuthLost }: Props) {
                   ) : (
                     t('OPEN')
                   )}{' '}
-                  · {m.done_count} / {m.task_count} tasks done
+                  · {tn(m.task_count, '{done} / {n} task done', '{done} / {n} tasks done', { done: m.done_count })}
                 </td>
                 <td>
                   <Can level="manage">

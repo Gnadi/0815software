@@ -7,6 +7,8 @@
  * check as well (EPC IBAN registry). The check digits are ISO 7064 MOD 97-10.
  */
 
+import { msg } from './i18n.js';
+
 export const SEPA_IBAN_LENGTHS: Readonly<Record<string, number>> = {
   AD: 24, AT: 20, BE: 16, BG: 22, CH: 21, CY: 28, CZ: 24, DE: 22, DK: 18,
   EE: 20, ES: 24, FI: 18, FR: 27, GB: 22, GI: 23, GR: 27, HR: 21, HU: 28,
@@ -44,13 +46,13 @@ function mod97(input: string): number {
 /** Why an IBAN cannot be paid to, or null. */
 export function ibanProblem(raw: string): string | null {
   const iban = normalizeIban(raw);
-  if (iban === '') return 'IBAN is required';
-  if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]+$/.test(iban)) return 'An IBAN starts with two letters and two check digits, then letters and digits only';
+  if (iban === '') return msg('IBAN is required');
+  if (!/^[A-Z]{2}[0-9]{2}[A-Z0-9]+$/.test(iban)) return msg('An IBAN starts with two letters and two check digits, then letters and digits only');
   const country = iban.slice(0, 2);
   const expected = SEPA_IBAN_LENGTHS[country];
-  if (expected === undefined) return `${country} is not in the SEPA area — an expense payout cannot reach this account`;
-  if (iban.length !== expected) return `An ${country} IBAN has ${expected} characters, this one has ${iban.length}`;
-  if (mod97(iban.slice(4) + iban.slice(0, 4)) !== 1) return 'The check digits do not match — check for a typo';
+  if (expected === undefined) return msg(`${country} is not in the SEPA area — an expense payout cannot reach this account`);
+  if (iban.length !== expected) return msg(`An ${country} IBAN has ${expected} characters, this one has ${iban.length}`);
+  if (mod97(iban.slice(4) + iban.slice(0, 4)) !== 1) return msg('The check digits do not match — check for a typo');
   return null;
 }
 

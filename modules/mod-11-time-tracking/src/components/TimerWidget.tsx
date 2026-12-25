@@ -3,6 +3,7 @@ import type { Project, RunningTimer } from '../../shared/types';
 import { api, ApiError, timer as timerApi } from '../api';
 import { Can } from '../access';
 import { fmtHm } from '../format';
+import { fmtTime } from '../when';
 import { t } from '../i18n';
 
 /**
@@ -27,13 +28,13 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
 
   const load = useCallback(async () => {
     try {
-      const [t, p] = await Promise.all([timerApi.get(employeeId), api.projects(true)]);
-      setRunning(t.timer);
+      const [found, p] = await Promise.all([timerApi.get(employeeId), api.projects(true)]);
+      setRunning(found.timer);
       setProjects(p.projects);
-      if (t.timer) {
-        setProjectId(String(t.timer.project_id));
-        setTaskId(t.timer.task_id === null ? '' : String(t.timer.task_id));
-        setNote(t.timer.note ?? '');
+      if (found.timer) {
+        setProjectId(String(found.timer.project_id));
+        setTaskId(found.timer.task_id === null ? '' : String(found.timer.task_id));
+        setNote(found.timer.note ?? '');
       }
     } catch (err) {
       report.current(err);
@@ -47,16 +48,16 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
   // Re-render twice a minute so the elapsed time moves; the figure itself is derived from started_at.
   useEffect(() => {
     if (!running) return;
-    const t = setInterval(() => setTick((n) => n + 1), 30_000);
-    return () => clearInterval(t);
+    const tick = setInterval(() => setTick((n) => n + 1), 30_000);
+    return () => clearInterval(tick);
   }, [running]);
 
   async function run(action: () => Promise<string | void>) {
     setBusy(true);
     setMessage('');
     try {
-      const said = await action();
-      if (said) setMessage(said);
+      const outcome = await action();
+      if (outcome) setMessage(outcome);
       await load();
     } catch (err) {
       if (err instanceof ApiError && err.details.length > 0) setMessage(`${err.message}: ${err.details.map((d) => d.message).join(' · ')}`);
@@ -75,7 +76,7 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
     <div className={`timer ${running ? 'is-running' : ''}`}>
       <div className="timer__head mono">
         <span>{running ? t('⏱ RUNNING {elapsed}', { elapsed: fmtHm(elapsed) }) : t('⏱ TIMER')}</span>
-        {running && <span className="table__id">{t('since {value}', { value: new Date(running.started_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) })}</span>}
+        {running && <span className="table__id">{t('since {time}', { time: fmtTime(running.started_at) })}</span>}
       </div>
       <div className="editbar">
         <select aria-label={t('Project')} className="field__input" value={projectId} onChange={(e) => (setProjectId(e.target.value), setTaskId(''))}>
@@ -90,10 +91,10 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
         <select aria-label={t('Task')} className="field__input" value={taskId} onChange={(e) => setTaskId(e.target.value)} disabled={!project || project.tasks.length === 0}>
           <option value="">{t('No task')}</option>
           {project?.tasks
-            .filter((t) => t.active)
-            .map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
+            .filter((task) => task.active)
+            .map((task) => (
+              <option key={task.id} value={task.id}>
+                {task.name}
               </option>
             ))}
         </select>
@@ -132,7 +133,7 @@ export function TimerWidget({ employeeId, onStopped, onError }: { employeeId: nu
                     setStoppedAt('');
                     onStopped?.();
                     if (r.discarded) return t('Under a minute — nothing was booked.');
-                    return r.capped ? t('Booked {minutes} — capped at midnight or the daily maximum; correct it if you worked on.', { minutes: fmtHm(r.minutes) }) : `Booked ${fmtHm(r.minutes)}.`;
+                    return r.capped ? t('Booked {minutes} — capped at midnight or the daily maximum; correct it if you worked on.', { minutes: fmtHm(r.minutes) }) : t('Booked {minutes}.', { minutes: fmtHm(r.minutes) });
                   })
                 }
               >

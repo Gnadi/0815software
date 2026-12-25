@@ -63,6 +63,8 @@
  *   ymd-compact    20260719
  */
 
+import { msg } from '../shared/i18n.js';
+
 export const EXPORT_SCOPES = ['employee', 'project', 'entry'] as const;
 export type ExportScope = (typeof EXPORT_SCOPES)[number];
 
@@ -151,7 +153,7 @@ export const EXPORT_PROFILES: ExportProfile[] = [
   {
     name: 'PAYROLL',
     description:
-      'Hours per employee for the period, as decimal hours (dot decimals) — the shape a payroll import expects: who worked, how much, how much of it billable.',
+      msg('Hours per employee for the period, as decimal hours (dot decimals) — the shape a payroll import expects: who worked, how much, how much of it billable.'),
     scope: 'employee',
     delimiter: ',',
     columns: [
@@ -167,7 +169,7 @@ export const EXPORT_PROFILES: ExportProfile[] = [
   {
     name: 'BILLING',
     description:
-      'Billable amount per project/client for the period, euro amounts with dot decimals — feed it into invoicing (e.g. MOD-04). Only billable time contributes to the amount.',
+      msg('Billable amount per project/client for the period, euro amounts with dot decimals — feed it into invoicing (e.g. MOD-04). Only billable time contributes to the amount.'),
     scope: 'project',
     delimiter: ',',
     columns: [
@@ -183,7 +185,7 @@ export const EXPORT_PROFILES: ExportProfile[] = [
   {
     name: 'DETAIL',
     description:
-      'One row per time entry — the full audit trail for a period: date, employee, project, task, minutes, hours, billable flag and amount. Semicolon-separated for spreadsheet tools.',
+      msg('One row per time entry — the full audit trail for a period: date, employee, project, task, minutes, hours, billable flag and amount. Semicolon-separated for spreadsheet tools.'),
     scope: 'entry',
     delimiter: ';',
     columns: [

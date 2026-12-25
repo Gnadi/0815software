@@ -141,3 +141,6 @@ export const resources: readonly ResourceDef[] = [
 export function getResource(name: string): ResourceDef | undefined {
   return resources.find((r) => r.name === name);
 }
+
+/** One row of each, as the change log names it (shared/route-words.ts). */
+export const ONE_OF_EACH = [msg('Customer'), msg('Product'), msg('Order')];

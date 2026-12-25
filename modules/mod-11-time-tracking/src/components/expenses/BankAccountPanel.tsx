@@ -3,7 +3,7 @@ import type { BankAccount } from '../../../shared/expense-types';
 import { formatIban, ibanProblem } from '../../../shared/iban';
 import { api, ApiError } from '../../api';
 import { fmtDate } from '../../when';
-import { t } from '../../i18n';
+import { said, t, verbatim } from '../../i18n';
 
 /**
  * Where one's expenses are paid to. Every change is kept, with who made it,
@@ -45,7 +45,7 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
     e.preventDefault();
     const problem = ibanProblem(iban);
     if (problem) {
-      setError(problem);
+      setError(said(problem));
       return;
     }
     setError('');
@@ -70,7 +70,7 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
             <div>{account.holder}</div>
             <div className="mono item__meta">
               {formatIban(account.iban)}
-              {account.bic ? ` · ${account.bic}` : ''} · SINCE {fmtDate(account.created_at)} · BY {account.actor}
+              {account.bic ? ` · ${account.bic}` : ''} · {t('SINCE {date} · BY {person}', { date: fmtDate(account.created_at), person: account.actor })}
             </div>
           </div>
         </div>
@@ -84,8 +84,8 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
             <input className="field__input" value={holder} onChange={(e) => setHolder(e.target.value)} required maxLength={70} />
           </label>
           <label className="field">
-            <span className="field__label mono">{t('IBAN')}</span>
-            <input className="field__input mono" value={iban} onChange={(e) => setIban(e.target.value)} placeholder={t('AT61 1904 3002 3457 3201')} required autoComplete="off" />
+            <span className="field__label mono">{verbatim('IBAN')}</span>
+            <input className="field__input mono" value={iban} onChange={(e) => setIban(e.target.value)} placeholder={verbatim('AT61 1904 3002 3457 3201')} required autoComplete="off" />
           </label>
           <label className="field">
             <span className="field__label mono">{t('BIC (OPTIONAL)')}</span>
@@ -101,7 +101,7 @@ export function BankAccountPanel({ onAuthLost }: { onAuthLost: () => void }) {
           <div className="section-title mono">{t('EARLIER')}</div>
           {history.slice(1).map((h, i) => (
             <div key={i} className="mono item__meta">
-              {t('{created_at} · {holder} · {iban} · BY {actor}', { created_at: fmtDate(h.created_at), holder: h.holder, iban: formatIban(h.iban), actor: h.actor })}
+              {t('{date} · {holder} · {iban} · BY {person}', { date: fmtDate(h.created_at), holder: h.holder, iban: formatIban(h.iban), person: h.actor })}
             </div>
           ))}
         </>

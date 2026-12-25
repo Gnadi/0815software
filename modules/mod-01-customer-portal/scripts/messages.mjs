@@ -15,6 +15,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseSync } from 'vite';
+import { describeRoute } from '../shared/route-words.ts';
 
 /** Attributes and properties whose string a person reads. */
 const READ = new Set(['title', 'label', 'placeholder', 'alt', 'hint', 'desc', 'description', 'empty', 'eyebrow', 'heading', 'subtitle', 'note', 'text', 'help', 'confirm', 'aria-label', 'aria-description', 'aria-roledescription', 'aria-valuetext']);
@@ -223,7 +224,8 @@ export function serverTexts(file, markedOnly = false) {
     if (node.type === 'TSInterfaceDeclaration' || node.type === 'TSTypeAliasDeclaration') return false;
     if (node.type === 'CallExpression' && node.callee.type === 'Identifier') {
       const name = node.callee.name;
-      if (name === 'msg') add(node.arguments[0]);
+      // Marked by hand: also 'due_diligence', which looks like a code.
+      if (name === 'msg') keys.push(...textsOf(node.arguments[0]).filter((s) => LETTERS.test(s.replace(/\{\w+\}/g, ''))));
       if (name === 't') written.push(...textsOf(node.arguments[0]));
       if (name === 'tn') written.push(textsOf(node.arguments[1])[0] + ' | ' + textsOf(node.arguments[2])[0]);
     }
@@ -258,6 +260,22 @@ function filesIn(dir, ext) {
     .sort();
 }
 
+/** What the change log calls this module's routes: test/access-levels.txt has them all, else server/app.ts. */
+function wordsOfRoutes(root) {
+  if (!existsSync(join(root, 'src/components/ChangeLog.tsx'))) return [];
+  const list = join(root, 'test/access-levels.txt');
+  const source = readFileSync(existsSync(list) ? list : join(root, 'server/app.ts'), 'utf8');
+  const routes = [...source.matchAll(/\b(POST|PUT|PATCH|DELETE) (\/api\/\S+)|\bapp\.(post|put|patch|delete)\(\s*'(\/api\/[^']+)'/g)];
+  const words = routes.flatMap(([, method, path, called, at]) => {
+    // Where the staff's routes stand under /api/admin, only they are in the log's view.
+    const base = /'\/api\/admin\//.test(source) ? '/api/admin' : '/api';
+    if (!(path ?? at).startsWith(`${base}/`)) return [];
+    const { what, part } = describeRoute(`${method ?? called.toUpperCase()} ${path ?? at}`, null, base);
+    return [what, part];
+  });
+  return [...new Set(words)].filter((w) => w !== '' && !w.startsWith(':'));
+}
+
 /** Everything one module says: { messages: Map(key → files), server: Map, past: [{ file, line, text }] }. */
 export function textsOfModule(root = ROOT) {
   const messages = new Map();
@@ -277,6 +295,7 @@ export function textsOfModule(root = ROOT) {
     for (const key of found.keys) note(server, key, file);
     for (const key of found.written) note(messages, key, file);
   }
+  for (const word of wordsOfRoutes(root)) note(messages, `${word}{#log}`, 'shared/route-words.ts');
   return { messages, server, past };
 }
 
@@ -302,7 +321,9 @@ export async function check(language, root = ROOT, texts = textsOfModule(root)) 
   const unused = { messages: [], server: [] };
   const wrong = [];
   for (const section of ['messages', 'server']) {
-    for (const key of texts[section].keys()) if (!common[section][key] && !own[section][key]) missing[section].push(key);
+    // An entry `--write` made and nobody filled in is as good as none.
+    const filled = (t) => t !== undefined && (typeof t === 'string' ? [t] : Object.values(t)).every((form) => form !== '');
+    for (const key of texts[section].keys()) if (!filled(common[section][key]) && !filled(own[section][key])) missing[section].push(key);
     for (const key of Object.keys(own[section])) {
       if (!texts[section].has(key)) unused[section].push(key);
       if (key in common[section]) wrong.push(`${key}: also in ${language}.common.ts`);
@@ -344,7 +365,7 @@ async function main(args) {
       bad += missing[section].length + unused[section].length;
       if (args.includes('--write')) {
         for (const key of unused[section]) delete own[section][key];
-        for (const key of missing[section]) own[section][key] = section === 'messages' && key.includes(' | ') ? { one: '', other: '' } : '';
+        for (const key of missing[section]) own[section][key] ??= section === 'messages' && key.includes(' | ') ? { one: '', other: '' } : '';
       }
     }
     for (const w of wrong) console.log(`${language}  ${w}`);

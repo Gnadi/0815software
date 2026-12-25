@@ -185,7 +185,10 @@ export function moveTask(db: Database.Database, id: number, to: TaskStatus, note
     if (!mayMoveTask(db, viewer.actor, viewer.access, row.assignee_id)) {
       throw new DomainError(403, row.assignee_id === null ? 'Only a manager moves an unassigned task' : 'Only the person it is assigned to, or a manager, moves this task');
     }
-    if (row.status === to) throw new DomainError(409, `The task is already ${to.replace('_', ' ')}`);
+    if (row.status === to) {
+      const column = to.replace('_', ' ');
+      throw new DomainError(409, `The task is already ${column}`);
+    }
     db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(to, id);
     db.prepare('INSERT INTO task_events (task_id, from_status, to_status, actor, note, at) VALUES (?, ?, ?, ?, ?, ?)').run(
       id,

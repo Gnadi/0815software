@@ -3,12 +3,14 @@ import type { Employee, LeaveEntitlement } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { useBusy } from '../busy';
 import { Can } from '../access';
-import { fmtHm } from '../format';
+import { fmtDays, fmtHm } from '../format';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { fmtWorkDays, WorkSchedulePanel } from './WorkSchedulePanel';
 import { fmtDate } from '../when';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
+
+const KIND_LABEL: Record<LeaveEntitlement['kind'], string> = { allowance: t('ALLOWANCE'), carryover: t('CARRYOVER'), adjustment: t('ADJUSTMENT') };
 
 interface Props {
   onAuthLost: () => void;
@@ -147,12 +149,12 @@ export function EmployeesView({ onAuthLost }: Props) {
               <tr key={emp.id}>
                 <td>
                   {emp.name}
-                  {emp.left_on && <span className="table__id"> {t('· last day {left_on}', { left_on: emp.left_on })}</span>}
+                  {emp.left_on && <span className="table__id"> {t('· last day {left_on}', { left_on: fmtDate(emp.left_on) })}</span>}
                 </td>
                 <td className="mono">{emp.email ?? '—'}</td>
-                <td className="mono">
+                <td className="mono cell-wrap">
                   {fmtWorkDays(emp.work_days)}
-                  {emp.weekly_minutes !== null && <span className="table__id"> {t('· {weekly_minutes} h/wk', { weekly_minutes: fmtHm(emp.weekly_minutes) })}</span>}
+                  {emp.weekly_minutes !== null && <span className="table__id"> {t('· {hours} h/wk', { hours: fmtHm(emp.weekly_minutes) })}</span>}
                 </td>
                 <td className="mono">{emp.entry_count}</td>
                 <td>
@@ -265,7 +267,7 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
             </option>
           ))}
         </select>{' '}
-        {t('· {total} DAYS', { total })}
+        · {tn(total, '{n} DAY', '{n} DAYS', { n: fmtDays(total) })}
       </div>
       <Can level="manage">
         <div className="editbar">
@@ -294,8 +296,8 @@ function EntitlementLedger({ employee, onError }: { employee: Employee; onError:
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className="mono table__id">{fmtDate(r.created_at)}</td>
-                <td className="mono">{r.kind.toUpperCase()}</td>
-                <td className="mono">{r.days > 0 ? `+${r.days}` : r.days}</td>
+                <td className="mono">{KIND_LABEL[r.kind]}</td>
+                <td className="mono">{r.days > 0 ? `+${fmtDays(r.days)}` : fmtDays(r.days)}</td>
                 <td className="cell-note">{r.note}</td>
                 <td className="table__id">{r.actor}</td>
               </tr>

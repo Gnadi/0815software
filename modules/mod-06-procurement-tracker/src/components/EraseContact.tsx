@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import type { ContactErasure } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { said, t } from '../i18n';
+import { fmtDate } from '../when';
 import { Modal } from './Modal';
-import { t } from '../i18n';
 
 const FIELD = { contact: t('the contact person'), email: t('the email address'), notes: t('the notes') } as const;
 
@@ -39,7 +40,7 @@ export function EraseContact({ supplier, onClose, onErased, onAuthLost }: { supp
     }
   }
 
-  const goes = report ? [...report.fields.map((f) => FIELD[f]), ...(report.erased.length > 0 ? [t('the free text on {value}', { value: report.erased.join(', ') })] : [])] : [];
+  const goes = report ? [...report.fields.map((f) => FIELD[f]), ...(report.erased.length > 0 ? [t('the free text on {documents}', { documents: report.erased.map(said).join(', ') })] : [])] : [];
   return (
     <Modal onClose={onClose}>
       <div className="modal__card">
@@ -58,7 +59,7 @@ export function EraseContact({ supplier, onClose, onErased, onAuthLost }: { supp
                 <ul className="resource__desc">
                   {report.kept.map((k) => (
                     <li key={k.ref}>
-                      {k.ref} — {k.until ? t('until {until}', { until: k.until }) : t('not closed yet')}
+                      {said(k.ref)} — {k.until ? t('until {until}', { until: fmtDate(k.until) }) : t('not closed yet')}
                     </li>
                   ))}
                 </ul>
@@ -68,8 +69,8 @@ export function EraseContact({ supplier, onClose, onErased, onAuthLost }: { supp
               <>
                 <p className="resource__desc">{t('Not reached from here:')}</p>
                 <ul className="resource__desc">
-                  {report.not_reached.map((t) => (
-                    <li key={t}>{t}</li>
+                  {report.not_reached.map((place) => (
+                    <li key={place}>{said(place)}</li>
                   ))}
                   <li>{t('Backups made before now. Add a line to erasures.txt in the stack folder, so that a restore does not bring the person back.')}</li>
                 </ul>

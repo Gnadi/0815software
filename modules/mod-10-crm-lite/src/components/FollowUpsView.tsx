@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { FollowUp } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { fmtDate } from '../format';
 import { ActivityBadge } from './ui';
 import { Can } from '../access';
 import { Pager, usePagedList, type PageRequest } from '../paging';
@@ -54,7 +55,7 @@ export function FollowUpsView({
           <div className="resource__eyebrow mono">{t('FOLLOW-UPS')}</div>
           <h1 className="resource__title">{t('Open follow-ups')}</h1>
           <p className="resource__desc">
-            {t('Derived from activities with a due date that are not yet done. {overdueCount} overdue.', { overdueCount })}
+            {t('Derived from activities with a due date that are not yet done. {n} overdue.', { n: overdueCount })}
           </p>
         </div>
       </div>
@@ -66,8 +67,7 @@ export function FollowUpsView({
         {followups.map((f) => (
           <div className="followup" key={f.id}>
             <span className={`followup__due mono ${f.overdue ? 'is-overdue' : ''}`}>
-              {f.overdue ? 'OVERDUE ' : ''}
-              {f.due_date}
+              {f.overdue ? t('OVERDUE {date}', { date: fmtDate(f.due_date) }) : fmtDate(f.due_date)}
             </span>
             <div className="followup__main">
               <div className="followup__subject">

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { Employee, FlexAccount, FlexDay, FlexEntry, FlexKind, LeaveSettings } from '../../shared/types';
 import { api, ApiError, flexCsvUrl } from '../api';
 import { Can, useCan } from '../access';
-import { fmtHm, fmtSignedHm, todayIso, parseHours } from '../format';
+import { fmtDate, fmtHm, fmtMonth, fmtSignedHm, todayIso, parseHours } from '../format';
 import { LEAVE_LABEL } from './AbsencesView';
 import { t } from '../i18n';
 
@@ -18,7 +18,7 @@ interface Props {
   onAuthLost: () => void;
 }
 
-const WEEKDAY = ['', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];
+const WEEKDAY = ['', t('Mo'), t('Tu'), t('We'), t('Th'), t('Fr'), t('Sa'), t('Su')];
 const KIND_LABEL: Record<FlexKind, string> = { opening: t('Opening balance'), adjustment: t('Correction'), payout: t('Overtime paid out') };
 
 function shiftMonth(month: string, by: number): string {
@@ -103,7 +103,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
         </div>
         <div className="resource__actions">
           <a className="btn btn--ghost" href={flexCsvUrl(month)}>
-            {t('PAYROLL CSV {month} ↓', { month })}
+            {t('PAYROLL CSV {month} ↓', { month: fmtMonth(month) })}
           </a>
         </div>
       </div>
@@ -115,13 +115,12 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
           <select aria-label={t('Person')} className="field__input field__input--narrow" value={employeeId ?? ''} onChange={(e) => setEmployeeId(Number(e.target.value))}>
             {employees.map((e) => (
               <option key={e.id} value={e.id}>
-                {e.name}
-                {e.weekly_minutes === null ? ' (no account)' : ''}
+                {e.weekly_minutes === null ? t('{name} (no account)', { name: e.name }) : e.name}
               </option>
             ))}
           </select>
         )}
-        {account && <span className="toolbar__count mono">{account.start ? t('ACCOUNT SINCE {start} · AS OF {as_of}', { start: account.start, as_of: account.as_of }) : t('NO FLEXITIME ACCOUNT — A MANAGER SETS THE WEEKLY HOURS UNDER EMPLOYEES → WORK TIME')}</span>}
+        {account && <span className="toolbar__count mono">{account.start ? t('ACCOUNT SINCE {start} · AS OF {as_of}', { start: fmtDate(account.start), as_of: fmtDate(account.as_of) }) : t('NO FLEXITIME ACCOUNT — A MANAGER SETS THE WEEKLY HOURS UNDER EMPLOYEES → WORK TIME')}</span>}
       </div>
 
       {employeeId === null && !canManage && <div className="lockbar mono">{t('NO EMPLOYEE RECORD CARRIES YOUR LOGIN — ASK A MANAGER TO ADD YOUR EMAIL TO ONE.')}</div>}
@@ -159,7 +158,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
               <thead>
                 <tr>
                   <th>{t('Month')}</th>
-                  <th className="table__num">{t('Due')}</th>
+                  <th className="table__num">{t('Due{#hours}')}</th>
                   <th className="table__num">{t('Worked')}</th>
                   <th className="table__num">{t('Difference')}</th>
                   <th className="table__num">{t('Booked')}</th>
@@ -172,7 +171,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                   <tr key={m.month} className={m.month === month ? 'is-selected' : ''}>
                     <td>
                       <button type="button" className="linklike mono" onClick={() => setMonth(m.month)}>
-                        {m.month}
+                        {fmtMonth(m.month)}
                       </button>
                     </td>
                     <td className="table__num mono">{fmtHm(m.due)}</td>
@@ -188,11 +187,11 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
           </div>
 
           <div className="section-title mono">
-            DAYS ·{' '}
+            {t('DAYS')} ·{' '}
             <button type="button" className="rowbtn mono" onClick={() => setMonth(shiftMonth(month, -1))}>
               ←
             </button>{' '}
-            {month}{' '}
+            {fmtMonth(month)}{' '}
             <button type="button" className="rowbtn mono" onClick={() => setMonth(shiftMonth(month, 1))}>
               →
             </button>
@@ -204,7 +203,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                   <th>{t('Day')}</th>
                   <th>{t('Absence / holiday')}</th>
                   <th className="table__num">{t('Target')}</th>
-                  <th className="table__num">{t('Due')}</th>
+                  <th className="table__num">{t('Due{#hours}')}</th>
                   <th className="table__num">{t('Worked')}</th>
                   <th className="table__num">{t('Difference')}</th>
                 </tr>
@@ -255,7 +254,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                 )}
                 {entries.map((e) => (
                   <tr key={e.id}>
-                    <td className="mono table__id">{e.effective_date}</td>
+                    <td className="mono table__id">{fmtDate(e.effective_date)}</td>
                     <td>{KIND_LABEL[e.kind]}</td>
                     <td className={`table__num mono ${tone(e.minutes)}`}>{fmtSignedHm(e.minutes)}</td>
                     <td className="cell-note">{e.note}</td>
@@ -296,7 +295,7 @@ export function FlexView({ ownEmployeeId, onAuthLost }: Props) {
                       <button type="button" className="linklike" onClick={() => setEmployeeId(r.employee_id)}>
                         {r.employee_name}
                       </button>
-                      {r.left_on && <span className="table__id"> {t('· last day {left_on}', { left_on: r.left_on })}</span>}
+                      {r.left_on && <span className="table__id"> {t('· last day {left_on}', { left_on: fmtDate(r.left_on) })}</span>}
                     </td>
                     <td className={`table__num mono ${tone(r.balance)}`}>{fmtSignedHm(r.balance)}</td>
                     <td className="table__num mono">{r.over_cap ? fmtHm(r.over_cap) : ''}</td>
@@ -411,7 +410,7 @@ function FlexRules({ onError, onSaved }: { onError: (err: unknown) => void; onSa
         </label>
         <label className="field">
           <span className="field__label mono">{t('DAILY MAXIMUM')}</span>
-          <input className="field__input field__input--narrow" placeholder="e.g. 10" value={dailyMax} onChange={(e) => setDailyMax(e.target.value)} />
+          <input className="field__input field__input--narrow" placeholder={t('e.g. 10')} value={dailyMax} onChange={(e) => setDailyMax(e.target.value)} />
         </label>
         <button className="btn btn--primary" onClick={() => void save()}>
           {t('SAVE RULES')}

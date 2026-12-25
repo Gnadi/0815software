@@ -7,6 +7,8 @@ import type { Catalog } from '../i18n.js';
 export default {
   messages: {
     'SHOW ALL ITEMS': 'ALLE EINTRÄGE ANZEIGEN',
+    'Item{#log}': 'Eintrag',
+    'archive{#log}': 'archivieren',
     'ARCHIVE': 'ARCHIVIEREN',
     'ITEMS': 'EINTRÄGE',
     'Items': 'Einträge',

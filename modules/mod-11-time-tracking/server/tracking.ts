@@ -1,6 +1,7 @@
 import { rateOn, type ProjectRate } from '../shared/rates.js';
 import { RATE_SQL, ratesByProject, setRate } from './rates.js';
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { businessDate } from './business-date.js';
 import { billableCents, MAX_MINUTES_PER_DAY, weekEndOf, weekStartOf } from '../shared/time.js';
 import type {
@@ -358,12 +359,22 @@ export function updateEmployee(db: Database.Database, id: number, input: Employe
   db.prepare('UPDATE employees SET name = ?, email = ?, left_on = ? WHERE id = ?').run(input.name, input.email, leftOn, id);
 }
 
+/**
+ * The states a refusal names in its sentence ("This claim is already paid"):
+ * of timesheets, absences, expense claims and the board's columns. Listed so
+ * that the catalogue has the word that fits there.
+ */
+export const STATUS_WORDS = [
+  msg('draft'), msg('submitted'), msg('approved'), msg('requested'), msg('rejected'), msg('withdrawn'), msg('paid'),
+  msg('todo'), msg('in progress'), msg('review'), msg('done'),
+];
+
 /** What lies after somebody's last day. Of its own kind so that the directory can be told in figures (directory-peer.ts). */
 export class BookedAfterError extends DomainError {
   constructor(
+    message: string,
     readonly what: 'hours' | 'leave',
     readonly last: string,
-    message: string,
   ) {
     super(409, message);
   }
@@ -372,11 +383,11 @@ export class BookedAfterError extends DomainError {
 /** Hours or leave after the last day contradict it: one of the two is wrong, and only a person knows which. */
 function assertNothingAfter(db: Database.Database, id: number, leftOn: string): void {
   const worked = (db.prepare('SELECT MAX(entry_date) AS last FROM time_entries WHERE employee_id = ? AND entry_date > ?').get(id, leftOn) as { last: string | null }).last;
-  if (worked) throw new BookedAfterError('hours', worked, `Hours are recorded up to ${worked} — correct them first, or give that day as the last one`);
+  if (worked) throw new BookedAfterError(`Hours are recorded up to ${worked} — correct them first, or give that day as the last one`, 'hours', worked);
   const away = (
     db.prepare("SELECT MAX(end_date) AS last FROM leave_requests WHERE employee_id = ? AND status IN ('requested', 'approved') AND end_date > ?").get(id, leftOn) as { last: string | null }
   ).last;
-  if (away) throw new BookedAfterError('leave', away, `Leave is entered up to ${away} — withdraw or correct it first`);
+  if (away) throw new BookedAfterError(`Leave is entered up to ${away} — withdraw or correct it first`, 'leave', away);
 }
 
 /** Nothing is recorded for somebody after their last day. */
@@ -571,11 +582,12 @@ function assertDailyCap(
        WHERE employee_id = ? AND entry_date = ? AND id IS NOT ?`,
     )
     .get(employeeId, date, excludeEntryId) as { total: number };
-  if (row.total + addingMinutes > MAX_MINUTES_PER_DAY) {
+  const total = row.total + addingMinutes;
+  if (total > MAX_MINUTES_PER_DAY) {
     throw new DomainError(422, 'Validation failed', [
       {
         field: 'minutes',
-        message: `Daily total would be ${row.total + addingMinutes} min, over the 24h (1440 min) cap for ${date}`,
+        message: `Daily total would be ${total} min, over the 24h (1440 min) cap for ${date}`,
       },
     ]);
   }

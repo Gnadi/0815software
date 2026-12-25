@@ -11,6 +11,9 @@ import { said, t, tx, verbatim } from '../i18n';
  * server refuses the rest whatever this screen shows.
  */
 
+/** The levels of docs/ACCESS-LEVELS.md. */
+const LEVELS = { view: t('view{#level}'), edit: t('edit{#level}'), manage: t('manage{#level}') };
+
 interface Tool {
   name: string;
   title: string;
@@ -215,7 +218,7 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
                   {said(tool.title)}
                 </td>
                 <td>{tool.description}</td>
-                <td className="mono">{tool.level}</td>
+                <td className="mono">{LEVELS[tool.level]}</td>
                 <td>
                   {!tool.write ? (
                     t('read')
@@ -230,10 +233,10 @@ export function AiApps({ onAuthLost }: { onAuthLost: () => void }) {
                           })
                         }
                       />{' '}
-                      {t('draft')}
+                      {t('draft{#verb}')}
                     </label>
                   ) : (
-                    tool.enabled ? t('draft') : t('draft (off)')
+                    tool.enabled ? t('draft{#verb}') : t('draft (off){#verb}')
                   )}
                 </td>
               </tr>

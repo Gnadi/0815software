@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type Database from 'better-sqlite3';
@@ -11,6 +11,7 @@ import { addSchedule } from '../server/schedules.js';
 import { dueReminders, runReminders } from '../server/reminders.js';
 import { startTimer, writeTimerSettings, DEFAULT_TIMER_SETTINGS } from '../server/timer.js';
 import { noopPlatform, type PlatformHooks } from '../server/platform.js';
+import { speakAtHome } from '../server/language.js';
 
 /**
  * Reminders (server/reminders.ts): opt-in per kind, sent through PS-03, once
@@ -60,6 +61,28 @@ beforeEach(() => {
   book(bob, '2026-10-14');
   submitTimesheet(db, bob, '2026-10-12', 'bob@example.com');
   addSchedule(db, carla, { validFrom: '2026-01-05', weeklyMinutes: 2400, workDays: '12345', note: null }, 'office');
+});
+
+describe('the mail', () => {
+  afterEach(() => speakAtHome('en'));
+
+  it('is English by default and in the language of the company when it has one', async () => {
+    on({ week_reminder: { enabled: true, weekday: 1, hour: 9 } });
+    startTimer(db, { employeeId: bob, projectId: project, taskId: null, note: null, billable: null }, 'bob@example.com', at('2026-10-20T20:00:00Z'));
+    const mails = () => dueReminders(db, WEDNESDAY).filter((r) => r.name !== 'Carla').map((r) => [r.subject, r.body, r.ref]);
+    expect(mails()).toEqual([
+      ['Your timesheet for the week of 2026-10-12 is not submitted yet', 'Hello Anna,\n\nyour timesheet for 2026-10-12 – 2026-10-18 is still a draft (2:00 booked). Please check it and submit it for approval.', '2026-10-12'],
+      ['Your timer on Website is still running', 'Hello Bob,\n\nyour timer on Website has been running for 12:00. If you forgot to stop it, stop it and say when you finished.', expect.any(String)],
+    ]);
+    const refs = mails().map((m) => m[2]);
+    await speakAtHome('de');
+    expect(mails()).toEqual([
+      ['Ihr Stundenzettel für die Woche ab 12.10.2026 ist noch nicht eingereicht', 'Guten Tag Anna,\n\nIhr Stundenzettel für 12.10.2026 – 18.10.2026 ist noch ein Entwurf (2:00 Stunden gebucht). Bitte prüfen Sie ihn und reichen Sie ihn zur Genehmigung ein.', '2026-10-12'],
+      ['Ihre Stoppuhr für Website läuft noch', 'Guten Tag Bob,\n\nIhre Stoppuhr für Website läuft seit 12:00 Stunden. Falls Sie vergessen haben, sie zu stoppen, stoppen Sie sie bitte und geben Sie an, wann Sie fertig waren.', expect.any(String)],
+    ]);
+    // What is remembered as sent does not depend on the language: nobody is reminded twice.
+    expect(mails().map((m) => m[2])).toEqual(refs);
+  });
 });
 
 describe('last week not submitted', () => {
