@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { UserProfile } from '../shared/types';
 import { api } from './api';
 import { LanguagePicker } from './components/LanguagePicker';
+import { globalRole } from './format';
 import { t, verbatim } from './i18n';
 import { Login } from './components/Login';
 import { MattersList } from './components/MattersList';
@@ -112,7 +113,7 @@ function Signed() {
         </nav>
         <div className="sidebar__foot mono">
           <span className="sidebar__who">
-            {user.name} · {user.role.toUpperCase()}
+            {user.name} · {globalRole(user.role).toUpperCase()}
           </span>
           <span>{verbatim('0815SOFTWARE · MIT')}</span>
           <LanguagePicker />

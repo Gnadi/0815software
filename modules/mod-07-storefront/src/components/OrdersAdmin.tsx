@@ -2,9 +2,9 @@ import { useCallback, useMemo, useState } from 'react';
 import { ORDER_STATUSES, PAYMENT_STATUSES, type OrderRow } from '../../shared/types';
 import { admin, ApiError, ordersCsvUrl } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
-import { StatusBadge, PaymentBadge } from './StatusBadge';
+import { ORDER_LABELS, PAYMENT_LABELS, StatusBadge, PaymentBadge } from './StatusBadge';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 export function OrdersAdmin({
   onOpen,
@@ -49,8 +49,8 @@ export function OrdersAdmin({
     <section>
       <div className="resource__head">
         <div>
-          <p className="resource__eyebrow mono">{t('ORDERS')}</p>
-          <h1 className="resource__title">{t('Orders')}</h1>
+          <p className="resource__eyebrow mono">{t('ORDERS{#shop}')}</p>
+          <h1 className="resource__title">{t('Orders{#shop}')}</h1>
           <p className="resource__desc">{t('Totals are derived from the snapshot lines — nothing stored, nothing stale.')}</p>
         </div>
         <div className="resource__actions">
@@ -77,7 +77,7 @@ export function OrdersAdmin({
           <option value="">{t('STATUS: ALL')}</option>
           {ORDER_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s.toUpperCase()}
+              {ORDER_LABELS[s]}
             </option>
           ))}
         </select>
@@ -89,7 +89,7 @@ export function OrdersAdmin({
           <option value="">{t('PAYMENT: ALL')}</option>
           {PAYMENT_STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s.toUpperCase()}
+              {PAYMENT_LABELS[s]}
             </option>
           ))}
         </select>
@@ -105,7 +105,7 @@ export function OrdersAdmin({
             {t('CLEAR')}
           </button>
         )}
-        <span className="toolbar__count mono">{t('{total} ORDERS', { total: page.total })}</span>
+        <span className="toolbar__count mono">{tn(page.total, '{n} ORDER{#shop}', '{n} ORDERS{#shop}')}</span>
       </div>
 
       <div className="table-wrap">

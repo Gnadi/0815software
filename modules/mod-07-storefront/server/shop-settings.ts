@@ -54,7 +54,7 @@ export function saveSettings(db: Database.Database, input: Record<string, unknow
     if (raw === undefined) return;
     const value = typeof raw === 'string' ? raw.replace(/\r\n?/g, '\n').trim() : null;
     if (value === null || value.length > max || (!multiline && /[\u0000-\u001f\u007f]/.test(value))) {
-      errors.push({ field, message: `${field} must be ${multiline ? 'text' : 'one line'} (max ${max} characters)` });
+      errors.push({ field, message: multiline ? `${field} must be text (max ${max} characters)` : `${field} must be one line (max ${max} characters)` });
     } else {
       next[field] = value;
     }

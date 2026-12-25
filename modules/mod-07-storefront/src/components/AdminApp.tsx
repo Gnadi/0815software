@@ -23,7 +23,7 @@ export type AdminView =
   | { name: 'changes' };
 
 const NAV: { view: AdminView; label: string }[] = [
-  { view: { name: 'orders' }, label: t('Orders') },
+  { view: { name: 'orders' }, label: t('Orders{#shop}') },
   { view: { name: 'products' }, label: t('Products') },
   { view: { name: 'categories' }, label: t('Categories') },
   { view: { name: 'withdrawals' }, label: t('Withdrawals') },

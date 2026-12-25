@@ -3,19 +3,22 @@ import { WITHDRAW_CONFIRM_BUTTON } from '../../shared/legal';
 import type { ShopConfig } from '../../shared/types';
 import { ApiError, shop, type WithdrawalReceipt } from '../api';
 import { fmtDateTime } from '../format';
-import { t } from '../i18n';
+import { t, verbatim } from '../i18n';
 
 /**
  * The electronic withdrawal function (§ 356a BGB, § 13a FAGG): who, which contract, where
  * the receipt goes — then one button that sends it. No sign-in, no reason
  * asked, no "are you sure".
  */
-export function WithdrawView({ config, orderRef = '', onBrowse }: { config: ShopConfig; orderRef?: string; onBrowse: () => void }) {
+export function WithdrawView({ config, orderRef = '', onTyped, onBrowse }: { config: ShopConfig; orderRef?: string; onTyped: () => void; onBrowse: () => void }) {
   const [form, setForm] = useState({ name: '', order_ref: orderRef, email: '', scope: '' });
   const [receipt, setReceipt] = useState<WithdrawalReceipt | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const set = (field: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [field]: e.target.value });
+  const set = (field: keyof typeof form) => (e: { target: { value: string } }) => {
+    setForm({ ...form, [field]: e.target.value });
+    onTyped();
+  };
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -23,6 +26,7 @@ export function WithdrawView({ config, orderRef = '', onBrowse }: { config: Shop
     setError('');
     try {
       setReceipt(await shop.withdraw(form));
+      onTyped();
     } catch (err) {
       setError(err instanceof ApiError ? [err.message, ...err.details.map((d) => d.message)].join(' — ') : t('It was not sent. Please try again.'));
     } finally {
@@ -45,8 +49,8 @@ export function WithdrawView({ config, orderRef = '', onBrowse }: { config: Shop
         </div>
         <dl className="imprint">
           <div className="imprint__row"><dt className="mono">{t('NAME')}</dt><dd>{receipt.name}</dd></div>
-          <div className="imprint__row"><dt className="mono">{t('ORDER')}</dt><dd>{receipt.order_ref}</dd></div>
-          <div className="imprint__row"><dt className="mono">{t('WITHDRAWN')}</dt><dd>{receipt.scope || t('The whole order')}</dd></div>
+          <div className="imprint__row"><dt className="mono">{t('ORDER{#shop}')}</dt><dd>{receipt.order_ref}</dd></div>
+          <div className="imprint__row"><dt className="mono">{t('WITHDRAWN{#items}')}</dt><dd>{receipt.scope || t('The whole order')}</dd></div>
           <div className="imprint__row"><dt className="mono">{t('EMAIL')}</dt><dd>{receipt.email}</dd></div>
         </dl>
         <div className="cart__actions">
@@ -75,7 +79,7 @@ export function WithdrawView({ config, orderRef = '', onBrowse }: { config: Shop
         </label>
         <label className="field">
           <span className="field__label mono">{t('ORDER REFERENCE')} <span className="field__req">*</span></span>
-          <input className="field__input" value={form.order_ref} onChange={set('order_ref')} placeholder={t('ORD-2026-0001')} required maxLength={60} />
+          <input className="field__input" value={form.order_ref} onChange={set('order_ref')} placeholder={verbatim('ORD-2026-0001')} required maxLength={60} />
         </label>
         <label className="field">
           <span className="field__label mono">{t('EMAIL FOR THE RECEIPT')} <span className="field__req">*</span></span>

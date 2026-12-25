@@ -3,7 +3,7 @@ import type { ShopProduct } from '../../shared/types';
 import { shop, type ShopCategory } from '../api';
 import { fmtEur } from '../format';
 import { ProductMark } from './ProductMark';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
   const [categories, setCategories] = useState<ShopCategory[]>([]);
@@ -77,7 +77,7 @@ export function Catalogue({ onOpen }: { onOpen: (id: number) => void }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{t('{count} PRODUCTS', { count: products.length })}</span>
+        <span className="toolbar__count mono">{tn(products.length, '{n} PRODUCT', '{n} PRODUCTS')}</span>
       </div>
 
       <div className="productgrid">

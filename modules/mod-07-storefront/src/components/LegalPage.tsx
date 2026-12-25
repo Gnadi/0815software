@@ -38,12 +38,12 @@ function NotFilledIn() {
 function Imprint({ settings: s }: { settings: ShopSettings }) {
   if (s.seller_name === '') return <NotFilledIn />;
   const rows: [string, string][] = [
-    ['Company', s.seller_name],
-    ['Address', s.seller_address],
-    ['Email', s.seller_email],
-    ['Phone', s.seller_phone],
-    ['VAT ID', s.seller_vat_id],
-    ['Register', s.seller_register],
+    [t('COMPANY'), s.seller_name],
+    [t('ADDRESS'), s.seller_address],
+    [t('EMAIL'), s.seller_email],
+    [t('PHONE'), s.seller_phone],
+    [t('VAT ID'), s.seller_vat_id],
+    [t('REGISTER'), s.seller_register],
   ];
   return (
     <>
@@ -52,8 +52,8 @@ function Imprint({ settings: s }: { settings: ShopSettings }) {
           .filter(([, value]) => value !== '')
           .map(([label, value]) => (
             <div key={label} className="imprint__row">
-              <dt className="mono">{label.toUpperCase()}</dt>
-              <dd>{label === 'Email' ? <a className="linklike" href={`mailto:${value}`}>{value}</a> : value}</dd>
+              <dt className="mono">{label}</dt>
+              <dd>{value === s.seller_email ? <a className="linklike" href={`mailto:${value}`}>{value}</a> : value}</dd>
             </div>
           ))}
       </dl>

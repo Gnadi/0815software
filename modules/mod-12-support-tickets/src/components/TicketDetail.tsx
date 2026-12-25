@@ -10,11 +10,11 @@ import type {
   TicketEvent,
 } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDateTime, fmtMinutes, fmtRelative } from '../format';
+import { channelLabel, channelWord, fmtDateTime, fmtMinutes, fmtRelative, orErased, priorityLabel, statusLabel, statusWord } from '../format';
 import { PriorityBadge, SlaBadge, StatusBadge } from './Badges';
 import { useCan } from '../access';
 import { AttachmentList, FilePicker, toUploads } from './Files';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   ticketRef: string;
@@ -26,7 +26,10 @@ interface Props {
 
 function EventRow({ ev, agentName, fileHref }: { ev: TicketEvent; agentName: string; fileHref: (id: number) => string }) {
   const actor =
-    ev.actor_type === 'agent' ? `${ev.actor} · agent` : ev.actor_type === 'system' ? 'system' : ev.actor;
+    ev.actor_type === 'agent' ? t('{actor} · agent', { actor: ev.actor }) : ev.actor_type === 'system' ? t('system') : orErased(ev.actor);
+  const { payload } = ev;
+  const created = { channel: channelWord(payload.channel ?? 'web'), priority: priorityLabel(payload.to_priority ?? 'normal') };
+  const moved = { to: payload.to && statusLabel(payload.to), from: payload.from && statusWord(payload.from) };
   return (
     <div className="event">
       <div className="event__meta">
@@ -36,19 +39,25 @@ function EventRow({ ev, agentName, fileHref }: { ev: TicketEvent; agentName: str
       <div className="event__body">
         {ev.type === 'created' && (
           <span className="event__line">
-            Ticket created via {ev.payload.channel ?? t('web')} at {(ev.payload.to_priority ?? 'normal').toUpperCase()} priority
-            {ev.attachments.length > 0 ? `, with ${ev.attachments.length} file${ev.attachments.length === 1 ? '' : 's'}` : ''}.
+            {ev.attachments.length === 0
+              ? t('Ticket created via {channel} at {priority} priority.', created)
+              : tn(ev.attachments.length, 'Ticket created via {channel} at {priority} priority, with {n} file.', 'Ticket created via {channel} at {priority} priority, with {n} files.', created)}
           </span>
         )}
         {ev.type === 'status_change' && (
           <span className="event__line">
-            {ev.payload.reopened ? t('Reopened') : t('Status')} → {ev.payload.to?.toUpperCase()}
-            {ev.payload.from ? ` (from ${ev.payload.from})` : ''}.
+            {payload.reopened
+              ? moved.from
+                ? t('Reopened → {to} (from {from}).', moved)
+                : t('Reopened → {to}.', moved)
+              : moved.from
+                ? t('Status → {to} (from {from}).', moved)
+                : t('Status → {to}.', moved)}
           </span>
         )}
         {ev.type === 'priority_change' && (
           <span className="event__line">
-            {t('Priority {from_priority} → {to_priority}.', { from_priority: ev.payload.from_priority?.toUpperCase(), to_priority: ev.payload.to_priority?.toUpperCase() })}
+            {t('Priority {from_priority} → {to_priority}.', { from_priority: payload.from_priority && priorityLabel(payload.from_priority), to_priority: payload.to_priority && priorityLabel(payload.to_priority) })}
           </span>
         )}
         {ev.type === 'assignment' && (
@@ -64,14 +73,14 @@ function EventRow({ ev, agentName, fileHref }: { ev: TicketEvent; agentName: str
           >
             <span className="comment__tag mono">
               {ev.payload.other_sender
-                ? t('BY EMAIL FROM {other_sender} — NOT THE REQUESTER, KEPT INTERNAL', { other_sender: ev.payload.other_sender.toUpperCase() })
+                ? t('BY EMAIL FROM {other_sender} — NOT THE REQUESTER, KEPT INTERNAL', { other_sender: orErased(ev.payload.other_sender).toUpperCase() })
                 : ev.visibility === 'internal'
                   ? t('INTERNAL NOTE')
                   : ev.actor_type === 'agent'
                     ? t('PUBLIC REPLY')
                     : t('REQUESTER')}
             </span>
-            {ev.payload.body}
+            {orErased(ev.payload.body ?? '')}
             <AttachmentList attachments={ev.attachments} href={fileHref} />
           </div>
         )}
@@ -91,7 +100,7 @@ function SlaRows({ label, leg }: { label: string; leg: SlaLeg }) {
         <span className="mono" style={{ color: 'var(--fg-mute)' }}>
           {leg.state === 'paused' ? t('DUE IF IT RAN NOW') : t('DUE')}
         </span>
-        <span className="mono" style={{ fontSize: 11 }} title={leg.due_at}>
+        <span className="mono" style={{ fontSize: 11 }} title={fmtDateTime(leg.due_at)}>
           {fmtRelative(leg.due_at)}
         </span>
       </div>
@@ -99,7 +108,7 @@ function SlaRows({ label, leg }: { label: string; leg: SlaLeg }) {
         <div className="panel__row">
           <span className="mono" style={{ color: 'var(--fg-mute)' }}>{t('LEFT')}</span>
           <span className="mono" style={{ fontSize: 11 }}>
-            {fmtMinutes(leg.remaining_minutes)} {leg.business_hours ? t('BUSINESS HOURS') : ''}
+            {leg.business_hours ? t('{time} BUSINESS HOURS', { time: fmtMinutes(leg.remaining_minutes) }) : fmtMinutes(leg.remaining_minutes)}
           </span>
         </div>
       )}
@@ -199,13 +208,12 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
 
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">{t('{ref} · {channel} INTAKE', { ref: ticket.ref, channel: ticket.channel.toUpperCase() })}</div>
-          <h1 className="resource__title">{ticket.subject}</h1>
+          <div className="resource__eyebrow mono">{t('{ref} · {channel} INTAKE', { ref: ticket.ref, channel: channelLabel(ticket.channel) })}</div>
+          <h1 className="resource__title">{orErased(ticket.subject)}</h1>
           <p className="resource__desc">
             {erased
-              ? `Requester erased ${fmtDateTime(ticket.erased_at!)} by ${ticket.erased_by} — the ticket takes nothing more`
-              : `${ticket.requester_name} · ${ticket.requester_email}`}{' '}
-            · opened {fmtDateTime(ticket.created_at)}
+              ? t('Requester erased {at} by {name} — the ticket takes nothing more · opened {opened}', { at: fmtDateTime(ticket.erased_at), name: ticket.erased_by, opened: fmtDateTime(ticket.created_at) })
+              : t('{name} · {email} · opened {opened}', { name: ticket.requester_name, email: ticket.requester_email, opened: fmtDateTime(ticket.created_at) })}
           </p>
         </div>
       </div>
@@ -217,7 +225,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
           <div className="panel">
             <div className="panel__title mono">{t('ORIGINAL MESSAGE')}</div>
             <div className="comment comment--requester">
-              {ticket.body}
+              {orErased(ticket.body)}
               <AttachmentList attachments={opening?.attachments ?? []} href={fileHref} />
             </div>
           </div>
@@ -297,7 +305,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
 
           <div className="panel">
             <div className="panel__title mono">
-              SLA · DERIVED · {ticket.sla.policy_version === null ? 'DEFAULT POLICY' : `POLICY V${ticket.sla.policy_version}`}
+              {ticket.sla.policy_version === null ? t('SLA · DERIVED · DEFAULT POLICY') : t('SLA · DERIVED · POLICY V{version}', { version: ticket.sla.policy_version })}
             </div>
             <SlaRows label={t('FIRST RESPONSE')} leg={ticket.sla.first_response} />
             <SlaRows label={t('RESOLUTION')} leg={ticket.sla.resolution} />
@@ -331,7 +339,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                     disabled={busy || s === ticket.status || !allowed || !canEdit}
                     onClick={() => void act(() => api.setStatus(ticketRef, s))}
                   >
-                    {s.toUpperCase()}
+                    {statusLabel(s)}
                   </button>
                 );
               })}
@@ -348,7 +356,7 @@ export function TicketDetail({ ticketRef, config, agents, onBack, onAuthLost }: 
                   disabled={busy || p === ticket.priority || !canEdit}
                   onClick={() => void act(() => api.setPriority(ticketRef, p))}
                 >
-                  {p.toUpperCase()}
+                  {priorityLabel(p)}
                 </button>
               ))}
             </div>

@@ -47,16 +47,16 @@ export function Preview({
   if (text.status !== 'text') {
     const why: Record<string, string> = {
       empty: t('NO TEXT IN THIS FILE — A SCAN OR A PICTURE'),
-      encrypted: 'THE FILE IS ENCRYPTED',
-      unsupported: 'NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT',
-      failed: 'THE FILE COULD NOT BE READ',
+      encrypted: t('THE FILE IS ENCRYPTED'),
+      unsupported: t('NO PREVIEW FOR THIS FILE TYPE — DOWNLOAD IT'),
+      failed: t('THE FILE COULD NOT BE READ'),
     };
     return <p className="detail__none mono">{why[text.status ?? ''] ?? t('NO PREVIEW')}</p>;
   }
   return (
     <pre className="preview preview--text">
       {text.text}
-      {text.truncated && '\n\n… (the rest is in the download)'}
+      {text.truncated && `\n\n${t('… (the rest is in the download)')}`}
     </pre>
   );
 }

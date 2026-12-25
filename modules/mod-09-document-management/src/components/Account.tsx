@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import type { UserProfile } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { formatDate } from '../format';
-import { t, verbatim } from '../i18n';
+import { formatDate, globalRole } from '../format';
+import { said, t, verbatim } from '../i18n';
 
 interface Props {
   user: UserProfile;
@@ -27,7 +27,7 @@ export function Account({ user, onAuthLost }: Props) {
       setCurrentPassword('');
       setNewPassword('');
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401 && err.message.includes('Authentication')) {
+      if (err instanceof ApiError && err.status === 401 && err.message === said('Authentication required')) {
         onAuthLost();
         return;
       }
@@ -50,7 +50,7 @@ export function Account({ user, onAuthLost }: Props) {
         <dt className="mono">{t('USERNAME')}</dt>
         <dd className="mono">{user.username}</dd>
         <dt className="mono">{t('GLOBAL ROLE')}</dt>
-        <dd>{user.role}</dd>
+        <dd>{globalRole(user.role)}</dd>
         <dt className="mono">{t('MEMBER SINCE')}</dt>
         <dd className="mono">{formatDate(user.created_at)}</dd>
       </dl>

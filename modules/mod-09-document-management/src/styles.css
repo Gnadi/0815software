@@ -718,17 +718,17 @@ a {
   margin-bottom: 24px;
 }
 
-.tag--due,
-.tag--active {
+.tag.tag--due,
+.tag.tag--active {
   margin-left: 8px;
   color: #0a0a0a;
   background: var(--accent);
   border-color: var(--accent);
 }
 
-.tag--expired,
-.tag--used_up,
-.tag--revoked {
+.tag.tag--expired,
+.tag.tag--used_up,
+.tag.tag--revoked {
   color: var(--fg-mute);
 }
 
@@ -794,11 +794,22 @@ a {
   margin-top: 14px;
 }
 
+/* `.field--grow` is wider than a column here and would lie over the button. */
+.shareform .field {
+  min-width: 0;
+}
+
 .checkrow {
   display: flex;
   gap: 10px;
   align-items: center;
   font-size: 13px;
+}
+
+.sharepage__lang {
+  margin-top: 24px;
+  font-size: 11px;
+  color: var(--fg-dim);
 }
 
 .sharepage {

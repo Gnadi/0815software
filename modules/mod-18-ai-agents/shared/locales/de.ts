@@ -30,7 +30,7 @@ export default {
     'publish{#log}': 'veröffentlichen',
     'resume{#log}': 'fortsetzen',
     'settings{#log}': 'Einstellungen',
-    'share{#log}': 'teilen',
+    'share{#log}': 'Freigabe',
     'stop{#log}': 'stoppen',
     'takeover{#log}': 'übernehmen',
     'unblock{#log}': 'entsperren',

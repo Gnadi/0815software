@@ -1,7 +1,8 @@
 import { fmtEur, type ShippingRate } from '../shared/money';
+import { t } from './i18n';
 
 export { centsToInput, parseEurToCents } from './numbers';
-export { fmtDateTime } from './when';
+export { fmtDate, fmtDateTime } from './when';
 
 export { fmtEur };
 
@@ -16,6 +17,7 @@ export function monogram(name: string): string {
 /** What shipping adds to a price, to stand beside it (§ 6 Abs. 1 Nr. 2 PAngV); '' where the shop adds nothing. */
 export function shippingHint(rate: ShippingRate): string {
   if (rate.shipping_cents === 0) return '';
+  const cost = fmtEur(rate.shipping_cents);
   const free = rate.free_shipping_from_cents;
-  return `plus ${fmtEur(rate.shipping_cents)} shipping${free === null ? '' : `, free from ${fmtEur(free)}`}`;
+  return free === null ? t('plus {cost} shipping', { cost }) : t('plus {cost} shipping, free from {from}', { cost, from: fmtEur(free) });
 }

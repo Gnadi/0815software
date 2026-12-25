@@ -4,7 +4,7 @@ import { api, ApiError } from '../api';
 import { formatDate } from '../format';
 import { Snippet } from './Preview';
 import { Pager } from './Pager';
-import { t, verbatim } from '../i18n';
+import { t, tn, verbatim } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -32,7 +32,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
     // Debounced, and the previous request aborted, so typing neither fires
     // a query per keystroke nor lets an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       setLoading(true);
       try {
         // Words in the box search inside the files too; an empty box lists them.
@@ -56,13 +56,13 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
       }
     }, 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [search, tag, offset, onAuthLost]);
 
   useEffect(() => {
-    void api.tags().then(({ tags: t }) => setTags(t)).catch(() => setTags([]));
+    void api.tags().then(({ tags: all }) => setTags(all)).catch(() => setTags([]));
   }, []);
 
   return (
@@ -86,9 +86,9 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
         />
         <select aria-label={t('Tag')} className="field__input toolbar__select" value={tag} onChange={(e) => setTag(e.target.value)}>
           <option value="">{t('All tags')}</option>
-          {tags.map((t) => (
-            <option key={t} value={t}>
-              {t}
+          {tags.map((name) => (
+            <option key={name} value={name}>
+              {name}
             </option>
           ))}
         </select>
@@ -103,7 +103,7 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
             {t('CLEAR')}
           </button>
         )}
-        <span className="toolbar__count mono">{loading ? '…' : t('{total} DOCS', { total: total ?? documents.length })}</span>
+        <span className="toolbar__count mono">{loading ? '…' : tn(total ?? documents.length, '{n} DOC', '{n} DOCS')}</span>
       </div>
 
       <div className="table-wrap">
@@ -138,9 +138,9 @@ export function DocumentsView({ onOpen, onAuthLost }: Props) {
                 </td>
                 <td className="mono">{d.matter_key}</td>
                 <td>
-                  {d.tags.map((t) => (
-                    <span key={t} className="tag mono">
-                      {t}
+                  {d.tags.map((name) => (
+                    <span key={name} className="tag mono">
+                      {name}
                     </span>
                   ))}
                 </td>

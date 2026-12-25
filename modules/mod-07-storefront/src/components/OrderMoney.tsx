@@ -1,16 +1,27 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { OrderDetail, OrderPayment, OrderRefund } from '../../shared/types';
 import { admin, ApiError } from '../api';
-import { fmtDateTime, fmtEur } from '../format';
+import { fmtDate, fmtDateTime, fmtEur } from '../format';
 import { centsToInput, parseEurToCents } from '../numbers';
 import { DecimalInput } from './DecimalInput';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 const REFUND_LABEL: Record<OrderRefund['kind'], (amount: string) => string> = {
   refund: (amount) => t('REFUNDED {amount}', { amount }),
   partial: (amount) => t('PARTLY REFUNDED: {amount}', { amount }),
   returned: (amount) => t('REFUND CAME BACK: {amount}', { amount }),
   correction: () => t('PAID TAKEN OFF'),
+};
+
+/** PS-08's words for where an online payment stands; one it adds later is shown as it came. */
+const ONLINE_LABEL: Record<string, string> = {
+  requires_payment: t('NOT PAID YET'),
+  processing: t('UNDER WAY'),
+  succeeded: t('PAID'),
+  partially_refunded: t('PARTLY REFUNDED'),
+  refunded: t('REFUNDED'),
+  failed: t('FAILED'),
+  canceled: t('BROKEN OFF'),
 };
 
 /**
@@ -104,7 +115,7 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
           </p>
           {open === 'refund' && (
             <label className="field">
-              <span className="field__label mono">AMOUNT (€, AT MOST {fmtEur(left)}) <span className="field__req">*</span></span>
+              <span className="field__label mono">{t('AMOUNT (€, AT MOST {left})', { left: fmtEur(left) })} <span className="field__req">*</span></span>
               <DecimalInput money value={amount} onText={setAmount} required autoFocus />
             </label>
           )}
@@ -136,8 +147,8 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
             {payments.map((p) => (
               <div key={p.public_id} className="timeline__row">
                 <span className="timeline__at mono">{fmtDateTime(p.started_at)}</span>
-                <span className="table__id mono">{t('ONLINE {amount_cents} · {value} · {public_id}', { amount_cents: fmtEur(p.amount_cents), value: p.status.replaceAll('_', ' ').toUpperCase(), public_id: p.public_id })}</span>
-                {p.problem && <span className="field__error mono" role="alert">{p.problem}</span>}
+                <span className="table__id mono">{t('ONLINE {amount}', { amount: fmtEur(p.amount_cents) })} · {ONLINE_LABEL[p.status] ?? p.status.replaceAll('_', ' ').toUpperCase()} · {p.public_id}</span>
+                {p.problem && <span className="field__error mono" role="alert">{said(p.problem)}</span>}
                 {p.problem && p.status === 'succeeded' && (
                   <button
                     className="rowbtn mono"
@@ -151,10 +162,10 @@ export function OrderMoney({ order, onChange, onAuthLost }: { order: OrderDetail
             ))}
             {order.refunds.map((r) => (
               <div key={`r${r.id}`} className="timeline__row">
-                <span className="timeline__at mono">{r.refunded_on}</span>
+                <span className="timeline__at mono">{fmtDate(r.refunded_on)}</span>
                 <span className="table__id mono">
-                  {REFUND_LABEL[r.kind](fmtEur(r.amount_cents))} · {r.reference} · {r.actor}
-                  {' '}(PAID {fmtDateTime(r.paid_at)}{r.paid_by ? ` · ${r.paid_by}` : ''})
+                  {REFUND_LABEL[r.kind](fmtEur(r.amount_cents))} · {r.reference} · {said(r.actor)}
+                  {' '}({t('PAID {time}', { time: fmtDateTime(r.paid_at) })}{r.paid_by ? ` · ${said(r.paid_by)}` : ''})
                 </span>
               </div>
             ))}

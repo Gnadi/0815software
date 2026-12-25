@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Cart, ShopSettings } from '../../shared/types';
 import { ApiError, shop } from '../api';
-import { fmtEur, shippingHint } from '../format';
+import { fmtEur } from '../format';
 import { ProductMark } from './ProductMark';
 import { fmtRate } from '../../shared/vat';
 import { t } from '../i18n';
@@ -53,7 +53,13 @@ export function CartView({
           <p className="resource__eyebrow mono">{t('CART')}</p>
           <h1 className="resource__title">{t('Your cart.')}</h1>
           <p className="resource__desc">{t('Prices are live until checkout — then they are locked into the order.')}</p>
-          {shippingHint(settings) !== '' && <p className="resource__desc">{t('Shipping: {value}.', { value: shippingHint(settings).replace('plus ', '') })}</p>}
+          {settings.shipping_cents > 0 && (
+            <p className="resource__desc">
+              {settings.free_shipping_from_cents === null
+                ? t('Shipping: {cost}.', { cost: fmtEur(settings.shipping_cents) })
+                : t('Shipping: {cost}, free from {from}.', { cost: fmtEur(settings.shipping_cents), from: fmtEur(settings.free_shipping_from_cents) })}
+            </p>
+          )}
         </div>
       </div>
 

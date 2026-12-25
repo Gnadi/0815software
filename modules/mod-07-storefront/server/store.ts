@@ -1,6 +1,7 @@
 import { businessDate } from './business-date.js';
 import { isCalendarDay } from './request-errors.js';
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import { computeTotals, fmtEur, lineGrossCents, shippingCents } from '../shared/money.js';
 import {
   NEXT_STATUS,
@@ -623,7 +624,7 @@ export function cancelOrder(db: Database.Database, id: number, actor: string, at
     const restore = db.prepare('UPDATE products SET stock = stock + ? WHERE id = ?');
     for (const line of orderLines(db, id)) restore.run(line.quantity, line.product_id);
     db.prepare("UPDATE orders SET status = 'cancelled', cancelled_at = ? WHERE id = ?").run(when, id);
-    appendEvent(db, id, 'cancelled', when, 'stock restored', actor);
+    appendEvent(db, id, 'cancelled', when, msg('stock restored'), actor);
   })();
 }
 

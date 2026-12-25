@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { PRIORITIES, STATUSES, type Sla, type TicketDetail, type TicketRow } from '../shared/types.js';
@@ -61,7 +62,7 @@ const TICKET_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'support_find_tickets',
-    title: 'Tickets suchen',
+    title: msg('Search tickets'),
     description:
       'Search support tickets by ref, subject or requester, optionally by status, priority or only unassigned ones. Returns SLA state per ticket (ok, at risk, breached, met).',
     route: 'GET /api/tickets',
@@ -99,7 +100,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'support_get_ticket',
-    title: 'Ticket ansehen',
+    title: msg('Look at a ticket'),
     description:
       'One ticket with the original request and its timeline: replies, internal notes, status and priority changes, assignments. Needs the ref (e.g. "TKT-2026-0001").',
     route: 'GET /api/tickets/:ref',

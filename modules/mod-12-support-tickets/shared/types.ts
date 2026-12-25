@@ -11,6 +11,7 @@
  * events at read time — nothing that can drift is ever stored. SLA
  * breach is derived from the wall clock at read time on top of that.
  */
+import { msg } from './i18n.js';
 
 // ── Status workflow ────────────────────────────────────────────────────
 // new → open → pending → resolved → closed, plus reopen (→ open). The
@@ -26,6 +27,9 @@ export function isStatus(value: unknown): value is Status {
 // Each priority carries its own SLA targets — see server/sla-config.ts.
 export const PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const;
 export type Priority = (typeof PRIORITIES)[number];
+
+/** The priorities as words: a refusal names one ("Ticket is already low priority"), and the screen says it in the reader's language. The statuses it knows (src/format.ts). */
+export const PRIORITY_WORDS = [msg('urgent'), msg('high'), msg('normal'), msg('low')];
 
 export function isPriority(value: unknown): value is Priority {
   return typeof value === 'string' && (PRIORITIES as readonly string[]).includes(value);

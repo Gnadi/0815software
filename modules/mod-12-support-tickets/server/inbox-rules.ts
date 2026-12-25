@@ -143,7 +143,7 @@ export function watchTickets(db: Database.Database, people: People, nowMs: numbe
         oncall: true,
         recipients: [agentEmail(db, row.assignee_id)],
         title: broken ? 'A ticket of yours broke its SLA' : 'A ticket of yours is about to break its SLA',
-        detail: `${row.ref} · ${row.subject} · ${leg.replace('-', ' ')} due ${sla.due_at}`,
+        detail: leg === 'resolution' ? `${row.ref} · ${row.subject} · resolution due ${sla.due_at}` : `${row.ref} · ${row.subject} · first response due ${sla.due_at}`,
         href: `/agent#ticket?ref=${row.ref}`,
         key: `${broken ? 'breached' : 'risk'}:${row.ref}:${leg}:${sla.due_at}`,
       });

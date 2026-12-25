@@ -1,12 +1,12 @@
 import type { Priority, SlaLeg, Status } from '../../shared/types';
-import { slaLabel } from '../format';
+import { priorityLabel, slaLabel, statusLabel } from '../format';
 
 export function StatusBadge({ status }: { status: Status }) {
-  return <span className={`badge mono badge--${status}`}>{status.toUpperCase()}</span>;
+  return <span className={`badge mono badge--${status}`}>{statusLabel(status)}</span>;
 }
 
 export function PriorityBadge({ priority }: { priority: Priority }) {
-  return <span className={`badge mono badge--${priority}`}>{priority.toUpperCase()}</span>;
+  return <span className={`badge mono badge--${priority}`}>{priorityLabel(priority)}</span>;
 }
 
 /** SLA leg badge — the `pending` state uses a distinct class to avoid clashing

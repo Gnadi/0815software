@@ -5,7 +5,7 @@ import { ApiError, shop } from '../api';
 import { fmtDateTime, fmtEur } from '../format';
 import { StatusBadge, PaymentBadge } from './StatusBadge';
 import { fmtRate } from '../../shared/vat';
-import { t } from '../i18n';
+import { t, tx, verbatim } from '../i18n';
 
 /**
  * Guest order status — reachable only via the signed link
@@ -68,8 +68,7 @@ export function OrderStatusView({
             <p className="resource__eyebrow mono">{t('ORDER STATUS')}</p>
             <h1 className="resource__title">{t('Not found.')}</h1>
             <p className="resource__desc">
-              This link is not valid. Check that you copied the full URL from your confirmation —
-              the token after <span className="mono">{t('?token=')}</span> is part of it.
+              {tx('This link is not valid. Check that you copied the full URL from your confirmation — the token after {parameter} is part of it.', { parameter: <span className="mono">{verbatim('?token=')}</span> })}
             </p>
           </div>
         </div>
@@ -92,10 +91,10 @@ export function OrderStatusView({
             {confirmation ? t('ORDER PLACED') : t('ORDER STATUS')}
           </p>
           <h1 className="resource__title">
-            {confirmation ? t('Thank you.') : t('Order {ref}', { ref: order.ref })}
+            {confirmation ? t('Thank you.') : t('Order {ref}{#shop}', { ref: order.ref })}
           </h1>
           <p className="resource__desc">
-            <span className="mono">{order.ref}</span> · placed {fmtDateTime(order.created_at)} ·{' '}
+            <span className="mono">{order.ref}</span> · {t('placed {time}', { time: fmtDateTime(order.created_at) })} ·{' '}
             <StatusBadge status={order.status} /> <PaymentBadge status={order.payment_status} refunded={order.refunded_cents} />
           </p>
         </div>
@@ -104,7 +103,7 @@ export function OrderStatusView({
       {config?.online_payments && order.payment_status === 'unpaid' && order.status !== 'cancelled' && order.totals.gross_cents > 0 && (
         <div className="cart__actions cart__actions--start">
           <button className="btn btn--primary" onClick={() => void pay()} disabled={paying}>
-            {paying ? t('ONE MOMENT…') : t('PAY {gross_cents} ONLINE →', { gross_cents: fmtEur(order.totals.gross_cents) })}
+            {paying ? t('ONE MOMENT…') : t('PAY {amount} ONLINE →', { amount: fmtEur(order.totals.gross_cents) })}
           </button>
         </div>
       )}
@@ -115,8 +114,8 @@ export function OrderStatusView({
           <p className="keepbox__title mono">{t('KEEP THIS LINK — IT IS YOUR ONLY KEY TO THIS ORDER')}</p>
           <p className="keepbox__link mono">{statusLink}</p>
           <p className="keepbox__hint">
-            {config?.mail ? 'We also send it to you by email. ' : ''}There is no account. Anyone with this link can see the order status; without it, not
-            even the order reference will get you in.
+            {config?.mail && <>{t('We also send it to you by email.')} </>}
+            {t('There is no account. Anyone with this link can see the order status; without it, not even the order reference will get you in.')}
           </p>
         </div>
       )}

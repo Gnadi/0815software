@@ -10,7 +10,8 @@ import {
   type SummaryItem,
 } from '../shared/summary.js';
 import { listOrders } from './store.js';
-import type { OrderRow } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
+import type { OrderRow, OrderStatus } from '../shared/types.js';
 
 /**
  * What MOD-07 tells a shell about itself.
@@ -37,12 +38,20 @@ const SUPPORTED: ContextFilter[] = ['from', 'to'];
 
 const LIST_LIMIT = 8;
 
+const STATUS_BADGES: Record<OrderStatus, string> = {
+  placed: msg('PLACED'),
+  confirmed: msg('CONFIRMED'),
+  shipped: msg('SHIPPED'),
+  delivered: msg('DELIVERED'),
+  cancelled: msg('CANCELLED'),
+};
+
 function orderItem(order: OrderRow): SummaryItem {
   return {
     id: order.ref,
     title: `${order.ref} · ${order.customer_name}`,
     subtitle: `${order.item_count} items · ${fmtEur(order.gross_cents)}`,
-    badge: order.payment_status === 'unpaid' ? 'UNPAID' : order.payment_status === 'refunded' ? 'REFUNDED' : order.status.toUpperCase(),
+    badge: order.payment_status === 'unpaid' ? 'UNPAID' : order.payment_status === 'refunded' ? 'REFUNDED' : STATUS_BADGES[order.status],
     tone: order.payment_status === 'paid' ? 'good' : order.payment_status === 'refunded' ? 'neutral' : 'warn',
     at: order.created_at,
     href: `/admin#order?id=${order.id}`,

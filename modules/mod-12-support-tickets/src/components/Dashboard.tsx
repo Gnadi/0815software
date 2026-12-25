@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, Dashboard as DashboardData } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDateTime } from '../when';
-import { t } from '../i18n';
+import { fmtDateTime, statusLabel } from '../format';
+import { PriorityBadge } from './Badges';
+import { t, tn } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -71,7 +72,7 @@ export function Dashboard({ config, onAuthLost }: Props) {
             {data.by_priority.map((b) => (
               <div className="pcard" key={b.priority}>
                 <div className="pcard__head">
-                  <span className={`badge mono badge--${b.priority}`}>{b.priority.toUpperCase()}</span>
+                  <PriorityBadge priority={b.priority} />
                   <span className="pcard__count mono">{t('{open} OPEN', { open: b.open })}</span>
                 </div>
                 <div className="pcard__legs">
@@ -88,7 +89,7 @@ export function Dashboard({ config, onAuthLost }: Props) {
             ))}
           </div>
 
-          <div className="section-title mono">SATISFACTION · {data.csat.count} RATING{data.csat.count === 1 ? '' : 'S'}</div>
+          <div className="section-title mono">{tn(data.csat.count, 'SATISFACTION · {n} RATING', 'SATISFACTION · {n} RATINGS')}</div>
           {data.csat.count === 0 ? (
             <p className="resource__desc">{t('No ratings yet. Switch them on in Settings; requesters rate a resolved ticket on its status page.')}</p>
           ) : (
@@ -135,7 +136,7 @@ export function Dashboard({ config, onAuthLost }: Props) {
           <div className="stat-row">
             {config.statuses.map((s) => (
               <div className="stat" key={s}>
-                <div className="stat__label mono">{s.toUpperCase()}</div>
+                <div className="stat__label mono">{statusLabel(s)}</div>
                 <div className="stat__value">{data.by_status[s] ?? 0}</div>
               </div>
             ))}

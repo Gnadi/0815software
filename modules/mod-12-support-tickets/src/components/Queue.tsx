@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Agent, SlaLeg, TicketRow } from '../../shared/types';
+import { PRIORITIES, STATUSES, type Agent, type SlaLeg, type TicketRow } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtRelative } from '../format';
+import { fmtRelative, orErased, priorityLabel, statusLabel } from '../format';
 import { PriorityBadge, SlaBadge, StatusBadge } from './Badges';
 import { Pager } from './Pager';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -15,9 +15,6 @@ interface Props {
   onOpen: (ref: string) => void;
   onAuthLost: () => void;
 }
-
-const STATUS_FILTERS = ['', 'new', 'open', 'pending', 'resolved', 'closed'];
-const PRIORITY_FILTERS = ['', 'urgent', 'high', 'normal', 'low'];
 
 function SlaLegCell({ tag, leg }: { tag: string; leg: SlaLeg }) {
   return (
@@ -68,9 +65,9 @@ export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props)
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(() => void load(controller.signal), 300);
+    const timer = setTimeout(() => void load(controller.signal), 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [load]);
@@ -97,16 +94,18 @@ export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props)
           onChange={(e) => setSearch(e.target.value)}
         />
         <select aria-label={t('Status')} className="field__input toolbar__filter" value={status} onChange={(e) => setStatus(e.target.value)}>
-          {STATUS_FILTERS.map((s) => (
+          <option value="">{t('ALL STATUS')}</option>
+          {STATUSES.map((s) => (
             <option key={s} value={s}>
-              {s ? s.toUpperCase() : t('ALL STATUS')}
+              {statusLabel(s)}
             </option>
           ))}
         </select>
         <select aria-label={t('Priority')} className="field__input toolbar__filter" value={priority} onChange={(e) => setPriority(e.target.value)}>
-          {PRIORITY_FILTERS.map((p) => (
+          <option value="">{t('ALL PRIORITY')}</option>
+          {PRIORITIES.map((p) => (
             <option key={p} value={p}>
-              {p ? p.toUpperCase() : t('ALL PRIORITY')}
+              {priorityLabel(p)}
             </option>
           ))}
         </select>
@@ -119,7 +118,7 @@ export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props)
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} TICKETS', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} TICKET', '{n} TICKETS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -135,28 +134,28 @@ export function Queue({ initialStatus = '', agents, onOpen, onAuthLost }: Props)
             </tr>
           </thead>
           <tbody>
-            {rows?.map((t) => (
-              <tr key={t.ref}>
+            {rows?.map((row) => (
+              <tr key={row.ref}>
                 <td className="mono">
-                  <button className="linklike mono" onClick={() => onOpen(t.ref)}>
-                    {t.ref}
+                  <button className="linklike mono" onClick={() => onOpen(row.ref)}>
+                    {row.ref}
                   </button>
                 </td>
-                <td className="table__subject" title={t.subject}>
-                  {t.subject}
-                  <div className="table__id mono">{t.requester_name}</div>
+                <td className="table__subject" title={row.subject}>
+                  {orErased(row.subject)}
+                  <div className="table__id mono">{orErased(row.requester_name)}</div>
                 </td>
                 <td>
-                  <StatusBadge status={t.status} />
+                  <StatusBadge status={row.status} />
                 </td>
                 <td>
-                  <PriorityBadge priority={t.priority} />
+                  <PriorityBadge priority={row.priority} />
                 </td>
-                <td className="table__id">{t.assignee_name ?? '—'}</td>
+                <td className="table__id">{row.assignee_name ?? '—'}</td>
                 <td>
                   <div className="sla-cell">
-                    <SlaLegCell tag="FR" leg={t.sla.first_response} />
-                    <SlaLegCell tag={t('RES')} leg={t.sla.resolution} />
+                    <SlaLegCell tag={t('FR{#first response}')} leg={row.sla.first_response} />
+                    <SlaLegCell tag={t('RES{#resolution}')} leg={row.sla.resolution} />
                   </div>
                 </td>
               </tr>

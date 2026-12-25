@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, BusinessWindow, SlaPolicy, SlaPolicyVersion } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { useCan } from '../access';
-import { fmtDateTime, fmtMinutes } from '../format';
-import { t } from '../i18n';
+import { fmtDateTime, fmtMinutes, priorityLabel, statusLabel, statusWord } from '../format';
+import { PriorityBadge, StatusBadge } from './Badges';
+import { t, tx, verbatim } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -11,7 +12,7 @@ interface Props {
   onAuthLost: () => void;
 }
 
-const DAYS = ['MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY', 'SUNDAY'];
+const DAYS = [t('MONDAY'), t('TUESDAY'), t('WEDNESDAY'), t('THURSDAY'), t('FRIDAY'), t('SATURDAY'), t('SUNDAY')];
 
 /** "08:00-12:00, 13:00-17:00" ⇄ windows. The server checks the times. */
 function windowsText(windows: BusinessWindow[]): string {
@@ -89,14 +90,13 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
       <div className="resource__head">
         <div>
           <div className="resource__eyebrow mono">
-            § SUP.04 · POLICY · {current.id === null ? 'BUILT-IN DEFAULTS' : `VERSION ${current.id} · ${current.created_by} · ${fmtDateTime(current.created_at!)}`}
+            {current.id === null
+              ? t('§ SUP.04 · POLICY · BUILT-IN DEFAULTS')
+              : t('§ SUP.04 · POLICY · VERSION {id} · {name} · {at}', { id: current.id, name: current.created_by, at: fmtDateTime(current.created_at) })}
           </div>
           <h1 className="resource__title">{t('SLA policy')}</h1>
           <p className="resource__desc">
-            First response is met by the first public agent reply; resolution the first time a ticket enters <em>{t('resolved')}</em>. Each
-            priority counts either around the clock or in business hours — the opening windows below, in the office's time zone,
-            without holidays. A leg is at risk once {draft.at_risk_minutes} minutes of its clock are left. Saving creates a new
-            version: tickets are held to the version in force when they came in, so a change never rewrites old verdicts.
+            {tx('First response is met by the first public agent reply; resolution the first time a ticket enters {status}. Each priority counts either around the clock or in business hours — the opening windows below, in the office\'s time zone, without holidays. A leg is at risk once {minutes} minutes of its clock are left. Saving creates a new version: tickets are held to the version in force when they came in, so a change never rewrites old verdicts.', { status: <em>{statusWord('resolved')}</em>, minutes: draft.at_risk_minutes })}
           </p>
         </div>
       </div>
@@ -117,27 +117,27 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
           </thead>
           <tbody>
             {config.priorities.map((p) => {
-              const t = draft.targets[p];
-              const setT = (patch: Partial<typeof t>) => set({ targets: { ...draft.targets, [p]: { ...t, ...patch } } });
+              const target = draft.targets[p];
+              const setT = (patch: Partial<typeof target>) => set({ targets: { ...draft.targets, [p]: { ...target, ...patch } } });
               return (
                 <tr key={p}>
                   <td>
-                    <span className={`badge mono badge--${p}`}>{p.toUpperCase()}</span>
+                    <PriorityBadge priority={p} />
                   </td>
                   <td className="mono">
-                    <input aria-label={t('{p}: first response in minutes', { p })} className="field__input field__input--num" type="number" min={1} value={t.first_response_minutes} disabled={ro} onChange={(e) => setT({ first_response_minutes: Number(e.target.value) })} />{' '}
-                    {fmtMinutes(t.first_response_minutes)}
+                    <input aria-label={t('{priority}: first response in minutes', { priority: priorityLabel(p) })} className="field__input field__input--num" type="number" min={1} value={target.first_response_minutes} disabled={ro} onChange={(e) => setT({ first_response_minutes: Number(e.target.value) })} />{' '}
+                    {fmtMinutes(target.first_response_minutes)}
                   </td>
                   <td className="mono">
-                    <input aria-label={t('{p}: resolution in minutes', { p })} className="field__input field__input--num" type="number" min={1} value={t.resolution_minutes} disabled={ro} onChange={(e) => setT({ resolution_minutes: Number(e.target.value) })} />{' '}
-                    {fmtMinutes(t.resolution_minutes)}
+                    <input aria-label={t('{priority}: resolution in minutes', { priority: priorityLabel(p) })} className="field__input field__input--num" type="number" min={1} value={target.resolution_minutes} disabled={ro} onChange={(e) => setT({ resolution_minutes: Number(e.target.value) })} />{' '}
+                    {fmtMinutes(target.resolution_minutes)}
                   </td>
                   <td>
                     <div className="chooser">
-                      <button className={`chooser__btn ${!t.business_hours ? 'is-active' : ''}`} disabled={ro} onClick={() => setT({ business_hours: false })}>
+                      <button className={`chooser__btn ${!target.business_hours ? 'is-active' : ''}`} disabled={ro} onClick={() => setT({ business_hours: false })}>
                         24 × 7
                       </button>
-                      <button className={`chooser__btn ${t.business_hours ? 'is-active' : ''}`} disabled={ro} onClick={() => setT({ business_hours: true })}>
+                      <button className={`chooser__btn ${target.business_hours ? 'is-active' : ''}`} disabled={ro} onClick={() => setT({ business_hours: true })}>
                         {t('BUSINESS HOURS')}
                       </button>
                     </div>
@@ -153,7 +153,7 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
       <div className="policy-grid">
         <label className="field">
           <span className="field__label mono">{t('TIME ZONE')}</span>
-          <input className="field__input" value={draft.timezone} disabled={ro} onChange={(e) => set({ timezone: e.target.value })} placeholder={t('Europe/Vienna')} />
+          <input className="field__input" value={draft.timezone} disabled={ro} onChange={(e) => set({ timezone: e.target.value })} placeholder={verbatim('Europe/Vienna')} />
         </label>
         <label className="field">
           <span className="field__label mono">{t('AT RISK WHEN (MIN) LEFT')}</span>
@@ -168,8 +168,8 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
               className="field__input"
               value={weekText[i] ?? ''}
               disabled={ro}
-              placeholder={t('closed')}
-              onChange={(e) => setWeekText(weekText.map((t, j) => (j === i ? e.target.value : t)))}
+              placeholder={t('closed{#opening hours}')}
+              onChange={(e) => setWeekText(weekText.map((day, j) => (j === i ? e.target.value : day)))}
             />
           </label>
         ))}
@@ -180,8 +180,8 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
       <div className="holidays">
         {draft.holidays.map((h, i) => (
           <div className="holidays__row" key={i}>
-            <input aria-label={t('Holiday {value}: date', { value: i + 1 })} className="field__input" type="date" value={h.date} disabled={ro} onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, date: e.target.value } : x)) })} />
-            <input aria-label={t('Holiday {value}: name', { value: i + 1 })} className="field__input" value={h.name} disabled={ro} placeholder={t('Name')} onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
+            <input aria-label={t('Holiday {n}: date', { n: i + 1 })} className="field__input" type="date" value={h.date} disabled={ro} onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, date: e.target.value } : x)) })} />
+            <input aria-label={t('Holiday {n}: name', { n: i + 1 })} className="field__input" value={h.name} disabled={ro} placeholder={t('Name')} onChange={(e) => set({ holidays: draft.holidays.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)) })} />
             {canManage && (
               <button className="linklike mono" disabled={busy} onClick={() => set({ holidays: draft.holidays.filter((_, j) => j !== i) })}>
                 {t('REMOVE')}
@@ -200,7 +200,7 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
       <div className="section-title mono">{t('WAITING ON THE REQUESTER')}</div>
       <label className="check">
         <input type="checkbox" checked={draft.pause_on_pending} disabled={ro} onChange={(e) => set({ pause_on_pending: e.target.checked })} />
-        <span>Stop the resolution clock while a ticket is <em>{t('pending')}</em>. The first response is still owed.</span>
+        <span>{tx('Stop the resolution clock while a ticket is {status}. The first response is still owed.', { status: <em>{statusWord('pending')}</em> })}</span>
       </label>
 
       {canManage && (
@@ -227,9 +227,12 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
                     <td>{v.created_by}</td>
                     <td className="mono table__id">
                       {config.priorities
-                        .map((p) => `${p.toUpperCase()} ${fmtMinutes(v.policy.targets[p].first_response_minutes)}/${fmtMinutes(v.policy.targets[p].resolution_minutes)}${v.policy.targets[p].business_hours ? ' BH' : ''}`)
+                        .map((p) => {
+                          const times = { priority: priorityLabel(p), first: fmtMinutes(v.policy.targets[p].first_response_minutes), resolution: fmtMinutes(v.policy.targets[p].resolution_minutes) };
+                          return v.policy.targets[p].business_hours ? t('{priority} {first}/{resolution} BH', times) : verbatim(`${times.priority} ${times.first}/${times.resolution}`);
+                        })
                         .join(' · ')}
-                      {v.policy.pause_on_pending ? ' · PAUSE ON PENDING' : ''}
+                      {v.policy.pause_on_pending && ` · ${t('PAUSE ON PENDING')}`}
                     </td>
                   </tr>
                 ))}
@@ -252,10 +255,10 @@ export function SlaPolicyView({ config, onSaved, onAuthLost }: Props) {
             {config.statuses.map((s) => (
               <tr key={s}>
                 <td>
-                  <span className={`badge mono badge--${s}`}>{s.toUpperCase()}</span>
+                  <StatusBadge status={s} />
                 </td>
                 <td className="mono table__id">
-                  {config.transitions[s].length ? config.transitions[s].map((t) => t.toUpperCase()).join('  ·  ') : '—'}
+                  {config.transitions[s].length ? config.transitions[s].map(statusLabel).join('  ·  ') : '—'}
                 </td>
               </tr>
             ))}

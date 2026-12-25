@@ -464,7 +464,8 @@ textarea.field__input {
 }
 
 .table__subject {
-  max-width: 360px;
+  /* Leaves the SLA column on a laptop's screen; the whole subject is in the title. */
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -891,6 +892,14 @@ textarea.field__input {
   color: var(--accent);
 }
 
+.public__eyebrow--lang {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .public__title {
   font-size: 30px;
   font-weight: 500;
@@ -914,6 +923,8 @@ textarea.field__input {
 
 .public__foot {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
   justify-content: space-between;
   font-size: 10px;
   letter-spacing: 0.8px;

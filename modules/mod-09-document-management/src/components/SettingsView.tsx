@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ModuleSettings, SharePolicy } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
 import { formatDateTime } from '../format';
-import { t, verbatim } from '../i18n';
+import { t, tn, verbatim } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -60,7 +60,15 @@ export function SettingsView({ onAuthLost }: Props) {
     setMessage(t('Reading every file again…'));
     try {
       const r = await api.reindex();
-      setMessage(`Read ${r.read} versions${r.missing ? `; ${r.missing} files missing` : ''}.${r.damaged.length > 0 ? ` NOT what was uploaded any more — restore from a backup, or upload the original again: ${r.damaged.join(', ')}.` : ''}`);
+      setMessage(
+        [
+          tn(r.read, 'Read {n} version.', 'Read {n} versions.'),
+          r.missing > 0 && tn(r.missing, '{n} file missing.', '{n} files missing.'),
+          r.damaged.length > 0 && t('NOT what was uploaded any more — restore from a backup, or upload the original again: {documents}.', { documents: r.damaged.join(', ') }),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
     } catch (err) {
       setMessage('');
       setError(errorText(err, t('Re-index failed')));

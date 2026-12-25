@@ -709,7 +709,7 @@ export function saveAgent(db: Database.Database, id: number | null, input: { nam
   if (id === null) {
     id = Number(db.prepare('INSERT INTO agents (name, email, created_at) VALUES (?, ?, ?)').run(name, email, nowIso()).lastInsertRowid);
   } else if (db.prepare('UPDATE agents SET name = ?, email = ? WHERE id = ?').run(name, email, id).changes === 0) {
-    throw new DomainError(404, 'Agent not found');
+    throw new DomainError(404, 'Support agent not found');
   }
   return db.prepare('SELECT * FROM agents WHERE id = ?').get(id) as Agent;
 }

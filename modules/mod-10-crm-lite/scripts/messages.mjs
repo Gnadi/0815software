@@ -37,11 +37,11 @@ const LETTERS = /\p{L}{2}/u;
 /** A sentence or a caption, as against 'stock', 'in_progress', 'application/json', '#fff'. */
 export const looksRead = (s) => LETTERS.test(s) && (/\p{L}[\p{L}’',.:!?)…]*\s+[\p{L}(&·–—]/u.test(s) || /^[\p{Lu}][\p{Ll}]+[…!?.:]?$/u.test(s) || /^[\p{Lu}]{3,}([ …→↓↗].*)?$/u.test(s));
 
-const ENTITIES = { amp: '&', nbsp: '\u00a0', lt: '<', gt: '>', quot: '"', apos: "'", hellip: '…', middot: '·', rarr: '→', larr: '←', mdash: '—', ndash: '–' };
+const ENTITIES = { amp: '&', nbsp: '\u00a0', lt: '<', gt: '>', quot: '"', apos: "'", hellip: '…', middot: '·', rarr: '→', larr: '←', mdash: '—', ndash: '–', rsquo: '’' };
 
 /** Text between tags as JSX renders it: line breaks with their indentation are none. */
 export function jsxText(raw) {
-  const lines = raw.replace(/&(amp|nbsp|lt|gt|quot|apos|hellip|middot|rarr|larr|mdash|ndash);/g, (_, name) => ENTITIES[name]).replace(/\r\n?/g, '\n').split('\n');
+  const lines = raw.replace(/&(amp|nbsp|lt|gt|quot|apos|hellip|middot|rarr|larr|mdash|ndash|rsquo);/g, (_, name) => ENTITIES[name]).replace(/\r\n?/g, '\n').split('\n');
   return lines
     .map((line, i) => {
       let l = line.replace(/\t/g, ' ');
@@ -266,9 +266,9 @@ function wordsOfRoutes(root) {
   const list = join(root, 'test/access-levels.txt');
   const source = readFileSync(existsSync(list) ? list : join(root, 'server/app.ts'), 'utf8');
   const routes = [...source.matchAll(/\b(POST|PUT|PATCH|DELETE) (\/api\/\S+)|\bapp\.(post|put|patch|delete)\(\s*'(\/api\/[^']+)'/g)];
+  // Where the staff's routes stand under a base of their own, only they are in the log's view: `<ChangeLog base="/api/admin">`.
+  const base = filesIn(join(root, 'src'), /\.tsx$/).map((f) => /<ChangeLog\b[^]*?\bbase="([^"]+)"/.exec(readFileSync(f, 'utf8'))?.[1]).find(Boolean) ?? '/api';
   const words = routes.flatMap(([, method, path, called, at]) => {
-    // Where the staff's routes stand under /api/admin, only they are in the log's view.
-    const base = /'\/api\/admin\//.test(source) ? '/api/admin' : '/api';
     if (!(path ?? at).startsWith(`${base}/`)) return [];
     const { what, part } = describeRoute(`${method ?? called.toUpperCase()} ${path ?? at}`, null, base);
     return [what, part];

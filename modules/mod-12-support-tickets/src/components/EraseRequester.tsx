@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import type { RequesterErasure } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { t } from '../i18n';
-
-const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+import { said, t, tn } from '../i18n';
 
 /**
  * ERASE A REQUESTER (GDPR Art. 17) — first shows what is filed under the
@@ -35,6 +33,18 @@ export function EraseRequester({ onAuthLost, onErased }: { onAuthLost: () => voi
   }
 
   const r = found?.report;
+  const parts = r
+    ? [
+        r.tickets.length > 0 && tn(r.tickets.length, '{n} ticket ({refs})', '{n} tickets ({refs})', { refs: r.tickets.join(', ') }),
+        r.messages > 0 && tn(r.messages, '{n} message', '{n} messages'),
+        r.attachments > 0 && tn(r.attachments, '{n} file', '{n} files'),
+        r.ratings > 0 && tn(r.ratings, '{n} rating comment', '{n} rating comments'),
+        r.mails > 0 && tn(r.mails, '{n} entry in the mailbox log', '{n} entries in the mailbox log'),
+      ]
+        .filter(Boolean)
+        .join(', ')
+    : '';
+  const others = r?.other_tickets.join(', ');
   const nothing = r !== undefined && r.tickets.length + r.messages + r.mails === 0;
   const line = (text: ReactNode) => <p className="resource__desc">{text}</p>;
   return (
@@ -66,26 +76,17 @@ export function EraseRequester({ onAuthLost, onErased }: { onAuthLost: () => voi
         <div role="status">
           {nothing && line(t('Nothing is filed under {email}.', { email: found.email }))}
           {!nothing &&
-            line(
-              `${found.done ? 'Erased' : t('Would be erased')}: ${[
-                r.tickets.length > 0 && `${some(r.tickets.length, 'ticket')} (${r.tickets.join(', ')})`,
-                r.messages > 0 && some(r.messages, 'message'),
-                r.attachments > 0 && some(r.attachments, 'file'),
-                r.ratings > 0 && some(r.ratings, t('rating comment')),
-                r.mails > 0 && t('{mails} in the mailbox log', { mails: some(r.mails, 'entry', 'entries') }),
-              ]
-                .filter(Boolean)
-                .join(', ')}.`,
-            )}
-          {r.other_tickets.length > 0 && line(`${found.done ? 'Their own words are gone from' : 'Only their own words go from'} tickets of others: ${r.other_tickets.join(', ')}.`)}
-          {r.open.length > 0 && line(<strong>{t('Still being worked on: {value}. Resolve or close first — an erased ticket cannot be answered any more.', { value: r.open.join(', ') })}</strong>)}
-          {r.still_named.length > 0 && line(t('Others wrote this address on {value}. That stays; read it and decide.', { value: r.still_named.join(', ') }))}
+            line(found.done ? t('Erased: {parts}.', { parts }) : t('Would be erased: {parts}.', { parts }))}
+          {r.other_tickets.length > 0 &&
+            line(found.done ? t('Their own words are gone from tickets of others: {refs}.', { refs: others }) : t('Only their own words go from tickets of others: {refs}.', { refs: others }))}
+          {r.open.length > 0 && line(<strong>{t('Still being worked on: {refs}. Resolve or close first — an erased ticket cannot be answered any more.', { refs: r.open.join(', ') })}</strong>)}
+          {r.still_named.length > 0 && line(t('Others wrote this address on {refs}. That stays; read it and decide.', { refs: r.still_named.join(', ') }))}
           {r.not_reached.length > 0 && (
             <>
               {line(t('Not reached from here:'))}
               <ul className="resource__desc">
-                {r.not_reached.map((t) => (
-                  <li key={t}>{t}</li>
+                {r.not_reached.map((what) => (
+                  <li key={what}>{said(what)}</li>
                 ))}
               </ul>
             </>

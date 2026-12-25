@@ -3,7 +3,8 @@ import { formatBytes, type PublicShare } from '../../shared/types';
 import { api, ApiError, sharedUrl } from '../api';
 import { formatDate } from '../format';
 import { Preview } from './Preview';
-import { t } from '../i18n';
+import { LanguagePicker } from './LanguagePicker';
+import { t, tn } from '../i18n';
 
 /**
  * What someone opening a share link sees — no account, no session. One
@@ -44,6 +45,7 @@ export function SharePage({ token }: { token: string }) {
           <div className="login__eyebrow mono">{t('0815SOFTWARE · SHARED DOCUMENT')}</div>
           <h1 className="login__title">{t('This link does not work')}</h1>
           <p className="login__hint">{t('It may have expired or been revoked. Ask the person who sent it for a new one.')}</p>
+          <LanguagePicker />
         </div>
       </div>
     );
@@ -58,8 +60,8 @@ export function SharePage({ token }: { token: string }) {
           <div className="page__eyebrow mono">{t('0815SOFTWARE · SHARED DOCUMENT')}</div>
           <h1 className="page__title">{share.title}</h1>
           <p className="page__desc">
-            {share.filename} · {formatBytes(share.size_bytes)} · version {share.version_no} · available until {formatDate(share.expires_at)}
-            {share.downloads_left !== null && ` · ${share.downloads_left} download${share.downloads_left === 1 ? '' : 's'} left`}
+            {t('{filename} · {size} · version {version} · available until {date}', { filename: share.filename, size: formatBytes(share.size_bytes), version: share.version_no, date: formatDate(share.expires_at) })}
+            {share.downloads_left !== null && ` · ${tn(share.downloads_left, '{n} download left', '{n} downloads left')}`}
           </p>
         </div>
         {!locked && (
@@ -77,13 +79,17 @@ export function SharePage({ token }: { token: string }) {
             <input className="field__input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoFocus />
           </label>
           <button className="btn btn--primary" type="submit">
-            {t('OPEN')}
+            {t('OPEN{#verb}')}
           </button>
           {error && <div className="login__error mono" role="alert">{error}</div>}
         </form>
       ) : (
         <Preview kind={share.preview} inlineUrl={sharedUrl(token, 'preview', grant)} loadText={loadText} title={share.title} />
       )}
+      {/* Whoever opens a link has no account, and so no other place to choose. */}
+      <div className="sharepage__lang mono">
+        <LanguagePicker />
+      </div>
     </div>
   );
 }

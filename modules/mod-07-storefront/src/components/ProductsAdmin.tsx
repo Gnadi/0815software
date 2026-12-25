@@ -6,7 +6,7 @@ import { DecimalInput } from './DecimalInput';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { ProductMark } from './ProductMark';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface EditorState {
   id: number | null;
@@ -176,7 +176,7 @@ export function ProductsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{t('{total} PRODUCTS', { total: page.total })}</span>
+        <span className="toolbar__count mono">{tn(page.total, '{n} PRODUCT', '{n} PRODUCTS')}</span>
       </div>
 
       <div className="table-wrap">

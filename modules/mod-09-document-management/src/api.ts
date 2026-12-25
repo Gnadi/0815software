@@ -15,7 +15,7 @@ import type {
   UserProfile,
   UserRef,
 } from '../shared/types';
-import { t } from './i18n';
+import { said, t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -54,8 +54,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let details: { field: string; message: string }[] = [];
     try {
       const body = (await res.json()) as { error?: string; details?: { field: string; message: string }[] };
-      if (body.error) message = body.error;
-      if (body.details) details = body.details;
+      if (body.error) message = said(body.error);
+      if (body.details) details = body.details.map((d) => ({ ...d, message: said(d.message) }));
     } catch {
       /* non-JSON error body */
     }

@@ -86,15 +86,16 @@ export function ProductView({
           <div className="product__price mono">
             {fmtEur(product.unit_price_cents)}
             <span className="product__vat">
-              {' '}incl. {fmtRate(product.vat_rate)}% VAT
-              {product.vat_rate > 0 && ` · ${fmtEur(computeTotals([{ ...product, quantity: 1 }]).net_cents)} net`}
+              {' '}{t('incl. {rate}% VAT', { rate: fmtRate(product.vat_rate) })}
+              {product.vat_rate > 0 && <> · {t('{amount} net', { amount: fmtEur(computeTotals([{ ...product, quantity: 1 }]).net_cents) })}</>}
             </span>
           </div>
           {shippingHint(settings) !== '' && <p className="product__shipping mono">{shippingHint(settings)}</p>}
           <div className="product__stock mono">
             {product.stock === 0
               ? t('OUT OF STOCK')
-              : `${product.stock} IN STOCK${inCart > 0 ? ` · ${inCart} IN YOUR CART` : ''}`}
+              : t('{n} IN STOCK', { n: product.stock })}
+            {product.stock > 0 && inCart > 0 && <> · {t('{n} IN YOUR CART', { n: inCart })}</>}
           </div>
           {product.stock > 0 && (
             <div className="product__buy">
@@ -114,7 +115,7 @@ export function ProductView({
           {error && <div className="resource__error mono" role="alert">{error}</div>}
           {added && !error && (
             <div className="product__added mono">
-              ADDED.{' '}
+              {t('ADDED.')}{' '}
               <button className="linklike" onClick={onGoToCart}>
                 {t('GO TO CART →')}
               </button>

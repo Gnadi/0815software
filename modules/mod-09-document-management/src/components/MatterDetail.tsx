@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   MATTER_ROLE_RANK,
+  MATTER_ROLES,
   type DocumentSummary,
   type MatterMember,
   type MatterRole,
@@ -10,7 +11,7 @@ import {
   type UserRef,
 } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
-import { formatDate } from '../format';
+import { formatDate, matterRole } from '../format';
 import { Pager } from './Pager';
 import { t } from '../i18n';
 
@@ -81,7 +82,7 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
         {t('← MATTERS')}
       </button>
       <div className="page__head">
-        <div className="page__eyebrow mono">{t('{key} · YOUR ROLE {role}', { key: matter.key, role: matter.role.toUpperCase() })}</div>
+        <div className="page__eyebrow mono">{t('{key} · YOUR ROLE {role}', { key: matter.key, role: matterRole(matter.role).toUpperCase() })}</div>
         <h1 className="page__title">{matter.name}</h1>
         {matter.description && <p className="page__desc">{matter.description}</p>}
       </div>
@@ -114,9 +115,9 @@ export function MatterDetail({ id, user, onBack, onOpenDocument, onAuthLost }: P
               <tr key={d.id} className="table__row-link" onClick={() => onOpenDocument(d.id)}>
                 <td><button type="button" className="linklike">{d.title}</button></td>
                 <td>
-                  {d.tags.map((t) => (
-                    <span key={t} className="tag mono">
-                      {t}
+                  {d.tags.map((name) => (
+                    <span key={name} className="tag mono">
+                      {name}
                     </span>
                   ))}
                 </td>
@@ -258,7 +259,7 @@ function MembersPanel({
               <td>{m.name}</td>
               <td className="mono">{m.username}</td>
               <td>
-                <span className="badge">{m.role}</span>
+                <span className="badge">{matterRole(m.role)}</span>
               </td>
               {canManage && (
                 <td>
@@ -284,9 +285,11 @@ function MembersPanel({
             ))}
           </select>
           <select aria-label={t('Role')} className="field__input toolbar__select" value={pickRole} onChange={(e) => setPickRole(e.target.value as MatterRole)}>
-            <option value={t('viewer')}>{t('viewer')}</option>
-            <option value={t('editor')}>{t('editor')}</option>
-            <option value={t('owner')}>{t('owner')}</option>
+            {MATTER_ROLES.map((r) => (
+              <option key={r} value={r}>
+                {matterRole(r)}
+              </option>
+            ))}
           </select>
           <button className="btn btn--primary" type="submit" disabled={!pickUser}>
             {t('ADD')}
@@ -314,7 +317,7 @@ function MatterRetention({ matter, canOwn, onChange }: { matter: MatterSummary; 
       await api.setMatterRetention(matter.id, value ? Number(value) : null);
       onChange();
     } catch (err) {
-      setError(errorText(err, 'Failed'));
+      setError(errorText(err, t('Failed')));
     }
   }
 
@@ -333,7 +336,7 @@ function MatterRetention({ matter, canOwn, onChange }: { matter: MatterSummary; 
           </select>
         </label>
       ) : (
-        <p className="detail__hint">New documents get: {current ? `${current.name} (${current.years} years)` : 'no retention class'}.</p>
+        <p className="detail__hint">{current ? t('New documents get: {name} ({years} years).', { name: current.name, years: current.years }) : t('New documents get: no retention class.')}</p>
       )}
       {current?.basis && <p className="detail__hint">{current.basis}</p>}
       {error && <div className="login__error mono" role="alert">{error}</div>}

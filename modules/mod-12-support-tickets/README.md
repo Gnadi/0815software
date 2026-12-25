@@ -423,6 +423,13 @@ Each is keyed (`mod-12:reply:<event>`, `mod-12:csat:<event>`), so PS-03
 sends it once. A failed send is logged and never fails the reply. Links use
 `PUBLIC_BASE_URL`.
 
+**Languages.** Console, ticket form and status page are in English and German;
+a requester gets their browser's language and can choose another above the
+title (not on the receipt, whose link is shown only once). These mails follow
+the company's language, `DEFAULT_LANGUAGE`; what agents, canned responses and
+requesters wrote stays as written, and so do the status, priority and timeline
+in the database, the export and the API. Pinned in `test/german.test.ts`.
+
 ---
 
 ## API reference

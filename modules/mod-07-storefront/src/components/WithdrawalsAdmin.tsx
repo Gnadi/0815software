@@ -48,9 +48,9 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
           <thead>
             <tr>
               <th className="mono">{t('RECEIVED')}</th>
-              <th className="mono">{t('ORDER')}</th>
+              <th className="mono">{t('ORDER{#shop}')}</th>
               <th className="mono">{t('CUSTOMER')}</th>
-              <th className="mono">{t('WITHDRAWN')}</th>
+              <th className="mono">{t('WITHDRAWN{#items}')}</th>
               <th className="mono">{t('HANDLED')}</th>
             </tr>
           </thead>
@@ -65,7 +65,7 @@ export function WithdrawalsAdmin({ onOpenOrder, onAuthLost }: { onOpenOrder: (id
                     <>{w.order_ref} <span className="field__error" role="alert">{t('NO SUCH ORDER FOR THIS EMAIL')}</span></>
                   )}
                 </td>
-                <td>{w.name}<div className="table__id mono">{w.email}</div></td>
+                <td><div>{w.name}<div className="table__id mono">{w.email}</div></div></td>
                 <td>{w.scope || t('The whole order')}</td>
                 <td className="table__id mono">
                   {w.handled_at ? `${fmtDateTime(w.handled_at)} · ${w.handled_by}` : (

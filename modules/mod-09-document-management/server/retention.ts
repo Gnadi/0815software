@@ -1,5 +1,6 @@
 import { unlinkSync } from 'node:fs';
 import type Database from 'better-sqlite3';
+import { msg } from '../shared/i18n.js';
 import type { Disposal, DocumentEvent, DueDocument, RetentionClass, RetentionInfo } from '../shared/types.js';
 import { DomainError, nowIso, requireDocumentAccess, requireMatterAccess, type AuthUser } from './docs.js';
 import type { Mirror } from './mirror.js';
@@ -30,14 +31,14 @@ import { blobPath } from './storage.js';
  */
 
 export const RETENTION_PRESETS: { name: string; years: number; basis: string }[] = [
-  { name: 'AT — books, records and vouchers', years: 7, basis: 'BAO § 132 Abs. 1; UGB § 212 Abs. 1–2' },
-  { name: 'DE — books, inventories, financial statements', years: 10, basis: 'HGB § 257 Abs. 1 Nr. 1, Abs. 4–5; AO § 147 Abs. 1 Nr. 1, Abs. 3–4' },
+  { name: msg('AT — books, records and vouchers'), years: 7, basis: 'BAO § 132 Abs. 1; UGB § 212 Abs. 1–2' },
+  { name: msg('DE — books, inventories, financial statements'), years: 10, basis: 'HGB § 257 Abs. 1 Nr. 1, Abs. 4–5; AO § 147 Abs. 1 Nr. 1, Abs. 3–4' },
   {
-    name: 'DE — accounting vouchers',
+    name: msg('DE — accounting vouchers'),
     years: 8,
-    basis: 'HGB § 257 Abs. 1 Nr. 4, Abs. 4–5; AO § 147 Abs. 1 Nr. 4, Abs. 3–4 (credit and insurance institutions: 10 years)',
+    basis: msg('HGB § 257 Abs. 1 Nr. 4, Abs. 4–5; AO § 147 Abs. 1 Nr. 4, Abs. 3–4 (credit and insurance institutions: 10 years)'),
   },
-  { name: 'DE — business letters', years: 6, basis: 'HGB § 257 Abs. 1 Nr. 2–3, Abs. 4–5; AO § 147 Abs. 1 Nr. 2–3, Abs. 3–4' },
+  { name: msg('DE — business letters'), years: 6, basis: 'HGB § 257 Abs. 1 Nr. 2–3, Abs. 4–5; AO § 147 Abs. 1 Nr. 2–3, Abs. 3–4' },
 ];
 
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;

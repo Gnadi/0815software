@@ -316,6 +316,14 @@ administrator adds, edits or replaces.
 - A document becomes due only once its first free day has begun
   everywhere (counted in UTC−12) — never a few hours early.
 
+**Languages.** The screens are in English and German, chosen in the bar, on the
+sign-in and on the page a share link opens. The module mails and prints
+nothing itself; the notices it gives PS-03 follow the company's language,
+`DEFAULT_LANGUAGE`. A preset becomes a class in the words its administrator
+sees; class names, legal bases, reasons and tags are then data and stay as
+written. The history keeps its English lines and the screen says them in the
+reader's language (`src/format.ts`). Pinned in `test/german.test.ts`.
+
 ## Settings
 
 What an administrator sets in the UI (**Settings**):

@@ -5,7 +5,7 @@ import { ApiError, shop, type CheckoutResult } from '../api';
 import { fmtEur } from '../format';
 import { isLink, legalHref } from '../legal';
 import { fmtRate } from '../../shared/vat';
-import { t } from '../i18n';
+import { t, tx, verbatim } from '../i18n';
 
 /** What is typed on this page. */
 export interface CheckoutForm {
@@ -74,9 +74,9 @@ export function CheckoutView({
       if (err instanceof ApiError && err.items.length > 0) {
         // Stock moved under us — nothing was charged or decremented.
         setError(
-          t('Stock changed while you were shopping: {value}. Your cart was not touched — please adjust it.', { value: err.items
-            .map((i) => `${i.name} (only ${i.available} left)`)
-            .join(', ') }),
+          t('Stock changed while you were shopping: {items}. Your cart was not touched — please adjust it.', {
+            items: err.items.map((i) => t('{name} (only {available} left)', { name: i.name, available: i.available })).join(', '),
+          }),
         );
         onCartInvalid();
         return;
@@ -120,7 +120,7 @@ export function CheckoutView({
               </label>
               <label className="field">
                 <span className="field__label mono">{t('VAT ID')}</span>
-                <input className="field__input" value={vatId} onChange={(e) => set({ vatId: e.target.value })} placeholder={t('ATU12345678')} maxLength={30} />
+                <input className="field__input" value={vatId} onChange={(e) => set({ vatId: e.target.value })} placeholder={verbatim('ATU12345678')} maxLength={30} />
               </label>
             </>
           )}
@@ -148,7 +148,7 @@ export function CheckoutView({
           {s.audience === 'business' && (
             <label className="choice__item">
               <input type="checkbox" required checked={buyer === 'business'} onChange={(e) => set({ buyer: e.target.checked ? 'business' : null })} />
-              <span>I order for a business, not as a consumer. <span className="field__req">*</span></span>
+              <span>{t('I order for a business, not as a consumer.')} <span className="field__req">*</span></span>
             </label>
           )}
           {config.online_payments ? (
@@ -201,7 +201,7 @@ export function CheckoutView({
           )}
           <div className="totals__row mono"><span>{t('NET')}</span><span>{fmtEur(cart.totals.net_cents)}</span></div>
           {cart.totals.by_rate.map((r) => (
-            <div key={r.rate} className="totals__row mono"><span>{t('{rate}% VAT', { rate: fmtRate(r.rate) })}</span><span>{fmtEur(r.vat_cents)}</span></div>
+            <div key={r.rate} className="totals__row mono"><span>{t('{rate}% VAT{#shop}', { rate: fmtRate(r.rate) })}</span><span>{fmtEur(r.vat_cents)}</span></div>
           ))}
           <div className="totals__row totals__row--gross mono"><span>{t('TOTAL')}</span><span>{fmtEur(cart.totals.gross_cents)}</span></div>
         </div>
@@ -211,12 +211,12 @@ export function CheckoutView({
             <p className="checkout__line checkout__line--text">{s.shipping_note}</p>
           )}
           <p className="checkout__line">
-            {s.terms !== '' && <>Our <a className="linklike" href={legalHref(t('terms'), s)} target="_blank" rel="noreferrer">{t('terms')}</a> apply. </>}
+            {s.terms !== '' && <>{tx('Our {terms} apply.', { terms: <a className="linklike" href={legalHref('terms', s)} target="_blank" rel="noreferrer">{t('terms')}</a> })} </>}
             {isLink(s.shipping_note) && <><a className="linklike" href={s.shipping_note} target="_blank" rel="noreferrer">{t('Shipping costs and delivery')}</a>. </>}
             {buyer === 'consumer' && (
-              <>You may <a className="linklike" href={legalHref('withdrawal', s)} target="_blank" rel="noreferrer">{t('withdraw from the contract')}</a>. </>
+              <>{tx('You may {withdraw}.', { withdraw: <a className="linklike" href={legalHref('withdrawal', s)} target="_blank" rel="noreferrer">{t('withdraw from the contract')}</a> })} </>
             )}
-            How we use your data: <a className="linklike" href={legalHref(t('privacy'), s)} target="_blank" rel="noreferrer">{t('privacy')}</a>.
+            {tx('How we use your data: {privacy}.', { privacy: <a className="linklike" href={legalHref('privacy', s)} target="_blank" rel="noreferrer">{t('privacy')}</a> })}
           </p>
           {error && <div className="resource__error mono" role="alert">{error}</div>}
           <button className="btn btn--primary btn--legal" type="submit" disabled={busy || cart.lines.length === 0}>

@@ -1,15 +1,19 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Priority } from '../../shared/types';
+import { PRIORITIES, type Priority } from '../../shared/types';
 import { api, ApiError, type WebIntakeResult } from '../api';
+import { priorityLabel } from '../format';
+import { Draft } from '../unsaved';
 import { FilePicker, toUploads } from './Files';
+import { PublicEyebrow } from './PublicEyebrow';
 import { t, verbatim } from '../i18n';
 
-const PRIORITY_HINTS: { value: Priority; label: string; hint: string }[] = [
-  { value: t('low'), label: t('LOW'), hint: t('A minor issue or a suggestion.') },
-  { value: t('normal'), label: t('NORMAL'), hint: t('Something is wrong but I can work around it.') },
-  { value: t('high'), label: t('HIGH'), hint: t('A serious problem affecting my work.') },
-  { value: t('urgent'), label: t('URGENT'), hint: t('Everything is blocked / production is down.') },
-];
+const PRIORITY_HINTS: Record<Priority, string> = {
+  low: t('A minor issue or a suggestion.'),
+  normal: t('Something is wrong but I can work around it.'),
+  high: t('A serious problem affecting my work.'),
+  urgent: t('Everything is blocked / production is down.'),
+};
+const MILDEST_FIRST = [...PRIORITIES].reverse();
 
 export function PublicSubmit() {
   const [name, setName] = useState('');
@@ -57,6 +61,7 @@ export function PublicSubmit() {
       <div className="public">
         <div className="public__card">
           <div className="public__head">
+            {/* No language here: choosing one reloads, and the link below is shown only once. */}
             <div className="public__eyebrow mono">{verbatim('MOD-12')} · {t('SUPPORT DESK')}</div>
             <h1 className="public__title">{t('Ticket received')}</h1>
             <p className="public__lede">
@@ -85,13 +90,16 @@ export function PublicSubmit() {
     <div className="public">
       <form className="public__card" onSubmit={(e) => void submit(e)}>
         <div className="public__head">
-          <div className="public__eyebrow mono">{verbatim('MOD-12')} · {t('SUPPORT DESK')}</div>
+          <PublicEyebrow>
+            {verbatim('MOD-12')} · {t('SUPPORT DESK')}
+          </PublicEyebrow>
           <h1 className="public__title">{t('Submit a ticket')}</h1>
           <p className="public__lede">
             {t('Tell us what is going wrong. You will get a reference and a private link to track progress — no sign-up needed.')}
           </p>
         </div>
 
+        <Draft>
         <div className="public__panel">
           {error && <div className="resource__error mono" role="alert">{error}</div>}
 
@@ -139,20 +147,14 @@ export function PublicSubmit() {
           <div className="field">
             <span className="field__label mono">{t('PRIORITY HINT')}</span>
             <div className="chooser">
-              {PRIORITY_HINTS.map((p) => (
-                <button
-                  type="button"
-                  key={p.value}
-                  className={`chooser__btn ${priority === p.value ? 'is-active' : ''}`}
-                  onClick={() => setPriority(p.value)}
-                  title={p.hint}
-                >
-                  {p.label}
+              {MILDEST_FIRST.map((p) => (
+                <button type="button" key={p} className={`chooser__btn ${priority === p ? 'is-active' : ''}`} onClick={() => setPriority(p)} title={PRIORITY_HINTS[p]}>
+                  {priorityLabel(p)}
                 </button>
               ))}
             </div>
             <span className="field__label mono" style={{ color: 'var(--fg-mute)' }}>
-              {PRIORITY_HINTS.find((p) => p.value === priority)?.hint}
+              {PRIORITY_HINTS[priority]}
             </span>
           </div>
 
@@ -160,6 +162,7 @@ export function PublicSubmit() {
             {busy ? t('SUBMITTING…') : t('SUBMIT TICKET →')}
           </button>
         </div>
+        </Draft>
 
         <div className="public__foot mono">
           <span>{verbatim('0815SOFTWARE · MIT')}</span>

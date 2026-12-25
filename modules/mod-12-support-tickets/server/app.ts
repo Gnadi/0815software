@@ -1,6 +1,7 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import { hardeningMiddleware, type HardeningConfig } from './hardening.js';
-import { inReadersLanguage } from './language.js';
+import { inReadersLanguage, t } from './language.js';
+import { msg } from '../shared/i18n.js';
 import { requestError } from './request-errors.js';
 import type Database from 'better-sqlite3';
 import {
@@ -677,12 +678,12 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
       seenKey: (key) => seenMailKey(auth, key),
     });
     const not_reached: string[] = [];
-    if (report.by_mail) not_reached.push('The mails themselves. They are still in the support mailbox: delete them there.');
+    if (report.by_mail) not_reached.push(msg('The mails themselves. They are still in the support mailbox: delete them there.'));
     if (platform.notificationConfigured && report.tickets.length > 0) {
-      not_reached.push('Mails sent to this address, and notices to colleagues that name a subject. PS-03 deletes them when its retention period is over.');
+      not_reached.push(msg('Mails sent to this address, and notices to colleagues that name a subject. PS-03 deletes them when its retention period is over.'));
     }
     if (report.attachments > 0 && !platform.attachmentRemoved) {
-      not_reached.push('Copies of the files in PS-06, if this module was connected to it before. It is not connected now (FILES_URL).');
+      not_reached.push(msg('Copies of the files in PS-06, if this module was connected to it before. It is not connected now (FILES_URL).'));
     }
     return { ...report, not_reached, files_pending: copies.pending() };
   };
@@ -775,7 +776,7 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
 
   app.put('/api/agents/:id', (req, res) => {
     const id = Number(req.params.id);
-    if (!Number.isInteger(id)) throw new DomainError(404, 'Agent not found');
+    if (!Number.isInteger(id)) throw new DomainError(404, 'Support agent not found');
     const agent = saveAgent(db, id, agentInput(req));
     void platform.mcpEvent?.({ actor: actorOf(res, auth), action: 'agent.updated', resource: `agent:${agent.id}` });
     res.json(agent);
@@ -830,8 +831,13 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
     if (raw === 'resolved' && csat.enabled && csat.invite_by_email) {
       await mailRequester({
         to: detail.requester_email,
-        subject: `How did we do? [${detail.ref}]`,
-        body: `Hi ${detail.requester_name},\n\nyour request "${detail.subject}" (${detail.ref}) is resolved. Would you tell us how we did? It takes one click:\n\n${statusUrl(detail.ref)}#rating\n\nThank you.`,
+        subject: t('How did we do? [{ref}]', { ref: detail.ref }),
+        body: [
+          t('Hi {name},', { name: detail.requester_name }),
+          t('your request "{subject}" ({ref}) is resolved. Would you tell us how we did? It takes one click:', { subject: detail.subject, ref: detail.ref }),
+          `${statusUrl(detail.ref)}#rating`,
+          t('Thank you.'),
+        ].join('\n\n'),
         idempotencyKey: `mod-12:csat:${eventId}`,
       });
     }
@@ -914,9 +920,9 @@ export function createApp({ db, hardening, auth, now = Date.now, staticDir, plat
         subject: `Re: [${detail.ref}] ${detail.subject}`,
         body: [
           text,
-          names.length > 0 ? `\nAttached on your status page: ${names.join(', ')}` : '',
-          `\n—\nYour request ${detail.ref}: ${statusUrl(detail.ref)}`,
-          mailbox.enabled ? `Reply to this email to answer — keep [${detail.ref}] in the subject.` : '',
+          names.length > 0 ? `\n${t('Attached on your status page: {files}', { files: names.join(', ') })}` : '',
+          `\n—\n${t('Your request {ref}: {url}', { ref: detail.ref, url: statusUrl(detail.ref) })}`,
+          mailbox.enabled ? t('Reply to this email to answer — keep [{ref}] in the subject.', { ref: detail.ref }) : '',
         ]
           .filter(Boolean)
           .join('\n'),

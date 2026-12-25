@@ -11,19 +11,19 @@ import { t } from '../i18n';
 type TextField = Exclude<keyof ShopSettings, 'audience' | keyof ShippingRate>;
 
 const SELLER: [TextField, string, number][] = [
-  ['seller_name', 'COMPANY', 1],
-  ['seller_address', 'ADDRESS', 3],
-  ['seller_email', 'EMAIL', 1],
-  ['seller_phone', 'PHONE', 1],
-  ['seller_vat_id', 'VAT ID', 1],
-  ['seller_register', 'COMPANY REGISTER (NUMBER, COURT)', 1],
-  ['seller_more', 'FURTHER IMPRINT DETAILS (MANAGEMENT, AUTHORITY, CHAMBER)', 3],
+  ['seller_name', t('COMPANY'), 1],
+  ['seller_address', t('ADDRESS'), 3],
+  ['seller_email', t('EMAIL'), 1],
+  ['seller_phone', t('PHONE'), 1],
+  ['seller_vat_id', t('VAT ID'), 1],
+  ['seller_register', t('COMPANY REGISTER (NUMBER, COURT)'), 1],
+  ['seller_more', t('FURTHER IMPRINT DETAILS (MANAGEMENT, AUTHORITY, CHAMBER)'), 3],
 ];
 const TEXTS: [TextField, string, number][] = [
-  ['terms', 'TERMS', 8],
-  ['privacy', 'PRIVACY', 8],
-  ['shipping_note', 'SHIPPING COSTS, DELIVERY AREA AND TIME', 3],
-  ['withdrawal', 'RIGHT OF WITHDRAWAL (CONSUMERS)', 8],
+  ['terms', t('TERMS{#shop}'), 8],
+  ['privacy', t('PRIVACY'), 8],
+  ['shipping_note', t('SHIPPING COSTS, DELIVERY AREA AND TIME'), 3],
+  ['withdrawal', t('RIGHT OF WITHDRAWAL (CONSUMERS)'), 8],
 ];
 
 export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
@@ -107,7 +107,7 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
           <p className="resource__eyebrow mono">{t('SHOP SETTINGS')}</p>
           <h1 className="resource__title">{t('Who sells here, and to whom')}</h1>
           <p className="resource__desc">
-            {t('These stand on the shop&rsquo;s pages and in the confirmation mail. What your business has to state is for you and your lawyer to decide; the shop only shows it and says which usual parts are blank.')}
+            {t('These stand on the shop’s pages and in the confirmation mail. What your business has to state is for you and your lawyer to decide; the shop only shows it and says which usual parts are blank.')}
           </p>
           {view?.updated_at && <p className="resource__desc">{t('Last saved {updated_at} by {updated_by}.', { updated_at: fmtDateTime(view.updated_at), updated_by: view.updated_by })}</p>}
         </div>
@@ -151,7 +151,7 @@ export function SettingsAdmin({ onAuthLost }: { onAuthLost: () => void }) {
             {t('Paste the text itself, or only the address (https://…) of a page that has it. For consumers paste the text: the confirmation mail has to carry it, and a link does not. The shipping text says where you deliver and how long it takes; the costs above are shown beside it.')}
           </p>
           <p className="checkout__line">
-            {t('If consumers may order, your withdrawal text has to say that they can also withdraw online, and where: {origin}/withdraw. And they must be shown the EU&rsquo;s harmonised notice on the statutory guarantee (since 27 September 2026) — this shop does not draw it; put it on your terms page.', { origin: window.location.origin })}
+            {t('If consumers may order, your withdrawal text has to say that they can also withdraw online, and where: {origin}/withdraw. And they must be shown the EU’s harmonised notice on the statutory guarantee (since 27 September 2026) — this shop does not draw it; put it on your terms page.', { origin: window.location.origin })}
           </p>
           {TEXTS.map(input)}
           {error && <div className="resource__error mono" role="alert">{error}</div>}

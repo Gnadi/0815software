@@ -9,9 +9,9 @@ import {
   type ShareLink,
 } from '../../shared/types';
 import { api, ApiError, downloadUrl, errorText, previewUrl } from '../api';
-import { formatDate, formatDateTime } from '../format';
+import { eventText, formatDate, formatDateTime } from '../format';
 import { Preview } from './Preview';
-import { t } from '../i18n';
+import { said, t, tn, verbatim } from '../i18n';
 
 interface Props {
   id: number;
@@ -80,7 +80,7 @@ export function DocumentDetail({ id, onBack, onOpenMatter, onAuthLost }: Props) 
           </button>
           <h1 className="page__title">{doc.title}</h1>
           <p className="page__desc">
-            Current version v{current} · {versions.length} version{versions.length === 1 ? '' : 's'} · created by {doc.created_by_name}
+            {tn(versions.length, 'Current version v{current} · {n} version · created by {name}', 'Current version v{current} · {n} versions · created by {name}', { current, name: doc.created_by_name })}
           </p>
         </div>
         <div className="head__actions">
@@ -108,7 +108,7 @@ export function DocumentDetail({ id, onBack, onOpenMatter, onAuthLost }: Props) 
                   <th>{t('Uploaded')}</th>
                   <th>{t('By')}</th>
                   <th className="table__num">{t('Size')}</th>
-                  <th>{t('SHA-256')}</th>
+                  <th>{verbatim('SHA-256')}</th>
                   <th />
                 </tr>
               </thead>
@@ -174,7 +174,7 @@ export function DocumentDetail({ id, onBack, onOpenMatter, onAuthLost }: Props) 
                       <div className="timeline__at mono">
                         {formatDateTime(e.at)} · {e.actor_name}
                       </div>
-                      <div className="timeline__note">{e.detail}</div>
+                      <div className="timeline__note">{eventText(e)}</div>
                     </div>
                   </li>
                 ))}
@@ -192,7 +192,7 @@ export function DocumentDetail({ id, onBack, onOpenMatter, onAuthLost }: Props) 
                   <div className="timeline__at mono">
                     {formatDateTime(a.at)} · {a.actor_name}
                   </div>
-                  <div className="timeline__note">{a.detail}</div>
+                  <div className="timeline__note">{said(a.detail)}</div>
                 </div>
               </li>
             ))}
@@ -284,11 +284,11 @@ function TagEditor({
     <div className="tagbox">
       <div className="tagbox__tags">
         {tags.length === 0 && <span className="detail__none mono">{t('NO TAGS')}</span>}
-        {tags.map((t) => (
-          <span key={t} className="tag mono">
-            {t}
+        {tags.map((name) => (
+          <span key={name} className="tag mono">
+            {name}
             {canEdit && (
-              <button className="tag__x" onClick={() => void remove(t)}>
+              <button className="tag__x" aria-label={t('Remove the tag {name}', { name })} onClick={() => void remove(name)}>
                 ×
               </button>
             )}
@@ -341,7 +341,7 @@ function RetentionPanel({ documentId, retention, canOwn, onChange }: { documentI
       setReason('');
       onChange();
     } catch (err) {
-      setError(errorText(err, 'Failed'));
+      setError(errorText(err, t('Failed')));
     }
   }
 
@@ -358,14 +358,14 @@ function RetentionPanel({ documentId, retention, canOwn, onChange }: { documentI
         )}
         <dt>{t('Document date')}</dt>
         <dd>
-          {retention.document_date}
+          {formatDate(retention.document_date)}
           {!retention.document_date_set && <span className="detail__hint"> {t('(upload date)')}</span>}
         </dd>
         {retention.retention_end && (
           <>
             <dt>{t('Keep until')}</dt>
             <dd>
-              {retention.retention_end}
+              {formatDate(retention.retention_end)}
               {retention.due && <span className="tag mono tag--due">{t('due for disposal')}</span>}
             </dd>
           </>
@@ -473,8 +473,15 @@ function SharesPanel({ documentId, data, onChange }: { documentId: number; data:
             <li key={l.id} className="sharelist__item">
               <div className="sharelist__main">
                 <span>
-                  #{l.id} · {l.version_no === null ? 'current version' : `v${l.version_no}`} · until {formatDate(l.expires_at)} · {l.downloads}
-                  {l.max_downloads !== null && ` / ${l.max_downloads}`} downloads{l.has_password && ' · password'}
+                  {[
+                    `#${l.id}`,
+                    l.version_no === null ? t('current version') : `v${l.version_no}`,
+                    t('until {date}', { date: formatDate(l.expires_at) }),
+                    l.max_downloads === null ? tn(l.downloads, '{n} download', '{n} downloads') : t('{n} of {max} downloads', { n: l.downloads, max: l.max_downloads }),
+                    l.has_password && t('password'),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
                 </span>
                 <span className={`tag mono tag--${l.status}`}>{STATUS_LABEL[l.status]}</span>
                 {l.can_revoke && (
@@ -486,8 +493,8 @@ function SharesPanel({ documentId, data, onChange }: { documentId: number; data:
               <div className="detail__hint">
                 {l.created_by_name}, {formatDate(l.created_at)}
                 {l.note && ` — ${l.note}`}
-                {l.last_used_at && ` · last used ${formatDateTime(l.last_used_at)}`}
-                {l.revoked_by_name && ` · revoked by ${l.revoked_by_name}`}
+                {l.last_used_at && ` · ${t('last used {at}', { at: formatDateTime(l.last_used_at) })}`}
+                {l.revoked_by_name && ` · ${t('revoked by {name}', { name: l.revoked_by_name })}`}
               </div>
             </li>
           ))}

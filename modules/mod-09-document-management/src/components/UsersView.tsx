@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { GlobalRole, UserRef } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { globalRole } from '../format';
 import { t, verbatim } from '../i18n';
 
 interface Props {
@@ -87,8 +88,8 @@ export function UsersView({ me, onAuthLost }: Props) {
                     disabled={u.disabled_at !== null}
                     onChange={(e) => void change(() => api.updateUser(u.id, { role: e.target.value }))}
                   >
-                    <option value={t('member')}>{t('member')}</option>
-                    <option value={t('admin')}>{t('admin')}</option>
+                    <option value="member">{globalRole('member')}</option>
+                    <option value="admin">{globalRole('admin')}</option>
                   </select>
                 </td>
                 <td>
@@ -200,8 +201,8 @@ function NewUserForm({ onDone }: { onDone: () => void }) {
         <label className="field">
           <span className="field__label mono">{t('ROLE')}</span>
           <select className="field__input" value={role} onChange={(e) => setRole(e.target.value as GlobalRole)}>
-            <option value={t('member')}>{t('member')}</option>
-            <option value={t('admin')}>{t('admin')}</option>
+            <option value="member">{globalRole('member')}</option>
+            <option value="admin">{globalRole('admin')}</option>
           </select>
         </label>
       </div>

@@ -1,5 +1,5 @@
 import { monogram } from '../format';
-import { t } from '../i18n';
+import { verbatim } from '../i18n';
 
 /**
  * The standard product-image placeholder: an inline SVG rendering the
@@ -34,7 +34,7 @@ export function ProductMark({
         textAnchor="middle"
         dominantBaseline="middle"
         fill={color}
-        fontFamily={t('\'JetBrains Mono\', ui-monospace, monospace')}
+        fontFamily={verbatim("'JetBrains Mono', ui-monospace, monospace")}
         fontSize="30"
         fontWeight="600"
         letterSpacing="2"

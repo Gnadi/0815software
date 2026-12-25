@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { admin, ApiError } from '../api';
 import { LanguagePicker } from './LanguagePicker';
-import { t, verbatim } from '../i18n';
+import { said, t, verbatim } from '../i18n';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [username, setUsername] = useState('');
@@ -23,7 +23,7 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
       await admin.login(username, password);
       onSuccess();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : t('Login failed'));
+      setError(err instanceof ApiError ? said(err.message) : t('Login failed'));
     } finally {
       setBusy(false);
     }

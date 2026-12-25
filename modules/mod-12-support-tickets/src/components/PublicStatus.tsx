@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { PublicTicket } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { fmtDateTime } from '../format';
+import { fmtDateTime, orErased, statusLabel } from '../format';
+import { Draft } from '../unsaved';
 import { PriorityBadge, StatusBadge } from './Badges';
 import { AttachmentList, FilePicker, toUploads } from './Files';
+import { PublicEyebrow } from './PublicEyebrow';
 import { t, verbatim } from '../i18n';
 
 /**
@@ -21,7 +23,7 @@ function Rating({ ticket, onRate }: { ticket: PublicTicket; onRate: (score: numb
     <div className="public__panel" id="rating">
       <div className="panel__title mono">{t('HOW DID WE DO?')}</div>
       {can_rate ? (
-        <>
+        <Draft>
           <div className="stars" role="radiogroup" aria-label={t('Your rating')}>
             {[1, 2, 3, 4, 5].map((n) => (
               <button key={n} type="button" role="radio" aria-checked={score === n} aria-label={t('{n} of 5', { n })} className={`stars__star ${n <= score ? 'is-on' : ''}`} onClick={() => setScore(n)}>
@@ -40,11 +42,13 @@ function Rating({ ticket, onRate }: { ticket: PublicTicket; onRate: (score: numb
           >
             {t('SEND RATING →')}
           </button>
-        </>
+        </Draft>
       ) : (
         given && (
           <p className="public__lede">
-            You rated this {given.score} of 5{given.comment ? ` — “${given.comment}”` : ''}. Thank you.
+            {given.comment
+              ? t('You rated this {score} of 5 — “{comment}”. Thank you.', { score: given.score, comment: given.comment })
+              : t('You rated this {score} of 5. Thank you.', { score: given.score })}
           </p>
         )
       )}
@@ -58,9 +62,9 @@ interface Props {
 }
 
 function authorLabel(authorType: string, author: string): string {
-  if (authorType === 'agent') return `${author} · support`;
-  if (authorType === 'system') return 'system';
-  return author;
+  if (authorType === 'agent') return t('{author} · support', { author });
+  if (authorType === 'system') return t('system');
+  return orErased(author);
 }
 
 export function PublicStatus({ ticketRef, token }: Props) {
@@ -71,6 +75,8 @@ export function PublicStatus({ ticketRef, token }: Props) {
   const [files, setFiles] = useState<File[]>([]);
   const [limits, setLimits] = useState<{ max_bytes: number; per_message: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  // A follow-up that is sent is no longer something to lose: a new form.
+  const [sent, setSent] = useState(0);
 
   useEffect(() => {
     api
@@ -101,6 +107,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
       setTicket(updated);
       setReply('');
       setFiles([]);
+      setSent((n) => n + 1);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('Could not add your follow-up'));
     } finally {
@@ -113,7 +120,9 @@ export function PublicStatus({ ticketRef, token }: Props) {
       <div className="public">
         <div className="public__card">
           <div className="public__head">
-            <div className="public__eyebrow mono">{verbatim('MOD-12')} · {t('SUPPORT DESK')}</div>
+            <PublicEyebrow>
+              {verbatim('MOD-12')} · {t('SUPPORT DESK')}
+            </PublicEyebrow>
             <h1 className="public__title">{t('Ticket not found')}</h1>
             <p className="public__lede">
               {t('This link is invalid or has expired. Check that you used the full link from your confirmation, including the token.')}
@@ -137,7 +146,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
     <div className="public">
       <div className="public__card">
         <div className="public__head">
-          <div className="public__eyebrow mono">{t('MOD-12 · TICKET {ref}', { ref: ticket.ref })}</div>
+          <PublicEyebrow>{t('MOD-12 · TICKET {ref}', { ref: ticket.ref })}</PublicEyebrow>
           <h1 className="public__title">{ticket.subject}</h1>
           <div className="status-hero">
             <StatusBadge status={ticket.status} />
@@ -166,7 +175,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
                     </>
                   )}
                   {ev.type === 'status_change' && (
-                    <span className="event__line">{t('Status changed to {to}.', { to: ev.to?.toUpperCase() })}</span>
+                    <span className="event__line">{t('Status changed to {to}.', { to: ev.to && statusLabel(ev.to) })}</span>
                   )}
                   {ev.type === 'comment' && (
                     <div className={`comment comment--${ev.author_type === 'agent' ? 'agent' : 'requester'}`}>
@@ -191,11 +200,12 @@ export function PublicStatus({ ticketRef, token }: Props) {
           }}
         />
 
+        <Draft key={sent}>
         <form className="public__panel" onSubmit={(e) => void submit(e)}>
           <div className="panel__title mono">{t('ADD A FOLLOW-UP')}</div>
           {isResolved && (
             <p className="field__label mono" style={{ color: 'var(--warn)' }}>
-              {t('THIS TICKET IS {status} — POSTING A FOLLOW-UP WILL REOPEN IT.', { status: ticket.status.toUpperCase() })}
+              {t('THIS TICKET IS {status} — POSTING A FOLLOW-UP WILL REOPEN IT.', { status: statusLabel(ticket.status) })}
             </p>
           )}
           <textarea aria-label={t('Your reply')}
@@ -209,6 +219,7 @@ export function PublicStatus({ ticketRef, token }: Props) {
             {busy ? t('SENDING…') : t('SEND FOLLOW-UP →')}
           </button>
         </form>
+        </Draft>
 
         <div className="public__foot mono">
           <a href="/">{t('← SUBMIT A NEW TICKET')}</a>

@@ -15,7 +15,7 @@ import type {
   Withdrawal,
 } from '../shared/types';
 import type { PageRequest } from './paging';
-import { t } from './i18n';
+import { said, t } from './i18n';
 
 /** A list endpoint's page: its rows under their usual key, plus where the page sits. */
 export type Paged<T> = T & { total: number; limit: number; offset: number };
@@ -55,8 +55,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
         details?: FieldError[];
         items?: ShortageItem[];
       };
-      if (body.error) message = body.error;
-      if (body.details) details = body.details;
+      if (body.error) message = said(body.error);
+      if (body.details) details = body.details.map((d) => ({ ...d, message: said(d.message) }));
       if (body.items) items = body.items;
     } catch {
       /* non-JSON error body */

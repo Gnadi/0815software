@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { formatBytes, type Disposal, type DueDocument, type RetentionClass } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
-import { formatDateTime } from '../format';
-import { t, verbatim } from '../i18n';
+import { formatDate, formatDateTime } from '../format';
+import { said, t, tn, verbatim } from '../i18n';
 
 interface Props {
   onOpenDocument: (id: number) => void;
@@ -46,19 +46,29 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
       await action();
       await load();
     } catch (err) {
-      setError(errorText(err, 'Failed'));
+      setError(errorText(err, t('Failed')));
     }
   }
 
   async function dispose(d: DueDocument) {
+    const word = t('DISPOSE');
     const typed = window.prompt(
-      t('Dispose of "{title}" ({matter_key})?\n\nAll {version_count} version(s) and their files are destroyed for good. Kept until {retention_end} under {class_name}.\n\nType DISPOSE to confirm.', { title: d.title, matter_key: d.matter_key, version_count: d.version_count, retention_end: d.retention_end, class_name: d.class_name }),
+      tn(
+        d.version_count,
+        'Dispose of "{title}" ({matter_key})?\n\n{n} version and its files are destroyed for good. Kept until {retention_end} under {class_name}.\n\nType {word} to confirm.',
+        'Dispose of "{title}" ({matter_key})?\n\nAll {n} versions and their files are destroyed for good. Kept until {retention_end} under {class_name}.\n\nType {word} to confirm.',
+        { title: d.title, matter_key: d.matter_key, retention_end: formatDate(d.retention_end), class_name: d.class_name, word },
+      ),
     );
-    if (typed !== 'DISPOSE') return;
+    if (typed !== word) return;
     await run(() => api.dispose(d.id));
   }
 
-  const missing = presets.filter((p) => !classes.some((c) => c.name === p.name));
+  // A preset is offered, and becomes a class, in the words its reader sees; one
+  // taken over in English (the seed) is recognised all the same.
+  const missing = presets
+    .filter((p) => !classes.some((c) => c.name === p.name || c.name === said(p.name)))
+    .map((p) => ({ ...p, name: said(p.name), basis: said(p.basis) }));
 
   return (
     <>
@@ -99,15 +109,15 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
                   {d.deleted ? d.title : <button className="linklike" onClick={() => onOpenDocument(d.id)}>{d.title}</button>}
                   <div className="detail__hint">
                     {d.matter_key}
-                    {d.deleted && ` · deleted${d.deleted_by_name ? ` by ${d.deleted_by_name}` : ''}, bytes still kept`}
+                    {d.deleted && ` · ${d.deleted_by_name ? t('deleted by {name}, bytes still kept', { name: d.deleted_by_name }) : t('deleted, bytes still kept')}`}
                   </div>
                 </td>
                 <td className="table__wrap">
                   {d.class_name}
                   <div className="detail__hint">{d.basis}</div>
                 </td>
-                <td className="mono">{d.document_date}</td>
-                <td className="mono">{d.retention_end}</td>
+                <td className="mono">{formatDate(d.document_date)}</td>
+                <td className="mono">{formatDate(d.retention_end)}</td>
                 <td className="table__num">
                   {d.version_count} · {formatBytes(d.size_bytes)}
                 </td>
@@ -188,14 +198,14 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
                   #{x.document_id} · {x.matter_key}
                 </td>
                 <td>
-                  {t('{retention_class} · kept until {retention_end}', { retention_class: x.retention_class, retention_end: x.retention_end })}
+                  {t('{retention_class} · kept until {retention_end}', { retention_class: x.retention_class, retention_end: formatDate(x.retention_end) })}
                 </td>
                 <td className="table__num">
                   {x.versions} · {formatBytes(x.bytes)}
                 </td>
                 <td className="mono">
                   {Object.entries(x.mirrors)
-                    .map(([k, v]) => `${k}: ${v}`)
+                    .map(([k, v]) => `${COPY_OF[k] ?? k}: ${COPY_IS[v] ?? v}`)
                     .join(' · ') || '—'}
                 </td>
               </tr>
@@ -206,6 +216,10 @@ export function RetentionView({ onOpenDocument, onAuthLost }: Props) {
     </>
   );
 }
+
+// The copies PS-09 and PS-06 hold, and what became of them (server/mirror.ts).
+const COPY_OF: Record<string, string> = { search: t('search'), files: t('files') };
+const COPY_IS: Record<string, string> = { removed: t('removed'), failed: t('failed{#to delete}'), 'not configured': t('not configured') };
 
 function ClassRow({ cls, onSave, onDelete }: { cls: RetentionClass; onSave: (input: Record<string, unknown>) => Promise<void>; onDelete: () => Promise<void> }) {
   const [editing, setEditing] = useState(false);

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { MatterSummary, UserProfile } from '../../shared/types';
 import { api, ApiError } from '../api';
+import { matterRole } from '../format';
 import { t, verbatim } from '../i18n';
 
 interface Props {
@@ -81,7 +82,7 @@ export function MattersList({ onOpen, onAuthLost }: Props) {
                 <td className="mono">{m.key}</td>
                 <td><button type="button" className="linklike">{m.name}</button></td>
                 <td>
-                  <span className="badge">{m.role}</span>
+                  <span className="badge">{matterRole(m.role)}</span>
                 </td>
                 <td className="table__num">{m.document_count}</td>
                 <td className="table__num">{m.member_count}</td>
@@ -121,7 +122,7 @@ function NewMatterForm({ onDone }: { onDone: () => void }) {
       <div className="formrow">
         <label className="field">
           <span className="field__label mono">{t('KEY')}</span>
-          <input className="field__input" value={key} onChange={(e) => setKey(e.target.value)} placeholder={t('MAT-2026-050')} />
+          <input className="field__input" value={key} onChange={(e) => setKey(e.target.value)} placeholder={verbatim('MAT-2026-050')} />
         </label>
         <label className="field field--grow">
           <span className="field__label mono">{t('NAME')}</span>
