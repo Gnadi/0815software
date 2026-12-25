@@ -13,6 +13,9 @@ import { reconcileOnlinePayments } from '../server/online-payments.js';
 import { recordPayment } from '../server/invoices.js';
 import type { AuthConfig } from '../server/auth.js';
 import type { SellerConfig } from '../server/config.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 const auth: AuthConfig = { username: 'admin', password: 'test-password', secret: 'test-secret', ttlHours: 1, secureCookie: false };
 const seller: SellerConfig = {

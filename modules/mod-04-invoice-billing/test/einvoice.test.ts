@@ -23,6 +23,9 @@ import {
   type EInvoiceModel,
 } from '../shared/einvoice.js';
 import { BASE, CASES } from './einvoice-cases.js';
+import { itIs } from './clock.js';
+
+itIs('2026-12-15');
 
 /**
  * XRechnung and ZUGFeRD.

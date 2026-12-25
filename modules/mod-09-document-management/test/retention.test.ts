@@ -171,10 +171,11 @@ describe('retention through the API', () => {
     const m = await testModule({ platform });
     const [admin, theo] = await Promise.all([m.login('admin'), m.login('theo')]);
     const litigation = await m.matter(theo, 'MAT-2026-021');
-    // Not due: kept until the end of 2033.
+    // Not due: seven years from the end of this one.
     const fresh = await m.upload(theo, litigation.id, Buffer.from('Neu'), 'Neu', 'neu.txt', 'text/plain');
+    const kept = new Date().getUTCFullYear() + 7;
     expect((await request(m.app).post(`/api/documents/${fresh.body.document.id}/dispose`).set('Cookie', admin).send({ confirm: true })).body.error).toBe(
-      'The document must be kept until 2033-12-31; it may be disposed of from 2034-01-01',
+      `The document must be kept until ${kept}-12-31; it may be disposed of from ${kept + 1}-01-01`,
     );
 
     const due = (m.db.prepare("SELECT id FROM documents WHERE title = 'Supplier Correspondence 2017'").get() as { id: number }).id;
