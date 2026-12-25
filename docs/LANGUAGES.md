@@ -74,6 +74,13 @@ copy-in: change it in MOD-03, then `node scripts/new-module.mjs --sync`), and
 `server` are patterns of what the server sends. A screen loads only the
 language it shows.
 
+## What stays English
+
+What a person typed stays as typed, and so does what is stored: history rows,
+the example data of a first start, a default title until it is shown. The names
+of the fields in the change log are the ones the program sends. The
+descriptions of the MCP tools are for the model; their titles are translated.
+
 ## Adding or changing a text
 
 Write it in English inside `t()`, then, in the module:
@@ -87,7 +94,8 @@ npm run messages -- --write   # enters the keys, empty; the words are yours
 `{holes}` than the English, or is a visible text outside `t()`.
 `deploy/test/languages.test.ts` holds the modules together: nothing unused in
 the shared catalogue, and one English text translated the same way everywhere
-(two meanings are told apart with a note, `Open{#verb}`).
+(two meanings are told apart with a note, `Open{#verb}`), and no translated text
+where a value is sent or compared: `<option value={t('daily')}>` works in English only.
 
 ## Adding a language
 
@@ -122,7 +130,9 @@ written and read as in Austria and Germany (`1.234,56 €`) in every language.
 | dunning | Mahnung |
 | stock, movement, warehouse | Bestand, Lagerbewegung, Lager |
 | customer, supplier, contact | Kunde, Lieferant, Ansprechpartner |
-| employee, leave, timesheet | Mitarbeiter, Urlaub, Zeiterfassung |
+| employee, leave, time tracking, timesheet, timer | Mitarbeiter, Urlaub, Zeiterfassung, Stundenzettel, Stoppuhr |
+| expense claim, per diem | Reisekostenabrechnung, Tagesgeld |
+| matter, retention class, legal hold (MOD-09) | Akte, Dokumentenart, Löschsperre |
 | ticket, agent (support) | Ticket, Bearbeiter |
 | AI agent | KI-Agent |
 | draft, open, overdue, paid | Entwurf, offen, überfällig, bezahlt |

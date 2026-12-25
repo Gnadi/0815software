@@ -59,10 +59,10 @@ number. `deploy/test/new-module.test.ts` holds every module that has one to
 MOD-03's copy, byte for byte after renumbering — exactly these (`GUARDED` in
 `scripts/new-module.mjs`): `.npmrc`, `tsconfig.json`, `tsconfig.server.json`, `test/tsconfig.json`,
 `scripts/backup.mjs`, `server/auth.ts`, `sso.ts`, `handoff.ts`, `hardening.ts`,
-`request-errors.ts`, `shutdown.ts`, `append-only.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `subject-export.ts` (what the module holds about one person; its tables in `server/subject-rows.ts`), `shared/summary.ts`, `src/access.tsx`,
+`request-errors.ts`, `shutdown.ts`, `append-only.ts`, `schema.ts`, `guard.ts`, `mcp.ts`, `change-log.ts`, `peer-callers.ts`, `subject-export.ts` (what the module holds about one person; its tables in `server/subject-rows.ts`), `shared/summary.ts`, the languages (`shared/i18n.ts`, `shared/route-words.ts`, `shared/locales/index.ts` and `de.common.ts`, `server/language.ts`, `src/i18n.tsx`, `src/components/LanguagePicker.tsx`, `scripts/messages.mjs` and `.d.mts`; every text a person reads is English inside `t()` and has its translation), `src/access.tsx`,
 `src/session.tsx` (opening, signing in again, signing out), `src/view.ts` (the open screen in the address, so Back and reload work),
 `src/unsaved.tsx` (asks before typed input is dropped), `src/when.ts` (moments in the viewer's own time), `src/mobile.css` and `src/mobile.ts` (the phone layer), `src/components/AiApps.tsx`, `src/components/ChangeLog.tsx` (who changed what, for `manage`), `src/components/Modal.tsx`, and the tests `access`, `access-levels` (against the module's own `test/access-levels.txt`: every route and the level it asks for), `view`, `handoff`, `sign-out`,
-`transport-hardening`, `request-errors`, `schema-version`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`, `subject-export`. The one
+`transport-hardening`, `request-errors`, `schema-version`, `config-env`, `upgrade`, `mcp`, `change-log`, `peer-callers`, `subject-export`, `i18n`, `language`. The one
 allowed variant (`VARIANTS`): MOD-01, 07 and 09 have an `auth.ts` of their own —
 they sign in their own users and carry no `sso.ts` or `handoff.ts`. What a
 module needs beyond a copy-in goes in a file of its own, never into the copy:

@@ -42,6 +42,10 @@ operator has to do. From 1.0, they need a major version.
 - A notification, an inbox entry and a figure on a board open the record they
   are about, also after signing in first.
 - `npm run typecheck` in every package.
+- Every module in German and English: each reader chooses, the browser's language
+  first. Mails and documents are in the company's (`DEFAULT_LANGUAGE`); an
+  invoice keeps the one it was issued in. `node scripts/new-language.mjs` starts
+  a further language. See `docs/LANGUAGES.md`.
 - What the platform services write to people — briefing, alerts, security
   notices, INI letters, an agent's questions — in German or English:
   `deploy/provision.mjs --language de`. See `docs/LANGUAGES.md`.
