@@ -113,6 +113,10 @@ function deliver(secret: string, ref: string, resource = 'ticket:42') {
   return request(app).post('/hooks/ps-02').set('Content-Type', 'application/json').set('X-Signature', createHmac('sha256', secret).update(`subscription.${body}`).digest('hex')).send(body);
 }
 
+it('answers a body that is no object like any other unsigned one', async () => {
+  for (const body of ['null', '5', '[]', '"x"']) await request(app).post('/hooks/ps-02').set('Content-Type', 'application/json').send(body).expect(401);
+});
+
 describe('a person who left', () => {
   const left = (secret: string, email = 'Eva@Firma.at') => {
     const body = JSON.stringify({ event_type: PERSON_LEFT, payload: { org_slug: 'acme', email, reason: 'disabled', at: '2026-12-08T10:00:00Z' } });

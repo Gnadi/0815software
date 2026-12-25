@@ -109,6 +109,8 @@ function readTools(raw: unknown, errors: FieldError[]): Record<string, unknown>[
     else if (names.has(name)) errors.push({ field: `tools[${i}]`, message: `name "${name}" is used twice` });
     else names.add(name);
   });
+  // The caller refuses the request for them; without a name there is nothing to sort by.
+  if (errors.length > 0) return undefined;
   return (raw as Record<string, unknown>[])
     .map((t) => canonical(t) as Record<string, unknown>)
     .sort((a, b) => String((a.function as { name: string }).name).localeCompare(String((b.function as { name: string }).name)));

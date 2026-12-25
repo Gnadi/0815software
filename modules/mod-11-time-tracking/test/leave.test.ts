@@ -83,6 +83,7 @@ describe('what a request costs — derived', () => {
     // Germany: Karfreitag (3 April 2026) is a holiday; Austria: it is not.
     const holidays = (await request(app).get('/api/leave/holidays?year=2026').set('Cookie', ANNA).expect(200)).body.holidays;
     expect(holidays.map((h: { date: string }) => h.date)).toContain('2026-04-03');
+    for (const year of ['x', '-1', '1e308']) await request(app).get(`/api/leave/holidays?year=${year}`).set('Cookie', ANNA).expect(422);
     await request(app)
       .put('/api/leave/settings')
       .set('Cookie', ADMIN)

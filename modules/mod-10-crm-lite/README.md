@@ -88,7 +88,9 @@ In production it starts empty: example data loads there only with
 
 Money is always integer cents (MOD-04's discipline); euros exist only at
 the rendering edge (`shared/money.ts`). Deleting a **contact** clears it
-from deals and activities (`ON DELETE SET NULL`) so history survives.
+from deals and from the activities noted on a deal (`ON DELETE SET NULL`), so
+that history survives. An activity that hangs on the deleted contact alone, or
+on a deleted deal alone, goes with it.
 
 ## Pipeline & stages — one config file
 

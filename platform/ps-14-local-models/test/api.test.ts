@@ -136,6 +136,14 @@ describe('an answer', () => {
     expect(res.headers['x-queue-wait-ms']).toBeDefined();
   });
 
+  it('refuses a tool without a name, and says which', async () => {
+    for (const tools of [[null, null], ['a', 'b'], [{}, { function: {} }]]) {
+      const res = await ask({ tools });
+      expect(res.status).toBe(422);
+      expect(JSON.stringify(res.body)).toContain('tools[0]');
+    }
+  });
+
   it('sends tools in one order with sorted keys, however the caller built them', async () => {
     const tool = (name: string) => ({ type: 'function', function: { parameters: { type: 'object', properties: { b: { type: 'string' }, a: { type: 'number' } } }, name, description: `${name} tool` } });
     await ask({ tools: [tool('zeta'), tool('alpha')] });

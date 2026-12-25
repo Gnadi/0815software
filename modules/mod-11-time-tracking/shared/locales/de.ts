@@ -942,6 +942,7 @@ export default {
     'weekly_minutes is whole minutes, 1 to 4200 (70 h), or null': 'Die Wochenarbeitszeit geht bis 70 Stunden oder bleibt leer',
     'withdrawn': 'zurückgezogen',
     'year is a four-digit year': 'Das Jahr hat vier Stellen',
+    'year must be YYYY': 'Das Jahr muss JJJJ sein',
     '{country} is not in the SEPA area — an expense payout cannot reach this account': '{country} gehört nicht zum SEPA-Raum – auf dieses Konto lassen sich keine Reisekosten auszahlen',
     '{count} people in time tracking carry this address — only one may': '{count} Personen in der Zeiterfassung haben diese Adresse – es darf nur eine sein',
     '{days} days requested, {free} left in {year} (after pending requests)': '{days} Tage beantragt, {free} in {year} noch verfügbar (nach offenen Anträgen)',
