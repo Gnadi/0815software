@@ -421,6 +421,10 @@ describe('POST /api/offers/import-deal — what it refuses', () => {
       .expect(502);
     expect(String(res.body.error)).toMatch(/unreachable/i);
     expect(String(res.body.error)).not.toBe('Internal server error');
+
+    // A number of `..` would walk to another route of the peer: refused here, before any call.
+    const walked = await request(app).post('/api/offers/import-deal').set('Cookie', cookie).send({ deal_id: '..' }).expect(404);
+    expect(String(walked.body.error)).not.toMatch(/unreachable/i);
   });
 
   it('requires a deal id', async () => {

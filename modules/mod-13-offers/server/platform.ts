@@ -132,6 +132,8 @@ export function buildPlatform(cfg: PlatformConfig): PlatformHooks {
   return {
     async fetchDeal(dealId: string): Promise<unknown | null> {
       if (!crmUrl) return null;
+      // encodeURIComponent leaves `..` alone and `fetch` resolves it: another route of the peer, with our token.
+      if (/^\.{1,2}$/.test(dealId)) throw new DealFetchError(404, `deal ${dealId} does not exist`);
       // Bounded like every platform-client call: a CRM instance that accepts
       // the connection and then stalls must not hold the operator's import
       // request open indefinitely.

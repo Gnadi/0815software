@@ -238,6 +238,16 @@ describe('the endpoint', () => {
     expect((await rpc(s, key, 'tools/call', { name: 'no_such_tool' }).expect(200)).body.error.code).toBe(-32602);
   });
 
+  it('reaches no other route when an id is a dot segment', async () => {
+    for (const tool of MCP_TOOLS.filter((t) => t.request && levelOfTool(t, accessPolicy) === 'view')) {
+      const args = Object.fromEntries(Object.entries(tool.example).map(([k, v]) => [k, typeof v === 'string' ? '..' : v]));
+      if (validate(tool.inputSchema, args).length > 0 || !Object.values(tool.request!(args).params ?? {}).includes('..')) continue;
+      const res = await rpc(s, key, 'tools/call', { name: tool.name, arguments: args }).expect(200);
+      expect(res.body.result.isError, tool.name).toBe(true);
+      expect(res.body.result.content[0].text, tool.name).toMatch(/^Not found: "\.\."/);
+    }
+  });
+
   it('logs who called what — never the arguments or the answer', async () => {
     const calls = (await request(s.app).get('/api/mcp/calls').set('Cookie', manage(s)).expect(200)).body.calls as Record<string, unknown>[];
     expect(calls.length).toBeGreaterThan(0);

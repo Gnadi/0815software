@@ -305,6 +305,18 @@ describe('timeouts and retries', () => {
     expect(count()).toBe(3);
   });
 
+  it('asks for no other route when an id is a dot segment', async () => {
+    const { fetch, count } = flaky(0, 'throw');
+    const client = new NumberClient({ baseUrl: 'http://n', fetch, retryDelayMs: 0 });
+    for (const id of ['.', '..']) {
+      await expect(client.get(id)).rejects.toMatchObject({ status: 404 });
+    }
+    expect(count()).toBe(0);
+    // Only the whole segment is special; a slash in an id is escaped.
+    await expect(client.get('..a')).resolves.toBeTruthy();
+    await expect(client.get('../x')).resolves.toBeTruthy();
+  });
+
   it('never replays a write — the client cannot know if it landed', async () => {
     const { fetch, count } = flaky(1, 'status');
     const client = new NumberClient({ baseUrl: 'http://n', fetch, retryDelayMs: 0 });

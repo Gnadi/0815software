@@ -546,11 +546,21 @@ export const noopPlatform: PlatformHooks = {
 };
 
 /**
+ * A number of `..` passes through encodeURIComponent unchanged and `fetch`
+ * then resolves it: the call would reach another route of the peer, with our
+ * token. No document has such a number.
+ */
+function refuseDotSegments(url: string, source: string): void {
+  if (/\/\.{1,2}(\/|$)/.test(url)) throw new OfferFetchError(404, `The ${source} has no document with this number`);
+}
+
+/**
  * GET a document transfer from a peer module (MOD-13 offers, MOD-17
  * delivery notes). Every failure becomes an `OfferFetchError` carrying a
  * status the route can pass on.
  */
 async function fetchTransfer(url: string, what: string, source: string, serviceToken?: string): Promise<unknown> {
+  refuseDotSegments(url, source);
   // Bounded like every platform-client call: a peer that accepts the
   // connection and then stalls must not hold the operator's import request
   // open indefinitely.
@@ -588,6 +598,7 @@ async function fetchTransfer(url: string, what: string, source: string, serviceT
 
 /** POST to a peer module and insist on a 2xx — the answer matters to the caller. */
 async function postToPeer(url: string, payload: unknown, source: string, serviceToken?: string): Promise<unknown> {
+  refuseDotSegments(url, source);
   let res: Response;
   try {
     res = await fetch(url, {

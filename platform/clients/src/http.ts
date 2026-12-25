@@ -132,6 +132,10 @@ export abstract class BaseClient {
     body?: unknown,
     extraHeaders?: Record<string, string>,
   ): Promise<T> {
+    // An id of `..` passes through encodeURIComponent unchanged, and `fetch`
+    // then resolves it: the call would reach another route of the service,
+    // with this caller's token. No record has such an id.
+    if (/\/\.{1,2}(\/|\?|$)/.test(path)) throw new ServiceError(404, 'Not found: "." and ".." are no ids', null);
     // A GET may be replayed; anything that writes may not — see `retries`.
     const attempts = method.toUpperCase() === 'GET' ? this.retries + 1 : 1;
     let res: Awaited<ReturnType<FetchLike>> | undefined;
