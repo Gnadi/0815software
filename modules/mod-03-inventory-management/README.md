@@ -2,7 +2,7 @@
 
 Stock levels, SKUs, warehouse locations, and purchase order tracking in
 one place. Part of the [0815software](https://0815software.com) module
-catalogue — standard business software, MIT-licensed, always free.
+catalogue — standard business software, AGPL-licensed, always free.
 
 The core correctness property: **stock levels are never stored, they are
 derived**. Every change to inventory — goods in, transfers, stocktake
@@ -385,7 +385,7 @@ they change the ledger or hand out bulk data, and stay in the screen.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

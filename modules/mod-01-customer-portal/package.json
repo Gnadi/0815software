@@ -2,7 +2,7 @@
   "name": "@0815software/mod-01-customer-portal",
   "version": "0.1.0",
   "description": "MOD-01 Customer Portal — self-service access to orders, documents, and status. No account manager required.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

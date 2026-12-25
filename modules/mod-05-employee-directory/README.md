@@ -2,7 +2,7 @@
 
 Org chart, roles, contact data, and department structure. Integrates
 with HR onboarding. Part of the [0815software](https://0815software.com)
-module catalogue — standard business software, MIT-licensed, always
+module catalogue — standard business software, AGPL-licensed, always
 free.
 
 Three correctness properties are the point of this module, and the test
@@ -355,7 +355,7 @@ out.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Self-service
 

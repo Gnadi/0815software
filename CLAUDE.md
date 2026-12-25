@@ -5,7 +5,7 @@ before changing anything; the root [README](./README.md) has the full picture.
 
 ## What this is
 
-Standard business software, MIT-licensed. Two independent catalogues:
+Standard business software, licensed AGPL-3.0-or-later. Two independent catalogues:
 
 - `modules/` — **Business Modules** (`mod-NN-<slug>`): complete applications.
 - `platform/` — **Platform Services** (`ps-NN-<name>`): shared backend

@@ -115,7 +115,7 @@ function Signed() {
           <span className="sidebar__who">
             {user.name} · {globalRole(user.role).toUpperCase()}
           </span>
-          <span>{verbatim('0815SOFTWARE · MIT')}</span>
+          <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
           <LanguagePicker />
           <button
             className="sidebar__logout mono"

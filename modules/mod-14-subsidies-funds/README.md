@@ -16,7 +16,7 @@ append-only tranches with a **derived** remaining balance), and your
 post-award reporting deadlines (**derived** from an injectable clock).
 Single self-contained app — no external services, no cron, no message broker.
 
-Part of the [0815software module catalogue](../README.md). MIT-licensed,
+Part of the [0815software module catalogue](../README.md). AGPL-licensed,
 runs on its own, mirrors the stack and conventions of the other thirteen
 modules.
 
@@ -393,7 +393,7 @@ nothing is sent.
 
 ---
 
-MIT © 2026 0815software. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later © 2026 0815software. See [LICENSE](./LICENSE).
 
 ## Platform integration (optional)
 

@@ -2,7 +2,7 @@
   "name": "@0815software/ps-04-ai-platform",
   "version": "0.1.0",
   "description": "PS-04 AI Platform — shared AI capabilities: chat, embeddings, RAG and prompt management behind a provider abstraction (deterministic mock by default, Anthropic when configured).",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

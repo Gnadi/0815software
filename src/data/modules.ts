@@ -419,7 +419,7 @@ const presentation: Record<string, ModulePresentation> = {
   'mod-13-offers': {
     body: 'Write, send, and track sales offers. Line-item quotes with discounts, validity dates, PDF export, and a customer acceptance link.',
     overview:
-      'A back-office tool for composing line-item offers (quotes / Angebote) with per-line discounts and VAT, sending them to customers via a signed acceptance link, and tracking the outcome — accepted, rejected, expired, withdrawn or superseded by a revision. Self-contained: one package.json, no external services, MIT.',
+      'A back-office tool for composing line-item offers (quotes / Angebote) with per-line discounts and VAT, sending them to customers via a signed acceptance link, and tracking the outcome — accepted, rejected, expired, withdrawn or superseded by a revision. Self-contained: one package.json, no external services, AGPL-3.0.',
     features: [
       'Line-item offers with per-line discounts and VAT',
       'Validity dates and PDF export',
@@ -598,7 +598,7 @@ const presentation: Record<string, ModulePresentation> = {
   'mod-17-orders-delivery': {
     body: 'The step between the accepted offer and the invoice: order confirmations, partial deliveries with delivery notes, and every delivery billed on its own.',
     overview:
-      'An accepted offer from Offers becomes a numbered order confirmation, cent for cent; or an order is entered by hand. It is delivered in as many delivery notes as it takes — never more than was ordered, with what is still open derived from the notes, never stored. Each delivery note is a fixed, numbered document with its own PDF, and Invoicing bills it by its number: one invoice per delivery, idempotent, and the order knows which deliveries are billed. Self-contained: one package.json, works without any other module, MIT.',
+      'An accepted offer from Offers becomes a numbered order confirmation, cent for cent; or an order is entered by hand. It is delivered in as many delivery notes as it takes — never more than was ordered, with what is still open derived from the notes, never stored. Each delivery note is a fixed, numbered document with its own PDF, and Invoicing bills it by its number: one invoice per delivery, idempotent, and the order knows which deliveries are billed. Self-contained: one package.json, works without any other module, AGPL-3.0.',
     features: [
       'Order confirmation from an accepted offer, or by hand',
       'Partial deliveries — never past the order, open quantity derived',
@@ -622,7 +622,7 @@ const presentation: Record<string, ModulePresentation> = {
   'mod-18-ai-agents': {
     body: 'AI agents do a person’s recurring tasks on the models the company approved — with schedules, cost per run and an archive of their reports.',
     overview:
-      'An agent has a goal, instructions, an approved model and a schedule. It belongs to one person and stays private until they publish it; whoever uses it then gets their own execution — with their own rights, never the author’s. Every run is recorded step by step with tokens and cost and ends in a report the person can share. Without an AI platform a labelled demo model runs. Self-contained: one package.json, MIT.',
+      'An agent has a goal, instructions, an approved model and a schedule. It belongs to one person and stays private until they publish it; whoever uses it then gets their own execution — with their own rights, never the author’s. Every run is recorded step by step with tokens and cost and ends in a report the person can share. Without an AI platform a labelled demo model runs. Self-contained: one package.json, AGPL-3.0.',
     features: [
       'Agents with goal, instructions, approved model and schedule — private or published to colleagues',
       'Each person runs an agent with their own rights, schedule and version',

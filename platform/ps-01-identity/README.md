@@ -5,7 +5,7 @@ platform. Every Business Module delegates *who is this* and *what may they
 do* to Identity instead of shipping its own auth stack.
 
 Part of the [Platform Services catalog](../README.md). Backend service,
-MIT-licensed, self-contained (Express 5 + SQLite, Node built-in crypto
+AGPL-licensed, self-contained (Express 5 + SQLite, Node built-in crypto
 only — no auth libraries).
 
 ## What it is
@@ -260,3 +260,7 @@ The full endpoint + auth surface is documented in [`openapi.yaml`](./openapi.yam
 [`@0815software/platform-clients`](../clients) and pinned by `test/contract.test.ts`,
 which boots this service and drives the real client over HTTP — so the client and
 the service cannot drift apart unnoticed.
+
+## License
+
+AGPL-3.0-or-later © 2026 0815software — see [LICENSE](LICENSE).

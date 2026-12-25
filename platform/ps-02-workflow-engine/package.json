@@ -2,7 +2,7 @@
   "name": "@0815software/ps-02-workflow-engine",
   "version": "0.1.0",
   "description": "PS-02 Workflow Engine — automation for all modules: workflows, triggers, events, scheduling, outbound webhooks with retry and dead-lettering.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

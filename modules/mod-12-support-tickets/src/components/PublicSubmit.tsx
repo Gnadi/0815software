@@ -165,7 +165,7 @@ export function PublicSubmit() {
         </Draft>
 
         <div className="public__foot mono">
-          <span>{verbatim('0815SOFTWARE · MIT')}</span>
+          <span>{verbatim('0815SOFTWARE · AGPL-3.0')}</span>
           <a href="/agent">{t('AGENT SIGN IN ↗')}</a>
         </div>
       </form>

@@ -2,7 +2,7 @@
   "name": "@0815software/mod-16-mosaic",
   "version": "0.1.0",
   "description": "MOD-16 Mosaic — the modules themselves, tiled. Every pane is a whole module running in a frame and already signed in, arranged on a drag-and-drop grid. No widgets, no summaries, no second implementation of anything.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

@@ -2,7 +2,7 @@
   "name": "@0815software/ps-13-browser",
   "version": "0.1.0",
   "description": "PS-13 Browser — a visible, fenced browser for AI agents: only approved websites, no passwords in the agent's hands, sign-in and every send/pay/download by the run's person.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

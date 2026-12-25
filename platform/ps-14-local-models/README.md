@@ -7,7 +7,7 @@ without any text leaving the building. Measurements, model choice and what
 each module asks of a model: [`docs/LOCAL-AI.md`](../../docs/LOCAL-AI.md).
 
 Part of the [Platform Services catalog](../README.md). Backend service,
-MIT-licensed, self-contained (Express 5 + SQLite). The models run in an
+AGPL-licensed, self-contained (Express 5 + SQLite). The models run in an
 **engine** container beside it (Ollama, pinned — see *Dependencies*).
 
 ## What it is, and what it is not
@@ -145,3 +145,7 @@ pinned in `deploy/local-models.mjs`), not as a package of this service:
   measured is a model nobody knows to be fit, or legal, for the purpose.
 - **Fallback to a cloud vendor** — PS-04 decides which models a class holds,
   and only the admin puts a cloud model there.
+
+## License
+
+AGPL-3.0-or-later © 2026 0815software — see [LICENSE](LICENSE).

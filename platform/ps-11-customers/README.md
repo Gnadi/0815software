@@ -20,7 +20,7 @@ See [`docs/CUSTOMER-MASTER-DATA.md`](../../docs/CUSTOMER-MASTER-DATA.md) for the
 decision that led here, including the alternative that was rejected.
 
 Part of the [Platform Services catalog](../README.md). Backend service,
-MIT-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
+AGPL-licensed, self-contained (Express 5 + SQLite, Node built-ins only).
 
 ## What it is
 
@@ -247,3 +247,7 @@ npm run backup      # DATABASE_PATH -> BACKUP_DIR/backup-<timestamp>.db
 Online-consistent snapshot via better-sqlite3's backup API. **Restore** = stop
 the service, replace `DATABASE_PATH` with a snapshot, start; pending migrations
 apply on boot.
+
+## License
+
+AGPL-3.0-or-later © 2026 Johannes Gnadlinger — see [LICENSE](LICENSE).

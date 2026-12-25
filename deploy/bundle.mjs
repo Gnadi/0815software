@@ -235,7 +235,7 @@ export function renderLicences(refs, release, model) {
   });
   return `Licences of what this bundle carries
 
-0815software images (MIT; https://github.com/Gnadi/0815software):
+0815software images (AGPL-3.0-or-later; source: https://github.com/Gnadi/0815software):
 ${ours.map((r) => `  ${r}`).join('\n')}
 
 Each of them also holds the work of others — Alpine Linux with GPL programs such

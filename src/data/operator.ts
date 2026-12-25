@@ -1,4 +1,4 @@
-import license from '../../LICENSE?raw';
+import readme from '../../README.md?raw';
 
 /**
  * Who runs this site, for the imprint, the privacy policy and the footer.
@@ -27,7 +27,5 @@ export const operator = {
   email: 'hello@0815software.com',
 };
 
-/** "2026 Johannes Gnadlinger" — the notice MIT asks everybody to carry, from the LICENSE file itself. */
-export const copyrightNotice = license.match(/^Copyright \(c\) (.+)$/m)![1]!.trim();
-
-export const licenseText = license.trim();
+/** "2026 Johannes Gnadlinger" — from the README: the AGPL's text in LICENSE names only its own author. */
+export const copyrightNotice = readme.match(/^Copyright \(C\) (.+)$/m)![1]!.trim();

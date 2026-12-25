@@ -228,7 +228,7 @@ export function ShopApp({ initialView = { name: 'catalogue' } }: { initialView?:
             </a>
           )}
         </nav>
-        {t('0815SOFTWARE · MOD-07 STOREFRONT · MIT — NO SAAS FEES, NO REVENUE CUT')}
+        {t('0815SOFTWARE · MOD-07 STOREFRONT · AGPL-3.0 — NO SAAS FEES, NO REVENUE CUT')}
       </footer>
     </div>
   );

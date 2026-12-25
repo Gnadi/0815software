@@ -2,7 +2,7 @@
   "name": "@0815software/ps-15-document-reading",
   "version": "0.1.0",
   "description": "PS-15 Document Reading — supplier invoices into fields a person checks: an e-invoice (XRechnung, ZUGFeRD, UBL, ebInterface) exactly, a printed PDF from its labels, a scan only by a vision model through PS-04, and never an invented invoice.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

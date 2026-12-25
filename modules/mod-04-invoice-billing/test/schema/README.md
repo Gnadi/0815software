@@ -77,5 +77,5 @@ green run means the validator actually looked.
 ## Terms
 
 These files are their publishers' documents, unmodified, not part of this
-repository's MIT licence: [docs/LICENSING.md](../../../../docs/LICENSING.md#schemas-and-samples-in-the-tests).
+repository's AGPL licence: [docs/LICENSING.md](../../../../docs/LICENSING.md#schemas-and-samples-in-the-tests).
 They are read by tests only; `test/` is in no image (`.dockerignore`).

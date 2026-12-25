@@ -2,7 +2,7 @@
   "name": "@0815software/mod-15-workspace",
   "version": "0.1.0",
   "description": "MOD-15 Workspace — a customizable dashboard that hosts the other modules. Drag-and-drop widgets fed live by the modules in the stack, one shared customer/date context, embedded module UIs, and cross-module actions.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {

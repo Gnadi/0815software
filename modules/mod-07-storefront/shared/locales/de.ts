@@ -12,7 +12,7 @@ export default {
     'payment refund{#log}': 'Zahlung erstatten',
     'refund{#log}': 'Erstattung',
     'stock{#log}': 'Bestand',
-    '0815SOFTWARE · MOD-07 STOREFRONT · MIT — NO SAAS FEES, NO REVENUE CUT': '0815SOFTWARE · MOD-07 ONLINESHOP · MIT — KEINE MIETGEBÜHR, KEINE UMSATZBETEILIGUNG',
+    '0815SOFTWARE · MOD-07 STOREFRONT · AGPL-3.0 — NO SAAS FEES, NO REVENUE CUT': '0815SOFTWARE · MOD-07 ONLINESHOP · AGPL-3.0 — KEINE MIETGEBÜHR, KEINE UMSATZBETEILIGUNG',
     'A copy goes to {email}.': 'Eine Kopie geht an {email}.',
     'ACCENT (HEX, FOR THE PLACEHOLDER MARK)': 'FARBE (HEX, FÜR DAS PLATZHALTERBILD)',
     'ADD +': 'ANLEGEN +',

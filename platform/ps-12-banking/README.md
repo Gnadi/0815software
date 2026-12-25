@@ -3,7 +3,7 @@
 Bank transport for the platform: subscriber key custody, the EBICS key
 exchange, and signed ISO 20022 uploads over the customer's own bank
 connection. Part of the [Platform Services catalog](../README.md). Backend
-service, MIT-licensed, self-contained.
+service, AGPL-licensed, self-contained.
 
 > **Status: feature-complete, and validated against the official EBICS 3.0
 > schemas.** All six phases are built, and every message this service sends —
@@ -1328,4 +1328,4 @@ correct, and an optional element's default can be a decision made by omission.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).

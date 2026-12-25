@@ -2,7 +2,7 @@
 
 {{DESCRIPTION}}
 
-Part of the [0815software module catalogue](../README.md). MIT-licensed,
+Part of the [0815software module catalogue](../README.md). AGPL-licensed,
 runs on its own, and follows the conventions of every other module: one Node
 process, one SQLite file, no external services unless you wire them.
 
@@ -136,4 +136,4 @@ handoff routes. See [`docs/SHELL-CONTRACT.md`](../../docs/SHELL-CONTRACT.md).
 
 ## License
 
-MIT © 2026 0815software. See [LICENSE](./LICENSE).
+AGPL-3.0-or-later © 2026 0815software. See [LICENSE](./LICENSE).

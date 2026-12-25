@@ -2,7 +2,7 @@
 
 Self-service access to orders, documents, and status. No account manager
 required. Part of the [0815software](https://0815software.com) module
-catalogue — standard business software, MIT-licensed, always free.
+catalogue — standard business software, AGPL-licensed, always free.
 
 Customers sign in with email and password and see exactly their own data:
 an order list with search and status filters, an order detail view with
@@ -253,7 +253,7 @@ invalidation.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

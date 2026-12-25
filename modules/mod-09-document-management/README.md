@@ -4,7 +4,7 @@ Upload, tag, version, and control access to documents. Access is
 **matter-based**: every document belongs to exactly one matter (or
 project), and you see a matter only if you have been granted membership on
 it. Part of the [0815software](https://0815software.com) module catalogue
-— standard business software, MIT-licensed, always free.
+— standard business software, AGPL-licensed, always free.
 
 Users sign in with a username and password. Each user has a global role
 (`admin` or `member`) and, per matter, an access level (`viewer`,
@@ -552,7 +552,7 @@ nothing is sent.
 
 ## License
 
-MIT © 0815software — see [LICENSE](LICENSE).
+AGPL-3.0-or-later © 0815software — see [LICENSE](LICENSE).
 
 ## Platform integration (optional)
 

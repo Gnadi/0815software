@@ -2,7 +2,7 @@
   "name": "@0815software/mod-04-invoice-billing",
   "version": "0.1.0",
   "description": "MOD-04 Invoice & Billing — generate, send, and track invoices. PDF export, payment status, customer ledger.",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "type": "module",
   "private": true,
   "scripts": {
