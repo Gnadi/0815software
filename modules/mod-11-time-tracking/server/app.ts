@@ -897,6 +897,7 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
 
   app.get('/api/leave/holidays', (req, res) => {
     const year = optInt(req.query.year) ?? Number(todayIso().slice(0, 4));
+    if (!Number.isInteger(year) || year < 1900 || year > 9999) fail([{ field: 'year', message: 'year must be YYYY' }]);
     res.json({ year, holidays: [...holidaysOf(db, year)].map(([date, name]) => ({ date, name })).sort((a, b) => a.date.localeCompare(b.date)) });
   });
 

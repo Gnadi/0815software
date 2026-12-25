@@ -101,6 +101,9 @@ function rawBodyOf(req: Request): string {
   return (req as Request & { rawBody?: string }).rawBody ?? '';
 }
 
+/** What a REST call through a connection may be. */
+const PROXY_METHODS = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
+
 export function createApp(opts: AppOptions): express.Express {
   const { db, auth, encryptionKey, webhookSecret, now = Date.now } = opts;
   // Every outbound call goes through the egress guard, injected or not: a
@@ -448,13 +451,21 @@ export function createApp(opts: AppOptions): express.Express {
     const row = liveConnection(idParam(req));
     const entry = httpEntry(row);
     const b = body(req);
+    // Both go to `fetch` as they are: a method it does not know, or a query
+    // that is no list of names and values, threw there and answered 500.
+    const method = b.method === undefined ? 'GET' : typeof b.method === 'string' ? b.method.toUpperCase() : '';
+    if (!PROXY_METHODS.has(method)) fail(422, 'Validation failed', [{ field: 'method', message: `must be one of ${[...PROXY_METHODS].join(', ')}` }]);
+    const query = b.query ?? {};
+    if (typeof query !== 'object' || Array.isArray(query) || !Object.values(query).every((v) => ['string', 'number', 'boolean'].includes(typeof v))) {
+      fail(422, 'Validation failed', [{ field: 'query', message: 'must be an object of names and values' }]);
+    }
     const result = await proxyRest(
       entry,
       credentialsOf(encryptionKey, row),
       {
-        method: typeof b.method === 'string' ? b.method : 'GET',
+        method,
         path: typeof b.path === 'string' ? b.path : '/',
-        query: (b.query ?? undefined) as Record<string, string> | undefined,
+        query: query as Record<string, string>,
         body: b.body,
       },
       fetchImpl,

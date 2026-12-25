@@ -612,7 +612,11 @@ export function createApp({ db, hardening, auth, staticDir, platform = noopPlatf
   app.delete('/api/deals/:id', (req, res) => {
     const id = Number(req.params.id);
     dealRow(db, id); // 404 if missing
-    db.prepare('DELETE FROM deals WHERE id = ?').run(id);
+    db.transaction(() => {
+      // As with a contact (contacts.ts): what hangs on this deal alone goes with it.
+      db.prepare('DELETE FROM activities WHERE deal_id = ? AND contact_id IS NULL').run(id);
+      db.prepare('DELETE FROM deals WHERE id = ?').run(id);
+    })();
     void platform.audit({ actor: actorOf(res, auth), action: 'deal.deleted', resource: `deal:${id}` });
     res.json({ ok: true });
   });

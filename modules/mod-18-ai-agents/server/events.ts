@@ -146,7 +146,7 @@ export function personLeftOf(db: Database.Database, body: string, signature: str
   } catch {
     return null;
   }
-  if (parsed.event_type !== PERSON_LEFT) return null;
+  if (parsed?.event_type !== PERSON_LEFT) return null;
   const sub = db.prepare('SELECT secret FROM event_subscriptions WHERE event_type = ?').get(PERSON_LEFT) as { secret: string } | undefined;
   if (!sub || !signatureMatches(body, sub.secret, signature)) throw new DomainError(401, 'Signature does not match');
   const email = parsed.payload?.email;
@@ -162,7 +162,7 @@ export function receiveEvent(db: Database.Database, body: string, signature: str
   } catch {
     throw new DomainError(400, 'Not JSON');
   }
-  const type = typeof parsed.event_type === 'string' ? parsed.event_type : '';
+  const type = typeof parsed?.event_type === 'string' ? parsed.event_type : '';
   const sub = db.prepare('SELECT secret FROM event_subscriptions WHERE event_type = ?').get(type) as { secret: string } | undefined;
   // Unknown type and bad signature answer alike: a guess learns nothing.
   if (!sub || !signatureMatches(body, sub.secret, signature)) throw new DomainError(401, 'Signature does not match');

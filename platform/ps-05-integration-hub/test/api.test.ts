@@ -127,6 +127,10 @@ describe('proxy', () => {
     expect(lastCall?.url).toBe('https://api.github.com/user');
     expect(lastCall?.init.headers.authorization).toBe('Bearer tok-123');
 
+    for (const wrong of [{ method: 'A B' }, { method: 5 }, { query: ['a'] }, { query: 'a=b' }, { query: { a: { b: 1 } } }]) {
+      expect((await request(app).post(`/api/connections/${id}/proxy`).set(as(t)).send({ path: '/user', ...wrong })).status).toBe(422);
+    }
+
     // GraphQL shapes the body.
     await request(app).post(`/api/connections/${id}/graphql`).set(as(t)).send({ query: '{ viewer { login } }' });
     expect(JSON.parse(lastCall!.init.body!).query).toBe('{ viewer { login } }');
