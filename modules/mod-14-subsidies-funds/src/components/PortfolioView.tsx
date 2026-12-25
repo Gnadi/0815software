@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { AppConfig, Dashboard } from '../../shared/types';
 import { api, ApiError, EXPORT_URL } from '../api';
-import { fmtEur } from '../format';
-import { t } from '../i18n';
+import { fmtEur, statusLabel } from '../format';
+import { t, tn } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -52,14 +52,14 @@ export function PortfolioView({ config, onAuthLost }: Props) {
         <>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label mono">{t('REQUESTED')}</div>
+              <div className="stat__label mono">{t('REQUESTED{#money}')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(p.requested_cents)}</div>
-              <div className="stat__sub mono">{t('{application_count} APPLICATIONS', { application_count: p.application_count })}</div>
+              <div className="stat__sub mono">{tn(p.application_count, '{n} APPLICATION', '{n} APPLICATIONS')}</div>
             </div>
             <div className="stat stat--ok">
               <div className="stat__label mono">{t('APPROVED')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(p.approved_cents)}</div>
-              <div className="stat__sub mono">{t('{approved} GRANTED', { approved: p.counts_by_status.approved })}</div>
+              <div className="stat__sub mono">{t('{count} GRANTED', { count: p.counts_by_status.approved })}</div>
             </div>
             <div className="stat">
               <div className="stat__label mono">{t('DISBURSED')}</div>
@@ -68,7 +68,7 @@ export function PortfolioView({ config, onAuthLost }: Props) {
             <div className="stat stat--warn">
               <div className="stat__label mono">{t('REMAINING')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(p.remaining_cents)}</div>
-              {p.repayable_cents > 0 && <div className="stat__sub mono">{t('OWED BACK {repayable_cents}', { repayable_cents: fmtEur(p.repayable_cents) })}</div>}
+              {p.repayable_cents > 0 && <div className="stat__sub mono">{t('OWED BACK {amount}', { amount: fmtEur(p.repayable_cents) })}</div>}
             </div>
           </div>
 
@@ -76,7 +76,7 @@ export function PortfolioView({ config, onAuthLost }: Props) {
           <div className="stat-row">
             {config.statuses.map((s) => (
               <div className="stat" key={s}>
-                <div className="stat__label mono">{s.replace('_', ' ').toUpperCase()}</div>
+                <div className="stat__label mono">{statusLabel(s)}</div>
                 <div className="stat__value num">{p.counts_by_status[s] ?? 0}</div>
               </div>
             ))}

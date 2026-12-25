@@ -4,7 +4,7 @@ import { api, ApiError } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { ProgramStatusBadge, StatusBadge } from './Badges';
 import { Can } from '../access';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 interface Props {
   programId: number;
@@ -91,7 +91,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
 
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">{program.funding_body.toUpperCase()} · {program.category_label.toUpperCase()}</div>
+          <div className="resource__eyebrow mono">{program.funding_body.toUpperCase()} · {said(program.category_label).toUpperCase()}</div>
           <h1 className="resource__title">{program.name}</h1>
           {program.description && <p className="resource__desc">{program.description}</p>}
         </div>
@@ -121,7 +121,7 @@ export function ProgramDetail({ programId, onBack, onOpenApplication, onAuthLost
                   <th className="mono">{t('REF')}</th>
                   <th className="mono">{t('TITLE')}</th>
                   <th className="mono">{t('STATUS')}</th>
-                  <th className="mono num">{t('REQUESTED')}</th>
+                  <th className="mono num">{t('REQUESTED{#money}')}</th>
                   <th className="mono num">{t('APPROVED')}</th>
                   <th className="mono num">{t('REMAINING')}</th>
                 </tr>

@@ -18,7 +18,7 @@ export function subjectRules(): SubjectRules {
         text: 'note cancel_reason',
         show:
           'id number status order_date customer_name customer_contact customer_email customer_vat_id customer_address customer_party_id customer_source customer_external_id ' +
-          'customer_reference source_reference source_accepted_at note cancelled_at cancel_reason created_at created_by reservation_status reservation_note reservation_at',
+          'customer_reference source_reference source_accepted_at note cancelled_at cancel_reason created_at created_by reservation_status reservation_note reservation_at language',
         acted: 'id number created_at created_by',
       },
       order_lines: { heading: 'What was ordered', via: { order_id: 'orders' }, show: 'id order_id position description quantity unit_price_cents discount_percent vat_rate sku' },
@@ -29,7 +29,7 @@ export function subjectRules(): SubjectRules {
         text: 'note cancel_reason',
         show:
           'id number order_id delivered_on note created_at created_by invoiced_at invoice_reference stock_status stock_warehouse stock_at stock_error cancelled_at cancelled_by ' +
-          'cancel_reason stock_returned_at stock_return_error',
+          'cancel_reason stock_returned_at stock_return_error language',
         acted: 'id number created_at created_by cancelled_at cancelled_by',
         omit: { request_key: 'a key that keeps one form from being sent twice' },
       },

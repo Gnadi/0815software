@@ -4,7 +4,7 @@ import { useCan } from '../access';
 import { api, ApiError } from '../api';
 import { EraseCustomer } from './EraseCustomer';
 import { fmtDate } from '../when';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 /**
  * SETTINGS — what the admin configures here instead of in the environment:
@@ -65,7 +65,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         stock_warehouse: warehouse || null,
       });
       fill(res);
-      setSaved(t('Saved by {updated_by}', { updated_by: res.updated_by ?? '—' }));
+      setSaved(t('Saved by {person}', { person: res.updated_by ?? '—' }));
     } catch (err) {
       handle(err);
     }
@@ -73,7 +73,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
 
   if (!data) return error ? <div className="resource__error mono" role="alert">{error}</div> : <div className="boot mono">{t('LOADING…')}</div>;
   const from = (source: SellerSource) =>
-    source === 'settings' ? 'SET HERE' : source === 'ps-11' ? 'FROM PS-11 CUSTOMERS' : 'FROM ENVIRONMENT';
+    source === 'settings' ? t('SET HERE') : source === 'ps-11' ? t('FROM PS-11 CUSTOMERS') : t('FROM ENVIRONMENT');
 
   return (
     <div>
@@ -82,9 +82,10 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
           <div className="resource__eyebrow mono">{t('§ ORD.02 · ADMIN')}</div>
           <h1 className="resource__title">{t('Settings')}</h1>
           <p className="resource__desc">
-            The letterhead and stock booking. An empty field falls back to the stack&apos;s seller in PS-11 Customers, or
-            to what the installation was set up with. Changing
-            them is the admin&apos;s; {data.updated_by ? `last saved by ${data.updated_by} on ${fmtDate(data.updated_at)}` : 'nothing saved here yet'}.
+            {t('The letterhead and stock booking. An empty field falls back to the stack’s seller in PS-11 Customers, or to what the installation was set up with.')}{' '}
+            {data.updated_by
+              ? t('Changing them is the admin’s; last saved by {person} on {date}.', { person: data.updated_by, date: fmtDate(data.updated_at) })
+              : t('Changing them is the admin’s; nothing saved here yet.')}
           </p>
         </div>
       </div>
@@ -102,15 +103,15 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
         <div className="section-title mono">{t('LETTERHEAD')}</div>
         <div className="modal__fields">
           <label className="field">
-            <span className="field__label mono">{t('COMPANY · {name}', { name: from(data.seller_source.name) })}</span>
+            <span className="field__label mono">{t('COMPANY · {source}', { source: from(data.seller_source.name) })}</span>
             <input className="field__input" disabled={!editable} value={name} placeholder={data.seller.name} onChange={(e) => setName(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">{t('ADDRESS, ONE LINE PER ROW · {address_lines}', { address_lines: from(data.seller_source.address_lines) })}</span>
+            <span className="field__label mono">{t('ADDRESS, ONE LINE PER ROW · {source}', { source: from(data.seller_source.address_lines) })}</span>
             <textarea className="field__input" rows={3} disabled={!editable} value={address} placeholder={data.seller.address_lines.join('\n')} onChange={(e) => setAddress(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label mono">{t('VAT ID · {vat_id}', { vat_id: from(data.seller_source.vat_id) })}</span>
+            <span className="field__label mono">{t('VAT ID · {source}', { source: from(data.seller_source.vat_id) })}</span>
             <input className="field__input" disabled={!editable} value={vatId} placeholder={data.seller.vat_id} onChange={(e) => setVatId(e.target.value)} />
           </label>
         </div>
@@ -142,7 +143,7 @@ export function SettingsView({ onAuthLost }: { onAuthLost: () => void }) {
                   ))}
                 </select>
               ) : (
-                <span className="resource__error mono" role="alert">{t('MOD-03 did not answer: {error}', { error: data.inventory.error })}</span>
+                <span className="resource__error mono" role="alert">{t('MOD-03 did not answer: {error}', { error: said(data.inventory.error ?? '') })}</span>
               )}
             </label>
           </div>

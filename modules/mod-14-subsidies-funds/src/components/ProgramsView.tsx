@@ -1,12 +1,12 @@
 import { useCallback, useState, type FormEvent } from 'react';
 import type { AppConfig, ProgramRow } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { eurosToCents, fmtDate, fmtEur } from '../format';
+import { eurosToCents, fmtDate, fmtEur, statusLabel } from '../format';
 import { ProgramStatusBadge } from './Badges';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
 import { Can } from '../access';
 import { Draft } from '../unsaved';
-import { t } from '../i18n';
+import { said, t, tn } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -122,7 +122,7 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
                 <select className="field__input" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })}>
                   {config.categories.map((c) => (
                     <option key={c.value} value={c.value}>
-                      {c.label}
+                      {said(c.label)}
                     </option>
                   ))}
                 </select>
@@ -159,7 +159,7 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
           <option value="">{t('ALL STATUS')}</option>
           {config.program_statuses.map((s) => (
             <option key={s} value={s}>
-              {s.toUpperCase()}
+              {statusLabel(s)}
             </option>
           ))}
         </select>
@@ -167,11 +167,11 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
           <option value="">{t('ALL CATEGORIES')}</option>
           {config.categories.map((c) => (
             <option key={c.value} value={c.value}>
-              {c.label}
+              {said(c.label)}
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} PROGRAMS', { total: page.total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(page.total, '{n} PROGRAM', '{n} PROGRAMS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -181,7 +181,7 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
               <th className="mono">{t('NAME')}</th>
               <th className="mono">{t('FUNDING BODY')}</th>
               <th className="mono">{t('CATEGORY')}</th>
-              <th className="mono num">{t('RATE')}</th>
+              <th className="mono num">{t('RATE{#funding}')}</th>
               <th className="mono num">{t('MAX GRANT')}</th>
               <th className="mono">{t('DEADLINE')}</th>
               <th className="mono num">{t('APPS')}</th>
@@ -197,7 +197,7 @@ export function ProgramsView({ config, onOpen, onAuthLost }: Props) {
                   </button>
                 </td>
                 <td className="table__id">{p.funding_body}</td>
-                <td className="table__id">{p.category_label}</td>
+                <td className="table__id">{said(p.category_label)}</td>
                 <td className="num mono">{p.funding_rate}%</td>
                 <td className="num mono">{fmtEur(p.max_grant_cents)}</td>
                 <td className="mono table__id">{p.application_deadline ? fmtDate(p.application_deadline) : t('rolling')}</td>

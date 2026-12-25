@@ -32,6 +32,8 @@
  * keeps the values sane.
  */
 
+import { msg } from '../shared/i18n.js';
+
 export const QUERY_POLICY = {
   /** Rows shown on screen; a longer result comes cut, and says `truncated`. */
   maxRows: 10_000,
@@ -575,13 +577,13 @@ export function checkReportSql(sql: unknown, options: PolicyOptions = {}): Query
       if (unknown !== null) offenders.push(unknown);
     }
     if (offenders.length > 0) {
+      const names = offenders.map((o) => `"${o}"`).join(', ');
+      const verdict = offenders.length === 1 ? msg('is not a published view') : msg('are not published views');
       return {
         ok: false,
         reason:
           `Only the published report_* views are readable (SOURCE_VIEWS_ONLY is on). ` +
-          `This query reads ${offenders.map((o) => `"${o}"`).join(', ')}, which ${
-            offenders.length === 1 ? 'is not a published view' : 'are not published views'
-          }. ` +
+          `This query reads ${names}, which ${verdict}. ` +
           `Neither an alias, a CTE, a parenthesised table list nor a table merely named ` +
           `report_* changes that — the source's catalog decides, and it lists only views.`,
       };

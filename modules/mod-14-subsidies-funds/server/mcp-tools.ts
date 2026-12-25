@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { money, MONEY_SCHEMA, nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { APPLICATION_STATUSES, type ApplicationDetail, type ApplicationRow, type Dashboard } from '../shared/types.js';
@@ -56,7 +57,7 @@ const APPLICATION_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'funding_find',
-    title: 'Förderanträge suchen',
+    title: msg('Search funding applications'),
     description: 'Search funding applications by reference, title or programme, optionally by status. Returns requested, approved, disbursed and remaining amounts.',
     route: 'GET /api/applications',
     roles: ['search'],
@@ -83,7 +84,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'funding_get',
-    title: 'Förderantrag ansehen',
+    title: msg('Look at a funding application'),
     description: 'One funding application: amounts, the tranches paid out so far, reductions of the grant and repayments, and the reporting obligations with their due dates and state.',
     route: 'GET /api/applications/:id',
     inputSchema: {
@@ -114,7 +115,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'funding_deadlines',
-    title: 'Förderfristen',
+    title: msg('Funding deadlines'),
     description: 'Every deadline still ahead or missed: programme application deadlines and the reporting obligations of granted applications, each overdue, at risk or upcoming. Also the portfolio totals.',
     route: 'GET /api/dashboard',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },

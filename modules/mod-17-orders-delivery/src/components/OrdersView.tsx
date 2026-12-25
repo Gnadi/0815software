@@ -7,7 +7,8 @@ import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { Pager } from './Pager';
 import { Draft } from '../unsaved';
-import { t } from '../i18n';
+import { fmtDate } from '../when';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -22,7 +23,7 @@ const PAGE_SIZE = 50;
 export const STATUS_LABEL: Record<OrderStatus, string> = {
   open: t('OPEN'),
   partially_delivered: t('PARTLY DELIVERED'),
-  delivered: t('DELIVERED'),
+  delivered: t('DELIVERED{#goods}'),
   cancelled: t('CANCELLED'),
 };
 
@@ -80,9 +81,9 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(() => void load(controller.signal), 300);
+    const timer = setTimeout(() => void load(controller.signal), 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [load]);
@@ -154,7 +155,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{orders ? total : '…'} ORDERS</span>
+        <span className="toolbar__count mono">{orders ? tn(total, '{n} ORDER', '{n} ORDERS') : '…'}</span>
       </div>
 
       <div className="table-wrap">
@@ -184,7 +185,7 @@ export function OrdersView({ onOpen, onAuthLost }: Props) {
                     {o.number}
                   </button>
                 </td>
-                <td className="mono table__id">{o.order_date}</td>
+                <td className="mono table__id">{fmtDate(o.order_date)}</td>
                 <td>
                   {o.customer_name}
                   {o.customer_reference && <span className="table__id mono"> · {o.customer_reference}</span>}
@@ -300,23 +301,23 @@ function NewOrderForm({ onDone, onAuthLost }: { onDone: (id: number | null) => v
       <Draft>
         <form onSubmit={(e) => void submit(e)}>
           <div className="modal__fields">
-            {field('CUSTOMER', name, setName, true)}
-            {field('CONTACT', contact, setContact)}
-            {field('EMAIL', email, setEmail)}
-            {field('VAT ID', vatId, setVatId)}
+            {field(t('CUSTOMER'), name, setName, true)}
+            {field(t('CONTACT'), contact, setContact)}
+            {field(t('EMAIL'), email, setEmail)}
+            {field(t('VAT ID'), vatId, setVatId)}
             <label className="field">
               <span className="field__label mono">{t('ADDRESS (ONE LINE PER ROW)')}</span>
               <textarea className="field__input" rows={3} value={address} onChange={(e) => setAddress(e.target.value)} />
             </label>
-            {field('THEIR ORDER NO', reference, setReference)}
-            {field('NOTE', note, setNote)}
+            {field(t('THEIR ORDER NO'), reference, setReference)}
+            {field(t('NOTE'), note, setNote)}
           </div>
           <div className="section-title mono">{t('LINES')}</div>
           {lines.map((line, i) => (
             <div key={i} className="po-line">
               <label className="field">
                 <span className="field__label mono">
-                  {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                  {t('{position} · DESCRIPTION', { position: i + 1 })} <span className="field__req">*</span>
                 </span>
                 <input className="field__input" value={line.description} onChange={(e) => setLine(i, { description: e.target.value })} />
               </label>

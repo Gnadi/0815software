@@ -7,6 +7,7 @@ import {
   type SummaryContext,
   type SummaryItem,
 } from '../shared/summary.js';
+import { msg } from '../shared/i18n.js';
 import type { Report, Run, Schedule } from '../shared/types.js';
 
 /**
@@ -37,12 +38,14 @@ const SUPPORTED: ContextFilter[] = [];
 
 const LIST_LIMIT = 8;
 
+const TRIGGER_BADGES: Record<Run['trigger'], string> = { manual: msg('MANUAL'), scheduled: msg('SCHEDULED') };
+
 function runItem(run: Run & { report_name: string }): SummaryItem {
   return {
     id: String(run.id),
     title: run.report_name,
-    subtitle: run.status === 'error' ? (run.error ?? 'failed') : `${run.row_count ?? 0} rows`,
-    badge: run.trigger.toUpperCase(),
+    subtitle: run.status === 'error' ? (run.error ?? 'failed') : run.row_count === 1 ? '1 row' : `${run.row_count ?? 0} rows`,
+    badge: TRIGGER_BADGES[run.trigger],
     tone: run.status === 'error' ? 'bad' : 'good',
     at: run.finished_at || run.started_at,
     href: `/#report?id=${run.report_id}`,

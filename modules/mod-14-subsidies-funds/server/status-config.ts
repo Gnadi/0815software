@@ -20,6 +20,7 @@
  * back to draft: once submitted, the timeline only moves forward, so the
  * append-only event stream reads as a true history.
  */
+import { msg } from '../shared/i18n.js';
 import { APPLICATION_STATUSES, type ApplicationStatus } from '../shared/types.js';
 
 export const TRANSITIONS: Record<ApplicationStatus, ApplicationStatus[]> = {
@@ -29,6 +30,16 @@ export const TRANSITIONS: Record<ApplicationStatus, ApplicationStatus[]> = {
   approved: [],
   rejected: [],
   withdrawn: [],
+};
+
+/** The status inside a refusal, in words the reader's language has too: "SUB-1 is under review and frozen". */
+export const STATUS_WORDS: Record<ApplicationStatus, string> = {
+  draft: msg('draft'),
+  submitted: msg('submitted'),
+  under_review: msg('under review'),
+  approved: msg('approved'),
+  rejected: msg('rejected'),
+  withdrawn: msg('withdrawn'),
 };
 
 /** The status every application starts in the instant it is created. */

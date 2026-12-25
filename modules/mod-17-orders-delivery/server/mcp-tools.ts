@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { money, MONEY_SCHEMA, nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import { ORDER_STATUSES, type OrderDetail, type OrderRow } from '../shared/types.js';
@@ -53,7 +54,7 @@ const ORDER_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'orders_find',
-    title: 'Aufträge suchen',
+    title: msg('Search orders'),
     description: 'Search customer orders by order number, customer name or the customer\'s own reference, optionally by status. Returns totals and how many deliveries there were.',
     route: 'GET /api/orders',
     roles: ['search'],
@@ -80,7 +81,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'orders_get',
-    title: 'Auftrag ansehen',
+    title: msg('Look at an order'),
     description: 'One customer order with its lines (ordered, delivered, still open), its delivery notes and the stock reservation status.',
     route: 'GET /api/orders/:id',
     inputSchema: {

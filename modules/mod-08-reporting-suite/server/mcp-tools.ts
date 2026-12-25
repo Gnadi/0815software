@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import { nextCursor, PAGE_PROPERTIES, pageQuery, type JsonSchema, type McpServerInfo, type McpTool } from './mcp.js';
 import { MODULE_SLUG } from './access.js';
 import type { QueryResult, Report } from '../shared/types.js';
@@ -58,7 +59,7 @@ const REPORT_ROW: JsonSchema = {
 export const MCP_TOOLS: readonly McpTool[] = [
   {
     name: 'reports_list',
-    title: 'Berichte suchen',
+    title: msg('Search reports'),
     description: 'List or search the saved reports by name or description. Each comes with the parameters it takes (name, type, required, default, choices).',
     route: 'GET /api/reports',
     roles: ['search'],
@@ -84,7 +85,7 @@ export const MCP_TOOLS: readonly McpTool[] = [
   },
   {
     name: 'reports_run',
-    title: 'Bericht ausführen',
+    title: msg('Run a report'),
     description:
       `Run one saved report with values for its parameters (as strings; dates as YYYY-MM-DD or a relative date like "start_of_month"). ` +
       `Returns the columns and at most ${MCP_RUN_ROWS} rows; "truncated" says when there were more. Amounts ending in _cents are integer cents.`,

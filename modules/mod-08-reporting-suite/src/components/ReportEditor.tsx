@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ParamType, ParamValues, QueryResult, ReportParam } from '../../shared/types';
 import { PARAM_TYPES } from '../../shared/types';
 import { api, ApiError, errorText, type SourceSchema } from '../api';
-import { cell } from '../format';
+import { cell, whole } from '../format';
 import { DateValueInput, ParamForm, given } from './ParamForm';
-import { t } from '../i18n';
+import { PARAM_TYPE_LABELS } from '../labels';
+import { t, tn, tx, verbatim } from '../i18n';
 
 /** A parameter as the editor holds it: choices as one comma-separated line. */
 interface DraftParam {
@@ -45,7 +46,7 @@ interface Props {
 export function ReportEditor({ id, onDone, onAuthLost }: Props) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [sql, setSql] = useState(t('SELECT * FROM orders LIMIT 50'));
+  const [sql, setSql] = useState(verbatim('SELECT * FROM orders LIMIT 50'));
   const [params, setParams] = useState<DraftParam[]>([]);
   const [values, setValues] = useState<ParamValues>({});
   const [schema, setSchema] = useState<SourceSchema | null>(null);
@@ -106,7 +107,7 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
       </button>
       <div className="resource__head">
         <div>
-          <div className="resource__eyebrow mono">{id === null ? 'NEW' : 'EDIT'} REPORT</div>
+          <div className="resource__eyebrow mono">{id === null ? t('NEW REPORT') : t('EDIT REPORT')}</div>
           <h1 className="resource__title">{id === null ? t('New report') : name || t('Edit report')}</h1>
         </div>
       </div>
@@ -136,20 +137,23 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
           />
         </label>
         <p className="hint mono">
-          Read-only. Single statement, must start with SELECT or WITH. Row cap{' '}
-          {schema ? schema.policy.max_rows.toLocaleString('en-US') : '10,000'} rows. Parameters
-          are written :name — e.g. WHERE order_date BETWEEN :from AND :to — and bound, never
-          pasted into the SQL. An optional one is NULL when left empty: (:region IS NULL OR
-          region = :region).
+          {tx(
+            'Read-only. Single statement, must start with SELECT or WITH. Row cap {count} rows. Parameters are written :name — e.g. {example} — and bound, never pasted into the SQL. An optional one is NULL when left empty: {optional}.',
+            {
+              count: whole(schema?.policy.max_rows ?? 10_000),
+              example: verbatim('WHERE order_date BETWEEN :from AND :to'),
+              optional: verbatim('(:region IS NULL OR region = :region)'),
+            },
+          )}
         </p>
 
         <ParamEditor sql={sql} params={params} onChange={setParams} />
 
         {schema && (
           <div className="schema">
-            {schema.tables.map((t) => (
-              <div className="schema__table" key={t.table}>
-                <span className="schema__name">{t.table}</span> ({t.columns.join(', ')})
+            {schema.tables.map((s) => (
+              <div className="schema__table" key={s.table}>
+                <span className="schema__name">{s.table}</span> ({s.columns.join(', ')})
               </div>
             ))}
           </div>
@@ -167,8 +171,8 @@ export function ReportEditor({ id, onDone, onAuthLost }: Props) {
         {preview && (
           <>
             <div className="section-title mono">
-              PREVIEW · {preview.rows.length} ROWS · {preview.elapsed_ms}MS
-              {preview.truncated ? ' · TRUNCATED' : ''}
+              {tn(preview.rows.length, 'PREVIEW · {n} ROW · {ms}MS', 'PREVIEW · {n} ROWS · {ms}MS', { ms: preview.elapsed_ms })}
+              {preview.truncated ? ` · ${t('TRUNCATED')}` : ''}
             </div>
             <ResultTable result={preview} />
           </>
@@ -199,7 +203,7 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
           <table className="table">
             <thead>
               <tr>
-                <th>{t(':name')}</th>
+                <th>{verbatim(':name')}</th>
                 <th>{t('Label')}</th>
                 <th>{t('Type')}</th>
                 <th>{t('Required')}</th>
@@ -212,28 +216,28 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
               {params.map((p, i) => (
                 <tr key={i}>
                   <td>
-                    <input aria-label={t('Parameter {value}: name', { value: i + 1 })} className="field__input mono" style={{ minWidth: 100 }} value={p.name} onChange={(e) => set(i, { name: e.target.value })} />
+                    <input aria-label={t('Parameter {number}: name', { number: i + 1 })} className="field__input mono" style={{ minWidth: 100 }} value={p.name} onChange={(e) => set(i, { name: e.target.value })} />
                   </td>
                   <td>
-                    <input aria-label={t('Parameter {value}: label', { value: i + 1 })} className="field__input" style={{ minWidth: 100 }} value={p.label} placeholder={p.name} onChange={(e) => set(i, { label: e.target.value })} />
+                    <input aria-label={t('Parameter {number}: label', { number: i + 1 })} className="field__input" style={{ minWidth: 100 }} value={p.label} placeholder={p.name} onChange={(e) => set(i, { label: e.target.value })} />
                   </td>
                   <td>
-                    <select aria-label={t('Parameter {value}: type', { value: i + 1 })} className="field__input" style={{ minWidth: 100 }} value={p.type} onChange={(e) => set(i, { type: e.target.value as ParamType, default: '' })}>
-                      {PARAM_TYPES.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
+                    <select aria-label={t('Parameter {number}: type', { number: i + 1 })} className="field__input" style={{ minWidth: 100 }} value={p.type} onChange={(e) => set(i, { type: e.target.value as ParamType, default: '' })}>
+                      {PARAM_TYPES.map((type) => (
+                        <option key={type} value={type}>
+                          {PARAM_TYPE_LABELS[type]}
                         </option>
                       ))}
                     </select>
                   </td>
                   <td>
-                    <input aria-label={t('Parameter {value}: required', { value: i + 1 })} type="checkbox" checked={p.required} onChange={(e) => set(i, { required: e.target.checked })} />
+                    <input aria-label={t('Parameter {number}: required', { number: i + 1 })} type="checkbox" checked={p.required} onChange={(e) => set(i, { required: e.target.checked })} />
                   </td>
                   <td style={{ minWidth: 290 }}>
                     {p.type === 'date' ? (
-                      <DateValueInput label={t('Parameter {value}: default', { value: i + 1 })} value={p.default} onChange={(v) => set(i, { default: v })} />
+                      <DateValueInput label={t('Parameter {number}: default', { number: i + 1 })} value={p.default} onChange={(v) => set(i, { default: v })} />
                     ) : p.type === 'choice' ? (
-                      <select aria-label={t('Parameter {value}: default', { value: i + 1 })} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })}>
+                      <select aria-label={t('Parameter {number}: default', { number: i + 1 })} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })}>
                         <option value="">—</option>
                         {fromDraft(p).choices.map((c) => (
                           <option key={c} value={c}>
@@ -242,12 +246,12 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
                         ))}
                       </select>
                     ) : (
-                      <input aria-label={t('Parameter {value}: default', { value: i + 1 })} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })} />
+                      <input aria-label={t('Parameter {number}: default', { number: i + 1 })} className="field__input" value={p.default} onChange={(e) => set(i, { default: e.target.value })} />
                     )}
                   </td>
                   <td>
                     {p.type === 'choice' ? (
-                      <input aria-label={t('Parameter {value}: choices, separated by commas', { value: i + 1 })} className="field__input" style={{ minWidth: 140 }} placeholder={t('North, South, East')} value={p.choices} onChange={(e) => set(i, { choices: e.target.value })} />
+                      <input aria-label={t('Parameter {number}: choices, separated by commas', { number: i + 1 })} className="field__input" style={{ minWidth: 140 }} placeholder={t('North, South, East')} value={p.choices} onChange={(e) => set(i, { choices: e.target.value })} />
                     ) : (
                       <span className="mono" style={{ color: 'var(--fg-mute)' }}>
                         —
@@ -271,7 +275,7 @@ function ParamEditor({ sql, params, onChange }: { sql: string; params: DraftPara
         </button>
         {undeclared.map((n) => (
           <button key={n} className="chip" onClick={() => onChange([...params, blank(n)])}>
-            {t('+ DECLARE :{n}', { n })}
+            {t('+ DECLARE :{name}', { name: n })}
           </button>
         ))}
       </div>

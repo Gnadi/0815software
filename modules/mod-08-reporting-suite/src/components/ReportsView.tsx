@@ -3,7 +3,7 @@ import type { Report } from '../../shared/types';
 import { api, ApiError, exportCsvUrl, exportXlsxUrl } from '../api';
 import { Can } from '../access';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
-import { t } from '../i18n';
+import { t, tn, verbatim } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -75,7 +75,7 @@ export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
-        <span className="toolbar__count mono">{t('{total} REPORTS', { total: page.total })}</span>
+        <span className="toolbar__count mono">{tn(page.total, '{n} REPORT{#sql}', '{n} REPORTS{#sql}')}</span>
       </div>
 
       {reports.length === 0 ? (
@@ -92,12 +92,12 @@ export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
                 </button>
                 <div className="reportcard__desc">{r.description ?? t('No description')}</div>
                 {r.params.length > 0 && (
-                  <div className="reportcard__desc mono">{t('PARAMETERS · {value}', { value: r.params.map((p) => `:${p.name}`).join(' ') })}</div>
+                  <div className="reportcard__desc mono">{t('PARAMETERS · {names}', { names: r.params.map((p) => `:${p.name}`).join(' ') })}</div>
                 )}
               </div>
               <div className="reportcard__actions">
                 <button className="rowbtn" onClick={() => onOpen(r.id)}>
-                  {t('OPEN')}
+                  {t('OPEN{#verb}')}
                 </button>
                 <Can level="manage">
                   <button className="rowbtn" onClick={() => onEdit(r.id)}>
@@ -105,10 +105,10 @@ export function ReportsView({ onOpen, onNew, onEdit, onAuthLost }: Props) {
                   </button>
                 </Can>
                 <a className="rowbtn" href={exportCsvUrl(r.id)}>
-                  {t('CSV')}
+                  {verbatim('CSV')}
                 </a>
                 <a className="rowbtn" href={exportXlsxUrl(r.id)}>
-                  {t('EXCEL')}
+                  {verbatim('EXCEL')}
                 </a>
                 <Can level="manage">
                   <button className="rowbtn rowbtn--danger" onClick={() => void remove(r.id)}>

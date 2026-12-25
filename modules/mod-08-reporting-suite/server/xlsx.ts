@@ -261,10 +261,10 @@ export function resultSheet(name: string, result: QueryResult): Sheet {
 }
 
 /** A pivot as a sheet: one row per row key, a totals row at the end. */
-export function pivotSheet(name: string, config: PivotConfig, pivot: PivotResult): Sheet {
+export function pivotSheet(name: string, config: PivotConfig, pivot: PivotResult, total = 'Total'): Sheet {
   const measure = config.aggregation === 'count' ? 'count' : `${config.aggregation}(${config.measure})`;
-  const columns = pivot.flat ? [config.row, measure] : [config.row, ...pivot.columns, 'Total'];
+  const columns = pivot.flat ? [config.row, measure] : [config.row, ...pivot.columns, total];
   const rows: Cell[][] = pivot.rows.map((r) => (pivot.flat ? [r.key, r.values[0] ?? null] : [r.key, ...r.values, r.total]));
-  rows.push(pivot.flat ? ['Total', pivot.grandTotal] : ['Total', ...pivot.columnTotals, pivot.grandTotal]);
+  rows.push(pivot.flat ? [total, pivot.grandTotal] : [total, ...pivot.columnTotals, pivot.grandTotal]);
   return { name, columns, rows, totalsRow: true };
 }

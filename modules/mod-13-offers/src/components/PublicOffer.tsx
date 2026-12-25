@@ -78,7 +78,7 @@ export function PublicOffer({ refId, token }: Props) {
 
       <h1 className="public__title">{offer.title}</h1>
       <div className="public__meta">
-        {t('{number} · FOR {customer_name} · VALID UNTIL {valid_until}', { number: offer.number, customer_name: offer.customer_name.toUpperCase(), valid_until: fmtDate(offer.valid_until) })}
+        {t('{number} · FOR {customer} · VALID UNTIL {date}', { number: offer.number, customer: offer.customer_name.toUpperCase(), date: fmtDate(offer.valid_until) })}
       </div>
 
       {offer.intro && <p className="public__intro">{offer.intro}</p>}
@@ -130,7 +130,7 @@ export function PublicOffer({ refId, token }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                {t('VAT {rate}% OF {base_cents}', { rate: fmtRate(r.rate), base_cents: fmtEur(r.base_cents) })}
+                {t('VAT {rate}% OF {amount}', { rate: fmtRate(r.rate), amount: fmtEur(r.base_cents) })}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>
@@ -167,7 +167,7 @@ export function PublicOffer({ refId, token }: Props) {
         <div className="public__result mono">
           {offer.status === 'accepted' && t('You have accepted this offer. Thank you — we will be in touch shortly.')}
           {offer.status === 'rejected' && t('You have declined this offer. Thank you for letting us know.')}
-          {offer.expired && t('This offer expired on {valid_until} and can no longer be accepted.', { valid_until: fmtDate(offer.valid_until) })}
+          {offer.expired && t('This offer expired on {date} and can no longer be accepted.', { date: fmtDate(offer.valid_until) })}
           {offer.status === 'withdrawn' && t('This offer has been withdrawn by the seller.')}
           {offer.status === 'superseded' && t('This offer has been replaced by a newer version.')}
         </div>

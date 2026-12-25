@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import type { AccessLevel } from '@0815software/platform-clients';
+import { msg } from '../shared/i18n.js';
 import type { InboxItem } from '../shared/summary.js';
 import type { People } from './people.js';
 import { mayAct } from './inbox.js';
@@ -96,6 +97,20 @@ export function collectInbox(db: Database.Database, person: string, level: Acces
   return { count: items.length, items };
 }
 
+/** Whole sentences: put together from pieces they could not be translated. */
+const TITLES = {
+  obligation: {
+    passed: msg('A funding obligation has passed'),
+    3: msg('A funding obligation is at most 3 days away'),
+    14: msg('A funding obligation is at most 14 days away'),
+  },
+  application: {
+    passed: msg('A funding programme deadline has passed'),
+    3: msg('A funding programme deadline is at most 3 days away'),
+    14: msg('A funding programme deadline is at most 14 days away'),
+  },
+};
+
 export function watchSubsidies(db: Database.Database, people: People, nowMs: number): void {
   const today = day(nowMs);
   const in14 = day(nowMs, 14);
@@ -104,7 +119,7 @@ export function watchSubsidies(db: Database.Database, people: People, nowMs: num
   const owners = ownersOf(db, [...new Set(due.map((d) => d.application_id))]);
   for (const d of due) {
     const owner = owners.get(d.application_id) ?? null;
-    const what = d.kind === 'obligation' ? 'A funding obligation' : 'A funding programme deadline';
+    const titles = TITLES[d.kind];
     const detail = `${d.ref} · ${d.title} · ${d.due}`;
     const href = `/#application?id=${d.application_id}`;
     if (d.due < today) {
@@ -114,7 +129,7 @@ export function watchSubsidies(db: Database.Database, people: People, nowMs: num
         urgency: 'now',
         recipients: [owner],
         holders: 'manage',
-        title: `${what} has passed`,
+        title: titles.passed,
         detail,
         href,
         key: `passed:${d.kind}:${d.id}:${d.due}`,
@@ -128,7 +143,7 @@ export function watchSubsidies(db: Database.Database, people: People, nowMs: num
         urgency: 'digest',
         recipients: [owner],
         ...(owner === null ? { holders: 'manage' as const } : {}),
-        title: `${what} is ${near === 3 ? 'at most 3' : 'at most 14'} days away`,
+        title: titles[near],
         detail,
         href,
         key: `near:${d.kind}:${d.id}:${d.due}:${near}`,

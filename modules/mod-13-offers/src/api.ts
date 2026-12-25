@@ -7,7 +7,7 @@ import type {
   OfferRow,
   PublicOffer,
 } from '../shared/types';
-import { t } from './i18n';
+import { said, t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -31,8 +31,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let details: FieldError[] = [];
     try {
       const b = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (b.error) message = b.error;
-      if (b.details) details = b.details;
+      if (b.error) message = said(b.error);
+      if (b.details) details = b.details.map((d) => ({ ...d, message: said(d.message) }));
     } catch {
       /* non-JSON error body */
     }

@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3';
 import { fmtEur } from '../shared/money.js';
+import { msg } from '../shared/i18n.js';
 import {
   appliedFilters,
   SUMMARY_VERSION,
@@ -56,12 +57,22 @@ function tone(row: OfferRow): SummaryTone {
   return 'neutral';
 }
 
+const STATUS_BADGES: Record<OfferRow['status'], string> = {
+  draft: msg('DRAFT'),
+  sent: msg('SENT'),
+  accepted: msg('ACCEPTED'),
+  rejected: msg('REJECTED'),
+  withdrawn: msg('WITHDRAWN'),
+  superseded: msg('SUPERSEDED'),
+  expired: msg('EXPIRED'),
+};
+
 function toItem(row: OfferRow): SummaryItem {
   return {
     id: row.number ?? `draft-${row.id}`,
-    title: `${row.number ?? 'DRAFT'} · ${row.title}`,
+    title: row.number === null ? `DRAFT · ${row.title}` : `${row.number} · ${row.title}`,
     subtitle: row.customer_name,
-    badge: row.status.toUpperCase(),
+    badge: STATUS_BADGES[row.status],
     tone: tone(row),
     at: row.valid_until ?? row.sent_at ?? row.created_at,
     href: `/#offer?id=${row.id}`,

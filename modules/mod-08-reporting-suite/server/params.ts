@@ -1,3 +1,4 @@
+import { msg } from '../shared/i18n.js';
 import type { FieldError, ParamValues, ReportParam } from '../shared/types.js';
 import { PARAM_TYPES, RELATIVE_DATES } from '../shared/types.js';
 import { DomainError } from './errors.js';
@@ -81,17 +82,25 @@ export function resolveRelativeDate(token: string, now: number, tz: string): str
   }
 }
 
+/** The same behind the parameter's label (`validateParamValues`): whole texts, for the catalogue. */
+export const PROBLEMS_WITH_LABEL = [
+  msg('{label} must be a number'),
+  msg('{label} must be a date (YYYY-MM-DD) or a relative date such as today, month_start, prev_month_end, today-7'),
+  msg('{label} must be one of: {choices}'),
+  msg('{label} at most 500 characters'),
+];
+
 /** One value checked against its declaration; returns the problem, or null. */
 function problemWith(param: ReportParam, value: string): string | null {
   switch (param.type) {
     case 'number':
-      return value.trim() !== '' && Number.isFinite(Number(value)) ? null : 'must be a number';
+      return value.trim() !== '' && Number.isFinite(Number(value)) ? null : msg('must be a number');
     case 'date':
-      return validDate(value) || isRelativeDate(value) ? null : 'must be a date (YYYY-MM-DD) or a relative date such as today, month_start, prev_month_end, today-7';
+      return validDate(value) || isRelativeDate(value) ? null : msg('must be a date (YYYY-MM-DD) or a relative date such as today, month_start, prev_month_end, today-7');
     case 'choice':
-      return param.choices.includes(value) ? null : `must be one of: ${param.choices.join(', ')}`;
+      return param.choices.includes(value) ? null : msg(`must be one of: ${param.choices.join(', ')}`);
     default:
-      return value.length <= 500 ? null : 'at most 500 characters';
+      return value.length <= 500 ? null : msg('at most 500 characters');
   }
 }
 

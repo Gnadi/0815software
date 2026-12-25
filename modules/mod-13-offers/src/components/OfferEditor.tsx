@@ -195,7 +195,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
           <div key={i} className="off-line">
             <label className="field">
               <span className="field__label mono">
-                {i + 1} · DESCRIPTION <span className="field__req">*</span>
+                {t('{position} · DESCRIPTION', { position: i + 1 })} <span className="field__req">*</span>
               </span>
               <input
                 className="field__input"
@@ -265,7 +265,7 @@ export function OfferEditor({ id, onDone, onAuthLost }: Props) {
             .map((r) => (
               <div key={r.rate} className="totals__row mono">
                 <span>
-                  {t('VAT {rate}% OF {base_cents}', { rate: fmtRate(r.rate), base_cents: fmtEur(r.base_cents) })}
+                  {t('VAT {rate}% OF {amount}', { rate: fmtRate(r.rate), amount: fmtEur(r.base_cents) })}
                 </span>
                 <span className="table__num">{fmtEur(r.vat_cents)}</span>
               </div>

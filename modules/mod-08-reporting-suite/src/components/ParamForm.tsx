@@ -2,7 +2,8 @@ import type { ReactNode } from 'react';
 import type { ParamValues, ReportParam } from '../../shared/types';
 import { RELATIVE_DATES } from '../../shared/types';
 import { localToday } from '../format';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
+import { fmtDate } from '../when';
 
 /**
  * Values for a report's parameters. An empty field means "the default"; a
@@ -31,8 +32,11 @@ export function describeValue(value: string | null | undefined): string {
   if (!value) return '';
   if (value in RELATIVE_LABELS) return RELATIVE_LABELS[value as keyof typeof RELATIVE_LABELS];
   const offset = OFFSET.exec(value);
-  if (offset) return `${offset[2]} days ${offset[1] === '-' ? 'ago' : t('from today')}`;
-  return value;
+  if (offset) {
+    const days = Number(offset[2]);
+    return offset[1] === '-' ? tn(days, '{n} day ago', '{n} days ago') : tn(days, '{n} day from today', '{n} days from today');
+  }
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) ? fmtDate(value) : value;
 }
 
 /** A one-line summary of values, for lists and history. */
@@ -63,9 +67,9 @@ export function DateValueInput({ label, value, onChange, disabled }: { label: st
       >
         <option value="">—</option>
         <option value="fixed">{t('Fixed date…')}</option>
-        {RELATIVE_DATES.map((t) => (
-          <option key={t} value={t}>
-            {RELATIVE_LABELS[t]}
+        {RELATIVE_DATES.map((day) => (
+          <option key={day} value={day}>
+            {RELATIVE_LABELS[day]}
           </option>
         ))}
         <option value="offset">{t('Days from today…')}</option>
@@ -135,7 +139,7 @@ export function ParamForm({
           <span className="field__label mono">
             {p.label.toUpperCase()}
             {p.required ? ' *' : ''}
-            {p.default ? ` · DEFAULT ${describeValue(p.default).toUpperCase()}` : ''}
+            {p.default ? ` · ${t('DEFAULT {value}', { value: describeValue(p.default).toUpperCase() })}` : ''}
           </span>
           <ValueInput param={p} value={values[p.name] ?? ''} disabled={disabled} onChange={(v) => onChange({ ...values, [p.name]: v })} />
         </label>

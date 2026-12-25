@@ -3,7 +3,6 @@ import type { ReportSettings } from '../../shared/types';
 import { api, ApiError, errorText } from '../api';
 import { ts } from '../format';
 import { Can, useCan } from '../access';
-import { describeValue } from './ParamForm';
 import { t } from '../i18n';
 
 interface Props {
@@ -61,7 +60,7 @@ export function SettingsView({ onAuthLost }: Props) {
           <div className="resource__eyebrow mono">{t('MODULE SETTINGS')}</div>
           <h1 className="resource__title">{t('Settings')}</h1>
           <p className="resource__desc">
-            {t('Relative dates in report parameters — {value}, {value2}, {value3} — are days where the office is. The time zone decides when &ldquo;today&rdquo; begins, so a monthly export that runs just after midnight covers the right month.', { value: describeValue('today').toLowerCase(), value2: describeValue('prev_month_start').toLowerCase(), value3: describeValue('today-7') })}
+            {t('Relative dates in report parameters — today, start of last month, 7 days ago — are days where the office is. The time zone decides when “today” begins, so a monthly export that runs just after midnight covers the right month.')}
           </p>
         </div>
       </div>
@@ -91,8 +90,8 @@ export function SettingsView({ onAuthLost }: Props) {
             </button>
           </Can>
           <span className="hint mono" style={{ margin: 0 }}>
-            {saved ? 'SAVED · ' : ''}
-            {settings.updated_by ? t('LAST CHANGED BY {updated_by} · {updated_at}', { updated_by: settings.updated_by, updated_at: ts(settings.updated_at) }) : t('DEFAULT — NEVER CHANGED')}
+            {saved ? `${t('SAVED')} · ` : ''}
+            {settings.updated_by ? t('LAST CHANGED BY {person} · {date}', { person: settings.updated_by, date: ts(settings.updated_at) }) : t('DEFAULT — NEVER CHANGED')}
           </span>
         </div>
       )}

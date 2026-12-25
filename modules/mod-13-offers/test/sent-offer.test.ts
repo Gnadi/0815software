@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { openDb } from '../server/db.js';
-import { createDraft, decideOffer, finalizeOffer, listOffers, offerDetail, senderOf, withdrawOffer } from '../server/offers.js';
+import { createDraft, decideOffer, finalizeOffer, languageOf, listOffers, offerDetail, senderOf, withdrawOffer } from '../server/offers.js';
+import { writerIn } from '../server/document-language.js';
 import { renderOfferPdf } from '../server/pdf.js';
 
 /** A sent offer is a letter that is out: nothing that changes later changes it. */
@@ -21,7 +22,7 @@ function withDatabase(run: (path: string) => void): void {
 const CUSTOMER = "INSERT INTO customers (id, name, address, created_at) VALUES (1, 'Alt GmbH', 'Altgasse 1', 'x')";
 
 describe('a sent offer', () => {
-  it('keeps its recipient and our letterhead; a draft follows both', () => {
+  it('keeps its recipient and our letterhead; a draft follows both', async () => {
     const db = openDb(':memory:');
     db.exec(CUSTOMER);
     const sent = createDraft(db, OFFER, 'a');
@@ -33,7 +34,7 @@ describe('a sent offer', () => {
     expect(offerDetail(db, draft).recipient.name).toBe('Neu GmbH');
     expect(senderOf(db, sent)).toEqual(SELLER);
     expect(senderOf(db, draft)).toBeNull();
-    const pdf = renderOfferPdf(offerDetail(db, sent), SELLER).toString('latin1');
+    const pdf = renderOfferPdf(offerDetail(db, sent), SELLER, await writerIn('en')).toString('latin1');
     expect(pdf).toContain('Alt GmbH');
     expect(pdf).not.toContain('Neu');
     // Found under the name it was sent to, and under today's.
@@ -56,7 +57,7 @@ describe('a sent offer', () => {
     withDatabase((path) => {
       const old = openDb(path);
       old.exec(`
-        ALTER TABLE offers DROP COLUMN recipient; ALTER TABLE offers DROP COLUMN sender;
+        ALTER TABLE offers DROP COLUMN recipient; ALTER TABLE offers DROP COLUMN sender; ALTER TABLE offers DROP COLUMN language;
         ${CUSTOMER};
         INSERT INTO offers (id, number, customer_id, title, status, valid_until, sent_at, supersedes_id, created_at) VALUES
           (1, 'OFF-1', 1, 'draft deleted', 'superseded', '2030-01-31', 'x', NULL, 'x'),
@@ -69,6 +70,8 @@ describe('a sent offer', () => {
       const db = openDb(path);
       expect(db.prepare('SELECT status FROM offers ORDER BY id').pluck().all()).toEqual(['sent', 'sent', 'draft', 'superseded', 'accepted']);
       expect(db.prepare('SELECT offer_id FROM offer_events ORDER BY offer_id').pluck().all()).toEqual([1, 2]);
+      // Every offer sent before the language was kept was an English one.
+      expect([1, 3, 5].map((id) => languageOf(db, id))).toEqual(['en', null, 'en']);
       db.exec("UPDATE customers SET name = 'Neu GmbH'");
       expect(offerDetail(db, 1).customer_name).toBe('Alt GmbH');
       expect(offerDetail(db, 3).customer_name).toBe('Neu GmbH');

@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { AppConfig, ApplicationRow } from '../../shared/types';
 import { api, ApiError, EXPORT_URL, type ProgramOption } from '../api';
 import { Pager, useDebounced, usePagedList, type PageRequest } from '../paging';
-import { eurosToCents, fmtEur } from '../format';
+import { eurosToCents, fmtEur, statusLabel } from '../format';
 import { StatusBadge } from './Badges';
 import { Can } from '../access';
 import { Draft } from '../unsaved';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   config: AppConfig;
@@ -124,7 +124,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
                   <option value="">{t('Select an open program…')}</option>
                   {programs.map((p) => (
                     <option key={p.id} value={String(p.id)}>
-                      {t('{name} · {funding_rate}% · max {max_grant_cents}', { name: p.name, funding_rate: p.funding_rate, max_grant_cents: fmtEur(p.max_grant_cents) })}
+                      {t('{name} · {rate}% · max {amount}', { name: p.name, rate: p.funding_rate, amount: fmtEur(p.max_grant_cents) })}
                     </option>
                   ))}
                 </select>
@@ -166,7 +166,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
           <option value="">{t('ALL STATUS')}</option>
           {config.statuses.map((s) => (
             <option key={s} value={s}>
-              {s.replace('_', ' ').toUpperCase()}
+              {statusLabel(s)}
             </option>
           ))}
         </select>
@@ -178,7 +178,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} APPLICATIONS', { total: page.total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(page.total, '{n} APPLICATION', '{n} APPLICATIONS') : ''}</span>
       </div>
 
       <div className="table-wrap">
@@ -189,7 +189,7 @@ export function ApplicationsView({ config, initialStatus = '', onOpen, onAuthLos
               <th className="mono">{t('TITLE')}</th>
               <th className="mono">{t('PROGRAM')}</th>
               <th className="mono">{t('STATUS')}</th>
-              <th className="mono num">{t('REQUESTED')}</th>
+              <th className="mono num">{t('REQUESTED{#money}')}</th>
               <th className="mono num">{t('APPROVED')}</th>
               <th className="mono num">{t('DISBURSED')}</th>
               <th className="mono num">{t('REMAINING')}</th>

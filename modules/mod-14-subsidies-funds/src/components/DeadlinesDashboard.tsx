@@ -36,7 +36,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
           <div className="resource__eyebrow mono">{t('§ SUB.01 · DEADLINES')}</div>
           <h1 className="resource__title">{t('Deadlines')}</h1>
           <p className="resource__desc">
-            {t('Everything here is derived at read time from the wall clock: application deadlines of programs we can still apply to, and our post-award reporting obligations. At-risk means due within {at_risk_days} days; overdue means the due day has passed.', { at_risk_days: config.at_risk_days })}
+            {t('Everything here is derived at read time from the wall clock: application deadlines of programs we can still apply to, and our post-award reporting obligations. At-risk means due within {days} days; overdue means the due day has passed.', { days: config.at_risk_days })}
           </p>
         </div>
       </div>
@@ -51,7 +51,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
               <div className="stat__value num">{data.totals.overdue}</div>
             </div>
             <div className="stat stat--warn">
-              <div className="stat__label mono">{t('AT RISK · ≤{at_risk_days}D', { at_risk_days: config.at_risk_days })}</div>
+              <div className="stat__label mono">{t('AT RISK · ≤{days}D', { days: config.at_risk_days })}</div>
               <div className="stat__value num">{data.totals.at_risk}</div>
             </div>
             <div className="stat">
@@ -63,7 +63,7 @@ export function DeadlinesDashboard({ config, onAuthLost, onOpenApplication }: Pr
           <div className="section-title mono">{t('PORTFOLIO · DERIVED')}</div>
           <div className="stat-row">
             <div className="stat">
-              <div className="stat__label mono">{t('REQUESTED')}</div>
+              <div className="stat__label mono">{t('REQUESTED{#money}')}</div>
               <div className="stat__value stat__value--money num">{fmtEur(data.portfolio.requested_cents)}</div>
             </div>
             <div className="stat stat--ok">

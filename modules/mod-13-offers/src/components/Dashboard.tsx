@@ -3,7 +3,7 @@ import type { DashboardStats, OfferRow } from '../../shared/types';
 import { api, ApiError } from '../api';
 import { fmtDate, fmtEur } from '../format';
 import { StatusBadge } from './StatusBadge';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   onOpen: (id: number) => void;
@@ -40,7 +40,7 @@ export function Dashboard({ onOpen, onAuthLost }: Props) {
         <div>
           <div className="resource__eyebrow mono">{t('§ OFF.00 · OVERVIEW')}</div>
           <h1 className="resource__title">{t('Dashboard')}</h1>
-          <p className="resource__desc">{t('Pipeline figures for {period} — all values derived from the offer lines.', { period: stats.period })}</p>
+          <p className="resource__desc">{t('Pipeline figures for {year} — all values derived from the offer lines.', { year: stats.period })}</p>
         </div>
       </div>
 
@@ -48,22 +48,22 @@ export function Dashboard({ onOpen, onAuthLost }: Props) {
         <div className="stat stat--total">
           <div className="stat__label mono">{t('OPEN (SENT)')}</div>
           <div className="stat__value">{fmtEur(stats.open_value_cents)}</div>
-          <div className="stat__sub mono">{t('{open_count} OFFERS AWAITING A DECISION', { open_count: stats.open_count })}</div>
+          <div className="stat__sub mono">{tn(stats.open_count, '{n} OFFER AWAITING A DECISION', '{n} OFFERS AWAITING A DECISION')}</div>
         </div>
         <div className="stat">
           <div className="stat__label mono">{t('ACCEPTED')}</div>
           <div className="stat__value">{fmtEur(stats.accepted_value_cents)}</div>
-          <div className="stat__sub mono">{t('{accepted_count} WON', { accepted_count: stats.accepted_count })}</div>
+          <div className="stat__sub mono">{t('{n} WON', { n: stats.accepted_count })}</div>
         </div>
         <div className="stat">
           <div className="stat__label mono">{t('REJECTED')}</div>
           <div className="stat__value">{fmtEur(stats.rejected_value_cents)}</div>
-          <div className="stat__sub mono">{t('{rejected_count} LOST', { rejected_count: stats.rejected_count })}</div>
+          <div className="stat__sub mono">{t('{n} LOST', { n: stats.rejected_count })}</div>
         </div>
         <div className="stat">
           <div className="stat__label mono">{t('EXPIRED')}</div>
           <div className="stat__value">{fmtEur(stats.expired_value_cents)}</div>
-          <div className="stat__sub mono">{t('{expired_count} LAPSED', { expired_count: stats.expired_count })}</div>
+          <div className="stat__sub mono">{t('{n} LAPSED', { n: stats.expired_count })}</div>
         </div>
         <div className="stat">
           <div className="stat__label mono">{t('WIN RATE')}</div>

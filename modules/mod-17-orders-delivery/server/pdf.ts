@@ -11,6 +11,7 @@
  * module's.
  */
 
+import type { Translator } from '../shared/i18n.js';
 import { fmtEur } from '../shared/money.js';
 import type { DeliveryNote, OrderDetail } from '../shared/types.js';
 import type { SellerConfig } from './config.js';
@@ -162,35 +163,36 @@ function head(page: Page, seller: SellerConfig, title: string, order: OrderDetai
   return Math.max(addrY, metaY) + 24;
 }
 
-function foot(page: Page, seller: SellerConfig, number: string): void {
+function foot(page: Page, { t }: Translator, seller: SellerConfig, number: string): void {
   const fy = A4.height - 64;
   page.line(M, fy - 14, R, 0.5, 0.6);
-  page.text('F3', 7, M, fy, `${seller.name} · UID ${seller.vatId}`, 0.45);
+  page.text('F3', 7, M, fy, `${seller.name} · ${t('UID {vat_id}', { vat_id: seller.vatId })}`, 0.45);
   page.textRight('F3', 7, R, fy, number, 0.45);
 }
 
 /** Auftragsbestätigung: what was ordered, at which prices. */
-export function renderOrderPdf(order: OrderDetail, seller: SellerConfig): Buffer {
+export function renderOrderPdf(order: OrderDetail, seller: SellerConfig, say: Translator): Buffer {
+  const { t } = say;
   const pages: Page[] = [];
   let page = new Page();
   pages.push(page);
   const meta: [string, string][] = [
-    ['ORDER NO', order.number],
-    ['ORDER DATE', deDate(order.order_date)],
+    [t('ORDER NO'), order.number],
+    [t('ORDER DATE'), deDate(order.order_date)],
   ];
-  if (order.customer_reference) meta.push(['YOUR ORDER', truncate(order.customer_reference, 24)]);
-  if (order.customer.vat_id) meta.push(['YOUR VAT ID', order.customer.vat_id]);
-  let y = head(page, seller, order.status === 'cancelled' ? 'ORDER · CANCELLED' : 'ORDER CONFIRMATION', order, meta);
+  if (order.customer_reference) meta.push([t('YOUR ORDER{#reference}'), truncate(order.customer_reference, 24)]);
+  if (order.customer.vat_id) meta.push([t('YOUR VAT ID'), order.customer.vat_id]);
+  let y = head(page, seller, order.status === 'cancelled' ? t('ORDER · CANCELLED') : t('ORDER CONFIRMATION'), order, meta);
 
   const COL = { qty: 330, price: 420, disc: 460, vat: 490, net: R };
   const tableHead = (p: Page, at: number): number => {
-    p.text('F4', 7, M, at, 'POS', 0.45);
-    p.text('F4', 7, M + 30, at, 'DESCRIPTION', 0.45);
-    p.textRight('F4', 7, COL.qty, at, 'QTY', 0.45);
-    p.textRight('F4', 7, COL.price, at, 'UNIT', 0.45);
-    p.textRight('F4', 7, COL.disc, at, 'DISC', 0.45);
-    p.textRight('F4', 7, COL.vat, at, 'VAT', 0.45);
-    p.textRight('F4', 7, COL.net, at, 'NET', 0.45);
+    p.text('F4', 7, M, at, t('POS'), 0.45);
+    p.text('F4', 7, M + 30, at, t('DESCRIPTION'), 0.45);
+    p.textRight('F4', 7, COL.qty, at, t('QTY'), 0.45);
+    p.textRight('F4', 7, COL.price, at, t('UNIT{#price}'), 0.45);
+    p.textRight('F4', 7, COL.disc, at, t('DISC'), 0.45);
+    p.textRight('F4', 7, COL.vat, at, t('VAT'), 0.45);
+    p.textRight('F4', 7, COL.net, at, t('NET'), 0.45);
     p.line(M, at + 6, R, 0.7, 0.3);
     return at + 22;
   };
@@ -217,16 +219,16 @@ export function renderOrderPdf(order: OrderDetail, seller: SellerConfig): Buffer
     page.textRight(bold ? 'F4' : 'F3', bold ? 10 : 9, R, y, fmtEur(cents));
     y += 16;
   };
-  total('NET', order.totals.net_cents);
-  total('VAT', order.totals.vat_cents);
-  total('GROSS', order.totals.gross_cents, true);
+  total(t('NET'), order.totals.net_cents);
+  total(t('VAT'), order.totals.vat_cents);
+  total(t('GROSS'), order.totals.gross_cents, true);
   y += 12;
   if (order.status === 'cancelled' && order.cancel_reason) {
-    page.text('F2', 9, M, y, `Cancelled: ${truncate(order.cancel_reason, 90)}`, 0.2);
+    page.text('F2', 9, M, y, t('Cancelled: {reason}', { reason: truncate(order.cancel_reason, 90) }), 0.2);
     y += 16;
   }
   if (order.note) page.text('F1', 8.5, M, y, truncate(order.note, 100), 0.3);
-  foot(page, seller, order.number);
+  foot(page, say, seller, order.number);
   return buildPdf(pages);
 }
 
@@ -234,24 +236,25 @@ export function renderOrderPdf(order: OrderDetail, seller: SellerConfig): Buffer
  * Lieferschein: what was delivered, for the recipient to check and sign. No
  * prices — it travels with the goods and is read by whoever unpacks them.
  */
-export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, seller: SellerConfig): Buffer {
+export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, seller: SellerConfig, say: Translator): Buffer {
+  const { t } = say;
   const pages: Page[] = [];
   let page = new Page();
   pages.push(page);
   const meta: [string, string][] = [
-    ['DELIVERY NOTE', note.number],
-    ['DELIVERED', deDate(note.delivered_on)],
-    ['ORDER NO', order.number],
+    [t('DELIVERY NOTE'), note.number],
+    [t('DELIVERED{#date}'), deDate(note.delivered_on)],
+    [t('ORDER NO'), order.number],
   ];
-  if (order.customer_reference) meta.push(['YOUR ORDER', truncate(order.customer_reference, 24)]);
-  let y = head(page, seller, note.cancelled_at ? 'DELIVERY NOTE - CANCELLED' : 'DELIVERY NOTE', order, meta);
+  if (order.customer_reference) meta.push([t('YOUR ORDER{#reference}'), truncate(order.customer_reference, 24)]);
+  let y = head(page, seller, note.cancelled_at ? t('DELIVERY NOTE - CANCELLED') : t('DELIVERY NOTE'), order, meta);
 
   const COL = { ordered: 420, qty: R };
   const tableHead = (p: Page, at: number): number => {
-    p.text('F4', 7, M, at, 'POS', 0.45);
-    p.text('F4', 7, M + 30, at, 'DESCRIPTION', 0.45);
-    p.textRight('F4', 7, COL.ordered, at, 'ORDERED', 0.45);
-    p.textRight('F4', 7, COL.qty, at, 'DELIVERED', 0.45);
+    p.text('F4', 7, M, at, t('POS'), 0.45);
+    p.text('F4', 7, M + 30, at, t('DESCRIPTION'), 0.45);
+    p.textRight('F4', 7, COL.ordered, at, t('ORDERED'), 0.45);
+    p.textRight('F4', 7, COL.qty, at, t('DELIVERED{#goods}'), 0.45);
     p.line(M, at + 6, R, 0.7, 0.3);
     return at + 22;
   };
@@ -272,7 +275,7 @@ export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, se
   page.line(M, y - 6, R, 0.5, 0.6);
   y += 18;
   if (note.cancelled_at) {
-    page.text('F1', 8.5, M, y, truncate(`Cancelled on ${deDate(note.cancelled_at.slice(0, 10))}: ${note.cancel_reason ?? ''}`, 100));
+    page.text('F1', 8.5, M, y, truncate(t('Cancelled on {date}: {reason}', { date: deDate(note.cancelled_at.slice(0, 10)), reason: note.cancel_reason }), 100));
     y += 18;
   }
   if (note.note) {
@@ -282,8 +285,8 @@ export function renderDeliveryNotePdf(note: DeliveryNote, order: OrderDetail, se
   y += 30;
   page.line(M, y, M + 200, 0.5, 0.4);
   page.line(R - 200, y, R, 0.5, 0.4);
-  page.text('F1', 7, M, y + 12, 'Date, signature recipient', 0.45);
-  page.text('F1', 7, R - 200, y + 12, 'Goods received in good order', 0.45);
-  foot(page, seller, note.number);
+  page.text('F1', 7, M, y + 12, t('Date, signature recipient'), 0.45);
+  page.text('F1', 7, R - 200, y + 12, t('Goods received in good order'), 0.45);
+  foot(page, say, seller, note.number);
   return buildPdf(pages);
 }

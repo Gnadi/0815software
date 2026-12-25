@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { api, ApiError, type AuthMode } from '../api';
 import { QrCode } from './QrCode';
 import { LanguagePicker } from './LanguagePicker';
-import { t, tx, verbatim } from '../i18n';
+import { said, t, tx, verbatim } from '../i18n';
 
 export function Login({ onSuccess }: { onSuccess: () => void }) {
   const [username, setUsername] = useState('');
@@ -53,10 +53,10 @@ export function Login({ onSuccess }: { onSuccess: () => void }) {
         const offered = (factor as { setup?: { secret: string; otpauth_uri: string } }).setup;
         if (offered) setSetup(offered);
         setError(
-          factor.message === 'is invalid' ? t('That code did not work. Enter the current one.') : '',
+          factor.message === said('is invalid') ? t('That code did not work. Enter the current one.') : '',
         );
       } else {
-        setError(err instanceof ApiError ? err.message : t('Login failed'));
+        setError(err instanceof ApiError ? said(err.message) : t('Login failed'));
       }
     } finally {
       setBusy(false);

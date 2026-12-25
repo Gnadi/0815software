@@ -6,6 +6,7 @@ import type Database from 'better-sqlite3';
 import type { Express, NextFunction, Request, Response } from 'express';
 import { isAccessLevel, permits, type AccessLevel, type AccessRule } from '@0815software/platform-clients';
 import type { SessionCheck, Sessions } from './auth.js';
+import { said } from './language.js';
 
 /**
  * This module as an MCP server (copy-in; docs/MCP-CONTRACT.md).
@@ -721,12 +722,12 @@ export function mountMcp(app: Express, options: McpOptions): void {
                 const readOnly = !isWrite(tool);
                 return {
                   name: tool.name,
-                  title: tool.title,
+                  title: said(tool.title),
                   description: tool.description,
                   inputSchema: tool.inputSchema,
                   ...(tool.outputSchema ? { outputSchema: tool.outputSchema } : {}),
                   ...(tool.roles && tool.roles.length > 0 ? { _meta: { [ROLES_META]: tool.roles } } : {}),
-                  annotations: { title: tool.title, readOnlyHint: readOnly, destructiveHint: false, idempotentHint: readOnly, openWorldHint: false },
+                  annotations: { title: said(tool.title), readOnlyHint: readOnly, destructiveHint: false, idempotentHint: readOnly, openWorldHint: false },
                 };
               }),
             },

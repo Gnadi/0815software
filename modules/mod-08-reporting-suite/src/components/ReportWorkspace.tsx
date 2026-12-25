@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ExportFormat, ParamValues, PivotConfig, PivotResult, QueryResult, Report } from '../../shared/types';
-import { CHART_KINDS } from '../../shared/types';
-import { api, ApiError, errorText, exportCsvUrl, exportXlsxUrl, missingRequired } from '../api';
+import type { Aggregation, ExportFormat, ParamValues, PivotConfig, PivotResult, QueryResult, Report } from '../../shared/types';
+import { AGGREGATIONS, CHART_KINDS, type ChartKind } from '../../shared/types';
+import { api, ApiError, errorText, exportCsvUrl, exportXlsxUrl, missingRequired, runErrorText } from '../api';
 import { useBusy } from '../busy';
 import { pivotCell } from '../format';
 import { ResultTable } from './ReportEditor';
 import { ParamForm, describeValues, given } from './ParamForm';
 import { Can } from '../access';
 import { AlertsPanel } from './AlertsPanel';
-import { t } from '../i18n';
+import { AGGREGATION_LABELS, CHART_LABELS } from '../labels';
+import { t, tn, verbatim } from '../i18n';
 
 type Tab = 'preview' | 'pivot' | 'chart';
+const TABS: Record<Tab, string> = { preview: t('preview{#tab}'), pivot: t('pivot{#tab}'), chart: t('chart{#tab}') };
 
 interface Props {
   id: number;
@@ -79,8 +81,8 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       const r = await api.runNow(id, format, applied);
       setRunMsg(
         r.status === 'ok'
-          ? t('Export ok — {row_count} rows → {file_path}', { row_count: r.row_count, file_path: r.file_path })
-          : t('Export failed: {error}', { error: r.error }),
+          ? tn(r.row_count ?? 0, 'Export ok — {n} row → {file}', 'Export ok — {n} rows → {file}', { file: r.file_path })
+          : t('Export failed: {error}', { error: runErrorText(r.error ?? '') }),
       );
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) return onAuthLost();
@@ -110,15 +112,15 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
             </button>
           </Can>
           <a className="btn btn--ghost" href={exportCsvUrl(report.id, applied)}>
-            {t('CSV')}
+            {verbatim('CSV')}
           </a>
           <a className="btn btn--ghost" href={exportXlsxUrl(report.id, applied)}>
-            {t('EXCEL')}
+            {verbatim('EXCEL')}
           </a>
           <Can>
             <select className="field__input" style={{ width: 90 }} value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} aria-label={t('Export format')}>
-              <option value={t('xlsx')}>{t('xlsx')}</option>
-              <option value={t('csv')}>{t('csv')}</option>
+              <option value="xlsx">{verbatim('xlsx')}</option>
+              <option value="csv">{verbatim('csv')}</option>
             </select>
             <button className="btn btn--primary" onClick={() => void once(runNow)} disabled={missing.length > 0 || busy}>
               {t('RUN EXPORT NOW')}
@@ -138,9 +140,9 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       {result && result.columns.length > 0 && <AlertsPanel reportId={report.id} columns={result.columns} />}
 
       <div className="tabs">
-        {(['preview', 'pivot', 'chart'] as Tab[]).map((t) => (
-          <button key={t} className={`tab ${tab === t ? 'is-active' : ''}`} onClick={() => setTab(t)}>
-            {t}
+        {(Object.keys(TABS) as Tab[]).map((name) => (
+          <button key={name} className={`tab ${tab === name ? 'is-active' : ''}`} onClick={() => setTab(name)}>
+            {TABS[name]}
           </button>
         ))}
       </div>
@@ -149,14 +151,15 @@ export function ReportWorkspace({ id, onBack, onEdit, onAuthLost }: Props) {
       {!result && !runError && missing.length > 0 && (
         <div className="table-wrap">
           <div className="table__empty mono">
-            {t('FILL IN {value} AND RUN', { value: missing.map((p) => p.label.toUpperCase()).join(', ') })}
+            {t('FILL IN {fields} AND RUN', { fields: missing.map((p) => p.label.toUpperCase()).join(', ') })}
           </div>
         </div>
       )}
       {result && tab === 'preview' && (
         <>
           <div className="section-title mono">
-            {result.rows.length} ROWS · {result.elapsed_ms}MS{result.truncated ? ' · ONLY THE FIRST ROWS — A PIVOT OR A DOWNLOAD TAKES ALL OF THEM' : ''}
+            {tn(result.rows.length, '{n} ROW · {ms}MS', '{n} ROWS · {ms}MS', { ms: result.elapsed_ms })}
+            {result.truncated ? ` · ${t('ONLY THE FIRST ROWS — A PIVOT OR A DOWNLOAD TAKES ALL OF THEM')}` : ''}
           </div>
           <ResultTable result={result} />
         </>
@@ -184,7 +187,7 @@ function PivotBuilder({
   const [row, setRow] = useState(cols[0] ?? '');
   const [col, setCol] = useState('');
   const [measure, setMeasure] = useState(cols[cols.length - 1] ?? '');
-  const [aggregation, setAggregation] = useState('sum');
+  const [aggregation, setAggregation] = useState<Aggregation>('sum');
   const [pivot, setPivot] = useState<PivotResult | null>(null);
   const [built, setBuilt] = useState<PivotConfig | null>(null);
   const [error, setError] = useState('');
@@ -196,7 +199,7 @@ function PivotBuilder({
         row,
         col: col || null,
         measure: aggregation === 'count' && !measure ? '*' : measure,
-        aggregation: aggregation as PivotConfig['aggregation'],
+        aggregation,
       };
       setPivot(await api.pivot(reportId, config, values));
       setBuilt(config);
@@ -248,11 +251,11 @@ function PivotBuilder({
           <select
             className="field__input"
             value={aggregation}
-            onChange={(e) => setAggregation(e.target.value)}
+            onChange={(e) => setAggregation(e.target.value as Aggregation)}
           >
-            {['sum', 'count', 'avg', 'min', 'max'].map((a) => (
+            {AGGREGATIONS.map((a) => (
               <option key={a} value={a}>
-                {a}
+                {AGGREGATION_LABELS[a]}
               </option>
             ))}
           </select>
@@ -277,7 +280,7 @@ function PivotBuilder({
                 <th className="pivot__corner pivot__rowhead">{row}</th>
                 {pivot.columns.map((c) => (
                   <th key={c} className="table__num">
-                    {c}
+                    {pivot.flat ? t('Value') : c}
                   </th>
                 ))}
                 {!pivot.flat && <th className="table__num is-total">{t('Total')}</th>}
@@ -326,7 +329,7 @@ function ChartBuilder({
   onAuthLost: () => void;
 }) {
   const cols = result.columns;
-  const [kind, setKind] = useState<string>('bar');
+  const [kind, setKind] = useState<ChartKind>('bar');
   const [x, setX] = useState(cols[0] ?? '');
   const [y, setY] = useState(cols[cols.length - 1] ?? '');
   const [series, setSeries] = useState('');
@@ -357,7 +360,7 @@ function ChartBuilder({
     try {
       const chart = await api.createChart({
         report_id: reportId,
-        name: name || `${kind} of ${y}`,
+        name: name || t('{kind} of {column}', { kind: kind === 'pie' ? t('pie{#chart}') : CHART_LABELS[kind], column: y }),
         ...config(),
         params: values,
       });
@@ -374,10 +377,10 @@ function ChartBuilder({
       <div className="builder">
         <label className="field">
           <span className="field__label mono">{t('KIND')}</span>
-          <select className="field__input" value={kind} onChange={(e) => setKind(e.target.value)}>
+          <select className="field__input" value={kind} onChange={(e) => setKind(e.target.value as ChartKind)}>
             {CHART_KINDS.map((k) => (
               <option key={k} value={k}>
-                {k === 'pie' ? t('pie (donut)') : k}
+                {CHART_LABELS[k]}
               </option>
             ))}
           </select>
@@ -456,7 +459,7 @@ function ChartBuilder({
             </button>
           </div>
           <span className="embed-box__code">
-            {t('<iframe src="{embed}" width="720" height="360" frameborder="0"></iframe>', { embed })}
+            {verbatim(`<iframe src="${embed}" width="720" height="360" frameborder="0"></iframe>`)}
           </span>
         </div>
       )}

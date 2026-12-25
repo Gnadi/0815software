@@ -16,7 +16,7 @@ import type {
   RunRow,
   ScheduleRow,
 } from '../shared/types';
-import { t } from './i18n';
+import { language, said, t } from './i18n';
 
 export class ApiError extends Error {
   status: number;
@@ -40,8 +40,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     let details: FieldError[] = [];
     try {
       const b = (await res.json()) as { error?: string; details?: FieldError[] };
-      if (b.error) message = b.error;
-      if (b.details) details = b.details;
+      if (b.error) message = said(b.error);
+      if (b.details) details = b.details.map((d) => ({ ...d, message: said(d.message) }));
     } catch {
       /* non-JSON error body */
     }
@@ -60,7 +60,7 @@ async function requestText(path: string, init?: RequestInit): Promise<string> {
     let message = t('Request failed ({status})', { status: res.status });
     try {
       const b = (await res.json()) as { error?: string };
-      if (b.error) message = b.error;
+      if (b.error) message = said(b.error);
     } catch {
       /* ignore */
     }
@@ -121,7 +121,7 @@ export const api = {
   pivot: (id: number, config: PivotConfig, params: ParamValues = {}) =>
     request<PivotResult>(`/api/reports/${id}/pivot`, post({ ...config, params })),
   chartPreview: (id: number, config: Record<string, unknown>) =>
-    requestText(`/api/reports/${id}/chart-preview`, post(config)),
+    requestText(`/api/reports/${id}/chart-preview?lang=${language()}`, post(config)),
   runNow: (id: number, format: ExportFormat, params: ParamValues = {}) =>
     request<Run>(`/api/reports/${id}/run-now`, post({ format, params })),
 
@@ -162,10 +162,13 @@ export function exportCsvUrl(reportId: number, values: ParamValues = {}): string
   return `/api/reports/${reportId}/export.csv${query(values)}`;
 }
 
+/** A saved chart as an image; the few words a chart has of its own are in the reader's language. */
+export const chartImageUrl = (id: number): string => `/api/charts/${id}/svg?lang=${language()}`;
+
 /** The same as an Excel workbook; with a pivot, as a second sheet. */
 export function exportXlsxUrl(reportId: number, values: ParamValues = {}, pivot?: PivotConfig): string {
   const extra: Record<string, string> = pivot
-    ? { pivot_row: pivot.row, pivot_measure: pivot.measure, pivot_aggregation: pivot.aggregation, ...(pivot.col ? { pivot_col: pivot.col } : {}) }
+    ? { lang: language(), pivot_row: pivot.row, pivot_measure: pivot.measure, pivot_aggregation: pivot.aggregation, ...(pivot.col ? { pivot_col: pivot.col } : {}) }
     : {};
   return `/api/reports/${reportId}/export.xlsx${query(values, extra)}`;
 }
@@ -180,6 +183,13 @@ export function errorText(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
   const details = err instanceof ApiError ? err.details.map((d) => d.message) : [];
   return [err.message, ...details].join(' — ');
+}
+
+/** Why a run failed, as the history keeps it: the message, and behind it what each value got wrong (server/runs.ts). */
+export function runErrorText(error: string): string {
+  const text = said(error);
+  const at = error.indexOf(': ');
+  return text !== error || at < 0 ? text : `${said(error.slice(0, at))}: ${said(error.slice(at + 2))}`;
 }
 
 export interface ReportAlert {

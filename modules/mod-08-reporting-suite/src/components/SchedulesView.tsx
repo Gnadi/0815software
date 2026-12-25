@@ -1,12 +1,14 @@
 import { Fragment, useCallback, useState } from 'react';
+import { EXPORT_FORMATS, SCHEDULE_INTERVALS } from '../../shared/types';
 import type { ParamValues, Report, RunRow, ScheduleRow } from '../../shared/types';
-import { api, ApiError, errorText } from '../api';
+import { api, ApiError, errorText, runErrorText } from '../api';
 import { useBusy } from '../busy';
 import { ts } from '../format';
 import { Can, useCan } from '../access';
 import { ParamForm, describeValues, given } from './ParamForm';
 import { Pager, usePagedList, type PageRequest } from '../paging';
-import { t } from '../i18n';
+import { INTERVAL_LABELS, RUN_STATUS_LABELS, TRIGGER_LABELS } from '../labels';
+import { t, verbatim } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -94,7 +96,7 @@ export function SchedulesView({ onAuthLost }: Props) {
           <div className="resource__eyebrow mono">{t('EXPORTS & SCHEDULES')}</div>
           <h1 className="resource__title">{t('Schedules')}</h1>
           <p className="resource__desc">
-            {t('Per-report export schedules — CSV or Excel — run by an in-process scheduler while the server is up. A report with parameters runs with the values saved here; a relative date such as &ldquo;start of last month&rdquo; is resolved at each run, in the time zone set under Settings. Next-due is derived from the last run; there is no catch-up backfill. Run history is append-only and records the values each run used.')}
+            {t('Per-report export schedules — CSV or Excel — run by an in-process scheduler while the server is up. A report with parameters runs with the values saved here; a relative date such as “start of last month” is resolved at each run, in the time zone set under Settings. Next-due is derived from the last run; there is no catch-up backfill. Run history is append-only and records the values each run used.')}
           </p>
         </div>
       </div>
@@ -138,8 +140,11 @@ export function SchedulesView({ onAuthLost }: Props) {
                         disabled={!canEdit}
                         onChange={(e) => void save(r.id, { interval: e.target.value })}
                       >
-                        <option value={t('hourly')}>{t('hourly')}</option>
-                        <option value={t('daily')}>{t('daily')}</option>
+                        {SCHEDULE_INTERVALS.map((i) => (
+                          <option key={i} value={i}>
+                            {INTERVAL_LABELS[i]}
+                          </option>
+                        ))}
                       </select>
                     </td>
                     <td>
@@ -150,8 +155,11 @@ export function SchedulesView({ onAuthLost }: Props) {
                         disabled={!canEdit || !s}
                         onChange={(e) => void save(r.id, { format: e.target.value })}
                       >
-                        <option value={t('csv')}>{t('csv')}</option>
-                        <option value={t('xlsx')}>{t('xlsx')}</option>
+                        {EXPORT_FORMATS.map((f) => (
+                          <option key={f} value={f}>
+                            {verbatim(f)}
+                          </option>
+                        ))}
                       </select>
                     </td>
                     <td className="mono" style={{ fontSize: 11, color: 'var(--fg-dim)' }}>
@@ -159,7 +167,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                         <span style={{ color: 'var(--fg-mute)' }}>—</span>
                       ) : (
                         <div className="table__wrap">
-                          {describeValues(s?.param_values) || t('defaults')}{' '}
+                          {describeValues(s?.param_values) || t('defaults{#values}')}{' '}
                           {s && canEdit && (
                             <button
                               className="rowbtn"
@@ -168,7 +176,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                                 setDraft({ ...s.param_values });
                               }}
                             >
-                              {editing === r.id ? t('CLOSE') : t('SET')}
+                              {editing === r.id ? t('CLOSE') : t('SET{#values}')}
                             </button>
                           )}
                         </div>
@@ -214,7 +222,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                       ) : (
                         <Can>
                           <button className="rowbtn" disabled={busy} onClick={() => void once(() => save(r.id, { interval: 'daily', enabled: true }))}>
-                            {t('SCHEDULE')}
+                            {t('SCHEDULE{#verb}')}
                           </button>
                         </Can>
                       )}
@@ -243,7 +251,7 @@ export function SchedulesView({ onAuthLost }: Props) {
       </div>
       <Pager offset={reportPage.offset} total={reportPage.total} onChange={reportPage.setOffset} />
 
-      <div className="section-title mono">{t('RUN HISTORY · {total}', { total: runPage.total })}</div>
+      <div className="section-title mono">{t('RUN HISTORY · {count}', { count: runPage.total })}</div>
       <div className="table-wrap result-scroll">
         <table className="table">
           <thead>
@@ -270,9 +278,9 @@ export function SchedulesView({ onAuthLost }: Props) {
                 <tr key={run.id}>
                   <td className="mono">{run.id}</td>
                   <td>{run.report_name}</td>
-                  <td className="mono">{run.trigger}</td>
+                  <td className="mono">{TRIGGER_LABELS[run.trigger]}</td>
                   <td>
-                    <span className={`badge badge--${run.status}`}>{run.status.toUpperCase()}</span>
+                    <span className={`badge badge--${run.status}`}>{RUN_STATUS_LABELS[run.status]}</span>
                   </td>
                   <td className="mono">{ts(run.started_at)}</td>
                   <td className="table__num">{run.row_count ?? '—'}</td>
@@ -280,7 +288,7 @@ export function SchedulesView({ onAuthLost }: Props) {
                     <div className="table__wrap">{describeValues(run.params) || '—'}</div>
                   </td>
                   <td className="mono" style={{ color: 'var(--fg-mute)', fontSize: 11 }}>
-                    {run.file_path ?? run.error ?? '—'}
+                    {run.file_path ?? (run.error ? runErrorText(run.error) : '—')}
                   </td>
                 </tr>
               ))

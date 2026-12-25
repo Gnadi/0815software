@@ -1,3 +1,4 @@
+import { msg, translator, type Translator } from '../shared/i18n.js';
 import type { ChartConfig, QueryResult } from '../shared/types.js';
 import { CHART_KINDS } from '../shared/types.js';
 
@@ -10,7 +11,12 @@ import { CHART_KINDS } from '../shared/types.js';
  * SVG string safe to embed in an <img> or <iframe>; it inlines its own
  * colours in the 0815 token palette so an embed needs no external stylesheet,
  * and each mark carries a <title>, so hovering shows its value.
+ *
+ * The few words a chart has of its own ("Other", what a pie leaves out) are in
+ * the language it is drawn for: the reader's in the module, the company's in
+ * an embed, whose reader nobody can ask. Labels come from the report's rows.
  */
+const ENGLISH = translator('en', []);
 
 export class ChartError extends Error {
   constructor(public status: number, message: string) {
@@ -88,10 +94,14 @@ function niceTicks(min: number, max: number, count = 5): { lo: number; hi: numbe
   return { lo, hi, step, ticks };
 }
 
-function formatTick(v: number): string {
-  if (Number.isInteger(v)) return String(v);
-  return String(Math.round(v * 100) / 100);
+/** Two decimals at most, with the comma of the language. */
+function formatTick(v: number, language: string): string {
+  const text = String(Number.isInteger(v) ? v : Math.round(v * 100) / 100);
+  // Swapped rather than formatted anew: `toLocaleString` writes "-0" and 1e21 in full.
+  return language === 'en' ? text : text.replace('.', (1.5).toLocaleString(language)[1]!);
 }
+
+const formatShare = (share: number, language: string): string => (Math.round(share * 1000) / 10).toLocaleString(language, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
 const fmt = (n: number): string => n.toFixed(2);
 
@@ -115,7 +125,7 @@ interface Shaped {
  * the rows that share its x and series — past the eighth series, the rest are
  * summed into "Other".
  */
-function shape(result: QueryResult, config: ChartConfig): Shaped {
+function shape(result: QueryResult, config: ChartConfig, { t }: Translator): Shaped {
   const series = config.series ?? null;
   if (series === null) {
     return {
@@ -149,7 +159,7 @@ function shape(result: QueryResult, config: ChartConfig): Shaped {
   const out: Series[] = kept.map((name, i) => ({ name, color: SERIES_COLORS[i]!, values: categories.map((c) => cells.get(name)!.get(c) ?? null) }));
   if (rest.length > 0) {
     out.push({
-      name: `Other (${rest.length})`,
+      name: t('Other ({count})', { count: rest.length }),
       color: OTHER_COLOR,
       values: categories.map((c) => {
         const vs = rest.map((n) => cells.get(n)!.get(c)).filter((v): v is number => v !== undefined);
@@ -178,15 +188,16 @@ function legend(items: { name: string; color: string }[], x: number, y: number, 
   return parts.join('');
 }
 
-function svgOpen(kind: string): string {
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${esc(kind)} chart"><rect x="0" y="0" width="${WIDTH}" height="${HEIGHT}" fill="${COLORS.bg}"/>`;
+function svgOpen(kind: ChartConfig['kind'], { t }: Translator): string {
+  const title = { bar: t('bar chart'), line: t('line chart'), area: t('area chart'), pie: t('pie chart') }[kind];
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${WIDTH}" height="${HEIGHT}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="img" aria-label="${esc(title)}"><rect x="0" y="0" width="${WIDTH}" height="${HEIGHT}" fill="${COLORS.bg}"/>`;
 }
 
 function requireColumn(result: QueryResult, column: string, role: string): void {
   if (!result.columns.includes(column)) throw new ChartError(422, `${role} column "${column}" is not in the report result`);
 }
 
-export function renderChartSvg(result: QueryResult, config: ChartConfig): string {
+export function renderChartSvg(result: QueryResult, config: ChartConfig, say: Translator = ENGLISH): string {
   if (!(CHART_KINDS as readonly string[]).includes(config.kind)) {
     throw new ChartError(422, `chart kind must be one of: ${CHART_KINDS.join(', ')}`);
   }
@@ -194,15 +205,15 @@ export function renderChartSvg(result: QueryResult, config: ChartConfig): string
   requireColumn(result, config.y, 'y');
   if (config.series) {
     if (config.kind === 'pie') throw new ChartError(422, 'a pie chart has no series — its slices are the x column');
-    requireColumn(result, config.series, 'series');
+    requireColumn(result, config.series, msg('series'));
   }
-  return config.kind === 'pie' ? renderPie(result, config) : renderXy(result, config);
+  return config.kind === 'pie' ? renderPie(result, config, say) : renderXy(result, config, say);
 }
 
 // ── Bar, line, area ──────────────────────────────────────────────────
 
-function renderXy(result: QueryResult, config: ChartConfig): string {
-  const { categories, series } = shape(result, config);
+function renderXy(result: QueryResult, config: ChartConfig, say: Translator): string {
+  const { categories, series } = shape(result, config, say);
   const multi = config.series != null;
   const stacked = multi && config.stacked === true && config.kind !== 'line';
   const top = multi ? 44 : M.top;
@@ -234,16 +245,16 @@ function renderXy(result: QueryResult, config: ChartConfig): string {
   const yOf = (v: number): number => top + plotH - ((v - lo) / span) * plotH;
   const baseY = yOf(Math.max(lo, Math.min(hi, 0)));
 
-  const parts: string[] = [svgOpen(config.kind)];
+  const parts: string[] = [svgOpen(config.kind, say)];
   for (const t of ticks) {
     const y = yOf(t);
     parts.push(`<line x1="${M.left}" y1="${fmt(y)}" x2="${M.left + PLOT_W}" y2="${fmt(y)}" stroke="${COLORS.line}" stroke-width="1"/>`);
-    parts.push(`<text x="${M.left - 8}" y="${fmt(y + 3)}" fill="${COLORS.dim}" font-family="monospace" font-size="10" text-anchor="end">${esc(formatTick(t))}</text>`);
+    parts.push(`<text x="${M.left - 8}" y="${fmt(y + 3)}" fill="${COLORS.dim}" font-family="monospace" font-size="10" text-anchor="end">${esc(formatTick(t, say.language))}</text>`);
   }
   parts.push(`<line x1="${M.left}" y1="${top}" x2="${M.left}" y2="${top + plotH}" stroke="${COLORS.line}" stroke-width="1"/>`);
   parts.push(`<line x1="${M.left}" y1="${fmt(top + plotH)}" x2="${M.left + PLOT_W}" y2="${fmt(top + plotH)}" stroke="${COLORS.line}" stroke-width="1"/>`);
 
-  const tip = (s: Series, c: number, v: number): string => `<title>${esc(`${multi ? `${s.name} · ` : ''}${categories[c]}: ${formatTick(v)}`)}</title>`;
+  const tip = (s: Series, c: number, v: number): string => `<title>${esc(`${multi ? `${s.name} · ` : ''}${categories[c]}: ${formatTick(v, say.language)}`)}</title>`;
   const isBar = config.kind === 'bar';
   const slot = isBar ? (n > 0 ? PLOT_W / n : PLOT_W) : n > 1 ? PLOT_W / (n - 1) : PLOT_W;
   const xAt = (c: number): number => (isBar ? M.left + slot * (c + 0.5) : n > 1 ? M.left + slot * c : M.left + PLOT_W / 2);
@@ -327,7 +338,8 @@ function renderXy(result: QueryResult, config: ChartConfig): string {
 
 // ── Pie (donut) ──────────────────────────────────────────────────────
 
-function renderPie(result: QueryResult, config: ChartConfig): string {
+function renderPie(result: QueryResult, config: ChartConfig, say: Translator): string {
+  const { t, tn, language } = say;
   // Slices: the y values summed by x label. A share of a whole has no
   // negative part, so zero and negative values are left out — and the chart
   // says how many.
@@ -348,7 +360,7 @@ function renderPie(result: QueryResult, config: ChartConfig): string {
     hasOther = true;
     const sorted = [...slices].sort((a, b) => b.value - a.value);
     const rest = sorted.slice(MAX_SERIES - 1);
-    slices = [...sorted.slice(0, MAX_SERIES - 1), { name: `Other (${rest.length})`, value: rest.reduce((a, s) => a + s.value, 0) }];
+    slices = [...sorted.slice(0, MAX_SERIES - 1), { name: t('Other ({count})', { count: rest.length }), value: rest.reduce((a, s) => a + s.value, 0) }];
   }
   const total = slices.reduce((a, s) => a + s.value, 0);
   const colored = slices.map((s, i) => ({ ...s, color: hasOther && i === slices.length - 1 ? OTHER_COLOR : SERIES_COLORS[i]! }));
@@ -357,16 +369,16 @@ function renderPie(result: QueryResult, config: ChartConfig): string {
   const cy = HEIGHT / 2;
   const R = 130;
   const r = 72;
-  const parts: string[] = [svgOpen('pie')];
+  const parts: string[] = [svgOpen('pie', say)];
   if (total <= 0) {
-    parts.push(`<text x="${WIDTH / 2}" y="${cy}" fill="${COLORS.dim}" font-family="monospace" font-size="12" text-anchor="middle">no positive values to show</text></svg>`);
+    parts.push(`<text x="${WIDTH / 2}" y="${cy}" fill="${COLORS.dim}" font-family="monospace" font-size="12" text-anchor="middle">${esc(t('no positive values to show'))}</text></svg>`);
     return parts.join('');
   }
   const point = (radius: number, angle: number) => ({ x: cx + radius * Math.sin(angle), y: cy - radius * Math.cos(angle) });
   let angle = 0;
   for (const s of colored) {
     const share = s.value / total;
-    const tip = `<title>${esc(`${s.name}: ${formatTick(s.value)} (${(share * 100).toFixed(1)} %)`)}</title>`;
+    const tip = `<title>${esc(`${s.name}: ${formatTick(s.value, language)} (${formatShare(share, language)} %)`)}</title>`;
     if (share >= 0.9999) {
       // One slice is the whole ring; an arc from a point to itself draws nothing.
       parts.push(`<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" fill="none" stroke="${s.color}" stroke-width="${R - r}">${tip}</circle>`);
@@ -383,16 +395,16 @@ function renderPie(result: QueryResult, config: ChartConfig): string {
     );
     angle = end;
   }
-  parts.push(`<text x="${cx}" y="${cy + 4}" fill="${COLORS.fg}" font-family="monospace" font-size="13" text-anchor="middle">${esc(formatTick(total))}</text>`);
+  parts.push(`<text x="${cx}" y="${cy + 4}" fill="${COLORS.fg}" font-family="monospace" font-size="13" text-anchor="middle">${esc(formatTick(total, language))}</text>`);
   // The legend lists each slice with its share — the numbers a donut hides.
   colored.forEach((s, i) => {
     const y = 60 + i * 22;
     const label = s.name.length > 26 ? `${s.name.slice(0, 25)}…` : s.name;
     parts.push(`<rect x="380" y="${y - 9}" width="10" height="10" fill="${s.color}"/>`);
     parts.push(`<text x="398" y="${y}" fill="${COLORS.fg}" font-family="monospace" font-size="11">${esc(label)}</text>`);
-    parts.push(`<text x="${WIDTH - M.right}" y="${y}" fill="${COLORS.dim}" font-family="monospace" font-size="11" text-anchor="end">${(Math.round((s.value / total) * 1000) / 10).toFixed(1)} %</text>`);
+    parts.push(`<text x="${WIDTH - M.right}" y="${y}" fill="${COLORS.dim}" font-family="monospace" font-size="11" text-anchor="end">${formatShare(s.value / total, language)} %</text>`);
   });
-  if (left > 0) parts.push(`<text x="380" y="${HEIGHT - 24}" fill="${COLORS.dim}" font-family="monospace" font-size="10">${left} value${left === 1 ? '' : 's'} of zero or less left out</text>`);
+  if (left > 0) parts.push(`<text x="380" y="${HEIGHT - 24}" fill="${COLORS.dim}" font-family="monospace" font-size="10">${esc(tn(left, '{n} value of zero or less left out', '{n} values of zero or less left out'))}</text>`);
   parts.push('</svg>');
   return parts.join('');
 }

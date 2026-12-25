@@ -7,7 +7,7 @@ import { DecimalInput } from './DecimalInput';
 import { STATUS_BADGE, STATUS_LABEL } from './OrdersView';
 import { Modal } from './Modal';
 import { fmtDate, fmtDateTime } from '../when';
-import { t } from '../i18n';
+import { said, t } from '../i18n';
 
 /**
  * One order: what was ordered, what has been delivered (derived from the
@@ -20,6 +20,47 @@ interface Props {
   id: number;
   onBack: () => void;
   onAuthLost: () => void;
+}
+
+const EVENT_LABELS: Record<string, string> = {
+  confirmed: t('CONFIRMED'),
+  delivered: t('DELIVERED{#goods}'),
+  cancelled: t('CANCELLED'),
+  delivery_cancelled: t('DELIVERY CANCELLED'),
+  sku: t('ARTICLE NUMBER'),
+  invoiced: t('INVOICED'),
+  invoice_withdrawn: t('INVOICE WITHDRAWN'),
+  stock_booked: t('STOCK BOOKED'),
+  stock_failed: t('STOCK FAILED'),
+  stock_returned: t('STOCK BOOKED BACK'),
+  stock_return_failed: t('STOCK NOT BOOKED BACK'),
+  stock_reserved: t('STOCK RESERVED'),
+  stock_short: t('STOCK SHORT'),
+  stock_released: t('STOCK RELEASED'),
+};
+
+/** What MOD-03 answered: its message, and behind it what was wrong with each line (server/platform.ts). */
+function reasonOf(text: string): string {
+  const release = /^release: ([^]*)$/.exec(text);
+  if (release) return t('not released: {reason}', { reason: reasonOf(release[1]!) });
+  const whole = said(text);
+  const at = text.indexOf(': ');
+  if (whole !== text || at < 0) return whole;
+  return `${said(text.slice(0, at))}: ${text.slice(at + 2).split('; ').map(said).join('; ')}`;
+}
+
+/** The history is kept in English; a reason a person gave is shown as they wrote it. */
+function detailOf(ev: Detail['events'][number]): string {
+  const text = ev.detail ?? '';
+  if (ev.type === 'cancelled' || ev.type === 'delivery_cancelled') return text;
+  const found = /^from (\S+)$/.exec(text);
+  if (found) return t('from {source}', { source: found[1] });
+  const booked = /^(\S+) from (\S+)$/.exec(text);
+  if (booked) return t('{number} from {warehouse}', { number: booked[1], warehouse: booked[2] });
+  const sku = /^line (\d+): ([^]*)$/.exec(text);
+  if (sku) return t('line {position}: {change}', { position: sku[1], change: sku[2] });
+  const failed = /^(\S+): ([^]*)$/.exec(text);
+  return failed && failed[1] !== 'release' ? `${failed[1]}: ${reasonOf(failed[2]!)}` : reasonOf(text);
 }
 
 /** New for every form shown: sent twice, the same delivery is written once. `randomUUID` needs HTTPS, this does not. */
@@ -99,9 +140,9 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
           <div className="resource__eyebrow mono">{t('§ ORD.01 · SALES')}</div>
           <h1 className="resource__title">{order.number}</h1>
           <p className="resource__desc">
-            {order.customer.name} · ordered {order.order_date}
-            {order.customer_reference && <> {t('· their order {customer_reference}', { customer_reference: order.customer_reference })}</>}
-            {order.source_reference && <> {t('· from {source_reference}', { source_reference: order.source_reference })}</>}
+            {t('{customer} · ordered {date}', { customer: order.customer.name, date: fmtDate(order.order_date) })}
+            {order.customer_reference && <> {t('· their order {reference}', { reference: order.customer_reference })}</>}
+            {order.source_reference && <> {t('· from {source}', { source: order.source_reference })}</>}
             {' · '}
             <span className={`badge mono ${STATUS_BADGE[order.status]}`}>{STATUS_LABEL[order.status]}</span>
           </p>
@@ -123,14 +164,14 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
       {error && <div className="resource__error mono" role="alert">{error}</div>}
       {order.status === 'cancelled' && (
         <div className="resource__error mono" role="alert">
-          {t('CANCELLED {cancelled_at} — {cancel_reason}. Delivery notes already written stay valid.', { cancelled_at: fmtDate(order.cancelled_at), cancel_reason: order.cancel_reason })}
+          {t('CANCELLED {date} — {reason}. Delivery notes already written stay valid.', { date: fmtDate(order.cancelled_at), reason: order.cancel_reason })}
         </div>
       )}
 
       {order.reservation && (
         <div className={`mono ${order.reservation.status === 'reserved' || order.reservation.status === 'released' ? 'stockline' : 'resource__error'}`}>
-          STOCK {order.reservation.status.toUpperCase()}
-          {order.reservation.note && <> — {order.reservation.note}</>}
+          {EVENT_LABELS[`stock_${order.reservation.status}`]}
+          {order.reservation.note && <> — {reasonOf(order.reservation.note)}</>}
           <span className="table__id"> · {fmtDateTime(order.reservation.at)}</span>
           {order.status === 'cancelled' && order.reservation.status !== 'released' && (
             <Can>
@@ -250,7 +291,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
               <th>{t('Lines')}</th>
               <th>{t('By')}</th>
               <th>{t('Stock')}</th>
-              <th>{t('Invoicing')}</th>
+              <th>{t('Invoicing{#delivery}')}</th>
               <th />
             </tr>
           </thead>
@@ -266,16 +307,16 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
               <tr key={n.id}>
                 <td className="mono">
                   {n.number}
-                  {n.cancelled_at && <div className="qty-neg">{t('CANCELLED — {cancel_reason} ({cancelled_by})', { cancel_reason: n.cancel_reason, cancelled_by: n.cancelled_by })}</div>}
+                  {n.cancelled_at && <div className="qty-neg">{t('CANCELLED — {reason} ({person})', { reason: n.cancel_reason, person: n.cancelled_by })}</div>}
                 </td>
-                <td className="mono table__id">{n.delivered_on}</td>
+                <td className="mono table__id">{fmtDate(n.delivered_on)}</td>
                 <td className="note-cell">{n.lines.map((l) => `${fmtQty(l.quantity)} × ${l.description}`).join(' · ')}</td>
                 <td className="table__id">{n.created_by}</td>
                 <td className="mono">
                   {n.cancelled_at !== null && n.stock_status !== null && (
-                    n.stock_returned_at !== null ? (n.stock_status === 'booked' ? t('BOOKED BACK · {stock_warehouse}', { stock_warehouse: n.stock_warehouse }) : '—') : (
+                    n.stock_returned_at !== null ? (n.stock_status === 'booked' ? t('BOOKED BACK · {warehouse}', { warehouse: n.stock_warehouse }) : '—') : (
                       <>
-                        <span className="qty-neg">{t('NOT BOOKED BACK')}{n.stock_return_error && ` — ${n.stock_return_error}`}</span>
+                        <span className="qty-neg">{t('NOT BOOKED BACK')}{n.stock_return_error && ` — ${reasonOf(n.stock_return_error)}`}</span>
                         <Can>
                           {' '}
                           <button type="button" className="rowbtn mono" disabled={busy} onClick={() => void run(() => api.bookStock(n.id))}>
@@ -285,8 +326,8 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                       </>
                     )
                   )}
-                  {n.cancelled_at === null && n.stock_status === 'booked' && t('BOOKED · {stock_warehouse}', { stock_warehouse: n.stock_warehouse })}
-                  {n.cancelled_at === null && n.stock_status === 'failed' && <span className="qty-neg" title={n.stock_error ?? ''}>{t('FAILED — {stock_error}', { stock_error: n.stock_error })}</span>}
+                  {n.cancelled_at === null && n.stock_status === 'booked' && t('BOOKED · {warehouse}', { warehouse: n.stock_warehouse })}
+                  {n.cancelled_at === null && n.stock_status === 'failed' && <span className="qty-neg" title={reasonOf(n.stock_error ?? '')}>{t('FAILED — {reason}', { reason: reasonOf(n.stock_error ?? '') })}</span>}
                   {n.stock_status === null && (n.lines.some((l) => l.sku) ? t('NOT BOOKED') : '—')}
                   {n.cancelled_at === null && n.stock_status !== 'booked' && n.lines.some((l) => l.sku) && (
                     <Can>
@@ -305,7 +346,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
                   {n.cancelled_at === null && (
                     <Can level="manage">
                       <button type="button" className="rowbtn mono" disabled={busy} onClick={() => { setReason(''); setCancelling(n); }}>
-                        {t('CANCEL')}
+                        {t('CANCEL{#document}')}
                       </button>
                     </Can>
                   )}
@@ -323,8 +364,8 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
             {order.events.map((e) => (
               <tr key={e.id}>
                 <td className="mono table__id">{fmtDateTime(e.at)}</td>
-                <td className="mono">{e.type.toUpperCase()}</td>
-                <td className="note-cell">{e.detail}</td>
+                <td className="mono">{EVENT_LABELS[e.type] ?? e.type.toUpperCase()}</td>
+                <td className="note-cell">{detailOf(e)}</td>
                 <td className="table__id">{e.actor}</td>
               </tr>
             ))}
@@ -341,7 +382,7 @@ export function OrderDetail({ id, onBack, onAuthLost }: Props) {
               void run(async () => (cancelling === 'order' ? api.cancelOrder(order.id, reason) : api.cancelDelivery(cancelling.id, reason))).then(() => setCancelling(null));
             }}
           >
-            <div className="modal__eyebrow mono">CANCEL {cancelling === 'order' ? order.number : cancelling.number}</div>
+            <div className="modal__eyebrow mono">{t('CANCEL {number}', { number: cancelling === 'order' ? order.number : cancelling.number })}</div>
             <h2 className="modal__title">{cancelling === 'order' ? t('Cancel what is still open') : t('Cancel this delivery note')}</h2>
             <p className="resource__desc">
               {cancelling === 'order'

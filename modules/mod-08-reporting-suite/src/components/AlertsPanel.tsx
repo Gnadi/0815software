@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useState } from 'react';
 import { api, errorText, type ReportAlert } from '../api';
+import { cell } from '../format';
 import { parseDecimal } from '../numbers';
 import { DecimalInput } from './DecimalInput';
 import { t } from '../i18n';
+
+const describe = (a: ReportAlert): string => {
+  const vars = { column: a.column_name, threshold: cell(a.threshold) };
+  return a.op === 'above' ? t('{column} above {threshold}', vars) : t('{column} below {threshold}', vars);
+};
 
 /**
  * "Tell me when …" — a person's thresholds on this report's figure: the named
@@ -60,7 +66,7 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
           <option value="above">{t('goes above')}</option>
           <option value="below">{t('goes below')}</option>
         </select>
-        <DecimalInput signed value={threshold} onText={setThreshold} placeholder={t('value')} aria-label={t('Threshold')} />
+        <DecimalInput signed value={threshold} onText={setThreshold} placeholder={t('value{#threshold}')} aria-label={t('Threshold')} />
         <button className="btn mono" type="submit" disabled={!column || threshold.trim() === ''}>
           {t('ADD')}
         </button>
@@ -69,9 +75,9 @@ export function AlertsPanel({ reportId, columns }: { reportId: number; columns: 
         <ul className="alerts__list mono">
           {alerts.map((a) => (
             <li key={a.id}>
-              {a.column_name} {a.op} {a.threshold}{' '}
+              {describe(a)}{' '}
               <button className="btn btn--ghost mono" onClick={() => {
-                  if (window.confirm(t('Remove the alert "{column_name} {op} {threshold}"?', { column_name: a.column_name, op: a.op, threshold: a.threshold }))) void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, t('Could not remove it'))));
+                  if (window.confirm(t('Remove the alert "{alert}"?', { alert: describe(a) }))) void api.deleteAlert(a.id).then(load).catch((err) => setError(errorText(err, t('Could not remove it'))));
                 }}>
                 {t('REMOVE')}
               </button>

@@ -1,4 +1,5 @@
 import { spawn, type ChildProcess } from 'node:child_process';
+import { msg } from '../shared/i18n.js';
 import { createRequire } from 'node:module';
 
 /**
@@ -46,6 +47,13 @@ process.on('message', ({ sql, bind, maxRows }) => {
 });
 process.send({ ready: true });
 `;
+
+/** What the script above says, for the catalogue: nobody reads texts out of a string. */
+export const PROCESS_TEXTS = [
+  msg('Only queries that return rows are allowed'),
+  msg('Query could not be prepared: {reason}'),
+  msg('Query failed: {reason}'),
+];
 
 const DRIVER = createRequire(import.meta.url).resolve('better-sqlite3');
 /** Queries running at the same time; the next one waits its turn. */
@@ -107,7 +115,7 @@ function startRunner(path: string): Promise<Runner> {
     runners.delete(runner);
     if (runner.idle) clearTimeout(runner.idle);
   });
-  return answer(runner, START_MS, 'The query process did not start').then(() => runner);
+  return answer(runner, START_MS, msg('The query process did not start')).then(() => runner);
 }
 
 /** The runner's next message, or a failure: too late, or the process ended. */
@@ -145,7 +153,7 @@ export async function runInProcess(path: string, sql: string, bind: Record<strin
     } else {
       runner = await startRunner(path);
     }
-    const reply = answer(runner, timeoutMs, `Query exceeded the ${timeoutMs}ms time limit`);
+    const reply = answer(runner, timeoutMs, msg(`Query exceeded the ${timeoutMs}ms time limit`));
     runner.child.send({ sql, bind, maxRows }, () => {
       // A child that is gone is reported by 'exit' above.
     });

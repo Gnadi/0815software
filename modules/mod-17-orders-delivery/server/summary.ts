@@ -9,6 +9,7 @@ import {
 } from '../shared/summary.js';
 import { ordersToDeliver } from './orders.js';
 import type { OrderRow } from '../shared/types.js';
+import { msg } from '../shared/i18n.js';
 import { fmtEur } from '../shared/money.js';
 
 /**
@@ -29,10 +30,11 @@ const SUPPORTED: ContextFilter[] = ['from', 'to'];
 const LIST_LIMIT = 8;
 
 const BADGE: Record<OrderRow['status'], string> = {
-  open: 'OPEN',
-  partially_delivered: 'PARTLY DELIVERED',
+  open: msg('OPEN'),
+  partially_delivered: msg('PARTLY DELIVERED'),
+  // Never listed here: nothing is left to deliver.
   delivered: 'DELIVERED',
-  cancelled: 'CANCELLED',
+  cancelled: msg('CANCELLED'),
 };
 
 function item(row: OrderRow): SummaryItem {
@@ -74,7 +76,7 @@ export function moduleSummary(
     module: MODULE_ID,
     generated_at: now().toISOString(),
     tiles: [
-      { key: 'to_deliver', label: 'To deliver', value: String(toDeliver.length), unit: 'orders', tone: toDeliver.length > 0 ? 'warn' : 'good', href: '/#orders' },
+      { key: 'to_deliver', label: 'To deliver', value: String(toDeliver.length), unit: 'orders open', tone: toDeliver.length > 0 ? 'warn' : 'good', href: '/#orders' },
       { key: 'not_invoiced', label: 'Not invoiced', value: String(unbilled), unit: 'delivery notes', tone: unbilled > 0 ? 'warn' : 'good', href: '/#orders' },
     ],
     lists: [{ key: 'to_deliver_list', label: 'Orders to deliver', items: toDeliver.slice(0, LIST_LIMIT).map(item), href: '/#orders' }],

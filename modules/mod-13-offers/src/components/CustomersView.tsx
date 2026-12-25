@@ -4,7 +4,7 @@ import { api, ApiError, type CustomerRow } from '../api';
 import { fmtDate } from '../format';
 import { Can } from '../access';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 interface Props {
   onAuthLost: () => void;
@@ -48,8 +48,8 @@ export function CustomersView({ onAuthLost }: Props) {
   }, [search, showArchived, onAuthLost]);
 
   useEffect(() => {
-    const t = setTimeout(() => void load(), 150);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => void load(), 150);
+    return () => clearTimeout(timer);
   }, [load]);
 
   async function submit(event: FormEvent) {
@@ -129,7 +129,7 @@ export function CustomersView({ onAuthLost }: Props) {
         >
           {showArchived ? t('HIDE ARCHIVED') : t('SHOW ARCHIVED')}
         </button>
-        <span className="toolbar__count mono">{rows ? t('{count} CUSTOMERS', { count: rows.length }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(rows.length, '{n} CUSTOMER', '{n} CUSTOMERS') : ''}</span>
       </div>
 
       <div className="table-wrap">

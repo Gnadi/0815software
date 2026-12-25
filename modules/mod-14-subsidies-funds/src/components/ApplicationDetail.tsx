@@ -6,7 +6,7 @@ import type {
   ApplicationStatus,
 } from '../../shared/types';
 import { api, ApiError } from '../api';
-import { eurosToCents, fmtDate, fmtDateTime, fmtEur, centsToInput, localToday } from '../format';
+import { eurosToCents, fmtDate, fmtDateTime, fmtEur, centsToInput, localToday, statusLabel } from '../format';
 import { DeadlineBadge, StatusBadge } from './Badges';
 import { Can, useCan } from '../access';
 import { t } from '../i18n';
@@ -17,11 +17,21 @@ interface Props {
   onAuthLost: () => void;
 }
 
+/** The states inside a sentence of the timeline; on a badge they are `statusLabel`. */
+const STEPS: Record<ApplicationStatus, string> = {
+  draft: t('draft{#state}'),
+  submitted: t('submitted{#state}'),
+  under_review: t('under review{#state}'),
+  approved: t('approved{#state}'),
+  rejected: t('rejected{#state}'),
+  withdrawn: t('withdrawn{#state}'),
+};
+
 function eventLine(ev: ApplicationEvent): string {
   if (ev.type === 'created') return t('Application created as a draft.');
-  const base = `${ev.from_status?.replace('_', ' ')} → ${ev.to_status.replace('_', ' ')}`;
+  const base = `${ev.from_status ? STEPS[ev.from_status] : '—'} → ${STEPS[ev.to_status]}`;
   if (ev.to_status === 'approved' && ev.approved_amount_cents !== null) {
-    return `${base} · approved ${fmtEur(ev.approved_amount_cents)}`;
+    return t('{step} · approved {amount}', { step: base, amount: fmtEur(ev.approved_amount_cents) });
   }
   return base;
 }
@@ -30,11 +40,11 @@ function correctionLine(c: AwardCorrection, app: ApplicationDetailData): string 
   if (c.kind === 'reduction') return t('Grant reduced');
   if (c.kind === 'repayment') return t('Paid back to the funding body');
   if (c.kind === 'tranche_cancelled') {
-    const tranche = app.tranches.find((t) => t.id === c.disbursement_id);
-    return t('Tranche of {value} cancelled — entered wrongly', { value: tranche ? fmtDate(tranche.disbursed_on) : '' });
+    const tranche = app.tranches.find((x) => x.id === c.disbursement_id);
+    return t('Tranche of {date} cancelled — entered wrongly', { date: tranche ? fmtDate(tranche.disbursed_on) : '' });
   }
   const wrong = app.corrections.find((x) => x.id === c.correction_id);
-  return t('Taken back: “{value}”', { value: wrong ? correctionLine(wrong, app) : '' });
+  return t('Taken back: “{entry}”', { entry: wrong ? correctionLine(wrong, app) : '' });
 }
 
 /** What the form at the bottom of the award is about to record. */
@@ -185,8 +195,8 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
           <h1 className="resource__title">{app.title}</h1>
           <p className="resource__desc">
             {app.funding_body}
-            {app.reference ? ` · case ${app.reference}` : ''}
-            {app.submission_date ? ` · submitted ${fmtDate(app.submission_date)}` : ''}
+            {app.reference ? ` · ${t('case {reference}', { reference: app.reference })}` : ''}
+            {app.submission_date ? ` · ${t('submitted {date}', { date: fmtDate(app.submission_date) })}` : ''}
           </p>
         </div>
       </div>
@@ -220,29 +230,29 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
 
           <div className="section-title mono">{t('DISBURSEMENTS · TRANCHES')}</div>
           <div className="rows">
-            {app.tranches.map((t) => (
-              <div className="linerow" key={t.id}>
+            {app.tranches.map((tr) => (
+              <div className="linerow" key={tr.id}>
                 <div className="linerow__main">
                   <span className="linerow__title">
-                    {fmtDate(t.disbursed_on)}
-                    {t.cancelled ? ' · CANCELLED' : ''}
+                    {fmtDate(tr.disbursed_on)}
+                    {tr.cancelled ? ` · ${t('CANCELLED')}` : ''}
                   </span>
                   <span className="linerow__meta mono">
-                    {t.reference ?? t('no reference')}
-                    {t.note ? ` · ${t.note}` : ''}
+                    {tr.reference ?? t('no reference')}
+                    {tr.note ? ` · ${tr.note}` : ''}
                   </span>
                 </div>
                 <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-                  <span className="linerow__amount" style={t.cancelled ? { textDecoration: 'line-through' } : undefined}>{fmtEur(t.amount_cents)}</span>
-                  {!t.cancelled && (
+                  <span className="linerow__amount" style={tr.cancelled ? { textDecoration: 'line-through' } : undefined}>{fmtEur(tr.amount_cents)}</span>
+                  {!tr.cancelled && (
                     <Can>
                       <button
                         className="chooser__btn"
-                        aria-label={t('Cancel the tranche of {disbursed_on}', { disbursed_on: fmtDate(t.disbursed_on) })}
+                        aria-label={t('Cancel the tranche of {date}', { date: fmtDate(tr.disbursed_on) })}
                         disabled={busy}
-                        onClick={() => startCorrecting({ kind: 'tranche_cancelled', tranche_id: t.id })}
+                        onClick={() => startCorrecting({ kind: 'tranche_cancelled', tranche_id: tr.id })}
                       >
-                        {t('CANCEL')}
+                        {t('CANCEL{#document}')}
                       </button>
                     </Can>
                   )}
@@ -269,7 +279,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                     <input className="field__input" value={tranche.reference} onChange={(e) => setTranche({ ...tranche, reference: e.target.value })} />
                   </label>
                 </div>
-                <div className="form__hint mono">{t('REMAINING {remaining} — a tranche above this is rejected (422).', { remaining: fmtEur(remaining) })}</div>
+                <div className="form__hint mono">{t('REMAINING {amount} — a tranche above this is rejected (422).', { amount: fmtEur(remaining) })}</div>
                 <div className="form__actions">
                   <button className="btn btn--primary" type="submit" disabled={busy}>
                     {t('RECORD TRANCHE →')}
@@ -288,7 +298,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                     <div className="linerow__main">
                       <span className="linerow__title">
                         {correctionLine(c, app)}
-                        {c.cancelled ? ' · TAKEN BACK' : ''}
+                        {c.cancelled ? ` · ${t('TAKEN BACK')}` : ''}
                       </span>
                       <span className="linerow__meta mono">
                         {fmtDate(c.effective_on)} · {c.reason} · {c.actor}
@@ -300,11 +310,11 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                         <Can>
                           <button
                             className="chooser__btn"
-                            aria-label={t('Take back: {c}, {effective_on}', { c: correctionLine(c, app), effective_on: fmtDate(c.effective_on) })}
+                            aria-label={t('Take back: {entry}, {date}', { entry: correctionLine(c, app), date: fmtDate(c.effective_on) })}
                             disabled={busy}
                             onClick={() => startCorrecting({ kind: 'cancelled', correction_id: c.id })}
                           >
-                            {t('TAKE BACK')}
+                            {t('TAKE BACK{#entry}')}
                           </button>
                         </Can>
                       )}
@@ -330,7 +340,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                       {correcting.kind === 'reduction'
                         ? t('THE FUNDING BODY GRANTS LESS THAN IT APPROVED — the whole amount if it was revoked.')
                         : correcting.kind === 'repayment'
-                          ? t('OWED BACK {repayable_cents}', { repayable_cents: fmtEur(app.repayable_cents) })
+                          ? t('OWED BACK {amount}', { amount: fmtEur(app.repayable_cents) })
                           : correcting.kind === 'tranche_cancelled'
                             ? t('THE TRANCHE WAS ENTERED WRONGLY. It stays readable and no longer counts.')
                             : t('THE ENTRY WAS WRONG. It stays readable and no longer counts.')}
@@ -372,14 +382,14 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                 <div className="linerow__main">
                   <span className="linerow__title">{o.title}</span>
                   <span className="linerow__meta mono">
-                    due {fmtDate(o.due_date)}
-                    {o.done_at ? ` · done ${fmtDate(o.done_at)}` : ''}
+                    {t('due {date}', { date: fmtDate(o.due_date) })}
+                    {o.done_at ? ` · ${t('done {date}', { date: fmtDate(o.done_at) })}` : ''}
                   </span>
                 </div>
                 <span style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
                   <DeadlineBadge state={o.state} />
                   <button className={`chooser__btn ${o.done ? 'is-active' : ''}`} disabled={busy || !canEdit} onClick={() => void act(() => api.toggleObligation(o.id)).catch(() => {})}>
-                    {o.done ? t('DONE') : t('MARK DONE')}
+                    {o.done ? t('DONE') : t('MARK DONE{#obligation}')}
                   </button>
                 </span>
               </div>
@@ -422,11 +432,11 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
               <span className="num mono">{fmtEur(app.eligible_costs_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">{t('FUNDING CAP · {funding_rate}%', { funding_rate: app.funding_rate })}</span>
+              <span className="mono">{t('FUNDING CAP · {rate}%', { rate: app.funding_rate })}</span>
               <span className="num mono">{fmtEur(app.funding_cap_cents)}</span>
             </div>
             <div className="panel__row">
-              <span className="mono">{t('REQUESTED')}</span>
+              <span className="mono">{t('REQUESTED{#money}')}</span>
               <span className="num mono">{fmtEur(app.requested_amount_cents)}</span>
             </div>
             <div className="panel__row">
@@ -470,7 +480,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                       disabled={busy}
                       onClick={() => void move(to)}
                     >
-                      {to.replace('_', ' ').toUpperCase()}
+                      {statusLabel(to)}
                     </button>
                   ))}
                 </div>
@@ -483,7 +493,7 @@ export function ApplicationDetail({ applicationId, onBack, onAuthLost }: Props) 
                     <span className="field__label mono">{t('APPROVED AMOUNT (EUR)')}</span>
                     <input className="field__input" value={approveAmount} onChange={(e) => setApproveAmount(e.target.value)} placeholder={centsToInput(app.requested_amount_cents)} autoFocus />
                   </label>
-                  <div className="form__hint mono">{t('MAX GRANT {max_grant_cents} — above it is rejected (422).', { max_grant_cents: fmtEur(app.max_grant_cents) })}</div>
+                  <div className="form__hint mono">{t('MAX GRANT {amount} — above it is rejected (422).', { amount: fmtEur(app.max_grant_cents) })}</div>
                   <div className="chooser">
                     <button className="btn btn--primary btn--sm" type="submit" disabled={busy}>
                       {t('APPROVE →')}

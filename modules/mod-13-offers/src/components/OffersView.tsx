@@ -5,7 +5,7 @@ import { fmtDate, fmtEur } from '../format';
 import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { Pager } from './Pager';
-import { t } from '../i18n';
+import { t, tn } from '../i18n';
 
 const PAGE_SIZE = 50;
 
@@ -56,7 +56,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
     // Debounced, and the previous request aborted, so a fast typist neither
     // fires a query per keystroke nor sees an older answer land last.
     const controller = new AbortController();
-    const t = setTimeout(async () => {
+    const timer = setTimeout(async () => {
       try {
         const paged = new URLSearchParams(params);
         paged.set('limit', String(PAGE_SIZE));
@@ -72,7 +72,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
       }
     }, 300);
     return () => {
-      clearTimeout(t);
+      clearTimeout(timer);
       controller.abort();
     };
   }, [params, offset, onAuthLost]);
@@ -113,7 +113,7 @@ export function OffersView({ initialStatus, onOpen, onNew, onAuthLost }: Props) 
             </option>
           ))}
         </select>
-        <span className="toolbar__count mono">{rows ? t('{total} OFFERS', { total }) : ''}</span>
+        <span className="toolbar__count mono">{rows ? tn(total, '{n} OFFER', '{n} OFFERS') : ''}</span>
       </div>
 
       <div className="table-wrap">

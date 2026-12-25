@@ -6,7 +6,8 @@ import { StatusBadge } from './StatusBadge';
 import { Can } from '../access';
 import { fmtRate } from '../../shared/vat';
 import { Modal } from './Modal';
-import { t } from '../i18n';
+import { msg } from '../../shared/i18n';
+import { said, t, tx } from '../i18n';
 
 interface Props {
   id: number;
@@ -25,6 +26,15 @@ const EVENT_LABELS: Record<string, string> = {
   superseded: t('SUPERSEDED'),
   revised: t('REVISED'),
 };
+
+/** Kept with the decision, so English; shown in the reader's language. */
+const RECORDED_BY_STAFF = msg('Recorded by staff');
+
+/** What the module noted itself is translated; what a person wrote stays as written. */
+function noteOf(ev: Detail['events'][number]): string {
+  const written = (ev.event === 'accepted' || ev.event === 'rejected' || ev.event === 'withdrawn') && ev.note !== RECORDED_BY_STAFF;
+  return ev.note === null ? '' : written ? ev.note : said(ev.note);
+}
 
 const FOLLOWUP_LABELS = { ordered: t('ORDERED'), billed: t('BILLED'), bill_withdrawn: t('INVOICE WITHDRAWN') } as const;
 
@@ -103,7 +113,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           <h1 className="resource__title">{offer.number ?? t('Draft #{id}', { id: offer.id })}</h1>
           <p className="resource__desc">
             {offer.title} · {offer.customer_name}
-            {offer.valid_until && <> {t('· valid until {valid_until}', { valid_until: fmtDate(offer.valid_until) })}</>}
+            {offer.valid_until && <> {t('· valid until {date}', { date: fmtDate(offer.valid_until) })}</>}
             {' · '}
             <StatusBadge status={offer.status} />
           </p>
@@ -137,7 +147,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                   className="btn btn--primary"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm(t('Send this offer to {customer_name} over {gross_cents}? It gets its number and can no longer be changed — only revised or withdrawn.', { customer_name: offer.customer_name, gross_cents: fmtEur(offer.gross_cents) }))) {
+                    if (window.confirm(t('Send this offer to {customer} over {amount}? It gets its number and can no longer be changed — only revised or withdrawn.', { customer: offer.customer_name, amount: fmtEur(offer.gross_cents) }))) {
                       void run(() => api.send(offer.id));
                     }
                   }}
@@ -182,7 +192,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 <button
                   className="btn btn--danger"
                   disabled={busy}
-                  onClick={() => void run(() => api.reject(offer.id, t('Recorded by staff')))}
+                  onClick={() => void run(() => api.reject(offer.id, RECORDED_BY_STAFF))}
                 >
                   {t('MARK REJECTED')}
                 </button>
@@ -191,7 +201,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
                 <button
                   className="btn btn--primary"
                   disabled={busy}
-                  onClick={() => void run(() => api.accept(offer.id, t('Recorded by staff')))}
+                  onClick={() => void run(() => api.accept(offer.id, RECORDED_BY_STAFF))}
                 >
                   {t('MARK ACCEPTED')}
                 </button>
@@ -205,27 +215,35 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
 
       {offer.supersedes_number && (
         <div className="resource__notice mono">
-          REVISION OF{' '}
-          <button className="linklike" onClick={() => offer.supersedes_id && onOpen(offer.supersedes_id)}>
-            {offer.supersedes_number}
-          </button>
+          {tx('REVISION OF {number}', {
+            number: (
+              <button className="linklike" onClick={() => offer.supersedes_id && onOpen(offer.supersedes_id)}>
+                {offer.supersedes_number}
+              </button>
+            ),
+          })}
         </div>
       )}
       {offer.revision_draft_id !== null && (
         <div className="resource__notice mono">
-          <button className="linklike" onClick={() => offer.revision_draft_id && onOpen(offer.revision_draft_id)}>
-            {t('REVISION IN PREPARATION')}
-          </button>
-          {' '}— until it is sent, the customer can still accept this offer.
+          {tx('{revision} — until it is sent, the customer can still accept this offer.', {
+            revision: (
+              <button className="linklike" onClick={() => offer.revision_draft_id && onOpen(offer.revision_draft_id)}>
+                {t('REVISION IN PREPARATION')}
+              </button>
+            ),
+          })}
         </div>
       )}
       {offer.superseded_by_number && (
         <div className="resource__notice mono">
-          SUPERSEDED BY{' '}
-          <button className="linklike" onClick={() => offer.superseded_by_id && onOpen(offer.superseded_by_id)}>
-            {offer.superseded_by_number}
-          </button>
-          {' '}— this offer keeps its number for the record.
+          {tx('SUPERSEDED BY {number} — this offer keeps its number for the record.', {
+            number: (
+              <button className="linklike" onClick={() => offer.superseded_by_id && onOpen(offer.superseded_by_id)}>
+                {offer.superseded_by_number}
+              </button>
+            ),
+          })}
         </div>
       )}
 
@@ -330,7 +348,7 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
           .map((r) => (
             <div key={r.rate} className="totals__row mono">
               <span>
-                {t('{rate}% OF {base_cents}', { rate: fmtRate(r.rate), base_cents: fmtEur(r.base_cents) })}
+                {t('{rate}% OF {amount}', { rate: fmtRate(r.rate), amount: fmtEur(r.base_cents) })}
               </span>
               <span className="table__num">{fmtEur(r.vat_cents)}</span>
             </div>
@@ -353,8 +371,8 @@ export function OfferDetail({ id, onBack, onEdit, onOpen, onAuthLost }: Props) {
         {offer.events.map((ev) => (
           <div key={ev.id} className="timeline__row">
             <span className="timeline__event">{EVENT_LABELS[ev.event] ?? ev.event.toUpperCase()}</span>
-            <span className="timeline__actor">{ev.actor.toUpperCase()}</span>
-            <span className="timeline__note">{ev.note ?? ''}</span>
+            <span className="timeline__actor">{ev.actor === 'customer' ? t('CUSTOMER') : ev.actor.toUpperCase()}</span>
+            <span className="timeline__note">{noteOf(ev)}</span>
             <span className="timeline__when">{fmtDateTime(ev.created_at)}</span>
           </div>
         ))}
