@@ -1004,6 +1004,7 @@ export default {
     'The time tracking module sent something that is not an expense claim': 'Die Zeiterfassung hat etwas geschickt, das keine Reisekostenabrechnung ist',
     'The transferred document has a VAT rate this module cannot take': 'Der übergebene Beleg hat einen Steuersatz, den es hier nicht gibt',
     'The transferred document is not billable': 'Der übergebene Beleg lässt sich nicht verrechnen',
+    'The {source} has no document with this number': 'Zu dieser Nummer gibt es kein Dokument ({source})',
     'The {source} is unreachable: {value}': 'Nicht erreichbar ({source}): {value}',
     'There is no verdict to release yet — check the match first': 'Es gibt noch kein Ergebnis zum Freigeben – prüfen Sie zuerst den Abgleich',
     'This bank account has no unconfirmed change': 'Bei diesem Bankkonto gibt es keine unbestätigte Änderung',

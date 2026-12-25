@@ -343,6 +343,10 @@ describe('when the offer source is down rather than merely unhappy', () => {
       .expect(502);
     expect(String(res.body.error)).toMatch(/unreachable/i);
     expect(String(res.body.error)).not.toBe('Internal server error');
+
+    // A number of `..` would walk to another route of the peer: refused here, before any call.
+    const walked = await request(app).post('/api/invoices/import-offer').set('Cookie', cookie).send({ offer_number: '..' }).expect(404);
+    expect(String(walked.body.error)).not.toMatch(/unreachable/i);
   });
 });
 

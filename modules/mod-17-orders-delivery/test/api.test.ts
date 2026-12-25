@@ -8,7 +8,7 @@ import { openDb } from '../server/db.js';
 import { seed } from '../server/seed.js';
 import { COOKIE_NAME, openSessions, type AuthConfig } from '../server/auth.js';
 import { moduleSummary } from '../server/summary.js';
-import { noopPlatform, OfferFetchError, type AuditInfo } from '../server/platform.js';
+import { buildPlatform, noopPlatform, OfferFetchError, type AuditInfo } from '../server/platform.js';
 import { validateSummary } from '../shared/summary.js';
 import { TRANSFER_VERSION, transferLineNet, transferTotals, validateTransfer, type DocumentTransfer } from '../shared/transfer.js';
 import { addDaysIso } from '../server/dates.js';
@@ -202,6 +202,8 @@ describe('the hand-over in: an accepted offer becomes an order', () => {
     await request(app).post('/api/orders/import-offer').set('Cookie', as('edit')).send({ offer_number: 'BROKEN' }).expect(422);
     await request(app).post('/api/orders/import-offer').set('Cookie', as('edit')).send({ offer_number: 'NOPE' }).expect(404);
     await request(app).post('/api/orders/import-offer').set('Cookie', as('view')).send({ offer_number: 'NOPE' }).expect(403);
+    // A number of `..` would walk to another route of the peer: refused before any call (nothing listens there).
+    await expect(buildPlatform({ offersUrl: 'http://127.0.0.1:1' }).fetchOffer('..')).rejects.toMatchObject({ status: 404 });
   });
 
   it('says plainly when no offer source is configured', async () => {

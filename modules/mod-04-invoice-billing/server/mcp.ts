@@ -591,6 +591,8 @@ export function mountMcp(app: Express, options: McpOptions): void {
     const routeRequest = tool.request ? tool.request(args) : method === 'GET' ? { query: args as McpRouteRequest['query'] } : { body: args };
     let concrete = path;
     for (const [name, value] of Object.entries(routeRequest.params ?? {})) {
+      // encodeURIComponent leaves `..` alone and `fetch` resolves it: the call would reach another route than the tool's.
+      if (/^\.{1,2}$/.test(String(value))) return { status: 404, result: toolError(`Not found: "${String(value)}" is no ${name}`) };
       concrete = concrete.replace(`:${name}`, encodeURIComponent(String(value)));
     }
     if (concrete.includes('/:')) return { status: 422, result: toolError(`Missing a path parameter for ${tool.route}`) };
